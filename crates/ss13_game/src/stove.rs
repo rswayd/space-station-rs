@@ -24,7 +24,7 @@
 //!   used up, others without reagents get fried, and what is left is dumped next to the pot.
 // shortcut: one soup reacts in a pot at a time; the multiplier is not clamped to the ingredient
 // count, removing an ingredient mid-reaction stops every reaction of the pot; no foam when it
-// boils over, no steam particles, other sounds than the boiling loop or pot examine; the custom
+// boils over, no steam particles (no BYOND particles client-side); the custom
 // soup (burnt mess of anything) and the soups with their own checks are not converted; `on_reaction`'s re-adding
 // of required reagents beyond the food made (a duplicate for equilibrium reactions) is left out.
 
@@ -59,6 +59,11 @@ const LEFTOVER_FRY_DS: f32 = 300.0;
 /// The burner's flame and light colors.
 const FLAME: [u8; 4] = [0x00, 0x6E, 0xFF, 0xFF];
 const LIGHT: [u8; 4] = [0x00, 0xFF, 0x00, 0xFF];
+const CLICK: &str = "sound/machines/click.ogg";
+const WELDER_ON: &str = "sound/items/tools/welderactivate.ogg";
+const WELDER_OFF: &str = "sound/items/tools/welderdeactivate.ogg";
+/// `WATER_BOILING_POINT`.
+const WATER_BOILING_POINT: f32 = 373.0;
 
 /// A stove's burner.
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -240,7 +245,7 @@ fn stove_item(world: &mut World, client: Entity, mob: Entity, held: Entity, e: E
         && let Some(pot) = container.filter(|&c| world.get::<SoupPot>(c).is_some())
         && !world.get::<crate::cooking::Oven>(e).is_some_and(|o| o.open)
     {
-        load_from(world, client, held, pot);
+        load_from(world, client, mob, held, pot);
         return true;
     }
     if !world
@@ -294,7 +299,7 @@ fn pot_item(
         if world.get::<crate::storage::Storage>(held).is_none() {
             return false;
         }
-        load_from(world, client, held, pot);
+        load_from(world, client, mob, held, pot);
         return true;
     }
     if world
@@ -309,7 +314,7 @@ fn pot_item(
     }
     let count = world.get::<SoupPot>(pot).map_or(0, |p| p.ingredients.len());
     if count >= MAX_INGREDIENTS {
-        tell(world, client, Span::Warning, "слишком много ингредиентов!");
+        crate::balloon::balloon_alert(world, mob, pot, "слишком много ингредиентов!");
         return true;
     }
     take_from_hand(world, mob, held);
@@ -317,13 +322,13 @@ fn pot_item(
     if let Some(mut p) = world.get_mut::<SoupPot>(pot) {
         p.ingredients.push(held);
     }
-    tell(world, client, Span::Notice, "ингредиент добавлен");
+    crate::balloon::balloon_alert(world, mob, pot, "ингредиент добавлен");
     refresh_pot(world, pot);
     true
 }
 
 /// `transfer_from_container_to_pot`: every item of the storage the pot can take, until full.
-fn load_from(world: &mut World, client: Entity, storage: Entity, pot: Entity) {
+fn load_from(world: &mut World, client: Entity, mob: Entity, storage: Entity, pot: Entity) {
     let items: Vec<Entity> = world
         .get::<Stored>(storage)
         .map(|s| s.items().to_vec())
@@ -337,7 +342,7 @@ fn load_from(world: &mut World, client: Entity, storage: Entity, pot: Entity) {
             .get::<SoupPot>(pot)
             .is_some_and(|p| p.ingredients.len() >= MAX_INGREDIENTS)
         {
-            tell(world, client, Span::Warning, "заполнено!");
+            crate::balloon::balloon_alert(world, mob, pot, "заполнено!");
             break;
         }
         put_inside(world, item, pot);
@@ -365,7 +370,7 @@ fn load_from(world: &mut World, client: Entity, storage: Entity, pot: Entity) {
 /// first ingredient out. True when the click was theirs.
 pub fn interact(
     world: &mut World,
-    client: Entity,
+    _client: Entity,
     mob: Entity,
     target: Entity,
     right: bool,
@@ -374,7 +379,7 @@ pub fn interact(
         return false;
     }
     if let Some(stove) = world.get::<Stove>(target).cloned() {
-        toggle(world, client, target, stove.on);
+        toggle(world, target, stove.on);
         return true;
     }
     if let Some(first) = world
@@ -385,7 +390,7 @@ pub fn interact(
             p.ingredients.remove(0);
         }
         crate::cooking::give_to(world, mob, target, first);
-        tell(world, client, Span::Notice, "ингредиент убран");
+        crate::balloon::balloon_alert(world, mob, target, "ингредиент убран");
         refresh_pot(world, target);
         return true;
     }
@@ -393,9 +398,9 @@ pub fn interact(
 }
 
 /// `toggle_mode`.
-fn toggle(world: &mut World, client: Entity, e: Entity, on: bool) {
+fn toggle(world: &mut World, e: Entity, on: bool) {
     if !on && world.get::<Unpowered>(e).is_some() {
-        tell(world, client, Span::Warning, "нет питания!");
+        crate::balloon::balloon_alert_to_viewers(world, e, "нет питания!", None, &[]);
         return;
     }
     if let Some(mut s) = world.get_mut::<Stove>(e) {
@@ -406,7 +411,16 @@ fn toggle(world: &mut World, client: Entity, e: Entity, on: bool) {
     } else {
         "включен"
     };
-    tell(world, client, Span::Notice, format!("прожиг {state}"));
+    crate::balloon::balloon_alert_to_viewers(world, e, &format!("прожиг {state}"), None, &[]);
+    if let Some(&pos) = world.get::<TilePos>(e) {
+        let welder = if on { WELDER_OFF } else { WELDER_ON };
+        for (sound, volume) in [(CLICK, 30.0), (welder, 15.0)] {
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(pos, sound, volume, true),
+            );
+        }
+    }
     refresh_look(world, e);
 }
 
@@ -484,13 +498,20 @@ pub fn burner_overlays(world: &World, e: Entity) -> Vec<Overlay> {
     } else {
         "stove"
     };
+    // Each colored, then its `emissive_appearance`.
     [("on_flame", FLAME), ("on_overlay", LIGHT)]
         .into_iter()
         .filter_map(|(suffix, color)| {
-            let mut o = Overlay::new(icons.get(&atom.icon, &format!("{base}_{suffix}"))?);
+            let id = icons.get(&atom.icon, &format!("{base}_{suffix}"))?;
+            let mut o = Overlay::new(id);
             o.color = Some(color);
-            Some(o)
+            let glow = Overlay {
+                plane: Some(ss13_shared::EMISSIVE_PLANE),
+                ..Overlay::new(id)
+            };
+            Some([o, glow])
         })
+        .flatten()
         .collect()
 }
 
@@ -952,6 +973,113 @@ fn dump(world: &mut World, pot: Entity) {
             look.pixel_offset[1] += 8;
         }
     }
+}
+
+/// tg `examine` of a stove (`/datum/component/stove/on_examine`) and of a soup pot
+/// (`reagent_special_examine`, then `examine`).
+pub fn examine_lines(
+    world: &World,
+    examiner: Entity,
+    target: Entity,
+    lines: &mut Vec<(Span, String)>,
+) {
+    if let Some(stove) = world.get::<Stove>(target) {
+        let what = if stove.on {
+            "выключить"
+        } else {
+            "включить"
+        };
+        lines.push((
+            Span::Notice,
+            format!("Вы можете {what} прожиг с помощью ПКМ."),
+        ));
+    }
+    let Some(pot) = world.get::<SoupPot>(target) else {
+        return;
+    };
+    let (Some(holder), Some(chem)) = (world.get::<Reagents>(target), world.get_resource::<Chem>())
+    else {
+        return;
+    };
+    let (h, chem) = (&holder.0, &chem.0);
+    let sees = crate::chem::can_see_reagents(world, examiner);
+    let units =
+        |v: f32| crate::science::experiments::declension_ru(v as u32, "юнит", "юнита", "юнитов");
+    lines.push((Span::Plain, "Внутри вы можете увидеть:".to_owned()));
+    if !pot.ingredients.is_empty() || h.total_volume > 0.0 {
+        // `ingredient_amounts`: by type, in the order they went in.
+        let mut counts: Vec<(String, String, u32)> = Vec::new();
+        for &i in &pot.ingredients {
+            let path = world
+                .get::<DmItem>(i)
+                .map(|d| d.path.clone())
+                .unwrap_or_default();
+            match counts.iter_mut().find(|(p, ..)| *p == path) {
+                Some((.., n)) => *n += 1,
+                None => counts.push((path, name_of(world, i), 1)),
+            }
+        }
+        for (_, name, n) in counts {
+            let ending = crate::science::experiments::declension_ru(n, "у", "ы", "");
+            lines.push((Span::Plain, format!("• {n} единиц{ending} {name}")));
+        }
+        let mut unknown = 0.0;
+        for r in &h.reagents {
+            let def = chem.def(r.id);
+            if sees
+                || is_under(&def.path, "/datum/reagent/water")
+                || is_under(&def.path, "/datum/reagent/consumable")
+            {
+                let v = ss13_reagents::round_to(r.volume, 0.01);
+                lines.push((
+                    Span::Plain,
+                    format!("• {} {} {}", crate::chem::dm_num(v), units(v), def.name),
+                ));
+            } else {
+                unknown += r.volume;
+            }
+        }
+        if unknown > 0.0 {
+            let v = ss13_reagents::round_to(unknown, 0.01);
+            lines.push((
+                Span::Plain,
+                format!(
+                    "• {} {} неизвестного реагента",
+                    crate::chem::dm_num(v),
+                    units(v)
+                ),
+            ));
+        }
+        if h.total_volume > 0.0 {
+            let name = name_of(world, target);
+            if sees {
+                lines.push((
+                    Span::Notice,
+                    format!(
+                        "Содержимое {name} имеет температуру в {}K.",
+                        crate::chem::dm_num(h.chem_temp)
+                    ),
+                ));
+            } else if h.chem_temp > WATER_BOILING_POINT {
+                lines.push((Span::Notice, format!("Содержимое {name} кипит.")));
+            }
+        }
+    } else {
+        lines.push((Span::Plain, "Ничего.".to_owned()));
+    }
+    if h.is_reacting {
+        lines.push((Span::Warning, "Прямо сейчас смешиваются!".to_owned()));
+    }
+    let room = h.maximum_volume - h.total_volume;
+    lines.push((
+        Span::Notice,
+        format!(
+            "Есть место для еще {} ингредиентов или {} {} реагентов.",
+            MAX_INGREDIENTS.saturating_sub(pot.ingredients.len()),
+            crate::chem::dm_num(room),
+            units(room)
+        ),
+    ));
 }
 
 #[cfg(test)]

@@ -54,4 +54,4 @@
 `/obj/effect/abstract/particle_holder` и `/particles/*`: системы частиц BYOND для огня, дыма сигарет, кислоты, воды, нот, гравитации, слизи и т.д.
 
 - **Код:** [`/obj/effect/abstract/particle_holder`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/effects/particle_holder.dm#L3), [`code/game/objects/effects/particles/`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/effects/particles)
-- **Статус в ss13-rs:** ❌ нет — клиент не рисует BYOND particles
+- **Статус в ss13-rs:** ❌ нет — клиент не рисует BYOND particles; ждут их, среди прочего, дым духовки, пар кофеварки и кастрюли на плите (`kitchen/cooking-machines.md`)

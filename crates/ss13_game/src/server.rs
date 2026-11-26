@@ -415,6 +415,7 @@ impl Plugin for GameServerPlugin {
         .add_plugins((
             crate::cooking::CookingServerPlugin,
             crate::gibber::GibberServerPlugin,
+            crate::monkey_recycler::MonkeyRecyclerPlugin,
             crate::coffee::CoffeeServerPlugin,
             crate::icecream::IceCreamPlugin,
             crate::stove::StovePlugin,

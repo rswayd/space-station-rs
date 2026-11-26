@@ -540,6 +540,8 @@ pub mod modsuit;
 pub mod modular_shield_client;
 pub mod modular_shield_ui;
 #[cfg(feature = "server")]
+pub mod monkey_recycler;
+#[cfg(feature = "server")]
 pub mod mood;
 #[cfg(feature = "client")]
 pub mod mood_client;

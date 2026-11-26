@@ -325,7 +325,7 @@ pub fn held_food(world: &World, item: Entity) -> Option<Entity> {
 // --- Plates -----------------------------------------------------------------------------------
 
 /// `/obj/item/plate/item_interaction`: food onto the plate at the clicked point.
-fn add_to_plate(
+pub(crate) fn add_to_plate(
     world: &mut World,
     mob: Entity,
     food: Entity,

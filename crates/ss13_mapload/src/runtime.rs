@@ -1108,6 +1108,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/reagent_containers/cup/beaker/large",
     "/obj/item/reagent_containers/cup/coffeepot",
     "/obj/item/reagent_containers/cup/soup_pot",
+    // The monkey recycler's cubes (`ss13_game::monkey_recycler`).
+    "/obj/item/food/monkeycube",
     // A uranium P.A.C.M.A.N.'s ejected fuel (`ss13_game::power::pacman`).
     "/obj/item/stack/sheet/mineral/uranium",
     "/obj/item/stack/sheet/mineral/wood",
