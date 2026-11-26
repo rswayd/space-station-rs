@@ -119,6 +119,8 @@ pub const STORAGE: &str = "/obj/item/implant/storage";
 pub const STEALTH: &str = "/obj/item/implant/stealth";
 /// The internal radio implant and its subtypes (`parts::RADIO_MINING`, ...).
 pub const RADIO: &str = "/obj/item/implant/radio";
+/// `implantuplink.dm`: the uplink implant and its subtypes (`crate::antag::uplink`).
+pub const UPLINK: &str = "/obj/item/implant/uplink";
 /// The beacon's and the tracking implant's `lifespan_postmortem`.
 pub const POSTMORTEM_SECS: f64 = 10.0 * 60.0;
 /// The TRAC implant's `lifespan`.
@@ -218,6 +220,9 @@ pub enum ImplantKind {
     Stealth,
     /// `radio`: an internal radio ([`parts`]); its button opens the radio's window.
     Radio,
+    /// `uplink`: a hidden uplink ([`crate::antag::uplink::implant_uplink`] on the implant's
+    /// entity); its button unlocks and opens it.
+    Uplink,
 }
 
 impl ImplantKind {
@@ -246,6 +251,7 @@ impl ImplantKind {
             (STORAGE, Self::Storage),
             (STEALTH, Self::Stealth),
             (RADIO, Self::Radio),
+            (UPLINK, Self::Uplink),
         ]
         .into_iter()
         .find(|(root, _)| is_under(path, root))
@@ -273,6 +279,7 @@ impl ImplantKind {
                 | Self::Storage
                 | Self::Stealth
                 | Self::Radio
+                | Self::Uplink
         )
     }
 
@@ -356,7 +363,7 @@ impl ImplantKind {
                  носителю о смертях других носителей имплантов той же группы."
             }
             // The storage implant has no `implant_info` of its own.
-            Self::Storage => "Информация отсутствует.",
+            Self::Storage | Self::Uplink => "Информация отсутствует.",
             Self::Stealth => {
                 "Активируется вручную. Создаёт вокруг носителя ужасно хрупкую картонную коробку \
                  со встроенным постепенным оптическим камуфляжем."
@@ -399,7 +406,8 @@ pub struct Implant {
     pub frequency: Option<u16>,
     pub code: i32,
     /// The implant's entity in its host ([`parts`]): the storage implant's pocket, the radio
-    /// implant's radio.
+    /// implant's radio, the uplink implant's uplink (kept out of the host too: tg's component
+    /// stays on the removed implant).
     pub part: Option<Entity>,
     /// Tells the implant's button apart in its mob.
     pub id: u32,
@@ -444,6 +452,7 @@ impl Implant {
             ImplantKind::Stealth => ("имплант S3", -1),
             ImplantKind::Radio if is_under(path, parts::RADIO_SLIME) => ("слаймовое радио", -1),
             ImplantKind::Radio => ("имплант внутреннего радио", -1),
+            ImplantKind::Uplink => ("имплант аплинка", -1),
         };
         let scale = if path == MACROBOMB { 10.0 } else { 1.0 };
         let delay = match path {
@@ -695,6 +704,11 @@ pub fn imp_type(path: &str) -> Option<&'static str> {
         (
             "/obj/item/implanter/radio/syndicate",
             parts::RADIO_SYNDICATE,
+        ),
+        ("/obj/item/implanter/uplink", UPLINK),
+        (
+            "/obj/item/implanter/uplink/precharged",
+            crate::antag::uplink::UPLINK_IMPLANT_PRECHARGED,
         ),
     ];
     // Exact types: `/obj/item/implanter/tracking/gps` holds a GPS (tg cannot implant it).
@@ -1015,6 +1029,11 @@ fn implant_as(
     match imp.kind {
         ImplantKind::Storage => imp.part = Some(parts::spawn_pocket(world, target)),
         ImplantKind::Radio => imp.part = Some(parts::spawn_radio(world, target, &imp.path)),
+        ImplantKind::Uplink => {
+            imp.part = Some(crate::antag::uplink::implant_uplink(
+                world, target, &imp.path, imp.part,
+            ));
+        }
         _ => {}
     }
     let (kind, id, spell) = (imp.kind, imp.id, imp.spell);
@@ -1140,6 +1159,12 @@ pub fn remove_implant(world: &mut World, mob: Entity, id: u32, silent: bool) -> 
         match imp.kind {
             ImplantKind::Storage => parts::rupture_pocket(world, mob, part),
             ImplantKind::Radio => parts::remove_radio(world, mob, part),
+            // The uplink stays with the implant; it goes with the old host's despawn unless
+            // implanted again.
+            ImplantKind::Uplink => {
+                world.entity_mut(part).remove::<parts::ImplantPart>();
+                imp.part = Some(part);
+            }
             _ => {
                 world.despawn(part);
             }
@@ -1325,6 +1350,8 @@ fn button(world: &World, imp: &Implant) -> (ActionButton, f64) {
             "adamantine_resonator",
         ),
         ImplantKind::Radio => ("icons/obj/devices/voice.dmi", "walkietalkie"),
+        // The uplink implant's own `icon`/`icon_state`.
+        ImplantKind::Uplink => ("icons/obj/devices/voice.dmi", "radio"),
         _ => (IMPLANTS_DMI, "generic"),
     };
     let name = match imp.kind {
@@ -1430,6 +1457,12 @@ fn trigger_buttons(world: &mut World, mut acts: Local<MessageCursor<UiActed<Acti
                 }
             }
             ImplantKind::Stealth => stealth::activate(world, actor, id),
+            // `implant_activation`.
+            ImplantKind::Uplink => {
+                if let Some(part) = imp.part {
+                    crate::antag::uplink::implant_activation(world, client, actor, part);
+                }
+            }
             _ => {}
         }
     }

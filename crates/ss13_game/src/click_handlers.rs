@@ -16,6 +16,7 @@
 //! | prio | handler |
 //! | ---- | ------- |
 //! | 49 | `antag::spy::attack_self` (a spy opens the bounty list of a spy uplink; never takes the click) |
+//! | 51 | `antag::uplink::attack_self` (an unlocked uplink opens instead of its device, tg `interact`) |
 //! | 89 | `device_wires::attack_self` (an unscrewed radio shows its wires) |
 //! | 100 | `atmos` analyzer scans the user's turf |
 //! | 150 | `silicon::mmi::attack_self` |
@@ -387,7 +388,7 @@
 //! | 79 | `gym::item_interaction` (punching bag wrench/crowbar right clicks, the loom) |
 //! | 69 | `cannons::item_interaction` (cannon balls, charge, fuse, wrench; mounted gun ammo and wrench) |
 //! | 53 | `holodeck::item_interaction` (holo floors take no items, ready buttons, the holodeck conveyor) |
-//! | 100 | `antag::uplink::item_interaction` |
+//! | 100 | `antag::uplink::item_interaction` (also a telecrystal stack pressed onto oneself charges an uplink implant) |
 //! | 197 | `antag::syndie_items::scan_secondary` (right click with an agent card: a human or an item scanned for ID cards) |
 //! | 200 | `antag::syndie_items::item_interaction` |
 //! | 247 | `weapons::disarm_attack` (a right click with a shield or a pillow shoves) |

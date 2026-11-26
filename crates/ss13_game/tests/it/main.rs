@@ -168,6 +168,7 @@ mod traitor;
 mod transport;
 mod traumas;
 mod ui_smoke;
+mod uplink;
 mod vampire;
 mod vehicles;
 mod vending;
