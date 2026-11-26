@@ -698,20 +698,7 @@ impl ClientUi for JobPrefsUi {
                 let label = format!("{}: {}", quirk.name, option.name);
                 let params = vec![("preference".to_owned(), option.key.clone())];
                 let name = format!("quirk option: {}", option.key);
-                let dropdown = (!option.choices.is_empty()).then(|| {
-                    let options = option.choices.clone();
-                    let selected = value.clone();
-                    let params = params.clone();
-                    let name = name.clone();
-                    EntityScene(bsn! {
-                        @Dropdown { @width: 15.0 }
-                        Dropdown { options: options, selected: selected }
-                        Act({SET_QUIRK_OPTION.to_owned()})
-                        ActParams(params)
-                        Name(name)
-                    })
-                });
-                let color = option.choices.is_empty().then(|| {
+                let control: Box<dyn SceneList> = if option.choices.is_empty() {
                     let swatch = parse_hex(&value).map(|[r, g, b]| {
                         EntityScene(bsn! {
                             Node { width: px(14), height: px(14), margin: UiRect::horizontal(px(4)) }
@@ -721,9 +708,9 @@ impl ClientUi for JobPrefsUi {
                     let text = if value.is_empty() {
                         "Случайный".to_owned()
                     } else {
-                        value.clone()
+                        value
                     };
-                    EntityScene(bsn! {
+                    Box::new(EntityScene(bsn! {
                         Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center }
                         Children [
                             {swatch}
@@ -733,18 +720,25 @@ impl ClientUi for JobPrefsUi {
                             ActParams(params)
                             Name(name)
                         ]
-                    })
-                });
-                EntityScene(bsn! {
+                    }))
+                } else {
+                    let options = option.choices.clone();
+                    Box::new(EntityScene(bsn! {
+                        @Dropdown { @width: 15.0 }
+                        Dropdown { options: options, selected: value }
+                        Act({SET_QUIRK_OPTION.to_owned()})
+                        ActParams(params)
+                        Name(name)
+                    }))
+                };
+                bsn! {
                     Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(4) }
                     Children [
                         Node Children [ Text(label) ]
                         --
-                        {dropdown}
-                        --
-                        {color}
+                        {control}
                     ]
-                })
+                }
             })
             .collect();
         let quirk_balance = format!(
