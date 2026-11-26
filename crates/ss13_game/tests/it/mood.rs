@@ -447,3 +447,47 @@ fn personalities_react_in_the_round() {
     ));
     assert!(!s.has_event(a, "paranoia_personality"));
 }
+
+#[test]
+fn csl_reads_its_strength_and_falls_back_at_low_sanity() {
+    use ss13_chat::language::{LanguageHolder, LanguageId, understanding};
+    use ss13_chat::speech::NativeFallback;
+    use ss13_game::quirks::QuirkPrefs;
+
+    let mut s = Station::start("csl_reads_its_strength_and_falls_back_at_low_sanity");
+    let (a, link) = (s.players[0].mob, s.players[0].link);
+    {
+        let world = s.server.world_mut();
+        // The menu: CSL chosen, its strength set to 25% (`csl_strength`).
+        let mut prefs = QuirkPrefs::default();
+        assert!(quirks::change_prefs(
+            &mut prefs,
+            "Common Second Language",
+            true
+        ));
+        assert!(quirks::set_option(&mut prefs, "csl_strength", "25%"));
+        assert!(!quirks::set_option(&mut prefs, "csl_strength", "90%"));
+        world.entity_mut(link).insert(prefs);
+        assert!(quirks::add_quirk(world, a, Quirk::Csl, false, true));
+    }
+    let common = understanding(s.try_get::<LanguageHolder>(a), false, LanguageId::Common);
+    assert_eq!(common, 25);
+    // Content: Common as usual.
+    s.tick();
+    assert!(s.try_get::<NativeFallback>(a).is_none());
+    // Sanity 10: the native language with `round(8 * sqrt(10), 5)` = 25 for everyone.
+    s.server.world_mut().get_mut::<Mood>(a).unwrap().sanity = 10.0;
+    s.run_until("A falls back to the native language", |s| {
+        s.try_get::<NativeFallback>(a).is_some()
+    });
+    let fallback = *s.get::<NativeFallback>(a);
+    assert_ne!(fallback.language, LanguageId::Common);
+    assert_eq!(fallback.bonus, 25);
+    // Calm again: Common again; the quirk gone takes the fallback with it.
+    s.server.world_mut().get_mut::<Mood>(a).unwrap().sanity = SANITY_GREAT;
+    s.run_until("A speaks Common again", |s| {
+        s.try_get::<NativeFallback>(a).is_none()
+    });
+    assert!(quirks::remove_quirk(s.server.world_mut(), a, Quirk::Csl));
+    assert!(s.try_get::<NativeFallback>(a).is_none());
+}

@@ -440,6 +440,27 @@ pub struct Anxiety {
     pub dumb_thing: bool,
 }
 
+/// The Common Second Language quirk at low sanity (tg `/datum/quirk/csl/translate_parts`), kept
+/// by the game: a say is spoken in `language`, and a hearer who does not know it understands at
+/// least `bonus` percent (`LANGUAGE_MUTUAL_BONUS`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeFallback {
+    pub language: crate::language::LanguageId,
+    pub bonus: u8,
+}
+
+/// tg `translate_language` with a `LANGUAGE_MUTUAL_BONUS`: a hearer's partial understanding
+/// raised to `bonus`; full understanding stays.
+// tg adds the bonus only for a hearer who already partly understands some language; it is
+// meant for everyone ("so everyone else can understand"), so it applies to all here.
+pub fn with_mutual_bonus(level: u8, bonus: u8) -> u8 {
+    if level >= crate::language::FULL {
+        level
+    } else {
+        level.max(bonus)
+    }
+}
+
 /// What the anxiety does to one say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnxiousSay {
@@ -803,6 +824,16 @@ pub fn whisper_heard(distance: u32) -> WhisperHeard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutual_bonus_raises_only_partial_understanding() {
+        assert_eq!(with_mutual_bonus(0, 25), 25);
+        assert_eq!(with_mutual_bonus(40, 25), 40);
+        assert_eq!(
+            with_mutual_bonus(crate::language::FULL, 25),
+            crate::language::FULL
+        );
+    }
 
     #[test]
     fn muzzled_words_become_mmmf() {

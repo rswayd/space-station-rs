@@ -33,6 +33,7 @@ use crate::lobby::{
     CrewManifestData, CrewManifestUi, DELAY, MANIFEST, NOTICE, RESET_HUD, START_NOW, TRAIT_PARAM,
     TRAIT_SIGNUP,
 };
+use crate::lobby::{PICK_QUIRK_COLOR, SET_QUIRK_OPTION};
 
 /// tg `/datum/hud/new_player` title: `icons/runtime/default_title.dmi`, the unnamed state.
 const TITLE_DMI: &str = "icons/runtime/default_title.dmi";
@@ -681,6 +682,71 @@ impl ClientUi for JobPrefsUi {
                 }
             })
             .collect();
+        // tg's quirk customization (`QuirksPage.tsx` `QuirkPopper`): the options of the chosen
+        // quirks, one row each below the grid.
+        let quirk_options: Vec<_> = st
+            .quirks
+            .iter()
+            .filter(|quirk| data.quirks.contains(&quirk.name))
+            .flat_map(|quirk| quirk.options.iter().map(move |option| (quirk, option)))
+            .map(|(quirk, option)| {
+                let value = data
+                    .quirk_options
+                    .iter()
+                    .find(|(key, _)| *key == option.key)
+                    .map_or_else(|| option.default.clone(), |(_, v)| v.clone());
+                let label = format!("{}: {}", quirk.name, option.name);
+                let params = vec![("preference".to_owned(), option.key.clone())];
+                let name = format!("quirk option: {}", option.key);
+                let dropdown = (!option.choices.is_empty()).then(|| {
+                    let options = option.choices.clone();
+                    let selected = value.clone();
+                    let params = params.clone();
+                    let name = name.clone();
+                    EntityScene(bsn! {
+                        @Dropdown { @width: 15.0 }
+                        Dropdown { options: options, selected: selected }
+                        Act({SET_QUIRK_OPTION.to_owned()})
+                        ActParams(params)
+                        Name(name)
+                    })
+                });
+                let color = option.choices.is_empty().then(|| {
+                    let swatch = parse_hex(&value).map(|[r, g, b]| {
+                        EntityScene(bsn! {
+                            Node { width: px(14), height: px(14), margin: UiRect::horizontal(px(4)) }
+                            BackgroundColor(Color::srgb_u8(r, g, b))
+                        })
+                    });
+                    let text = if value.is_empty() {
+                        "Случайный".to_owned()
+                    } else {
+                        value.clone()
+                    };
+                    EntityScene(bsn! {
+                        Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center }
+                        Children [
+                            {swatch}
+                            --
+                            @Button { @content: text, @compact: true }
+                            Act({PICK_QUIRK_COLOR.to_owned()})
+                            ActParams(params)
+                            Name(name)
+                        ]
+                    })
+                });
+                EntityScene(bsn! {
+                    Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(4) }
+                    Children [
+                        Node Children [ Text(label) ]
+                        --
+                        {dropdown}
+                        --
+                        {color}
+                    ]
+                })
+            })
+            .collect();
         let quirk_balance = format!(
             "Очки квирков: {} (положительных не больше {})",
             data.quirk_balance, st.max_positive_quirks
@@ -765,6 +831,9 @@ impl ClientUi for JobPrefsUi {
                         row_gap: px(2),
                     }
                     Children [ {quirks} ]
+                    --
+                    Node { flex_direction: FlexDirection::Column, row_gap: px(2), margin: UiRect::top(px(4)) }
+                    Children [ {quirk_options} ]
                 ]
                 --
                 @Section { @title: "Личность" }

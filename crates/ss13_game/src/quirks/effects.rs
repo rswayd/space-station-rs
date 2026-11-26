@@ -448,6 +448,10 @@ pub(super) fn csl(world: &mut World, mob: Entity, add: bool) {
     use ss13_chat::language::{ALL, LanguageId, LanguageSource, Preset, UNDERSTOOD};
     let species_speaks_common = Preset::of_path(crate::species::def_of(world, mob).languages)
         .is_some_and(|p| p.spoken.contains(&LanguageId::Common));
+    // `text2num(csl_strength) || 90`: "75%" is 75; 90 without a client.
+    let strength = choice(world, mob, "csl_strength")
+        .and_then(|v| v.trim_end_matches('%').parse::<u8>().ok())
+        .unwrap_or(90);
     ss13_chat::language::edit_holder(world, mob, |h| {
         if add {
             h.remove(
@@ -459,7 +463,7 @@ pub(super) fn csl(world: &mut World, mob: Entity, add: bool) {
             if h.understood_languages().is_empty() {
                 h.grant(LanguageId::Uncommon, ALL, LanguageSource::Quirk);
             }
-            h.grant_partial(LanguageId::Common, 90, LanguageSource::Quirk);
+            h.grant_partial(LanguageId::Common, strength, LanguageSource::Quirk);
         } else {
             h.remove_partial(LanguageId::Common, LanguageSource::Quirk);
             h.remove(LanguageId::Uncommon, ALL, Some(LanguageSource::Quirk));
@@ -469,6 +473,76 @@ pub(super) fn csl(world: &mut World, mob: Entity, add: bool) {
             }
         }
     });
+    if add {
+        let native = csl_native_language(world, mob);
+        world.entity_mut(mob).insert(CslNative(native));
+    } else {
+        world
+            .entity_mut(mob)
+            .remove::<(CslNative, ss13_chat::speech::NativeFallback)>();
+    }
+}
+
+/// CSL's `get_native_language`: the first spoken language but Galactic Common, one native to
+/// the tongue first.
+pub(super) fn csl_native_language(
+    world: &World,
+    mob: Entity,
+) -> Option<ss13_chat::language::LanguageId> {
+    use ss13_chat::language::{LanguageHolder, LanguageId, Tongue};
+    let mut pool = world.get::<LanguageHolder>(mob)?.spoken_languages();
+    pool.retain(|l| *l != LanguageId::Common);
+    let native: &[LanguageId] = match world.get::<Tongue>(mob) {
+        Some(Tongue::Organic(native)) => native,
+        _ => &[],
+    };
+    pool.iter()
+        .find(|l| native.contains(*l))
+        .or_else(|| pool.first())
+        .copied()
+}
+
+/// CSL's `translate_parts` at sanity `sanity`: at 75 or below says go out in the native
+/// language with a `round(8 * sqrt(sanity), 5)` mutual bonus.
+pub fn csl_fallback_of(
+    native: Option<ss13_chat::language::LanguageId>,
+    sanity: f32,
+) -> Option<ss13_chat::speech::NativeFallback> {
+    let language = native.filter(|_| sanity <= 75.0)?;
+    let bonus = ((8.0 * sanity.max(0.0).sqrt() / 5.0).round() * 5.0) as u8;
+    Some(ss13_chat::speech::NativeFallback { language, bonus })
+}
+
+/// [`csl_fallback_of`] kept on the CSL holders for the chat (tg checks it at each say).
+// Cost: per tick, only the CSL holders whose mood or native language changed (a few players).
+pub(super) fn csl_speech(
+    mut commands: Commands,
+    mobs: Query<
+        (
+            Entity,
+            &CslNative,
+            &Mood,
+            Option<&ss13_chat::speech::NativeFallback>,
+        ),
+        Or<(Changed<Mood>, Changed<CslNative>)>,
+    >,
+) {
+    for (mob, native, mood, current) in &mobs {
+        let fallback = csl_fallback_of(native.0, mood.sanity);
+        if fallback.as_ref() == current {
+            continue;
+        }
+        match fallback {
+            Some(f) => {
+                commands.entity(mob).insert(f);
+            }
+            None => {
+                commands
+                    .entity(mob)
+                    .remove::<ss13_chat::speech::NativeFallback>();
+            }
+        }
+    }
 }
 
 /// CSL's `reremove_common` on `COMSIG_SPECIES_GAIN` (`crate::species::set_species`).
@@ -484,6 +558,8 @@ pub fn reremove_common(world: &mut World, mob: Entity) {
             Some(LanguageSource::Species),
         );
     });
+    let native = csl_native_language(world, mob);
+    world.entity_mut(mob).insert(CslNative(native));
 }
 
 /// `/datum/quirk/foreigner/add` and `remove`: Galactic Common blocked; a plain human learns

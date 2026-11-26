@@ -226,6 +226,20 @@ pub struct QuirkInfo {
     pub icon: String,
     /// Positive: costs points; negative: gives them.
     pub value: i32,
+    /// tg `customization_options`.
+    pub options: Vec<QuirkOptionInfo>,
+}
+
+/// One customization option of a quirk (a `/datum/preference` of the quirks page).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuirkOptionInfo {
+    /// The savefile key, sent back by [`SET_QUIRK_OPTION`].
+    pub key: String,
+    pub name: String,
+    /// `init_possible_values`; empty for a colour ([`PICK_QUIRK_COLOR`]).
+    pub choices: Vec<String>,
+    /// `create_default_value`, shown while unset ("" for a random colour).
+    pub default: String,
 }
 
 /// The character's appearance: indexes into [`JobPrefsStatic`]'s lists (`hair_style` `None` =
@@ -253,6 +267,8 @@ pub struct JobPrefsData {
     pub quirks: Vec<String>,
     /// The points left: `default_quirk_balance` minus the chosen quirks' values.
     pub quirk_balance: i32,
+    /// The set quirk options: savefile key, value (a colour as `#rrggbb`).
+    pub quirk_options: Vec<(String, String)>,
     /// tg `selected_personalities`: the chosen personalities' keys.
     pub personalities: Vec<String>,
 }
@@ -277,6 +293,10 @@ pub const SET_ANTAGS: &str = "set_antags";
 /// tg `preference_middleware/quirks` `give_quirk`/`remove_quirk`: `{ quirk }` (a quirk name).
 pub const GIVE_QUIRK: &str = "give_quirk";
 pub const REMOVE_QUIRK: &str = "remove_quirk";
+/// `set_preference` of a quirk's choiced option: `{ preference, value }`.
+pub const SET_QUIRK_OPTION: &str = "set_quirk_option";
+/// A quirk's colour option: `{ preference }` opens the colour picker.
+pub const PICK_QUIRK_COLOR: &str = "pick_quirk_color";
 
 /// tg `preference_middleware/personality` `handle_personality`: `{ personality_type }` (here a
 /// savefile key, not a typepath) toggles it; `clear_personalities` drops them all.

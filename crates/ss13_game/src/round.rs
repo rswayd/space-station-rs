@@ -428,6 +428,7 @@ fn build_prefs_static(world: &mut World) {
                 description: q.desc.to_owned(),
                 icon: q.icon.to_owned(),
                 value: q.value,
+                options: crate::quirks::option_infos(q.quirk),
             })
             .collect(),
         quirk_blacklist: crate::quirks::BLACKLIST
@@ -1273,6 +1274,10 @@ pub enum PrefAct {
     RandomAppearance,
     /// tg `give_quirk` (true) / `remove_quirk` (false) by name.
     Quirk(String, bool),
+    /// A quirk option's savefile key and value.
+    QuirkOption(String, String),
+    /// A quirk's colour option to pick.
+    QuirkColor(String),
     /// tg `handle_personality` by savefile key.
     Personality(String),
     /// tg `clear_personalities`.
@@ -1358,6 +1363,7 @@ impl ServerUi for JobPrefsUi {
             },
             quirks: quirks.0.clone(),
             quirk_balance: quirks.balance(),
+            quirk_options: quirks.1.clone(),
             personalities: personalities.0.clone(),
         }
     }
@@ -1412,6 +1418,17 @@ impl ServerUi for JobPrefsUi {
                 let quirk = params.get("quirk").ok_or_else(|| bad("quirk: missing"))?;
                 Ok(PrefAct::Quirk(quirk.to_owned(), action == GIVE_QUIRK))
             }
+            crate::lobby::SET_QUIRK_OPTION => {
+                let key = params
+                    .get("preference")
+                    .ok_or_else(|| bad("preference: missing"))?;
+                let value = params.get("value").ok_or_else(|| bad("value: missing"))?;
+                Ok(PrefAct::QuirkOption(key.to_owned(), value.to_owned()))
+            }
+            crate::lobby::PICK_QUIRK_COLOR => params
+                .get("preference")
+                .map(|key| PrefAct::QuirkColor(key.to_owned()))
+                .ok_or_else(|| bad("preference: missing")),
             HANDLE_PERSONALITY => params
                 .get("personality_type")
                 .map(|key| PrefAct::Personality(key.to_owned()))
@@ -1743,6 +1760,7 @@ fn preference_acts(
         &mut PersonalityPrefs,
     )>,
     mut randomized: Local<u64>,
+    mut commands: Commands,
 ) {
     let Some(jobs) = jobs else {
         return;
@@ -1776,6 +1794,16 @@ fn preference_acts(
                 if crate::quirks::change_prefs(&mut new, name, *give) {
                     *quirks = new;
                 }
+            }
+            // `set_option` refuses unknown keys, unchosen quirks and values off the list.
+            PrefAct::QuirkOption(key, value) => {
+                let mut new = (*quirks).clone();
+                if crate::quirks::set_option(&mut new, key, value) {
+                    *quirks = new;
+                }
+            }
+            PrefAct::QuirkColor(key) => {
+                crate::quirks::ask_color(&mut commands, act.client, &quirks, key);
             }
             // `toggle_prefs` refuses unknown keys, a full set and incompatible picks.
             PrefAct::Personality(key) => {
