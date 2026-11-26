@@ -372,7 +372,11 @@ fn gain(world: &mut World, mob: Entity, show_panel: bool) -> bool {
             objectives,
             ending,
             uplink: given.as_ref().map(|g| g.device),
-            code: given.as_ref().map(|g| g.code.clone()),
+            // An uplink implant has no code (`unlock_code = null`).
+            code: given
+                .as_ref()
+                .map(|g| g.code.clone())
+                .filter(|c| !c.is_empty()),
             unlock_text: given
                 .as_ref()
                 .map(|g| g.unlock_text.clone())

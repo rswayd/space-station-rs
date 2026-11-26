@@ -2,17 +2,23 @@
 //! `/datum/uplink_item`.
 //!
 //! [`give_uplink`] (tg `/datum/mind/give_uplink`) hides an [`Uplink`] in the traitor's device:
-//! tg's `get_uplink_location(UPLINK_PDA)` (the default `uplink_loc` preference) takes the PDA,
-//! else a radio, else a pen. In a PDA, setting the messenger ringtone to the code ("123 Альфа")
-//! unlocks it and opens the `Uplink` window (`new_ringtone`, [`unlock_by_ringtone`]); using the
-//! PDA in hand then opens the uplink until it is locked again. In a headset, saying the
-//! three-word code on the uplink channel (`:z`) does (`new_message`); the code never goes out on
-//! the radio. Buying is
+//! tg's `get_uplink_location` ([`uplink_location`]: by default the PDA, else a radio, else a
+//! pen; never a radio for a mute or a mime), else in a starting uplink implant of 16 TC
+//! (`/obj/item/implant/uplink/starting`, [`implant_uplink`]). In a PDA, setting the messenger
+//! ringtone to the code ("123 Альфа") unlocks it and opens the `Uplink` window (`new_ringtone`,
+//! [`unlock_by_ringtone`]); using the device in hand then opens the uplink until it is locked
+//! again ([`attack_self`], `interact`). In a headset, saying the three-word code on the uplink
+//! channel (`:z`) does (`new_message`; tg's `new_frequency` is registered to no signal); the
+//! code never goes out on the radio. A pen unlocks when its head was last turned to the code's
+//! two angles ([`rotate_pen`], [`pen_rotation`]). An implant unlocks with its action button
+//! ([`implant_activation`]); a telecrystal stack pressed onto its host charges it. The owner sees
+//! the code examining the device ([`examine_lines`]). Buying is
 //! checked at the moment of effect (`can_purchase_item`): the uplink is active and in the
 //! buyer's hands or slots (`inventory_state`), the item is sold to traitors, the shop is not
 //! locked, the population is high enough, there are telecrystals and stock. The item appears in
 //! the buyer's hands, else at their feet (a mech always lands there). The window does not list
-//! items restricted to other roles (tg `Uplink`'s `restricted_roles` filter).
+//! items restricted to other roles or species (tg `Uplink`'s `restricted_roles` and
+//! `restricted_species` filters).
 //!
 //! A traitor's uplink also gets 4-6 sales (`create_uplink_sales`) in the "Discounted Gear"
 //! category: copies of catalog items at 25/50/75% off, bought by their own id (`<path>?sale`)
@@ -21,8 +27,13 @@
 //! ([`failsafe`]). Clicking the telecrystal count withdraws raw telecrystals (`buy_raw_tc`, an
 //! amount asked with `tgui_input_number`); a telecrystal stack used on an active uplink loads
 //! them back ([`item_interaction`], `load_tc`).
-// shortcut: the uplink location preference is always tg's default (PDA); pen twisting and the
-// implant fallback are not modelled (no PDA and no radio: no uplink). No refunds
+//!
+//! The ready uplink devices (`uplink_devices.dm`, [`init_device_uplink`]) get theirs when they
+//! appear: `/obj/item/uplink` and its subtypes (open, not lockable; the debug ones with 9000 TC
+//! buy anything, `debug_mode`), the multitool uplink (open) and the pen uplink (locked, with no
+//! code, as in tg).
+// shortcut: the `uplink_loc` preference is not read (no such preference yet,
+// `docs/parity/ui/preferences.md`): [`give_uplink`] asks for tg's default, the PDA. No refunds
 // (`COMSIG_ITEM_ATTEMPT_TC_REIMBURSE`) and no nuclear team discounts.
 
 use std::collections::HashMap;
@@ -35,8 +46,8 @@ use ss13_chat::radio::RADIO_CHANNEL_UPLINK;
 use ss13_chat::server::{SaySystems, Spoke};
 use ss13_chat::speech::RadioTarget;
 use ss13_mapload::antag::{
-    ANTAG_FILE, AntagData, UPLINK_CLOWN_OPS, UPLINK_LONE_OP, UPLINK_NUKE_OPS, UPLINK_TRAITORS,
-    UplinkItemDef,
+    ANTAG_FILE, AntagData, UPLINK_ALL_SYNDIE_OPS, UPLINK_CLOWN_OPS, UPLINK_LONE_OP,
+    UPLINK_NUKE_OPS, UPLINK_TRAITORS, UplinkItemDef,
 };
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::spawner::Rng;
@@ -66,6 +77,30 @@ use crate::radio::Radio;
 pub const TELECRYSTALS_DEFAULT: u32 = 20;
 /// tg `/datum/component/uplink` `name`: the window title.
 const UPLINK_NAME: &str = "syndicate uplink";
+/// `/obj/item/pen`.
+pub const PEN: &str = "/obj/item/pen";
+/// `/obj/item/modular_computer/pda` (`get_uplink_location` looks for a PDA, not any computer).
+const PDA: &str = "/obj/item/modular_computer/pda";
+/// tg `PEN_ROTATIONS`: how many last angles a pen's code has.
+const PEN_ROTATIONS: usize = 2;
+/// `/obj/item/implant/uplink/starting` (`TELECRYSTALS_DEFAULT - UPLINK_IMPLANT_TELECRYSTAL_COST`)
+/// and `/precharged` (`TELECRYSTALS_PRELOADED_IMPLANT`).
+pub const UPLINK_IMPLANT_STARTING: &str = "/obj/item/implant/uplink/starting";
+pub const UPLINK_IMPLANT_PRECHARGED: &str = "/obj/item/implant/uplink/precharged";
+const UPLINK_IMPLANT_TELECRYSTAL_COST: u32 = 4;
+const TELECRYSTALS_PRELOADED_IMPLANT: u32 = 10;
+/// `/obj/item/implant/uplink/implant`'s `unlock_text`.
+const IMPLANT_UNLOCK_TEXT: &str = "За небольшое количество телекристаллов Синдикат хитроумно \
+                                   вживил вам свой аплинк. Чтобы получить доступ к нему, просто \
+                                   активируйте его.";
+/// `/obj/item/uplink` (`uplink_devices.dm`), the multitool and pen uplinks.
+const ITEM_UPLINK: &str = "/obj/item/uplink";
+const MULTITOOL_UPLINK: &str = "/obj/item/multitool/uplink";
+const PEN_UPLINK: &str = "/obj/item/pen/uplink";
+/// `/obj/item/uplink/debug/Initialize`'s `tc_amount`.
+const DEBUG_TELECRYSTALS: u32 = 9000;
+/// `is_mime_job`.
+const MIME: &str = "Mime";
 /// tg `RADIO_TOKEN_UPLINK`.
 pub const RADIO_TOKEN_UPLINK: &str = ":z";
 /// The failsafe code's uplink item (`item = ABSTRACT_UPLINK_ITEM`: nothing spawns).
@@ -134,6 +169,8 @@ pub struct Uplink {
     pub purchases: Vec<String>,
     pub shop_locked: bool,
     pub assigned_role: String,
+    /// `assigned_species`: the owner's species id (`SPECIES_*`), empty for a device's own.
+    pub assigned_species: String,
     /// `primary_objectives` as the window lists them: (`task_name`, `task_text`).
     pub primary_objectives: Vec<(String, String)>,
     /// `failsafe_code`: typed like the unlock code, it blows the device up.
@@ -142,10 +179,43 @@ pub struct Uplink {
     pub sales: Vec<UplinkItemDef>,
     /// `can_replace_objectives`: the owner may still pick a custom objective.
     pub can_renegotiate: bool,
+    /// The component's `name`: the window title.
+    pub name: String,
+    /// `uplink_handler.debug_mode`: every purchase passes `can_purchase_item`.
+    pub debug: bool,
+    /// A pen's `previous_attempts`: the last angles its head was turned to.
+    pub previous_attempts: Vec<u32>,
     board: Arc<UplinkStatic>,
 }
 
 impl Uplink {
+    /// `/datum/component/uplink/Initialize(owner, lockable, enabled = FALSE, uplink_flag,
+    /// starting_tc)`: locked and inactive (the callers open the unlockable ones).
+    fn new(owner: Entity, telecrystals: u32, uplink_flag: u32, role: &str) -> Self {
+        Self {
+            owner,
+            unlock_code: String::new(),
+            locked: true,
+            active: false,
+            lockable: true,
+            telecrystals,
+            uplink_flag,
+            item_stock: HashMap::new(),
+            purchases: Vec::new(),
+            shop_locked: false,
+            assigned_role: role.to_owned(),
+            assigned_species: String::new(),
+            primary_objectives: Vec::new(),
+            failsafe_code: None,
+            sales: Vec::new(),
+            can_renegotiate: false,
+            name: UPLINK_NAME.to_owned(),
+            debug: false,
+            previous_attempts: Vec::new(),
+            board: Arc::default(),
+        }
+    }
+
     /// tg `new_message`: the code anywhere in the message, case-insensitive.
     pub fn heard_code(&self, message: &str) -> bool {
         !self.unlock_code.is_empty()
@@ -211,6 +281,10 @@ impl Plugin for UplinkPlugin {
     fn build(&self, app: &mut App) {
         // Click chain hooks (`crate::click_handlers`).
         use crate::click_handlers::{AddClickHandler, ClickPhase};
+        // An unlocked uplink opens before its device's own use (`COMSIG_ITEM_ATTACK_SELF`).
+        app.add_click_handler(ClickPhase::AttackSelf, 51, |w, c| {
+            crate::antag::uplink::attack_self(w, c.client, c.mob, c.target)
+        });
         // Telecrystals into the uplink in the other hand.
         app.add_click_handler(ClickPhase::OtherHand, 1000, |w, c| {
             c.held.is_some_and(|h| {
@@ -225,6 +299,7 @@ impl Plugin for UplinkPlugin {
         });
         app.register_ui::<UplinkUi>()
             .init_resource::<UplinkCatalog>()
+            .add_observer(device_uplinks)
             .add_systems(Startup, load_catalog)
             .add_systems(
                 Update,
@@ -233,6 +308,9 @@ impl Plugin for UplinkPlugin {
                     uplink_status.in_set(UiSystems::StatusHook),
                     uplink_acts.in_set(UiSystems::Handle),
                     raw_tc_answers
+                        .in_set(UiSystems::Handle)
+                        .after(PromptSystems::Answer),
+                    pen_answers
                         .in_set(UiSystems::Handle)
                         .after(PromptSystems::Answer),
                 ),
@@ -286,11 +364,16 @@ fn load_catalog(world: &mut World) {
         }
     };
     let board = Arc::new(board_of(UPLINK_TRAITORS));
-    let op_boards: Vec<(u32, Arc<UplinkStatic>)> =
-        [UPLINK_NUKE_OPS, UPLINK_LONE_OP, UPLINK_CLOWN_OPS]
-            .into_iter()
-            .map(|flag| (flag, Arc::new(board_of(flag))))
-            .collect();
+    // `UPLINK_ALL_SYNDIE_OPS`: the debug nuclear uplink's.
+    let op_boards: Vec<(u32, Arc<UplinkStatic>)> = [
+        UPLINK_NUKE_OPS,
+        UPLINK_LONE_OP,
+        UPLINK_CLOWN_OPS,
+        UPLINK_ALL_SYNDIE_OPS,
+    ]
+    .into_iter()
+    .map(|flag| (flag, Arc::new(board_of(flag))))
+    .collect();
     info!(
         "uplink: {} items for traitors, {} for nuclear operatives, {} steal targets",
         board.items.len(),
@@ -326,15 +409,19 @@ fn record(item: &UplinkItemDef, templates: &HashMap<String, Template>) -> Uplink
     }
 }
 
-/// The window's catalog for `role`: tg's `Uplink` hides the items restricted to other roles.
+/// The window's catalog for `role` and `species`: tg's `Uplink` hides the items restricted to
+/// other roles or species.
 fn board_for_role(
     catalog: &UplinkCatalog,
     board: &Arc<UplinkStatic>,
     role: &str,
+    species: &str,
 ) -> Arc<UplinkStatic> {
     let hidden = |r: &UplinkItemRecord| {
         catalog.item(&r.id).is_some_and(|i| {
-            !i.restricted_roles.is_empty() && !i.restricted_roles.iter().any(|x| x == role)
+            (!i.restricted_roles.is_empty() && !i.restricted_roles.iter().any(|x| x == role))
+                || (!i.restricted_species.is_empty()
+                    && !i.restricted_species.iter().any(|x| x == species))
         })
     };
     if !board.items.iter().any(&hidden) {
@@ -470,6 +557,8 @@ fn generate_code(world: &World, device: Entity, phonetic: &[String], rng: &mut R
         let code = if world.get::<ModularComputer>(device).is_some() {
             let number = rng.range(100, 999);
             format!("{number} {}", word(rng))
+        } else if is_pen(world, device) {
+            pen_code(rng)
         } else {
             format!("{} {} {}", word(rng), word(rng), word(rng))
         };
@@ -535,55 +624,56 @@ fn item_name(world: &World, item: Entity) -> String {
         .unwrap_or_default()
 }
 
-/// tg `/datum/mind/give_uplink(silent = TRUE)` for `mob`: an uplink in its PDA, else its radio.
-pub fn give_uplink(
-    world: &mut World,
-    mob: Entity,
-    phonetic: &[String],
-    rng: &mut ss13_mapload::spawner::Rng,
-) -> Option<UplinkGiven> {
-    // `get_uplink_location(UPLINK_PDA)`: `my_pda || my_radio || my_pen`.
+/// tg `get_uplink_location`'s `desired_location` (the `uplink_loc` preference); `Implant` skips
+/// the search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UplinkLoc {
+    Pda,
+    Radio,
+    Pen,
+    Implant,
+}
+
+/// Whether `item` is a pen (`/obj/item/pen` and its subtypes).
+fn is_pen(world: &World, item: Entity) -> bool {
+    world
+        .get::<DmItem>(item)
+        .is_some_and(|dm| is_under(&dm.path, PEN))
+}
+
+/// tg `/mob/living/carbon/get_uplink_location(desired)`: the PDA, the radio and the pen (one in
+/// the PDA first) on `mob`, the desired one first, then in tg's order.
+pub fn uplink_location(world: &World, mob: Entity, desired: UplinkLoc) -> Option<Entity> {
     let contents = super::objectives::all_contents(world, mob);
-    let pda = contents
+    let pda = contents.iter().copied().find(|&e| {
+        world
+            .get::<ModularComputer>(e)
+            .is_some_and(|c| is_under(&c.path, PDA))
+    });
+    let radio = contents
         .iter()
         .copied()
-        .find(|&e| world.get::<ModularComputer>(e).is_some());
-    let radio = pda.or_else(|| {
-        contents
-            .into_iter()
-            .find(|&e| world.get::<Radio>(e).is_some())
-    })?;
-    let number = pda.map(|_| rng.range(100, 999));
-    let mut word = || {
-        phonetic
-            .get(rng.range(0, phonetic.len() as i64 - 1) as usize)
-            .cloned()
-            .unwrap_or_default()
-    };
-    let name = item_name(world, radio);
-    // `generate_code`: a number and a word for a computer, three words for a radio.
-    let (code, unlock_text, unlock_note) = if let Some(number) = number {
-        let code = format!("{number} {}", word());
-        (
-            code.clone(),
-            format!(
-                "Ваш аплинк хитро замаскирован под ваш {name}. Просто введите код \"{code}\" в \
-                 настройках рингтона, чтобы открыть скрытые возможности."
-            ),
-            format!("Uplink Passcode: {code} ({name})."),
-        )
-    } else {
-        let code = format!("{} {} {}", word(), word(), word());
-        (
-            code.clone(),
-            format!(
-                "Ваш аплинк хитро замаскирован под ваш {name}. Просто скажите \"{code}\" на \
-                 частоте {RADIO_TOKEN_UPLINK}, чтобы открыть скрытые возможности."
-            ),
-            format!("Radio Passcode: {code} ({name}, {RADIO_TOKEN_UPLINK} channel)."),
-        )
-    };
-    let role = world
+        .find(|&e| world.get::<Radio>(e).is_some());
+    let in_pda = pda.and_then(|p| {
+        contents.iter().copied().find(|&e| {
+            is_pen(world, e)
+                && world
+                    .get::<crate::storage::StoredIn>(e)
+                    .is_some_and(|s| s.0 == p)
+        })
+    });
+    let pen = in_pda.or_else(|| contents.iter().copied().find(|&e| is_pen(world, e)));
+    match desired {
+        UplinkLoc::Pda => pda.or(radio).or(pen),
+        UplinkLoc::Radio => radio.or(pda).or(pen),
+        UplinkLoc::Pen => pen.or(pda).or(radio),
+        UplinkLoc::Implant => None,
+    }
+}
+
+/// The job title of `mob` (`mind.assigned_role.title`), empty without one.
+fn role_of(world: &World, mob: Entity) -> String {
+    world
         .get::<PlayerJob>(mob)
         .and_then(|j| {
             Some(
@@ -596,42 +686,213 @@ pub fn give_uplink(
                     .clone(),
             )
         })
-        .unwrap_or_default();
-    let board = {
-        let catalog = world.resource::<UplinkCatalog>();
-        board_for_role(catalog, &catalog.board, &role)
+        .unwrap_or_default()
+}
+
+/// The traitors' catalog without the items of other roles than `role` or other species than
+/// `species`.
+fn traitor_board(world: &World, role: &str, species: &str) -> Arc<UplinkStatic> {
+    world
+        .get_resource::<UplinkCatalog>()
+        .map(|catalog| board_for_role(catalog, &catalog.board, role, species))
+        .unwrap_or_default()
+}
+
+/// `dna.species.id` of `mob`.
+fn species_key(world: &World, mob: Entity) -> String {
+    crate::species::species_of(world, mob).def().key.to_owned()
+}
+
+/// DM `english_list` of the pen's angles ("12 and 345").
+fn english_angles(code: &str) -> String {
+    code.split(' ').collect::<Vec<_>>().join(" and ")
+}
+
+/// tg `/datum/mind/give_uplink(silent = TRUE)` for `mob` with the default preference (the PDA).
+pub fn give_uplink(
+    world: &mut World,
+    mob: Entity,
+    phonetic: &[String],
+    rng: &mut ss13_mapload::spawner::Rng,
+) -> Option<UplinkGiven> {
+    give_uplink_at(world, mob, UplinkLoc::Pda, phonetic, rng)
+}
+
+/// tg `give_uplink(silent = TRUE)` with the `uplink_loc` preference `desired`: an uplink in the
+/// device [`uplink_location`] finds (a mute or a mime gets none in a radio), else a starting
+/// uplink implant.
+pub fn give_uplink_at(
+    world: &mut World,
+    mob: Entity,
+    desired: UplinkLoc,
+    phonetic: &[String],
+    rng: &mut ss13_mapload::spawner::Rng,
+) -> Option<UplinkGiven> {
+    let role = role_of(world, mob);
+    // `cant_speak`: `TRAIT_MUTE` or `is_mime_job`.
+    let cant_speak = world
+        .get::<ss13_chat::speech::Impediments>(mob)
+        .is_some_and(|i| i.mute)
+        || role == MIME;
+    let desired = if desired == UplinkLoc::Radio && cant_speak {
+        UplinkLoc::Pda
+    } else {
+        desired
     };
-    world.entity_mut(radio).insert((
-        Uplink {
-            owner: mob,
-            unlock_code: code.clone(),
-            locked: true,
-            active: false,
-            lockable: true,
-            telecrystals: TELECRYSTALS_DEFAULT,
-            uplink_flag: UPLINK_TRAITORS,
-            item_stock: HashMap::new(),
-            purchases: Vec::new(),
-            shop_locked: false,
-            assigned_role: role,
-            primary_objectives: Vec::new(),
-            failsafe_code: None,
-            sales: Vec::new(),
-            can_renegotiate: false,
-            board,
-        },
-        // The window follows `inventory_state` ([`uplink_status`]), not the map distance.
-        AlwaysState,
-    ));
+    let device = uplink_location(world, mob, desired)
+        .filter(|&d| !(cant_speak && world.get::<Radio>(d).is_some()));
+    let Some(device) = device else {
+        return give_starting_implant(world, mob);
+    };
+    let word = |rng: &mut Rng| {
+        phonetic
+            .get(rng.range(0, phonetic.len() as i64 - 1) as usize)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let name = item_name(world, device);
+    // `setup_unlock_code` (`generate_code`) and `give_uplink`'s `unlock_text`.
+    let (code, unlock_text, unlock_note) = if world.get::<ModularComputer>(device).is_some() {
+        let number = rng.range(100, 999);
+        let code = format!("{number} {}", word(rng));
+        (
+            code.clone(),
+            format!(
+                "Ваш аплинк хитро замаскирован под ваш {name}. Просто введите код \"{code}\" в \
+                 настройках рингтона, чтобы открыть скрытые возможности."
+            ),
+            format!("Uplink Passcode: {code} ({name})."),
+        )
+    } else if world.get::<Radio>(device).is_some() {
+        let code = format!("{} {} {}", word(rng), word(rng), word(rng));
+        (
+            code.clone(),
+            format!(
+                "Ваш аплинк хитро замаскирован под ваш {name}. Просто скажите \"{code}\" на \
+                 частоте {RADIO_TOKEN_UPLINK}, чтобы открыть скрытые возможности."
+            ),
+            format!("Radio Passcode: {code} ({name}, {RADIO_TOKEN_UPLINK} channel)."),
+        )
+    } else {
+        let code = pen_code(rng);
+        let instructions = english_angles(&code);
+        (
+            code,
+            format!(
+                "Ваш аплинк хитро замаскирован под ваш {name}. Просто поверните верхнюю часть \
+                 ручки {instructions} из исходного положения, чтобы раскрыть скрытые \
+                 возможности."
+            ),
+            format!("Uplink Degrees: {instructions} ({name})."),
+        )
+    };
+    let species = species_key(world, mob);
+    let board = traitor_board(world, &role, &species);
+    let mut uplink = Uplink::new(mob, TELECRYSTALS_DEFAULT, UPLINK_TRAITORS, &role);
+    uplink.unlock_code = code.clone();
+    uplink.assigned_species = species;
+    uplink.board = board;
+    // The window follows `inventory_state` ([`uplink_status`]), not the map distance.
+    world.entity_mut(device).insert((uplink, AlwaysState));
     if world.get::<PurchaseLog>(mob).is_none() {
         world.entity_mut(mob).insert(PurchaseLog::default());
     }
     Some(UplinkGiven {
-        device: radio,
+        device,
         code,
         unlock_text,
         unlock_note,
     })
+}
+
+/// `generate_code` of a pen: `PEN_ROTATIONS` angles of 1-360, space-separated.
+fn pen_code(rng: &mut Rng) -> String {
+    (0..PEN_ROTATIONS)
+        .map(|_| rng.range(1, 360).to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `give_uplink`'s fallback: `new /obj/item/implant/uplink/starting` implanted silently. The
+/// given device is the implant's uplink entity; it has no code.
+fn give_starting_implant(world: &mut World, mob: Entity) -> Option<UplinkGiven> {
+    let id = crate::implants::next_id(world);
+    let imp = crate::implants::Implant::new(UPLINK_IMPLANT_STARTING, id)?;
+    crate::implants::implant_silent(world, mob, imp).ok()?;
+    let device = crate::implants::implants_of(world, mob)
+        .iter()
+        .find(|i| i.id == id)?
+        .part?;
+    Some(UplinkGiven {
+        device,
+        code: String::new(),
+        unlock_text: IMPLANT_UNLOCK_TEXT.to_owned(),
+        unlock_note: String::new(),
+    })
+}
+
+/// `/obj/item/implant/uplink/implant(target)`: the implant's uplink (its entity) in `host`, a
+/// new one for a new implant (locked, lockable, the type's `starting_tc`), else the removed
+/// implant's own `part` again, which `AddComponent` keeps (`COMPONENT_DUPE_UNIQUE`). The host
+/// becomes its owner either way (`uplink_handler.owner = target.mind`).
+pub fn implant_uplink(world: &mut World, host: Entity, path: &str, part: Option<Entity>) -> Entity {
+    let role = role_of(world, host);
+    let species = species_key(world, host);
+    let board = traitor_board(world, &role, &species);
+    if world.get::<PurchaseLog>(host).is_none() {
+        world.entity_mut(host).insert(PurchaseLog::default());
+    }
+    let part = part.filter(|&p| world.get::<Uplink>(p).is_some());
+    if let Some(part) = part {
+        let mut uplink = world.get_mut::<Uplink>(part).expect("checked above");
+        uplink.owner = host;
+        uplink.assigned_role = role;
+        uplink.assigned_species = species;
+        uplink.board = board;
+        world
+            .entity_mut(part)
+            .insert((crate::implants::parts::ImplantPart { host }, ChildOf(host)));
+        return part;
+    }
+    let tc = if is_under(path, UPLINK_IMPLANT_STARTING) {
+        TELECRYSTALS_DEFAULT - UPLINK_IMPLANT_TELECRYSTAL_COST
+    } else if is_under(path, UPLINK_IMPLANT_PRECHARGED) {
+        TELECRYSTALS_PRELOADED_IMPLANT
+    } else {
+        0
+    };
+    let mut uplink = Uplink::new(host, tc, UPLINK_TRAITORS, &role);
+    uplink.assigned_species = species;
+    uplink.board = board;
+    world
+        .spawn((
+            crate::implants::parts::ImplantPart { host },
+            uplink,
+            AlwaysState,
+            DmName {
+                name: "имплант аплинка".to_owned(),
+                desc: "Sneeki breeki.".to_owned(),
+            },
+            ChildOf(host),
+        ))
+        .id()
+}
+
+/// tg `implant_activation`: the implant's uplink unlocks and opens for its host.
+pub fn implant_activation(world: &mut World, client: Entity, host: Entity, part: Entity) {
+    let Some(mut uplink) = world.get_mut::<Uplink>(part) else {
+        return;
+    };
+    uplink.locked = false;
+    open_uplink(world, client, host, part);
+}
+
+/// `inventory_state` for an uplink: `device` is in `user`'s hands or slots, or implanted in it.
+fn carried_by(world: &World, user: Entity, device: Entity) -> bool {
+    world
+        .get::<Inventory>(user)
+        .is_some_and(|i| i.holds(device))
+        || crate::implants::parts::host_of(world, device) == Some(user)
 }
 
 /// `/obj/item/uplink/nuclear` (`uplink_flag = UPLINK_NUKE_OPS`, `owner` = the operative): an
@@ -676,41 +937,307 @@ pub fn give_item_uplink(
                 .map(|(_, b)| b.clone())
         })
         .unwrap_or_default();
-    world.entity_mut(device).insert((
-        Uplink {
-            owner,
-            unlock_code: String::new(),
-            locked: false,
-            active: false,
-            lockable: false,
-            telecrystals: tc,
-            uplink_flag: flag,
-            item_stock: HashMap::new(),
-            purchases: Vec::new(),
-            shop_locked: false,
-            assigned_role: role.into(),
-            primary_objectives: Vec::new(),
-            failsafe_code: None,
-            sales: Vec::new(),
-            can_renegotiate: false,
-            board,
-        },
-        AlwaysState,
-    ));
-    if world.get::<PurchaseLog>(owner).is_none() {
+    let mut uplink = Uplink::new(owner, tc, flag, role);
+    // `if(!lockable) active = TRUE; locked = FALSE`.
+    uplink.lockable = false;
+    uplink.locked = false;
+    uplink.active = true;
+    uplink.board = board;
+    world.entity_mut(device).insert((uplink, AlwaysState));
+    // An admin-spawned device has no owner (`Entity::PLACEHOLDER`) and no purchase log.
+    if world.get_entity(owner).is_ok() && world.get::<PurchaseLog>(owner).is_none() {
         world.entity_mut(owner).insert(PurchaseLog::default());
     }
 }
 
+/// `uplink_devices.dm`: the uplink a ready device of type `path` starts with (`Initialize`'s
+/// flag, `tc_amount`, `name`, `debug_mode`, `lockable`), `None` for other types.
+fn device_uplink(path: &str) -> Option<(u32, u32, &'static str, bool, bool)> {
+    let traitors = (
+        UPLINK_TRAITORS,
+        TELECRYSTALS_DEFAULT,
+        UPLINK_NAME,
+        false,
+        false,
+    );
+    if is_under(path, ITEM_UPLINK) {
+        let sub = |t: &str| is_under(path, &format!("{ITEM_UPLINK}/{t}"));
+        return Some(if sub("nuclear/debug") {
+            (
+                UPLINK_ALL_SYNDIE_OPS,
+                DEBUG_TELECRYSTALS,
+                "debug nuclear uplink",
+                true,
+                false,
+            )
+        } else if sub("debug") {
+            (
+                UPLINK_TRAITORS,
+                DEBUG_TELECRYSTALS,
+                "debug uplink",
+                true,
+                false,
+            )
+        } else if sub("nuclear") || sub("nuclear_restricted") {
+            (
+                UPLINK_NUKE_OPS,
+                TELECRYSTALS_DEFAULT,
+                UPLINK_NAME,
+                false,
+                false,
+            )
+        } else if sub("loneop") {
+            (
+                UPLINK_LONE_OP,
+                TELECRYSTALS_DEFAULT,
+                UPLINK_NAME,
+                false,
+                false,
+            )
+        } else if sub("clownop") {
+            (
+                UPLINK_CLOWN_OPS,
+                TELECRYSTALS_DEFAULT,
+                UPLINK_NAME,
+                false,
+                false,
+            )
+        } else if sub("old") {
+            (UPLINK_TRAITORS, 10, "dusty radio", false, false)
+        } else {
+            traitors
+        });
+    }
+    if is_under(path, MULTITOOL_UPLINK) {
+        return Some(traitors);
+    }
+    // `AddComponent(/datum/component/uplink, owner, TRUE, FALSE, UPLINK_TRAITORS, tc_amount)`.
+    is_under(path, PEN_UPLINK).then_some((
+        UPLINK_TRAITORS,
+        TELECRYSTALS_DEFAULT,
+        UPLINK_NAME,
+        false,
+        true,
+    ))
+}
+
+/// The ready devices' `Initialize` ([`init_device_uplink`]) once they exist.
+fn device_uplinks(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Commands) {
+    let Ok(item) = items.get(add.entity) else {
+        return;
+    };
+    if device_uplink(&item.path).is_none() {
+        return;
+    }
+    let entity = add.entity;
+    commands.queue(move |world: &mut World| {
+        init_device_uplink(world, entity);
+    });
+}
+
+/// `/obj/item/uplink/Initialize` (and the debug, nuclear, lone operative, clown operative and
+/// dusty subtypes), `/obj/item/multitool/uplink/Initialize`, `/obj/item/pen/uplink/Initialize`:
+/// the device's own uplink, without an owner. A device that already got one (an operative's,
+/// [`give_op_uplink`]) keeps it. `true` when it got one.
+pub fn init_device_uplink(world: &mut World, item: Entity) -> bool {
+    if world.get::<Uplink>(item).is_some() {
+        return false;
+    }
+    let Some((flag, tc, name, debug, lockable)) = world
+        .get::<DmItem>(item)
+        .and_then(|dm| device_uplink(&dm.path))
+    else {
+        return false;
+    };
+    give_item_uplink(world, Entity::PLACEHOLDER, item, tc, flag, "");
+    let mut uplink = world.get_mut::<Uplink>(item).expect("just inserted");
+    uplink.name = name.to_owned();
+    uplink.debug = debug;
+    if lockable {
+        // `enabled = FALSE`: locked, and the pen uplink gets no unlock code.
+        uplink.lockable = true;
+        uplink.locked = true;
+        uplink.active = false;
+    }
+    true
+}
+
+/// tg `interact` (`COMSIG_ITEM_ATTACK_SELF`): an unlocked uplink opens instead of its device's
+/// own use. `false` for a locked one or another item.
+pub fn attack_self(world: &mut World, client: Entity, user: Entity, item: Entity) -> bool {
+    if !world.get::<Uplink>(item).is_some_and(|u| !u.locked) {
+        return false;
+    }
+    open_uplink(world, client, user, item);
+    true
+}
+
+/// `on_examine`: the owner is reminded of the code and the failsafe code.
+pub fn examine_lines(
+    world: &World,
+    examiner: Entity,
+    target: Entity,
+    lines: &mut Vec<crate::examine::Line>,
+) {
+    let Some(uplink) = world.get::<Uplink>(target).filter(|u| u.owner == examiner) else {
+        return;
+    };
+    let pen = is_pen(world, target);
+    let shown = |code: &str| {
+        if pen {
+            english_angles(code)
+        } else {
+            code.to_owned()
+        }
+    };
+    let name = item_name(world, target);
+    let code = if uplink.unlock_code.is_empty() {
+        String::new()
+    } else {
+        format!(", the code to unlock it is {}", shown(&uplink.unlock_code))
+    };
+    lines.push((
+        Span::Warning,
+        format!("{name} contains your hidden uplink{code}."),
+    ));
+    if let Some(failsafe) = &uplink.failsafe_code {
+        lines.push((
+            Span::Warning,
+            format!("The failsafe code is {}.", shown(failsafe)),
+        ));
+    }
+}
+
+/// On a pen rotation prompt: the pen.
+#[derive(Component, Clone, Copy, Debug)]
+struct PenPrompt {
+    pen: Entity,
+}
+
+/// tg `/obj/item/pen/item_ctrl_click`: a pen held by `user` asks for its head's new angle.
+/// `false` for anything but a pen.
+// shortcut: nothing calls it yet; a ctrl-click on an inventory slot needs its own client intent
+// (no `ClientIntent::CtrlClickSlot`), wire it into `crate::inventory` with that.
+pub fn rotate_pen(world: &mut World, client: Entity, user: Entity, pen: Entity) -> bool {
+    if !is_pen(world, pen) {
+        return false;
+    }
+    if !world.get::<Inventory>(user).is_some_and(|i| i.holds(pen)) {
+        crate::tools::tell(
+            world,
+            client,
+            Span::Warning,
+            "You must be holding the pen to continue!",
+        );
+        return true;
+    }
+    let prompt = ask_world(
+        world,
+        Ask::new(
+            client,
+            user,
+            "Rotate Pen Head",
+            "What angle would you like to rotate the pen head to? (0-360)",
+            PromptKind::Number {
+                default: 0.0,
+                min: 0.0,
+                max: 360.0,
+                round: true,
+            },
+        ),
+    );
+    world.entity_mut(prompt).insert(PenPrompt { pen });
+    true
+}
+
+fn pen_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswered>>) {
+    let answers: Vec<(Entity, Entity, Option<PromptAnswer>)> = cursor
+        .read(world.resource::<Messages<PromptAnswered>>())
+        .map(|a| (a.prompt, a.actor, a.answer.clone()))
+        .collect();
+    for (prompt, user, answer) in answers {
+        let Some(PenPrompt { pen }) = world.get::<PenPrompt>(prompt).copied() else {
+            continue;
+        };
+        let Some(PromptAnswer::Number(deg)) = answer else {
+            continue;
+        };
+        // `can_perform_action(src, FORBID_TELEKINESIS_REACH) || loc != user`, again.
+        let held = world.get::<Inventory>(user).is_some_and(|i| i.holds(pen));
+        if !deg.is_finite()
+            || !held
+            || world
+                .get::<Stat>(user)
+                .is_some_and(|s| *s != Stat::Conscious)
+        {
+            continue;
+        }
+        let deg = deg.clamp(0.0, 360.0) as u32;
+        tell(
+            world,
+            user,
+            Span::Notice,
+            format!("You rotate the top of the pen to {deg} degrees."),
+        );
+        pen_rotation(world, user, pen, deg);
+    }
+}
+
+/// tg `pen_rotation` (`COMSIG_PEN_ROTATED`): the last [`PEN_ROTATIONS`] angles of the pen's
+/// head; the unlock code's unlocks and opens the uplink, the failsafe code's blows it up.
+/// `false` when nothing happened.
+pub fn pen_rotation(world: &mut World, user: Entity, pen: Entity, degrees: u32) -> bool {
+    let Some(mut uplink) = world.get_mut::<Uplink>(pen) else {
+        return false;
+    };
+    uplink.previous_attempts.push(degrees);
+    if uplink.previous_attempts.len() > PEN_ROTATIONS {
+        uplink.previous_attempts.remove(0);
+    }
+    let attempts = uplink
+        .previous_attempts
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    // `compare_list(previous_attempts, unlock_code)`: never with no code (the pen uplink).
+    if !uplink.unlock_code.is_empty() && attempts == uplink.unlock_code {
+        uplink.locked = false;
+        uplink.previous_attempts.clear();
+        if let Some(client) = world
+            .get::<crate::server::PlayerMob>(user)
+            .map(|p| p.client)
+        {
+            open_uplink(world, client, user, pen);
+        }
+        tell(
+            world,
+            user,
+            Span::Warning,
+            "Your pen makes a clicking noise, before quickly rotating back to 0 degrees!",
+        );
+        return true;
+    }
+    if uplink.failsafe_code.as_deref() == Some(attempts.as_str()) {
+        failsafe(world, pen, Some(user));
+        return true;
+    }
+    false
+}
+
 /// `interact`: an unlocked uplink opens its window for `user`.
 pub fn open_uplink(world: &mut World, client: Entity, user: Entity, device: Entity) {
-    if let Some(mut uplink) = world.get_mut::<Uplink>(device) {
-        if uplink.locked {
-            return;
+    let name = match world.get_mut::<Uplink>(device) {
+        Some(mut uplink) => {
+            if uplink.locked {
+                return;
+            }
+            uplink.active = true;
+            uplink.name.clone()
         }
-        uplink.active = true;
-    }
-    world.write_message(OpenUi::new::<UplinkUi>(client, user, device, UPLINK_NAME));
+        None => UPLINK_NAME.to_owned(),
+    };
+    world.write_message(OpenUi::new::<UplinkUi>(client, user, device, name));
 }
 
 /// tg `new_ringtone` (`COMSIG_TABLET_CHANGE_ID`): the unlock code typed as the ringtone of
@@ -783,7 +1310,7 @@ fn unlock_by_radio(
             spoke.client,
             spoke.speaker,
             device,
-            UPLINK_NAME,
+            uplink.name.clone(),
         ));
         chat.write(SendChat {
             clients: vec![spoke.client],
@@ -809,6 +1336,7 @@ fn uplink_status(
     mut windows: Query<&mut UiWindow>,
     uplinks: Query<&Uplink>,
     users: Query<(&Inventory, Option<&Stat>)>,
+    implanted: Query<&crate::implants::parts::ImplantPart>,
 ) {
     for mut window in &mut windows {
         if window.interface != <UplinkUi as ss13_tgui::UiInterface>::NAME {
@@ -816,7 +1344,10 @@ fn uplink_status(
         }
         let active = uplinks.get(window.source).is_ok_and(|u| u.active);
         let user = users.get(window.actor).ok();
-        let held = user.is_some_and(|(inv, _)| inv.holds(window.source));
+        let held = user.is_some_and(|(inv, _)| inv.holds(window.source))
+            || implanted
+                .get(window.source)
+                .is_ok_and(|p| p.host == window.actor);
         if !active || !held {
             window.cap_status(UiStatus::Close);
         } else if user.is_some_and(|(_, stat)| stat.is_some_and(|s| *s != Stat::Conscious)) {
@@ -861,7 +1392,8 @@ impl ServerUi for UplinkUi {
             joined_population: crew.iter().count() as u32,
             primary_objectives: uplink.primary_objectives.clone(),
             purchased_items: uplink.purchases.len() as u32,
-            shop_locked: uplink.shop_locked,
+            // `shop_locked && !data.debug`: no dimmer over a debug uplink.
+            shop_locked: uplink.shop_locked && !uplink.debug,
             current_stock,
             // `user.mind == uplink_handler.owner && can_replace_objectives`.
             can_renegotiate: uplink.can_renegotiate && user == uplink.owner,
@@ -901,6 +1433,43 @@ pub enum BuyReject {
     NoCodeEntry,
 }
 
+/// `can_purchase_item` against the live world.
+fn can_purchase(
+    world: &mut World,
+    uplink: &Uplink,
+    item: &UplinkItemDef,
+    path: &str,
+) -> Result<(), BuyReject> {
+    if uplink.shop_locked {
+        return Err(BuyReject::ShopLocked);
+    }
+    if item.lock_other_purchases && !uplink.purchases.is_empty() {
+        return Err(BuyReject::LocksOtherPurchases);
+    }
+    // `check_if_restricted`.
+    let restricted = (!item.restricted_roles.is_empty()
+        && !item.restricted_roles.contains(&uplink.assigned_role))
+        || (!item.restricted_species.is_empty()
+            && !item.restricted_species.contains(&uplink.assigned_species));
+    if item.purchasable_from & uplink.uplink_flag == 0 || restricted {
+        return Err(BuyReject::NotSold);
+    }
+    let joined = world
+        .query_filtered::<(), With<PlayerJob>>()
+        .iter(world)
+        .count() as u32;
+    if joined < item.population_minimum {
+        return Err(BuyReject::Population);
+    }
+    if uplink.telecrystals < item.cost {
+        return Err(BuyReject::Telecrystals);
+    }
+    if uplink.item_stock.get(path).is_some_and(|&n| n <= 0) {
+        return Err(BuyReject::OutOfStock);
+    }
+    Ok(())
+}
+
 /// `uplink_handler.purchase_item` with every check against the live world. Returns the item.
 pub fn purchase(
     world: &mut World,
@@ -915,42 +1484,16 @@ pub fn purchase(
     if !uplink.active || uplink.locked {
         return Err(BuyReject::Inactive);
     }
-    let inventory = world
-        .get::<Inventory>(user)
-        .cloned()
-        .ok_or(BuyReject::NotHeld)?;
-    if !inventory.holds(device) {
+    if !carried_by(world, user, device) {
         return Err(BuyReject::NotHeld);
     }
     let catalog = world.resource::<UplinkCatalog>();
     let item = uplink
         .item_def(catalog, path)
         .ok_or(BuyReject::UnknownItem)?;
-    // `can_purchase_item`.
-    if uplink.shop_locked {
-        return Err(BuyReject::ShopLocked);
-    }
-    if item.lock_other_purchases && !uplink.purchases.is_empty() {
-        return Err(BuyReject::LocksOtherPurchases);
-    }
-    let restricted =
-        !item.restricted_roles.is_empty() && !item.restricted_roles.contains(&uplink.assigned_role);
-    if item.purchasable_from & uplink.uplink_flag == 0 || restricted {
-        return Err(BuyReject::NotSold);
-    }
-    let joined = world
-        .query_filtered::<(), With<PlayerJob>>()
-        .iter(world)
-        .count() as u32;
-    if joined < item.population_minimum {
-        return Err(BuyReject::Population);
-    }
-    if uplink.telecrystals < item.cost {
-        return Err(BuyReject::Telecrystals);
-    }
-    let stock = uplink.item_stock.get(path).copied();
-    if stock.is_some_and(|n| n <= 0) {
-        return Err(BuyReject::OutOfStock);
+    // `can_purchase_item` (`debug_mode` skips it).
+    if !uplink.debug {
+        can_purchase(world, &uplink, &item, path)?;
     }
     if item.path == FAILSAFE_ITEM {
         return buy_failsafe(world, user, device, &item);
@@ -981,7 +1524,7 @@ pub fn purchase(
             .or_insert(item.limited_stock);
         *left -= 1;
     }
-    uplink.telecrystals -= item.cost;
+    uplink.telecrystals = uplink.telecrystals.saturating_sub(item.cost);
     if !uplink.purchases.iter().any(|p| p == path) {
         uplink.purchases.push(path.to_owned());
     }
@@ -1148,7 +1691,7 @@ fn buy_reroll(
             .entry(item.path.clone())
             .or_insert(item.limited_stock) -= 1;
     }
-    uplink.telecrystals -= item.cost;
+    uplink.telecrystals = uplink.telecrystals.saturating_sub(item.cost);
     if !uplink.purchases.iter().any(|p| p == &item.path) {
         uplink.purchases.push(item.path.clone());
     }
@@ -1190,7 +1733,7 @@ fn buy_failsafe(
     let code = generate_code(world, device, &phonetic, &mut rng);
     world.insert_resource(super::dynamic::DynamicRng(rng));
     let mut uplink = world.get_mut::<Uplink>(device).expect("checked above");
-    uplink.telecrystals -= item.cost;
+    uplink.telecrystals = uplink.telecrystals.saturating_sub(item.cost);
     if !uplink.purchases.iter().any(|p| p == &item.path) {
         uplink.purchases.push(item.path.clone());
     }
@@ -1304,11 +1847,7 @@ pub fn purchase_raw_tc(
     if amount == 0 || uplink.telecrystals < amount {
         return Err(BuyReject::Telecrystals);
     }
-    let inventory = world
-        .get::<Inventory>(user)
-        .cloned()
-        .ok_or(BuyReject::NotHeld)?;
-    if !inventory.holds(device) {
+    if !carried_by(world, user, device) {
         return Err(BuyReject::NotHeld);
     }
     let pos = world
@@ -1332,13 +1871,17 @@ pub fn purchase_raw_tc(
 pub fn item_interaction(
     world: &mut World,
     client: Entity,
-    _mob: Entity,
+    mob: Entity,
     held: Entity,
     target: Entity,
 ) -> bool {
     let is_tc = world
         .get::<DmItem>(held)
         .is_some_and(|i| is_under(&i.path, TELECRYSTAL));
+    if is_tc && target == mob {
+        press_tc(world, client, mob, held);
+        return true;
+    }
     if !is_tc || !world.get::<Uplink>(target).is_some_and(|u| u.active) {
         return false;
     }
@@ -1359,6 +1902,32 @@ pub fn item_interaction(
     });
     info!("uplink: loaded {amount} telecrystals into {target}");
     true
+}
+
+/// `/obj/item/stack/telecrystal/interact_with_atom` on its user: the stack charges the first
+/// uplink implant in them (locked or not), else nothing happens (`ITEM_INTERACT_BLOCKING`).
+fn press_tc(world: &mut World, client: Entity, mob: Entity, stack: Entity) {
+    let Some(part) = crate::implants::implants_of(world, mob)
+        .iter()
+        .filter(|i| i.kind == crate::implants::ImplantKind::Uplink)
+        .find_map(|i| i.part.filter(|&p| world.get::<Uplink>(p).is_some()))
+    else {
+        return;
+    };
+    let amount = crate::tools::stack_amount(world, stack);
+    let tc_name = item_name(world, stack);
+    world
+        .get_mut::<Uplink>(part)
+        .expect("checked above")
+        .telecrystals += amount;
+    world.despawn(stack);
+    crate::tools::tell(
+        world,
+        client,
+        Span::Notice,
+        format!("You press {tc_name} onto yourself and charge your hidden uplink."),
+    );
+    info!("uplink: {mob} charged their uplink implant with {amount} telecrystals");
 }
 
 use ss13_chat::capitalize;
@@ -1450,24 +2019,11 @@ mod tests {
             ears: Some(device),
             ..default()
         });
-        world.entity_mut(device).insert(Uplink {
-            owner: user,
-            unlock_code: "Альфа Браво Чарли".into(),
-            locked: false,
-            active: true,
-            lockable: true,
-            telecrystals: tc,
-            uplink_flag: UPLINK_TRAITORS,
-            item_stock: HashMap::new(),
-            purchases: Vec::new(),
-            shop_locked: false,
-            assigned_role: String::new(),
-            primary_objectives: Vec::new(),
-            failsafe_code: None,
-            sales: Vec::new(),
-            can_renegotiate: false,
-            board: default(),
-        });
+        let mut uplink = Uplink::new(user, tc, UPLINK_TRAITORS, "");
+        uplink.unlock_code = "Альфа Браво Чарли".into();
+        uplink.locked = false;
+        uplink.active = true;
+        world.entity_mut(device).insert(uplink);
         (world, user, device)
     }
 
@@ -1493,9 +2049,9 @@ mod tests {
             lockable: true,
         });
         let ids = |b: &UplinkStatic| b.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
-        let cook = board_for_role(&catalog, &board, "Cook");
+        let cook = board_for_role(&catalog, &board, "Cook", "human");
         assert_eq!(ids(&cook).len(), 2);
-        let clown = board_for_role(&catalog, &board, "Clown");
+        let clown = board_for_role(&catalog, &board, "Clown", "human");
         assert_eq!(ids(&clown), ["/datum/uplink_item/device_tools/toolbox"]);
         assert_eq!(clown.categories, ["Misc. Gadgets"]);
     }

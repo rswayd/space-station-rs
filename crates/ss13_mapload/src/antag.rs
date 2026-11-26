@@ -504,7 +504,7 @@ pub const ABDUCTOR_RUNTIME_TYPES: [&str; 38] = [
 /// The uplink items sold here: the ones whose item exists in this codebase. The rest of tg's
 /// catalog needs mechanics that are not modelled yet (see `docs/parity/antagonists/uplink.md`).
 // shortcut: a curated list; grow it as the items' mechanics land.
-pub const UPLINK_ITEMS: [&str; 129] = [
+pub const UPLINK_ITEMS: [&str; 133] = [
     // Guns that fire (`ss13_game::guns`): the traitors' Makarov case and .357 revolver, the
     // operatives' C-20r case, and their ammunition.
     "/datum/uplink_item/dangerous/pistol",
@@ -540,6 +540,12 @@ pub const UPLINK_ITEMS: [&str; 129] = [
     "/datum/uplink_item/explosives/syndicate_minibomb",
     "/datum/uplink_item/explosives/emp",
     "/datum/uplink_item/implants/freedom",
+    // The internal syndicate radio, stealth and storage implants (`ss13_game::implants`).
+    // shortcut: not the uplink implant: its implanter shares the buyer's uplink handler, which
+    // lives on the buyer's device here (`ss13_game::antag::uplink::Uplink`).
+    "/datum/uplink_item/implants/radio",
+    "/datum/uplink_item/implants/stealthimplant",
+    "/datum/uplink_item/implants/storage",
     // The sleeping carp scroll (`ss13_game::martial`).
     "/datum/uplink_item/stealthy_weapons/martialarts",
     "/datum/uplink_item/device_tools/stimpack",
@@ -592,6 +598,8 @@ pub const UPLINK_ITEMS: [&str; 129] = [
     // `purchasable_from = NONE`: tg sells it to traitors only under the cybernetic revolution
     // station trait, which is not ported.
     "/datum/uplink_item/special/autosurgeon",
+    // The moths' lantern (`ss13_game::devices::flashlight`), `restricted_species`.
+    "/datum/uplink_item/species_restricted/moth_lantern",
     // The operatives' guns, their ammunition (`ss13_game::guns`) and kits.
     // shortcut: the M-90gl's underbarrel launcher, the L6 SAW's cover and the sniper scope are
     // not modelled; the guns fire and reload as plain ballistics.
@@ -705,6 +713,9 @@ pub struct UplinkItemDef {
     pub limited_discount_stock: i32,
     pub population_minimum: u32,
     pub restricted_roles: Vec<String>,
+    /// `restricted_species`: species ids (`SPECIES_*`) the item is sold to, empty: any.
+    #[serde(default)]
+    pub restricted_species: Vec<String>,
     /// `uplink_item_flags` (`SYNDIE_ILLEGAL_TECH`, `SYNDIE_TRIPS_CONTRABAND`).
     #[serde(default = "default_uplink_flags")]
     pub uplink_item_flags: u32,
@@ -999,6 +1010,7 @@ pub fn resolve(types: &DmTypes) -> AntagData {
                     .map_or(-1, |v| int(Some(v)) as i32),
                 population_minimum: int(types.resolved(p, "population_minimum")).max(0) as u32,
                 restricted_roles: strings(types.resolved(p, "restricted_roles")),
+                restricted_species: strings(types.resolved(p, "restricted_species")),
                 uplink_item_flags: types
                     .resolved(p, "uplink_item_flags")
                     .map_or_else(default_uplink_flags, |v| int(Some(v)) as u32),

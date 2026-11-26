@@ -5,25 +5,25 @@
 `/datum/component/uplink` прячется в КПК, радио или ручке; заблокирован кодом, после разблокировки открывает окно магазина; может блокироваться обратно.
 
 - **Код:** [`/datum/component/uplink`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L10), [`/datum/component/uplink/proc/setup_unlock_code()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L376), [`/datum/component/uplink/proc/lock_uplink()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L269), [`/datum/mind/proc/give_uplink()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/mind/antag.dm#L117)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs` (`give_uplink`, `Uplink`): в КПК (по умолчанию tg), без КПК — в гарнитуре; «Закрыть» блокирует обратно; `// shortcut:` предпочтение `uplink_loc` всегда КПК, ручки и импланта-запаски нет
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs` (`give_uplink_at`, `uplink_location`, `implant_uplink`, `Uplink`): `get_uplink_location` для КПК/радио/ручки (ручка в КПК — первой) с порядком по желаемому месту, немому (`Impediments::mute`) и миму — не в радио, без устройства — стартовый аплинк-имплант на 16 ТК (`/obj/item/implant/uplink/starting`, сущность импланта в `crates/ss13_game/src/implants/mod.rs`); заблокирован до кода, разблокированный открывается в руке вместо самого устройства (`attack_self`, `interact`), «Закрыть» блокирует обратно, владелец видит код и запасной код при осмотре (`examine_lines`); удалённый имплант уносит свой аплинк и отдаёт его новому носителю. Чтение предпочтения `uplink_loc` — у [preferences.md](../ui/preferences.md) (его нет; передаётся tg-умолчание КПК). Нет общего обработчика с другим аплинком (`uplink_handler_override`: покупной аплинк-имплант делит ТК с аплинком покупателя)
 
 ### Способы разблокировки
 КПК — ввод кода как рингтона; радио — настройка частоты-кода; ручка — поворот на заданные углы; аплинк-имплант — активация действием.
 
 - **Код:** [`/datum/component/uplink/proc/new_ringtone()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L307), [`/datum/component/uplink/proc/new_frequency()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L328), [`/datum/component/uplink/proc/pen_rotation()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L358), [`/datum/component/uplink/proc/implant_activation()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L275), [`/datum/component/uplink/proc/new_message()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L341)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs` (`unlock_by_ringtone`, `unlock_by_radio`): код как рингтон мессенджера КПК; в гарнитуре — произнесением кода в `:z` вместо настройки частоты; ручки и импланта нет
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs`: КПК — код как рингтон мессенджера (`unlock_by_ringtone`); гарнитура — код, произнесённый на `:z` (`unlock_by_radio`, `new_message`; `new_frequency` в tg ни на какой сигнал не подписан); имплант — кнопкой действия (`implant_activation`); ручка — два последних угла поворота головки (`pen_rotation`, окно угла `rotate_pen`, сообщение о щелчке). Нет вызова поворота ручки: ctrl-клик по предмету в слоте инвентаря не доходит до сервера (нужен `ClientIntent::CtrlClickSlot` в `ss13_shared`)
 
 ### Обработчик покупок и ТК
 `/datum/uplink_handler`: баланс ТК, проверки при покупке (население, роль, вид, флаги аплинка, блокировка магазина), выдача предмета в руки.
 
 - **Код:** [`/datum/uplink_handler`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/traitor/uplink_handler.dm#L6), [`/datum/uplink_handler/proc/can_purchase_item()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/traitor/uplink_handler.dm#L64), [`/datum/uplink_handler/proc/purchase_item()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/traitor/uplink_handler.dm#L92), [`/datum/uplink_handler/proc/check_if_restricted()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/traitor/uplink_handler.dm#L51)
-- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (проверки в момент покупки, `restricted_roles`, `purchasable_from`, население)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (проверки в момент покупки `can_purchase`: `restricted_roles`, `restricted_species`, `purchasable_from`, население; `debug_mode` их пропускает)
 
 ### Окно аплинка
 TGUI `Uplink`: категории, поиск, компактный режим, цены и остатки, баланс ТК, блокировка.
 
 - **Код:** [`/datum/component/uplink/proc/interact()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L138); tgui: [`Uplink.tsx`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/Uplink/index.tsx)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/client.rs`: категории, цены, остатки, баланс (клик — вывод сырых ТК), блокировка, «Заменить задачи»; товары чужих ролей скрыты (`board_for_role` в `crates/ss13_game/src/antag/uplink.rs`); нет поиска, компактного режима, тем и фильтра по виду (`restricted_species`)
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/client.rs`: категории, цены, остатки, баланс (клик — вывод сырых ТК), блокировка, «Заменить задачи»; товары чужих ролей и видов скрыты (`board_for_role` в `crates/ss13_game/src/antag/uplink.rs`), у отладочного аплинка — без затемнения «РЫНОК ЗАБЛОКИРОВАН»; нет поиска и компактного режима. Тема `syndicate` — у [tgui.md](../ui/tgui.md) (тем окон нет)
 
 ### Ограниченный запас и эксклюзивные покупки
 У части товаров лимит штук (`limited_stock`); некоторые покупки блокируют весь остальной магазин (`lock_other_purchases`).
@@ -41,13 +41,13 @@ TGUI `Uplink`: категории, поиск, компактный режим, 
 Вывод сырых ТК из аплинка (`purchase_raw_tc`), пополнение аплинка ТК-стаком, перенос ТК между аплинками.
 
 - **Код:** [`/datum/uplink_handler/proc/purchase_raw_tc()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/traitor/uplink_handler.dm#L109), [`/datum/component/uplink/proc/load_tc()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L106), [`/obj/item/stack/telecrystal`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/stacks/telecrystal.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs` (`purchase_raw_tc`, `item_interaction`): `buy_raw_tc` с запросом числа, стак ТК в руки; стак на активный аплинк заряжает его целиком; нет зарядки аплинк-импланта прижатием к себе (импланта-аплинка нет)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (`purchase_raw_tc`, `item_interaction`, `press_tc`): `buy_raw_tc` с запросом числа, стак ТК в руки; стак на активный аплинк заряжает его целиком; стак, прижатый к себе, заряжает первый аплинк-имплант (и заблокированный), иначе ничего не делает
 
 ### Failsafe-код
 Покупаемый код самоуничтожения: ввод его в аплинк взрывает устройство.
 
 - **Код:** [`/datum/component/uplink/proc/failsafe()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L413)
-- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (`buy_failsafe`, `failsafe`): код (не равный коду разблокировки) рингтоном КПК или на `:z` — взрыв 1/2/3 и удаление устройства; код в панели предателя («Запасной код»); вариант с частотой и ручкой — вместе с этими способами разблокировки
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (`buy_failsafe`, `failsafe`): код (не равный коду разблокировки) рингтоном КПК или на `:z` — взрыв 1/2/3 и удаление устройства; код в панели предателя («Запасной код»); у ручки — последние два угла поворота (`pen_rotation`; сам поворот ждёт ctrl-клика по слоту, см. «Способы разблокировки»); у импланта кода нет (покупка отказывает до списания ТК)
 
 ### Лог покупок
 Журнал покупок по владельцу (для отчёта конца раунда и админов).
@@ -59,7 +59,7 @@ TGUI `Uplink`: категории, поиск, компактный режим, 
 Отдельные устройства-аплинки: радиоаплинк нюков, отладочный, клоун-опов, одиночного оперативника, «старый» (10 ТК), мультитул и ручка с аплинком — для спавна и ролей.
 
 - **Код:** [`/obj/item/uplink`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_devices.dm#L6), [`/obj/item/uplink/nuclear`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_devices.dm#L50), [`/obj/item/uplink/loneop`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_devices.dm#L72), [`/obj/item/uplink/clownop`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_devices.dm#L75)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs` (`give_nuclear_uplink`): `/obj/item/uplink/nuclear` операторов (каталог `UPLINK_NUKE_OPS`, без блокировки, открывается в руке); остальных готовых устройств нет
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (`init_device_uplink`, `device_uplinks`, `give_op_uplink`): при появлении `/obj/item/uplink` (20 ТК, предатели), `nuclear` и `nuclear_restricted` (нюки), `loneop`, `clownop`, «dusty radio» `old` (10 ТК), отладочные `debug` (9000 ТК, предатели) и `nuclear/debug` (9000 ТК, все флаги оперативников) с `debug_mode` (покупка мимо `can_purchase_item`, все товары флага) — открытые и неблокируемые, открываются в руке; мультитул-аплинк — открытый; ручка-аплинк — заблокированная без кода, как в tg; аплинк оперативника, выданный снаряжением (`give_op_uplink`), не перезаписывается
 
 ### Категория «Инструменты и устройства»
 Ящик инструментов Синдиката, подозрительная сумка, боевая аптечка, ключ шифрования, емаг, термальные очки, телепортер, доступ к ИИ-аплоаду, CRAB-17, FRAME-диск, ложный диск, стимпак и др.
@@ -102,7 +102,7 @@ C-4, X-4, мешок C-4, гранаты (осколочная, EMP, дымов�
 Импланты свободы, радио Синдиката, скрытности, хранилища, аплинк-имплант.
 
 - **Код:** [`/datum/uplink_item/implants`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_items/implant.dm#L6)
-- **Статус в ss13-rs:** 🟡 частично — имплант свободы (`crates/ss13_game/src/implants/mod.rs`); нет радио-, стелс-, хранилища и аплинк-импланта
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_mapload/src/antag.rs` (`UPLINK_ITEMS`): импланты свободы, внутреннего радио Синдиката, скрытности (S3) и хранилища (`crates/ss13_game/src/implants/`); аплинк-имплант есть как стартовый и в имплантерах `implanter/uplink` (0 ТК) и `precharged` (10 ТК) (`crates/ss13_game/src/antag/uplink.rs`, `implant_uplink`), но не продаётся: купленный делит обработчик ТК с аплинком покупателя (`uplink_handler_override`), а обработчик здесь живёт на устройстве
 
 ### Категория «Костюмы»
 Инфильтраторский и обычный MODsuit Синдиката, скафандр, модули MOD (термальный визор, хамелеон, компрессия брони, антислип, амортизация, маскировка wraith).
@@ -135,4 +135,4 @@ C-4, X-4, мешок C-4, гранаты (осколочная, EMP, дымов�
 Автохирург Синдиката, яркий фонарь для вида, товары контрактора (Contract Kit, реролл, фултон, подкрепление).
 
 - **Код:** [`/datum/uplink_item/special`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_items/special.dm#L5), [`/datum/uplink_item/contractor`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_items/contractor.dm#L24)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_mapload/src/antag.rs`: автохирург Синдиката в каталоге с `purchasable_from = NONE`, как в tg; трейта станции «кибернетическая революция», который открывает его предателям, нет (трейты — [station-traits-goals.md](../round/station-traits-goals.md)) — фактически не продаётся; нет фонаря для мотыльков (нет `restricted_species`) и товаров контрактора (нет контрактора)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_mapload/src/antag.rs`: яркий фонарь для мотыльков (`species_restricted/moth_lantern`, обычный фонарь `crates/ss13_game/src/devices/flashlight.rs`) продаётся только своему виду (`restricted_species` в окне и в `check_if_restricted`, `crates/ss13_game/src/antag/uplink.rs`); автохирург Синдиката в каталоге с `purchasable_from = NONE`, как в tg, — его открывает предателям трейт станции «кибернетическая революция» ([station-traits-goals.md](../round/station-traits-goals.md)); товары контрактора — у контрактора ([traitor.md](traitor.md))
