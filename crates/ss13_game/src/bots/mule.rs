@@ -18,10 +18,15 @@
 //! - Driving over a lying human: emagged or with avoidance cut, `rand(5, 15)` brute weighted by
 //!   zone; otherwise it slows down for 5 s (`careful_driving`).
 //! - The `Mule` window: power, the load, destination, home and id, the flags, go/stop/home.
-// shortcut: no GHOULbot replacement at load (0.666%), no PDA control (no bot control program),
-// no frustration buzzing (a blocked move fails the delivery leaf, which retries), no loading
-// animation, no rider pixel offset, no blood on the bot or tracks after running someone over;
-// a rider stepping away gets off one tile over (tg unloads it onto the bot's tile).
+//! - Blocked on its way (`/datum/move_loop/has_target/jps/frustrations`, `handle_buzzing`): every
+//!   2 s it is "blocked" and gives a sighing buzz, the 10th time an annoyed one and it gives up
+//!   the way (the delivery leaf retries); moving again it is back to delivering or going home.
+//! - GHOULbot (`mulebot/paranormal`): a mapped MULEbot is one in 0.666% of the cases. It loads
+//!   only ghosts (drawn as a generic ghost, named "Unknown"; one stepping away vanishes) until
+//!   its load check wire is cut.
+// shortcut: no PDA control (no bot control program), no loading animation, no rider pixel
+// offset, no blood on the bot or tracks after running someone over; a rider stepping away gets
+// off one tile over (tg unloads it onto the bot's tile).
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
@@ -83,6 +88,16 @@ const PING: &str = "sound/machines/ping.ogg";
 const CHIME: &str = "sound/machines/chime.ogg";
 const SPLAT: &str = "sound/effects/splat.ogg";
 const HEAVY_DROP: &str = "heavy_drop";
+pub const PARANORMAL: &str = "/mob/living/basic/bot/mulebot/paranormal";
+/// `replacement_chance` (percent) of a mapped MULEbot.
+const REPLACEMENT_CHANCE: f32 = 0.666;
+/// The frustration loop's `maximum_frustrations` and `frustration_delay`.
+const MAX_FRUSTRATIONS: u32 = 10;
+const FRUSTRATION_DELAY: f64 = 2.0;
+/// The GHOULbot's ghost on its platform: `mutable_appearance('icons/mob/simple/mob.dmi',
+/// "ghost")`, `pixel_y = 12`.
+const GHOST_DMI: &str = "icons/mob/simple/mob.dmi";
+const GHOST_OFFSET: i16 = 12;
 
 /// The MULEbot's own state (tg `/mob/living/basic/bot/mulebot` vars and its blackboard tags).
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -98,6 +113,13 @@ pub struct Mule {
     pub destination: Option<String>,
     /// `careful_driving` until this game time.
     pub careful_until: f64,
+    /// The frustration loop: its count, when it may grow again, the beacon it heads for.
+    pub frustration: u32,
+    pub frustration_at: f64,
+    pub frustration_target: Option<Entity>,
+    /// A GHOULbot, and whether its load is a ghost.
+    pub paranormal: bool,
+    pub ghost_load: bool,
 }
 
 /// A mob riding a MULEbot (`buckle_mob` with the mulebot riding component).
@@ -130,6 +152,7 @@ pub(super) fn build(app: &mut App) {
         Update,
         (
             mule_moves.after(WorldSystems::Movement),
+            ghost_riders.after(mule_moves),
             mule_acts.in_set(UiSystems::Handle),
             mule_prompts
                 .in_set(UiSystems::Handle)
@@ -165,12 +188,16 @@ pub fn attach(world: &mut World, mob: Entity) {
         .copied()
         .and_then(|pos| beacon_at(world, pos))
         .unwrap_or_default();
+    let paranormal = world
+        .get::<crate::mobs::BasicMob>(mob)
+        .is_some_and(|b| is_under(&b.def.path, PARANORMAL));
     world.entity_mut(mob).insert((
         wires,
         Mule {
             id: id.clone(),
             flags: RETURN_MODE | AUTO_PICKUP_MODE | REPORT_DELIVERY_MODE,
             home,
+            paranormal,
             ..Mule::default()
         },
     ));
@@ -189,10 +216,11 @@ pub fn attach(world: &mut World, mob: Entity) {
     if let Some(mut mule) = world.get_mut::<Mule>(mob) {
         mule.cell = cell;
     }
-    // `if(name == "\improper MULEbot") name = "\improper MULEbot [id]"`: not a mapped name.
+    // `if(name == "\improper MULEbot") name = "\improper MULEbot [id]"`: not a mapped name,
+    // not the GHOULbot.
     let default = default_name(world, mob);
     let current = bot_name(world, mob);
-    if current == default {
+    if current == default && !paranormal {
         world
             .entity_mut(mob)
             .insert(Name::new(format!("{default} {id}")));
@@ -218,6 +246,79 @@ fn default_name(world: &World, mob: Entity) -> String {
                 .to_owned()
         })
         .unwrap_or_default()
+}
+
+/// `Initialize(mapload)`: `prob(replacement_chance)` a mapped MULEbot is a GHOULbot instead.
+pub fn replace_with_ghoulbots(world: &mut World) {
+    let mapped: Vec<(Entity, TilePos)> = world
+        .query_filtered::<(Entity, &Mule, &TilePos), With<ss13_world::Mapped>>()
+        .iter(world)
+        .filter(|(_, m, _)| !m.paranormal)
+        .map(|(e, _, p)| (e, *p))
+        .collect();
+    for (mob, pos) in mapped {
+        if !world
+            .resource_mut::<crate::combat::CombatRng>()
+            .chance(REPLACEMENT_CHANCE)
+        {
+            continue;
+        }
+        if crate::construction::spawn_obj(world, PARANORMAL, pos).is_none() {
+            continue;
+        }
+        if let Some(cell) = cell_of(world, mob) {
+            world.despawn(cell);
+        }
+        world.despawn(mob);
+    }
+    // The GHOULbots' own `Initialize` (queued by their mob's attach) before homes are set.
+    world.flush();
+}
+
+/// `frustrations/handle_move_attempt_failure` + `handle_buzzing` of a MULEbot whose step
+/// towards `target` is blocked: every `FRUSTRATION_DELAY` it is blocked and buzzes. `None` for
+/// other mobs; `Some(true)` when the way is given up (the 10th time: tg repaths, and here the
+/// path around was already sought).
+pub fn move_blocked(world: &mut World, mob: Entity, target: Entity, now: f64) -> Option<bool> {
+    let mule = world.get::<Mule>(mob)?;
+    let count = if mule.frustration_target == Some(target) {
+        mule.frustration
+    } else {
+        0
+    };
+    if mule.frustration_target == Some(target) && now < mule.frustration_at {
+        return Some(false);
+    }
+    let count = count + 1;
+    let annoyed = count >= MAX_FRUSTRATIONS;
+    if let Some(mut m) = world.get_mut::<Mule>(mob) {
+        m.frustration_target = Some(target);
+        m.frustration_at = now + FRUSTRATION_DELAY;
+        m.frustration = if annoyed { 0 } else { count };
+    }
+    set_mode(world, mob, BOT_BLOCKED);
+    buzz(world, mob, if annoyed { Mood::Annoyed } else { Mood::Sigh });
+    Some(annoyed)
+}
+
+/// `handle_loop_movement`: moving again after being blocked, back to delivering, or going home
+/// when the beacon ahead is the home one.
+pub fn moving_again(world: &mut World, mob: Entity, target: Entity) {
+    if world.get::<Mule>(mob).is_none()
+        || world.get::<Bot>(mob).is_none_or(|b| b.mode != BOT_BLOCKED)
+    {
+        return;
+    }
+    let Some(location) = world
+        .resource::<NavBeacons>()
+        .0
+        .get(&target)
+        .map(|b| b.location.clone())
+    else {
+        return;
+    };
+    let home = world.get::<Mule>(mob).is_some_and(|m| m.home == location);
+    set_mode(world, mob, if home { BOT_GO_HOME } else { BOT_DELIVER });
 }
 
 /// `set_home(get_turf(src))` of the mapped MULEbots, once the map's beacons are known.
@@ -330,6 +431,11 @@ pub fn buzz(world: &mut World, mob: Entity, mood: Mood) {
             &[],
         );
     }
+    // `flick("[base_icon_state]1", src)`.
+    let base = world.get::<Bot>(mob).map(|b| b.base_icon.clone());
+    if let Some(base) = base {
+        super::flick(world, mob, &format!("{base}1"));
+    }
 }
 
 /// `MULEBOT_MOOD_*`.
@@ -344,9 +450,25 @@ pub enum Mood {
 /// The load's look on the platform (`update_overlays`): a thing's sprite 11 px up; a rider is
 /// drawn as itself.
 pub fn load_overlays(world: &World, mob: Entity) -> Vec<Overlay> {
-    let Some(load) = world.get::<Mule>(mob).and_then(|m| m.load) else {
+    let Some(mule) = world.get::<Mule>(mob) else {
         return Vec::new();
     };
+    let Some(load) = mule.load else {
+        return Vec::new();
+    };
+    // `paranormal/update_overlays`: a generic ghost, not the one riding (no metagaming).
+    if mule.ghost_load {
+        return world
+            .get_resource::<ss13_mapload::IconIndex>()
+            .and_then(|i| i.get(GHOST_DMI, "ghost"))
+            .map(|id| {
+                vec![Overlay {
+                    pixel_offset: [0, GHOST_OFFSET],
+                    ..Overlay::new(id)
+                }]
+            })
+            .unwrap_or_default();
+    }
     if world.get::<Riding>(load).is_some() {
         return Vec::new();
     }
@@ -380,6 +502,36 @@ pub fn load(world: &mut World, mob: Entity, thing: Entity) -> bool {
     let Some(&pos) = world.get::<TilePos>(mob) else {
         return false;
     };
+    let paranormal = mule.paranormal;
+    // `paranormal/load`: a ghost appears on it; anything else only once hacked.
+    if paranormal {
+        if world.get::<crate::ghost::Ghost>(thing).is_some() {
+            let name = bot_name(world, mob);
+            show(
+                world,
+                pos,
+                DEFAULT_MESSAGE_RANGE,
+                ChatChannel::Local,
+                (
+                    Span::Warning,
+                    format!("На {name} появляется призрачная фигура!"),
+                ),
+                &[],
+            );
+            world.entity_mut(thing).insert((pos, Riding(mob)));
+            if let Some(mut m) = world.get_mut::<Mule>(mob) {
+                m.load = Some(thing);
+                m.ghost_load = true;
+            }
+            set_mode(world, mob, BOT_IDLE);
+            super::refresh_look(world, mob);
+            return true;
+        }
+        if !wire_cut(world, mob, WIRE_LOADCHECK) {
+            buzz(world, mob, Mood::Sigh);
+            return false;
+        }
+    }
     let living = world.get::<Health>(thing).is_some();
     if living && world.get::<Stat>(thing) == Some(&Stat::Dead) {
         return false;
@@ -438,6 +590,7 @@ pub fn unload(world: &mut World, mob: Entity, dir: Option<Dir>) {
     };
     if let Some(mut m) = world.get_mut::<Mule>(mob) {
         m.load = None;
+        m.ghost_load = false;
     }
     if world.get::<Bot>(mob).is_some_and(|b| b.mode != BOT_IDLE) {
         set_mode(world, mob, BOT_IDLE);
@@ -602,9 +755,9 @@ pub fn mouse_drop_receive(world: &mut World, actor: Actor, over: Entity, dragged
     if world.get::<Mule>(over).is_none() {
         return false;
     }
-    if world.get::<Health>(actor.mob).is_none()
-        || world.get::<crate::ghost::Ghost>(dragged).is_some()
-    {
+    let ghost_refused = world.get::<crate::ghost::Ghost>(dragged).is_some()
+        && world.get::<Mule>(over).is_some_and(|m| !m.paranormal);
+    if world.get::<Health>(actor.mob).is_none() || ghost_refused {
         return true;
     }
     load(world, over, dragged);
@@ -747,12 +900,7 @@ fn mule_moves(
             && world.get::<TilePos>(mule) != Some(&step.to)
         {
             // The rider moved off on its own (`relaymove` -> `unload`).
-            if let Some(mut m) = world.get_mut::<Mule>(mule) {
-                m.load = None;
-            }
-            world.entity_mut(step.entity).remove::<Riding>();
-            set_mode(world, mule, BOT_IDLE);
-            super::refresh_look(world, mule);
+            rider_left(world, mule, step.entity);
         }
     }
     for bump in bumped {
@@ -760,6 +908,53 @@ fn mule_moves(
             bump_mob(world, bump.entity, bump.obstacle);
         }
     }
+}
+
+/// `paranormal/ghost_moved`: a ghost on a GHOULbot moved away (ghosts move without `Moved`).
+fn ghost_riders(
+    ghosts: Query<(Entity, &Riding, &TilePos), (With<crate::ghost::Ghost>, Changed<TilePos>)>,
+    mules: Query<&TilePos, With<Mule>>,
+    mut commands: Commands,
+) {
+    for (ghost, &Riding(mule), pos) in &ghosts {
+        if mules.get(mule).is_ok_and(|p| p != pos) {
+            commands.queue(move |world: &mut World| rider_left(world, mule, ghost));
+        }
+    }
+}
+
+/// The rider is off the platform; a GHOULbot's ghost vanishes ("The ghostly figure
+/// vanishes...").
+fn rider_left(world: &mut World, mule: Entity, rider: Entity) {
+    if world
+        .get::<Mule>(mule)
+        .is_none_or(|m| m.load != Some(rider))
+    {
+        if let Ok(mut e) = world.get_entity_mut(rider) {
+            e.remove::<Riding>();
+        }
+        return;
+    }
+    let ghost = world.get::<Mule>(mule).is_some_and(|m| m.ghost_load);
+    if ghost && let Some(&pos) = world.get::<TilePos>(mule) {
+        show(
+            world,
+            pos,
+            DEFAULT_MESSAGE_RANGE,
+            ChatChannel::Local,
+            (Span::Notice, "Призрачная фигура исчезает...".to_owned()),
+            &[],
+        );
+    }
+    if let Some(mut m) = world.get_mut::<Mule>(mule) {
+        m.load = None;
+        m.ghost_load = false;
+    }
+    if let Ok(mut e) = world.get_entity_mut(rider) {
+        e.remove::<Riding>();
+    }
+    set_mode(world, mule, BOT_IDLE);
+    super::refresh_look(world, mule);
 }
 
 /// `on_bot_movement` + `on_pre_move`: the step's energy (off when it runs out), the rider
@@ -1058,6 +1253,10 @@ impl ServerUi for MuleWindow {
     ) -> MuleData {
         let cell = s.mule.cell.and_then(|c| cells.get(c).ok()).map(|c| c.0);
         let load_name = s.mule.load.map(|l| {
+            // `paranormal/get_load_name`.
+            if s.mule.ghost_load {
+                return "Unknown".to_owned();
+            }
             names
                 .get(l)
                 .map(|n| n.as_str().to_owned())

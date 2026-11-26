@@ -23,11 +23,17 @@
 //! - Vim (`helmet/space/eva/item_interaction`, `bot_assembly/vim`): a robot leg on an EVA helmet
 //!   lying on the floor gives the assembly; the other leg, a flashlight, a screwdriver (4 s)
 //!   and a voice analyzer build the mini-mech (`crate::mecha`), with its default parts.
+//! - Hygienebot (the assembly is an iron stack recipe): a welder cuts the water hole (a wrench
+//!   takes the assembly back apart into 2 iron), a proximity sensor (the welder closes the hole
+//!   again), then a fluid duct (4 s; a screwdriver takes the sensor back off) builds it.
+//! - Repairbot (`toolbox/tool_act`): a proximity sensor on an empty toolbox of the allowed kinds
+//!   gives the chassis in the toolbox's color; a robot arm, then a conveyor belt build it, with
+//!   that toolbox to drop and that color.
+//! - A pen renames an assembly (`UNIQUE_RENAME | RENAME_NO_DESC`, `tool_renaming`): the bot
+//!   takes that name (`nameformat` sets `created_name`); "Reset" gives back the default.
 //!
 //! The built bot appears where the assembly was and takes the assembly's name. Each step checks
 //! the held item and the assembly's step at the moment of effect; consumed parts are deleted.
-// shortcut: no hygienebot (its assembly is a stack recipe, no crafting menu here) or repairbot
-// assemblies, no renaming assemblies with a pen.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -47,6 +53,30 @@ pub const FIREBOT_ASSEMBLY: &str = "/obj/item/bot_assembly/firebot";
 pub const ED209_ASSEMBLY: &str = "/obj/item/bot_assembly/ed209";
 pub const HONKBOT_ASSEMBLY: &str = "/obj/item/bot_assembly/honkbot";
 pub const VIM_ASSEMBLY: &str = "/obj/item/bot_assembly/vim";
+pub const HYGIENEBOT_ASSEMBLY: &str = "/obj/item/bot_assembly/hygienebot";
+pub const REPAIRBOT_ASSEMBLY: &str = "/obj/item/bot_assembly/repairbot";
+const BOT_ASSEMBLY: &str = "/obj/item/bot_assembly";
+const TOOLBOX: &str = "/obj/item/storage/toolbox";
+/// `toolbox/tool_act`'s `allowed_toolbox` (subtypes too), besides the plain toolbox itself.
+const REPAIRBOT_TOOLBOXES: [&str; 6] = [
+    "/obj/item/storage/toolbox/artistic",
+    "/obj/item/storage/toolbox/crafter",
+    "/obj/item/storage/toolbox/electrical",
+    "/obj/item/storage/toolbox/emergency",
+    "/obj/item/storage/toolbox/mechanical",
+    "/obj/item/storage/toolbox/syndicate",
+];
+const DUCTS: &str = "/obj/item/stack/ducts";
+const CONVEYOR: &str = "/obj/item/stack/conveyor";
+const PEN: &str = "/obj/item/pen";
+/// The hygienebot's duct step: `do_after(user, 4 SECONDS)`.
+const HYGIENEBOT_PIPE_DS: f32 = 40.0;
+const WELDER_SOUND: &str = "sound/items/tools/welder.ogg";
+const WRENCH_SOUND: &str = "sound/items/tools/ratchet.ogg";
+/// `MAX_NAME_LEN`.
+const MAX_NAME_LEN: u32 = 42;
+const OPTION_RENAME: &str = "Rename";
+const OPTION_RESET: &str = "Reset";
 const EVA_HELMET: &str = "/obj/item/clothing/head/helmet/space/eva";
 const FLASHLIGHT: &str = "/obj/item/flashlight";
 const VOICE_ANALYZER: &str = "/obj/item/assembly/voice";
@@ -95,33 +125,24 @@ pub struct BotAssembly {
     /// Secbot assembly: `swordamt`, `toyswordamt`.
     pub swords: u8,
     pub toy_swords: u8,
+    /// Repairbot chassis: `toolbox`, `toolbox_color`.
+    pub toolbox: String,
+    pub toolbox_color: [u8; 4],
 }
 
 pub(super) fn build(app: &mut App) {
-    app.add_observer(add_assembly_state);
+    app.add_observer(add_assembly_state)
+        .add_systems(Update, rename_answers);
 }
 
 fn add_assembly_state(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Commands) {
     let Ok(item) = items.get(add.entity) else {
         return;
     };
-    let name = if is_under(&item.path, CLEANBOT_ASSEMBLY) {
-        "Cleanbot"
-    } else if is_under(&item.path, MEDBOT_ASSEMBLY) {
-        "Medibot"
-    } else if is_under(&item.path, SECBOT_ASSEMBLY) {
-        "Securitron"
-    } else if is_under(&item.path, FIREBOT_ASSEMBLY) {
-        "Firebot"
-    } else if is_under(&item.path, ED209_ASSEMBLY) {
-        "ED-209 Security Robot"
-    } else if is_under(&item.path, HONKBOT_ASSEMBLY) {
-        "Honkbot"
-    } else if is_under(&item.path, VIM_ASSEMBLY) {
-        "Vim"
-    } else {
+    let name = default_name(&item.path);
+    if name.is_empty() {
         return;
-    };
+    }
     commands.entity(add.entity).insert_if_new(BotAssembly {
         step: 1,
         created_name: name.to_owned(),
@@ -130,7 +151,27 @@ fn add_assembly_state(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands:
         robot_arm: super::ROBOT_ARM.to_owned(),
         swords: 0,
         toy_swords: 0,
+        toolbox: super::repair::TOOLBOX.to_owned(),
+        toolbox_color: super::repair::TOOLBOX_COLOR,
     });
+}
+
+/// `initial(created_name)` of the assembly kind (empty: not an assembly).
+fn default_name(path: &str) -> &'static str {
+    [
+        (CLEANBOT_ASSEMBLY, "Cleanbot"),
+        (MEDBOT_ASSEMBLY, "Medibot"),
+        (SECBOT_ASSEMBLY, "Securitron"),
+        (FIREBOT_ASSEMBLY, "Firebot"),
+        (ED209_ASSEMBLY, "ED-209 Security Robot"),
+        (HONKBOT_ASSEMBLY, "Honkbot"),
+        (VIM_ASSEMBLY, "Vim"),
+        (HYGIENEBOT_ASSEMBLY, "Hygienebot"),
+        (REPAIRBOT_ASSEMBLY, "Repairbot"),
+    ]
+    .iter()
+    .find(|(p, _)| is_under(path, p))
+    .map_or("", |&(_, n)| n)
 }
 
 fn path(world: &World, e: Entity) -> String {
@@ -253,9 +294,40 @@ pub fn item_interaction(
         }
         return start(world, ctx, VIM_ASSEMBLY, None);
     }
+    // `toolbox/tool_act` with a proximity sensor: the repairbot chassis.
+    if is_under(&target_path, TOOLBOX) && is_under(&tool_path, PROX) {
+        return repairbot_start(world, ctx, &target_path);
+    }
     let Some(assembly) = world.get::<BotAssembly>(target).cloned() else {
         return false;
     };
+    // `tool_renaming`: rename or reset (`RENAME_NO_DESC`: no description).
+    if is_under(&tool_path, PEN) && is_under(&target_path, BOT_ASSEMBLY) {
+        let prompt = ss13_tgui::prompt::ask_world(
+            world,
+            ss13_tgui::prompt::Ask::new(
+                client,
+                mob,
+                "Customization",
+                "What would you like to edit?",
+                ss13_tgui::prompt::PromptKind::List {
+                    items: vec![OPTION_RENAME.to_owned(), OPTION_RESET.to_owned()],
+                    default: None,
+                },
+            ),
+        );
+        world.entity_mut(prompt).insert(RenameAsk {
+            assembly: target,
+            naming: false,
+        });
+        return true;
+    }
+    if is_under(&target_path, HYGIENEBOT_ASSEMBLY) {
+        return hygienebot_step(world, ctx, &assembly, &tool_path);
+    }
+    if is_under(&target_path, REPAIRBOT_ASSEMBLY) {
+        return repairbot_step(world, ctx, &assembly, &tool_path);
+    }
     if is_under(&target_path, CLEANBOT_ASSEMBLY) {
         return is_arm(&tool_path)
             && finish(world, ctx, "/mob/living/basic/bot/cleanbot", &assembly);
@@ -379,15 +451,22 @@ fn consume(world: &mut World, item: Entity) {
 /// The first step: `tool` and `target` become a new assembly of `kind` in the target's hand
 /// (or on its tile).
 fn start(world: &mut World, ctx: Ctx, kind: &str, medkit: Option<String>) -> bool {
-    let Some((pos, hand)) = place_of(world, ctx) else {
-        return true;
-    };
+    start_assembly(world, ctx, kind, medkit);
+    true
+}
+
+/// [`start`], giving the new assembly.
+fn start_assembly(
+    world: &mut World,
+    ctx: Ctx,
+    kind: &str,
+    medkit: Option<String>,
+) -> Option<Entity> {
+    let (pos, hand) = place_of(world, ctx)?;
     let tool_name = crate::security::name_of(world, ctx.tool);
     consume(world, ctx.tool);
     consume(world, ctx.target);
-    let Some(assembly) = crate::construction::spawn_obj(world, kind, pos) else {
-        return true;
-    };
+    let assembly = crate::construction::spawn_obj(world, kind, pos)?;
     world.flush();
     if let Some(kit) = medkit {
         let (skin, _) = medkit_skin(&kit);
@@ -413,7 +492,7 @@ fn start(world: &mut World, ctx: Ctx, kind: &str, medkit: Option<String>) -> boo
         Span::Notice,
         format!("Вы добавляете {tool_name}."),
     );
-    true
+    Some(assembly)
 }
 
 /// [`start`] where only `consumed` goes (the other part was a stack, already used).
@@ -529,10 +608,20 @@ fn finish(world: &mut World, ctx: Ctx, bot_path: &str, assembly: &BotAssembly) -
         return true;
     };
     consume(world, ctx.tool);
+    build_bot(world, ctx, pos, bot_path, assembly);
+    true
+}
+
+/// The assembly becomes the bot at `pos` (the last part already used up).
+fn build_bot(
+    world: &mut World,
+    ctx: Ctx,
+    pos: TilePos,
+    bot_path: &str,
+    assembly: &BotAssembly,
+) -> Option<Entity> {
     consume(world, ctx.target);
-    let Some(bot) = crate::construction::spawn_obj(world, bot_path, pos) else {
-        return true;
-    };
+    let bot = crate::construction::spawn_obj(world, bot_path, pos)?;
     // The basic mob and its bot attach through queued commands.
     world.flush();
     world
@@ -547,9 +636,12 @@ fn finish(world: &mut World, ctx: Ctx, bot_path: &str, assembly: &BotAssembly) -
             b.medkit = assembly.medkit.clone();
         }
     }
+    if bot_path == super::repair::REPAIRBOT {
+        super::repair::set_toolbox(world, bot, &assembly.toolbox, assembly.toolbox_color);
+    }
     super::refresh_look(world, bot);
     tell(world, ctx.client, Span::Notice, "Бип-буп!");
-    true
+    Some(bot)
 }
 
 fn tool_kind(world: &World, item: Entity) -> Option<ToolKind> {
@@ -873,7 +965,7 @@ pub fn complete_ed209(
             tell(world, ctx.client, Span::Notice, "Вы завершаете ED-209.");
         }
         super::BotUserJob::SecureVimLight => complete_vim(world, mob, action),
-        super::BotUserJob::AttachKnife => {}
+        super::BotUserJob::PipeHygienebot | super::BotUserJob::AttachKnife => {}
     }
 }
 
@@ -897,6 +989,344 @@ fn honkbot_step(world: &mut World, ctx: Ctx, a: &BotAssembly, tool: &str) -> boo
         }
         _ => false,
     }
+}
+
+/// The toolbox's sound of a step (`use_tool(volume)`).
+fn tool_sound(world: &mut World, ctx: Ctx, sound: &str, volume: f32) {
+    if let Some((pos, _)) = place_of(world, ctx) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, sound, volume, true),
+        );
+    }
+}
+
+/// `/obj/item/bot_assembly/hygienebot/item_interaction`.
+fn hygienebot_step(world: &mut World, ctx: Ctx, a: &BotAssembly, tool: &str) -> bool {
+    match (a.step, tool_kind(world, ctx.tool)) {
+        (1, Some(ToolKind::Welder)) => {
+            if welder_ready(world, ctx) {
+                tool_sound(world, ctx, WELDER_SOUND, 40.0);
+                set_step(world, ctx.target, 2);
+                tell(
+                    world,
+                    ctx.client,
+                    Span::Notice,
+                    "Вы прорезаете отверстие для воды!",
+                );
+            }
+            true
+        }
+        (1, Some(ToolKind::Wrench)) => {
+            let Some((pos, _)) = place_of(world, ctx) else {
+                return true;
+            };
+            tool_sound(world, ctx, WRENCH_SOUND, 40.0);
+            consume(world, ctx.target);
+            crate::construction::spawn_stack(world, IRON, pos, 2);
+            tell(
+                world,
+                ctx.client,
+                Span::Notice,
+                "Вы разбираете сборку гигиенобота.",
+            );
+            true
+        }
+        (2, _) if is_under(tool, PROX) => add_part(world, ctx, 3),
+        (2, Some(ToolKind::Welder)) => {
+            if welder_ready(world, ctx) {
+                tool_sound(world, ctx, WELDER_SOUND, 30.0);
+                set_step(world, ctx.target, 1);
+                tell(
+                    world,
+                    ctx.client,
+                    Span::Notice,
+                    "Вы завариваете отверстие для воды!",
+                );
+            }
+            true
+        }
+        (3, Some(ToolKind::Screwdriver)) => {
+            drop_part(world, ctx, PROX);
+            set_step(world, ctx.target, 2);
+            tell(
+                world,
+                ctx.client,
+                Span::Notice,
+                "Вы отсоединяете датчик приближения.",
+            );
+            true
+        }
+        (3, _) if is_under(tool, DUCTS) => {
+            if crate::tools::stack_amount(world, ctx.tool) < 1 {
+                tell(
+                    world,
+                    ctx.client,
+                    Span::Warning,
+                    "Нужна одна труба, чтобы закончить сборку!",
+                );
+                return true;
+            }
+            tell(
+                world,
+                ctx.client,
+                Span::Notice,
+                "Вы начинаете подключать трубы...",
+            );
+            // A held assembly has no tile: the action is on the user (who must keep still).
+            let on = if world.get::<TilePos>(ctx.target).is_some() {
+                ctx.target
+            } else {
+                ctx.mob
+            };
+            crate::tools::do_after(
+                world,
+                crate::tools::Actor {
+                    client: ctx.client,
+                    mob: ctx.mob,
+                    item: Some(ctx.tool),
+                },
+                on,
+                HYGIENEBOT_PIPE_DS,
+                0,
+                crate::construction::Job::Bot(super::BotUserJob::PipeHygienebot),
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
+/// End of the hygienebot's duct step, rechecked: the assembly still at it, a duct in hand.
+// tg's `!do_after(...) && D.use(1)` never spends the duct; it is used up here.
+pub fn complete_hygienebot(world: &mut World, mob: Entity, action: &crate::tools::DoAfter) {
+    let held: Vec<Entity> = world
+        .get::<Inventory>(mob)
+        .map(|inv| inv.hands.iter().flatten().copied().collect())
+        .unwrap_or_default();
+    let Some(target) = std::iter::once(action.target).chain(held).find(|&e| {
+        is_under(&path(world, e), HYGIENEBOT_ASSEMBLY)
+            && world.get::<BotAssembly>(e).is_some_and(|a| a.step == 3)
+    }) else {
+        return;
+    };
+    let Some(tool) = action.item.filter(|&i| {
+        world
+            .get::<Inventory>(mob)
+            .is_some_and(|inv| inv.active_item() == Some(i))
+    }) else {
+        return;
+    };
+    if !is_under(&path(world, tool), DUCTS) {
+        return;
+    }
+    let ctx = Ctx {
+        client: action.client,
+        mob,
+        tool,
+        target,
+    };
+    let (Some(a), Some((pos, _))) = (
+        world.get::<BotAssembly>(target).cloned(),
+        place_of(world, ctx),
+    ) else {
+        return;
+    };
+    if !crate::tools::use_stack(world, tool, 1) {
+        return;
+    }
+    tell(world, ctx.client, Span::Notice, "Вы подключаете трубы.");
+    build_bot(world, ctx, pos, "/mob/living/basic/bot/hygienebot", &a);
+}
+
+/// `toolbox/tool_act` with a proximity sensor: an empty toolbox of the allowed kinds becomes
+/// the repairbot chassis in its color, in the toolbox's hand.
+fn repairbot_start(world: &mut World, ctx: Ctx, toolbox: &str) -> bool {
+    if toolbox != TOOLBOX && !REPAIRBOT_TOOLBOXES.iter().any(|t| is_under(toolbox, t)) {
+        return true;
+    }
+    let empty = world
+        .get::<crate::storage::Stored>(ctx.target)
+        .is_none_or(|s| s.items().is_empty());
+    if !empty {
+        crate::balloon::balloon_alert(world, ctx.mob, ctx.target, "не пуст!");
+        return true;
+    }
+    // `toolbox_colors[type] || "#445eb3"`: the exact type.
+    let color = match toolbox.strip_prefix(TOOLBOX) {
+        Some("/electrical") => [0xb7, 0x79, 0x31, 0xff],
+        Some("/artistic") => [0x37, 0x87, 0x52, 0xff],
+        Some("/crafter") => [0x9d, 0x32, 0x82, 0xff],
+        Some("/syndicate") => [0x3d, 0x3d, 0x3d, 0xff],
+        _ => super::repair::TOOLBOX_COLOR,
+    };
+    let Some(assembly) = start_assembly(world, ctx, REPAIRBOT_ASSEMBLY, None) else {
+        return true;
+    };
+    if let Some(mut a) = world.get_mut::<BotAssembly>(assembly) {
+        a.toolbox = toolbox.to_owned();
+        a.toolbox_color = color;
+    }
+    if let Some(mut look) = world.get_mut::<Appearance>(assembly) {
+        look.color = Some(color);
+    }
+    reset_color_overlay(world, assembly, "repairbot_base_sensor");
+    true
+}
+
+/// `update_overlays` of the repairbot chassis: `RESET_COLOR` parts over the colored box.
+fn reset_color_overlay(world: &mut World, e: Entity, state: &str) {
+    let Some(id) = world
+        .get_resource::<IconIndex>()
+        .and_then(|i| i.get(AIBOTS, state))
+    else {
+        return;
+    };
+    if let Some(mut look) = world.get_mut::<Appearance>(e) {
+        look.overlays.retain(|o| o.icon_state != id);
+        look.overlays.push(Overlay {
+            color: Some([0xff; 4]),
+            ..Overlay::new(id)
+        });
+    }
+}
+
+/// `/obj/item/bot_assembly/repairbot/item_interaction`.
+fn repairbot_step(world: &mut World, ctx: Ctx, a: &BotAssembly, tool: &str) -> bool {
+    match a.step {
+        1 if is_arm(tool) => {
+            add_part(world, ctx, 2);
+            reset_color_overlay(world, ctx.target, "repairbot_base_arms");
+            tell(world, ctx.client, Span::Notice, "Бип-буп!");
+            true
+        }
+        2 if is_under(tool, CONVEYOR) => {
+            let Some((pos, _)) = place_of(world, ctx) else {
+                return true;
+            };
+            if !crate::tools::use_stack(world, ctx.tool, 1) {
+                return true;
+            }
+            build_bot(world, ctx, pos, super::repair::REPAIRBOT, a);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The assembly's pen name: what it was called before.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+struct Renamed {
+    original: String,
+}
+
+/// On a rename prompt: the assembly, and whether the name itself is asked.
+#[derive(Component, Clone, Copy, Debug)]
+struct RenameAsk {
+    assembly: Entity,
+    naming: bool,
+}
+
+/// The pen's prompts answered, after their sleep: the assembly is still in reach.
+fn rename_answers(
+    world: &mut World,
+    mut cursor: Local<bevy::ecs::message::MessageCursor<ss13_tgui::prompt::PromptAnswered>>,
+) {
+    use ss13_tgui::prompt::{Ask, PromptAnswer, PromptAnswered, PromptKind, ask_world};
+    let answered: Vec<(Entity, Entity, Entity, Option<PromptAnswer>)> = cursor
+        .read(world.resource::<bevy::ecs::message::Messages<PromptAnswered>>())
+        .map(|a| (a.prompt, a.client, a.actor, a.answer.clone()))
+        .collect();
+    for (prompt, client, mob, answer) in answered {
+        let Some(RenameAsk { assembly, naming }) = world.get::<RenameAsk>(prompt).copied() else {
+            continue;
+        };
+        if world.get::<BotAssembly>(assembly).is_none()
+            || !crate::storage::in_reach(world, mob, assembly)
+        {
+            continue;
+        }
+        let current = crate::examine::name_of(world, assembly);
+        match (naming, answer) {
+            (false, Some(PromptAnswer::Item(0))) => {
+                let prompt = ask_world(
+                    world,
+                    Ask::new(
+                        client,
+                        mob,
+                        "Object Name",
+                        format!("What do you want to name {current}?"),
+                        PromptKind::Text {
+                            default: current,
+                            max_length: MAX_NAME_LEN,
+                            multiline: false,
+                        },
+                    ),
+                );
+                world.entity_mut(prompt).insert(RenameAsk {
+                    assembly,
+                    naming: true,
+                });
+            }
+            (false, Some(PromptAnswer::Item(1))) => {
+                // `rename_reset`: `created_name = initial(created_name)`.
+                if let Some(old) = world.get::<Renamed>(assembly).cloned() {
+                    set_shown_name(world, assembly, &old.original);
+                    world.entity_mut(assembly).remove::<Renamed>();
+                }
+                let initial = default_name(&path(world, assembly)).to_owned();
+                if let Some(mut a) = world.get_mut::<BotAssembly>(assembly) {
+                    a.created_name = initial;
+                }
+                tell(
+                    world,
+                    client,
+                    Span::Notice,
+                    format!("You have successfully reset {current}'s name."),
+                );
+            }
+            (true, Some(PromptAnswer::Text(text))) => {
+                let input = crate::records::console::sanitize(&text, MAX_NAME_LEN as usize);
+                if input.is_empty() || input == current {
+                    tell(
+                        world,
+                        client,
+                        Span::Notice,
+                        format!("You changed {current} to... well... {current}."),
+                    );
+                    continue;
+                }
+                let original = world
+                    .get::<Renamed>(assembly)
+                    .map_or_else(|| current.clone(), |r| r.original.clone());
+                world.entity_mut(assembly).insert(Renamed { original });
+                // `nameformat`: the bot will take this name.
+                if let Some(mut a) = world.get_mut::<BotAssembly>(assembly) {
+                    a.created_name = input.clone();
+                }
+                set_shown_name(world, assembly, &input);
+                tell(
+                    world,
+                    client,
+                    Span::Notice,
+                    format!("You have successfully renamed the {current} to {input}."),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The atom's shown name, its description kept.
+fn set_shown_name(world: &mut World, e: Entity, name: &str) {
+    let desc = world
+        .get::<ss13_mapload::DmName>(e)
+        .map(|n| n.desc.clone())
+        .unwrap_or_default();
+    world.entity_mut(e).insert(ss13_mapload::DmName {
+        name: name.to_owned(),
+        desc,
+    });
 }
 
 #[cfg(test)]

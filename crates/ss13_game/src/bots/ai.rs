@@ -1351,6 +1351,17 @@ fn extinguish(ctx: &mut AiCtx) -> Perform {
         return RUNNING;
     }
     let emagged = bot(ctx).is_some_and(Bot::emagged);
+    // `spray_water`: the spraying flick.
+    let stationary = bot(ctx).is_some_and(|b| b.firebot_flags & FIREBOT_STATIONARY_MODE != 0);
+    super::flick(
+        ctx.world,
+        ctx.pawn,
+        if stationary {
+            "firebots_use"
+        } else {
+            "firebot1_use"
+        },
+    );
     match target {
         // The extinguisher's water (`/datum/reagent/water/expose_mob`), or the emagged
         // firebot's chlorine trifluoride.
