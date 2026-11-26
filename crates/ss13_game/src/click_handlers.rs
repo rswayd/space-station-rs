@@ -83,6 +83,7 @@
 //! | 2700 | `radio::attack_self` |
 //! | 2800 | `martial::attack_self` |
 //! | 2900 | `botany::attack_self` |
+//! | 2983 | `storage_quick::mass_empty` (a bag or belt with `allow_quick_empty` empties onto the tile) |
 //! | 2993 | `fancy::attack_self` (a donut, egg or cigarette box opens, closes or folds) |
 //! | 2999 | `service::sparring` contract menu |
 //! | 3000 | `service::server::attack_self` |
@@ -368,6 +369,7 @@
 //! | 3595 | `furniture::fold_emergency_bed` (right click: an empty emergency bed folds into the hands) |
 //! | 3605 | `genetics::dna_vault` (the DNA vault's window) |
 //! | 3613 | `minigames::basketball::empty_hand` (a ball its scorer may not pick up yet, a grabbed mob dunked into a hoop) |
+//! | 3623 | `storage_quick::open_secondary` (right click: a storage within reach opens) |
 //!
 //! [`ClickPhase::HeldOnTarget`] (a world click with the active hand's item; tg
 //! `item_interaction`, `interact_with_atom`, `pre_attack`, `attackby`):
@@ -611,6 +613,7 @@
 //! | 4600 | core: a cyborg module or `NoDrop` item stops here |
 //! | 4650 | `lockbox::item_interaction` (`closets` plugin) |
 //! | 4700 | core: a storage takes the held item |
+//! | 4713 | `storage_quick::gather` (a held bag with `allow_quick_gather` picks up an item or its tile) |
 //! | 4745 | `extinguisher::spray_click` (far clicks: `RangedClick`) |
 //! | 4753 | `devices::laser_pointer::laser_act` (shining at what is clicked; far clicks: `RangedClick`) |
 //! | 4759 | `service::photo::snap` (a camera takes a picture; far clicks: `RangedClick`) |

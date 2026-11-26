@@ -208,6 +208,8 @@ pub mod atmos_machinery;
 #[cfg(feature = "server")]
 pub mod away_shuttles;
 #[cfg(feature = "server")]
+pub mod bag_of_holding;
+#[cfg(feature = "server")]
 pub mod balloon;
 #[cfg(feature = "client")]
 pub mod balloon_client;
@@ -318,6 +320,8 @@ pub mod drag;
 pub mod dreams;
 #[cfg(feature = "server")]
 pub mod drugs;
+#[cfg(feature = "server")]
+pub mod duffelbag;
 #[cfg(feature = "server")]
 pub mod effects;
 #[cfg(feature = "server")]
@@ -731,6 +735,8 @@ pub mod storage;
 #[cfg(feature = "client")]
 pub mod storage_client;
 #[cfg(feature = "server")]
+pub mod storage_quick;
+#[cfg(feature = "server")]
 pub mod stove;
 #[cfg(feature = "server")]
 pub mod strip;
@@ -765,6 +771,8 @@ pub mod teleport;
 pub mod testing;
 #[cfg(feature = "server")]
 pub mod throw;
+#[cfg(feature = "server")]
+pub mod toolbox;
 #[cfg(feature = "server")]
 pub mod tools;
 #[cfg(feature = "server")]
@@ -803,6 +811,8 @@ pub mod votes_client;
 pub mod wall_damage;
 #[cfg(feature = "server")]
 pub mod wall_support;
+#[cfg(feature = "server")]
+pub mod wallet;
 #[cfg(feature = "server")]
 pub mod wallmount;
 #[cfg(feature = "server")]

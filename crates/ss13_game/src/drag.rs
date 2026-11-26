@@ -58,6 +58,8 @@ pub enum DragJob {
     /// A ctrl+click grab upgrade from `from` (`grippedby`, `crate::pull`); not a drag, but the
     /// same `do_after` plumbing.
     GrabUpgrade { from: crate::pull::GrabState },
+    /// A duffel bag zipped up (`zip`) or unzipped (`crate::duffelbag`); not a drag either.
+    Zipper { bag: Entity, zip: bool },
 }
 
 /// One end of a drag, resolved for the dragging mob.
@@ -417,6 +419,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: DragJob) 
         DragJob::FiremanCarry => crate::pull::carry::complete_fireman(world, mob, action),
         DragJob::Piggyback => crate::pull::carry::complete_piggyback(world, mob, action),
         DragJob::GrabUpgrade { from } => crate::pull::complete_upgrade(world, mob, action, from),
+        DragJob::Zipper { bag, zip } => crate::duffelbag::complete(world, mob, bag, zip),
         DragJob::LoadMicrowave { storage } => {
             let held = world.get::<Inventory>(mob).and_then(Inventory::active_item);
             if held == Some(storage) {

@@ -208,6 +208,8 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::smoking::examine_lines(world, target, &mut lines);
     crate::kitchen_ware::examine_lines(world, target, &mut lines);
     crate::fancy::examine_lines(world, target, &mut lines);
+    crate::wallet::examine_lines(world, target, &mut lines);
+    crate::duffelbag::examine_lines(world, target, &mut lines);
     crate::id_show::examine_lines(world, target, &mut lines);
     crate::toys::examine_lines(world, target, &mut lines);
     crate::toy_mechs::examine_lines(world, target, &mut lines);

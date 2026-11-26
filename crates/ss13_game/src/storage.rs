@@ -208,7 +208,11 @@ pub fn can_insert(world: &World, storage: Entity, item: Entity) -> Result<(), Re
     let candidate = Candidate {
         w_class: w_class(world, item),
         anchored: dm.anchored,
-        is_storage: world.get::<Storage>(item).is_some(),
+        // `allow_big_nesting` lifts the nesting rule.
+        is_storage: world.get::<Storage>(item).is_some()
+            && !world
+                .get::<DmStorage>(storage)
+                .is_some_and(|d| d.allow_big_nesting),
     };
     // tg `can_insert`: the storage type's `set_holdable` lists.
     let mut limits = *limits;
@@ -350,31 +354,36 @@ pub struct StorageStartup;
 
 impl Plugin for StorageServerPlugin {
     fn build(&self, app: &mut App) {
-        app.register_ui::<StorageUi>()
-            // After the jobs: the outfits' storage items fill from the same templates.
-            .add_systems(
-                Startup,
-                build_content_templates
-                    .in_set(StorageStartup)
-                    .after(crate::jobs::JobsStartup),
-            )
-            .add_systems(
-                MapInit,
-                init_storage
-                    .in_set(StorageStartup)
-                    .after(crate::jobs::JobsStartup),
-            )
-            .add_systems(
-                Update,
-                (
-                    storage_acts.in_set(UiSystems::Handle),
-                    refresh_views
-                        .after(crate::inventory::inventory_intents)
-                        .before(UiSystems::Open),
-                    close_lost_views.in_set(UiSystems::StatusHook),
-                ),
-            )
-            .add_observer(forget_view);
+        app.add_plugins((
+            crate::wallet::WalletPlugin,
+            crate::bag_of_holding::BagOfHoldingPlugin,
+            crate::storage_quick::StorageQuickPlugin,
+        ))
+        .register_ui::<StorageUi>()
+        // After the jobs: the outfits' storage items fill from the same templates.
+        .add_systems(
+            Startup,
+            build_content_templates
+                .in_set(StorageStartup)
+                .after(crate::jobs::JobsStartup),
+        )
+        .add_systems(
+            MapInit,
+            init_storage
+                .in_set(StorageStartup)
+                .after(crate::jobs::JobsStartup),
+        )
+        .add_systems(
+            Update,
+            (
+                storage_acts.in_set(UiSystems::Handle),
+                refresh_views
+                    .after(crate::inventory::inventory_intents)
+                    .before(UiSystems::Open),
+                close_lost_views.in_set(UiSystems::StatusHook),
+            ),
+        )
+        .add_observer(forget_view);
     }
 }
 
@@ -560,6 +569,8 @@ pub fn finish_item(world: &mut World, item: Entity, depth: u32) {
         }
     }
     crate::lockbox::init(world, item);
+    crate::duffelbag::init(world, item);
+    crate::toolbox::init(world, item);
 }
 
 /// tg `/obj/item/storage/Initialize` -> `PopulateContents`.
@@ -613,6 +624,8 @@ pub fn click_storage(world: &mut World, client: Entity, mob: Entity, storage: En
         return;
     };
     match inventory.active_item() {
+        // A zipped duffel bag unzips instead.
+        None if crate::duffelbag::attack_hand(world, client, mob, storage) => {}
         None => open_view(world, client, mob, storage),
         // An ID on a lockbox toggles its lock instead of going in.
         Some(held) if crate::lockbox::item_interaction(world, client, held, storage) => {}
@@ -625,17 +638,45 @@ pub fn click_storage(world: &mut World, client: Entity, mob: Entity, storage: En
 /// The active hand's `held` into `storage`, if it fits; otherwise tg's refusal balloon to the
 /// holder (`can_insert(messages = TRUE)`).
 pub fn insert_from_hand(world: &mut World, held: Entity, storage: Entity) -> bool {
-    if let Err(refusal) = can_insert(world, storage, held) {
-        if let Some(user) = world.get::<CarriedBy>(held).map(|c| c.0)
+    let user = world.get::<CarriedBy>(held).map(|c| c.0);
+    attempt_insert(world, held, storage, user, true)
+}
+
+/// tg `attempt_insert(item, user, override = !feedback, messages = feedback)`: `item` from
+/// wherever it is into `storage` if it fits. With `feedback`, a refusal shows its balloon to
+/// `user` and an insertion rustles (`item_insertion_feedback`).
+pub fn attempt_insert(
+    world: &mut World,
+    item: Entity,
+    storage: Entity,
+    user: Option<Entity>,
+    feedback: bool,
+) -> bool {
+    if let Some(user) = user
+        && crate::bag_of_holding::intercept(world, item, storage, user)
+    {
+        return false;
+    }
+    // `STORAGE_SOFT_LOCKED` (a zipped duffel bag): only forced insertions (kits, contents)
+    // get in, which go through `can_insert` directly.
+    let refused = if crate::duffelbag::is_zipped(world, storage) {
+        Err(Refusal::Locked)
+    } else {
+        can_insert(world, storage, item)
+    };
+    if let Err(refusal) = refused {
+        if feedback
+            && let Some(user) = user
             && let Some(text) = refusal_text(world, refusal, storage)
         {
             crate::balloon::balloon_alert(world, user, user, &text);
         }
         return false;
     }
-    put_inside(world, held, storage);
-    // `item_insertion_feedback`.
-    storage_sound(world, storage, StorageSound::Insert);
+    put_inside(world, item, storage);
+    if feedback {
+        storage_sound(world, storage, StorageSound::Insert);
+    }
     true
 }
 
@@ -652,7 +693,10 @@ pub enum StorageSound {
 // shortcut: storages the code makes without a `DmStorage` (holsters, pockets, MOD storage,
 // safes) are silent; give them their datum's sounds when they get one.
 pub fn storage_sound(world: &mut World, storage: Entity, which: StorageSound) {
-    let Some(dm) = world.get::<DmStorage>(storage).filter(|d| d.do_rustle) else {
+    let Some(dm) = world
+        .get::<DmStorage>(storage)
+        .filter(|d| d.do_rustle && !d.silent)
+    else {
         return;
     };
     let (sound, vary) = match which {
@@ -671,6 +715,9 @@ pub fn storage_sound(world: &mut World, storage: Entity, which: StorageSound) {
 /// tg `open_storage`: shows `storage` to `mob` if it can reach it.
 pub fn open_view(world: &mut World, client: Entity, mob: Entity, storage: Entity) {
     if !reachable(world, mob, storage) {
+        return;
+    }
+    if quickdraw(world, mob, storage) {
         return;
     }
     let mut entity = world.entity_mut(mob);
@@ -693,13 +740,53 @@ pub fn open_view(world: &mut World, client: Entity, mob: Entity, storage: Entity
     storage_sound(world, storage, StorageSound::Open);
 }
 
+/// `open_storage` of a `quickdraw` storage with the active hand empty: the first item goes into
+/// the hands instead (a full pair of hands drops it at the feet, `put_in_hands`). True when the
+/// storage drew (or had nothing to draw).
+fn quickdraw(world: &mut World, mob: Entity, storage: Entity) -> bool {
+    let Some(inventory) = world.get::<Inventory>(mob).cloned() else {
+        return false;
+    };
+    if !world.get::<DmStorage>(storage).is_some_and(|d| d.quickdraw)
+        || inventory.active_item().is_some()
+    {
+        return false;
+    }
+    let Some(item) = world
+        .get::<Stored>(storage)
+        .and_then(|s| s.items().first().copied())
+    else {
+        return true;
+    };
+    put_in_hands(world, mob, &inventory, item);
+    if world.get::<DmStorage>(storage).is_some_and(|d| d.silent) {
+        return true;
+    }
+    let (who, what, from) = (
+        crate::security::name_of(world, mob),
+        crate::security::name_of(world, item),
+        crate::security::name_of(world, storage),
+    );
+    crate::medical::visible(
+        world,
+        mob,
+        &format!("Вы достаёте {what} из {from}."),
+        &format!("{who} достаёт {what} из {from}!"),
+        ss13_shared::chat::Span::Warning,
+    );
+    true
+}
+
 /// Whether `mob` can reach into `storage` right now: it holds or wears it, or it lies on a tile
 /// next to the mob (tg `CanReach`), and it is not a locked lockbox (tg `locked` storage shows,
 /// gives and dumps nothing; locking it closes the views).
 /// A holster pinned to a jumpsuit is reached where the jumpsuit is.
 // shortcut: storages inside other storages are not opened (tg reaches into nested ones).
 pub fn reachable(world: &World, mob: Entity, storage: Entity) -> bool {
-    if world.get::<Storage>(storage).is_none() || crate::lockbox::is_locked(world, storage) {
+    if world.get::<Storage>(storage).is_none()
+        || crate::lockbox::is_locked(world, storage)
+        || crate::duffelbag::is_zipped(world, storage)
+    {
         return false;
     }
     let holder = crate::clothing::holsters::jumpsuit_of(world, storage).unwrap_or(storage);
@@ -1014,9 +1101,7 @@ fn dump_content_at(
             .map(|s| s.items().to_vec())
             .unwrap_or_default();
         for item in items {
-            if can_insert(world, dest, item).is_ok() {
-                put_inside(world, item, dest);
-            }
+            attempt_insert(world, item, dest, Some(actor.mob), true);
         }
         return;
     }
@@ -1046,17 +1131,32 @@ fn dump_content_at(
 pub const DUMP_DELAY_DS: f32 = 20.0;
 
 /// End of the dump `do_after`: tg `remove_all(dump_loc)`, if the user still reaches the storage.
-// shortcut: items land centered (tg offsets each by -8..8 pixels).
 pub fn complete_dump(world: &mut World, mob: Entity, storage: Entity, at: TilePos) {
     if !reachable(world, mob, storage) {
         return;
     }
+    remove_all(world, storage, at);
+}
+
+/// tg `remove_all(drop_loc)`: everything onto `at`, each item shifted by -8..8 pixels.
+pub fn remove_all(world: &mut World, storage: Entity, at: TilePos) {
     let items: Vec<Entity> = world
         .get::<Stored>(storage)
         .map(|s| s.items().to_vec())
         .unwrap_or_default();
     for item in items {
         take_out(world, item, at);
+        let offset = world
+            .get_resource_mut::<crate::combat::CombatRng>()
+            .map(|mut rng| [rng.range(0, 16) as i16 - 8, rng.range(0, 16) as i16 - 8]);
+        let base = world
+            .get::<ss13_mapload::DmAtom>(item)
+            .map_or([0, 0], |a| [a.pixel_x, a.pixel_y]);
+        if let Some(offset) = offset
+            && let Some(mut look) = world.get_mut::<Appearance>(item)
+        {
+            look.pixel_offset = [base[0] + offset[0], base[1] + offset[1]];
+        }
     }
 }
 
@@ -1229,6 +1329,38 @@ mod tests {
         put_inside(&mut world, tank, belt);
         let second = item(&mut world, "/obj/item/fish_tank", 4);
         assert_eq!(can_insert(&world, belt, second), Err(Refusal::Full));
+    }
+
+    #[test]
+    fn quickdraw_storages_draw_into_an_empty_hand() {
+        let mut world = World::new();
+        let mob = world.spawn_empty().id();
+        let boot = world
+            .spawn((
+                BOX,
+                DmStorage {
+                    quickdraw: true,
+                    silent: true,
+                    ..default()
+                },
+                CarriedBy(mob),
+            ))
+            .id();
+        let knife = world.spawn(StoredIn(boot)).id();
+        world.spawn(StoredIn(boot));
+        world.entity_mut(mob).insert(Inventory {
+            shoes: Some(boot),
+            ..default()
+        });
+        assert!(quickdraw(&mut world, mob, boot));
+        assert_eq!(world.get::<Inventory>(mob).unwrap().hands[0], Some(knife));
+        assert!(world.get::<StoredIn>(knife).is_none());
+        // A full active hand opens the storage instead.
+        assert!(!quickdraw(&mut world, mob, boot));
+        // A plain storage always opens.
+        let bag = world.spawn((BOX, DmStorage::default())).id();
+        world.get_mut::<Inventory>(mob).unwrap().hands[0] = None;
+        assert!(!quickdraw(&mut world, mob, bag));
     }
 
     #[test]
