@@ -31,6 +31,7 @@ mod clothing_core;
 mod combat;
 mod comms;
 mod construction;
+mod cooking_machines;
 mod crafting;
 mod crayons;
 mod cult;

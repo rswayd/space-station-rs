@@ -325,6 +325,12 @@ fn drag(world: &mut World, client: Entity, from: DragEnd, to: DragEnd) {
     {
         return;
     }
+    // `monkey_recycler/mouse_drop_receive`: a downed monkey stuffed in.
+    if let (End::World(over), End::World(_)) = (to, from)
+        && crate::monkey_recycler::mouse_drop_receive(world, actor, over, dragged)
+    {
+        return;
+    }
     // `transit_tube/station/mouse_drop_receive`: an unattached pod onto a station.
     if let (End::World(over), End::World(_)) = (to, from)
         && crate::transit_tubes::mouse_drop_receive(world, actor, over, dragged)

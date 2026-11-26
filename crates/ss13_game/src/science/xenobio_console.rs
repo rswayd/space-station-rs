@@ -18,7 +18,7 @@
 // HUD counter: the operator works the shortcuts on what it sees from the console (no camera
 // coverage check); the counts are told in chat. No loading cubes from bags or boxes, no
 // multitool linking (the recycler in the console's area is linked, as at roundstart), no
-// recycler part tiers (`cube_production` 0.2), no power use, no suction animation.
+// power use, no suction animation.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -41,8 +41,6 @@ const MONKEY_CUBE: &str = "/obj/item/food/monkeycube";
 const SLIME_POTION: &str = "/obj/item/slimepotion/slime";
 /// `max_slimes`.
 pub const MAX_SLIMES: usize = 5;
-/// `/obj/machinery/monkey_recycler::cube_production` with tier 1 parts.
-pub const CUBE_PRODUCTION: f32 = 0.2;
 /// `CONFIG_GET(number/monkeycap)` default.
 const MONKEY_CAP: usize = 64;
 /// `XENOBIOLOGY_COMPATIBLE`.
@@ -266,7 +264,7 @@ fn is_slime(world: &World, e: Entity) -> bool {
             .is_some_and(|m| is_under(&m.path, SLIME))
 }
 
-fn is_monkey(world: &World, e: Entity) -> bool {
+pub fn is_monkey(world: &World, e: Entity) -> bool {
     world.get::<Species>(e).map(|s| s.0) == Some(SpeciesId::Monkey)
 }
 
@@ -324,8 +322,8 @@ fn operator_click(world: &mut World, click: XenoConsoleClick) {
     } else if modifiers.ctrl && slime {
         slime_scan(world, client, target);
     } else if modifiers.ctrl && monkey {
-        if can_recycle(world, client, console) {
-            recycle_monkey(world, client, console, target);
+        if let Some(recycler) = can_recycle(world, client, console) {
+            recycle_monkey(world, client, console, recycler, target);
         }
     } else if modifiers.ctrl {
         if !recycle_monkeys_on_turf(world, client, console, target_pos) {
@@ -452,31 +450,29 @@ pub fn feed_slime(world: &mut World, client: Entity, console: Entity, pos: TileP
     );
 }
 
-/// `can_recycle_monkeys`: a monkey recycler in the console's area.
-fn can_recycle(world: &mut World, client: Entity, console: Entity) -> bool {
-    let Some(&home) = world.get::<TilePos>(console) else {
-        return false;
-    };
+/// `can_recycle_monkeys`: the monkey recycler in the console's area.
+fn can_recycle(world: &mut World, client: Entity, console: Entity) -> Option<Entity> {
+    let &home = world.get::<TilePos>(console)?;
     let area = crate::bots::area_name(world, home);
-    let recyclers: Vec<TilePos> = world
-        .query::<(&DmObj, &TilePos)>()
+    let recyclers: Vec<(Entity, TilePos)> = world
+        .query::<(Entity, &DmObj, &TilePos)>()
         .iter(world)
-        .filter(|(o, _)| is_under(&o.path, RECYCLER))
-        .map(|(_, &p)| p)
+        .filter(|(_, o, _)| is_under(&o.path, RECYCLER))
+        .map(|(e, _, &p)| (e, p))
         .collect();
-    if recyclers
+    let found = recyclers
         .into_iter()
-        .any(|p| crate::bots::area_name(world, p) == area)
-    {
-        return true;
+        .find(|&(_, p)| crate::bots::area_name(world, p) == area)
+        .map(|(e, _)| e);
+    if found.is_none() {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Нет подключённого переработчика обезьян.",
+        );
     }
-    tell(
-        world,
-        client,
-        Span::Warning,
-        "Нет подключённого переработчика обезьян.",
-    );
-    false
+    found
 }
 
 /// `can_recycle_target_monkey`: a dead monkey.
@@ -487,7 +483,13 @@ fn recyclable(world: &World, e: Entity) -> bool {
 }
 
 /// `recycle_monkey`.
-pub fn recycle_monkey(world: &mut World, client: Entity, console: Entity, monkey: Entity) -> bool {
+pub fn recycle_monkey(
+    world: &mut World,
+    client: Entity,
+    console: Entity,
+    recycler: Entity,
+    monkey: Entity,
+) -> bool {
     if !recyclable(world, monkey) {
         tell(world, client, Span::Warning, "Это не мёртвая обезьяна!");
         return false;
@@ -504,8 +506,9 @@ pub fn recycle_monkey(world: &mut World, client: Entity, console: Entity, monkey
             crate::sound::PlaySound::new(pos, SUCK_SOUND, 50.0, true),
         );
     }
+    let production = crate::monkey_recycler::cube_production(world, recycler);
     if let Some(mut c) = world.get_mut::<XenoConsole>(console) {
-        c.monkeys = ((c.monkeys + CUBE_PRODUCTION) * 10.0).round() / 10.0;
+        c.monkeys = ((c.monkeys + production) * 10.0).round() / 10.0;
     }
     world.despawn(monkey);
     true
@@ -525,11 +528,14 @@ fn recycle_monkeys_on_turf(
         .copied()
         .filter(|&e| recyclable(world, e))
         .collect();
-    if monkeys.is_empty() || !can_recycle(world, client, console) {
+    if monkeys.is_empty() {
         return false;
     }
+    let Some(recycler) = can_recycle(world, client, console) else {
+        return false;
+    };
     for m in monkeys {
-        recycle_monkey(world, client, console, m);
+        recycle_monkey(world, client, console, recycler, m);
     }
     true
 }

@@ -6,14 +6,14 @@
 //!   of the machine's `cup_type`, a full sugar, sweetener or creamer pack go into its
 //!   compartments (15 cups, 10 of each pack), a cartridge swaps in. The Impressa takes dried
 //!   coffee beans instead of cartridges, one by one or from a coffee pack (10 at most).
-//! - An empty hand opens tg's radial menu as a list (eject pot/cartridge, brew, take a cup or a
-//!   pack); a right click takes the pot out. Nothing while brewing.
+//! - An empty hand opens tg's radial menu (eject pot/cartridge, brew, take a cup or a pack; a
+//!   single option is picked at once); a right click takes the pot out. Nothing while brewing.
 //! - Brewing (`try_brew`: a cartridge with charges or beans, a pot not full, power) uses
 //!   `active_power_usage × brew time`, adds 120 coffee to the pot at once (the Impressa: the
 //!   bean's reagents that a fresh bean does not have, then coffee up to 120) and is busy for
-//!   `brew_time / speed` (`speed`: the micro-lasers' tier sum).
-// shortcut: no sounds, steam particles, or examining from the radial menu; the cups and packs put
-// back are counted and deleted, as tg keeps them unreachable inside.
+//!   `brew_time / speed` (`speed`: the micro-lasers' tier sum), with the brewing sound.
+// shortcut: no steam particles (no BYOND particles client-side), no AI-only "Examine" option; the
+// cups and packs put back are counted and deleted, as tg keeps them unreachable inside.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -21,14 +21,13 @@ use ss13_mapload::{DmAtom, DmFood, DmItem, DmPower, IconIndex};
 use ss13_reagents::is_under;
 use ss13_shared::chat::Span;
 use ss13_shared::{Appearance, Overlay, TilePos};
-use ss13_tgui::prompt::{Ask, PromptAnswer, PromptAnswered, PromptKind, ask_world};
+use ss13_tgui::prompt::{PromptAnswer, PromptAnswered, RadialChoice};
 
 use crate::chem::{Chem, Reagents, name_of};
 use crate::combat::CombatMode;
 use crate::inventory::CarriedBy;
 use crate::stock_parts::PartKind;
 use crate::storage::{Stored, put_inside};
-use crate::tools::tell;
 
 pub const COFFEEMAKER_ROOT: &str = "/obj/machinery/coffeemaker";
 const IMPRESSA: &str = "/obj/machinery/coffeemaker/impressa";
@@ -38,6 +37,8 @@ const CARTRIDGE: &str = "/obj/item/coffee_cartridge";
 const COFFEE_CUP: &str = "/obj/item/reagent_containers/cup/glass/coffee_cup";
 const IMPRESSA_CUP: &str = "/obj/item/reagent_containers/cup/glass/coffee";
 const IMPRESSA_CUP_OUT: &str = "/obj/item/reagent_containers/cup/glass/coffee/no_lid";
+const RADIAL_DMI: &str = "icons/hud/radial_coffee.dmi";
+const BREW_SOUND: &str = "sound/machines/coffeemaker_brew.ogg";
 const SUGAR: &str = "/obj/item/reagent_containers/condiment/pack/sugar";
 const SWEETENER: &str = "/obj/item/reagent_containers/condiment/pack/astrotame";
 const CREAMER: &str = "/obj/item/reagent_containers/condiment/creamer";
@@ -99,6 +100,19 @@ impl Choice {
             Self::TakeSugar => "Взять сахар",
             Self::TakeSweetener => "Взять подсластитель",
             Self::TakeCreamer => "Взять сливки",
+        }
+    }
+
+    /// Its slice in `icons/hud/radial_coffee.dmi`.
+    fn icon(self) -> &'static str {
+        match self {
+            Self::EjectPot => "radial_eject_pot",
+            Self::EjectCartridge => "radial_eject_cartridge",
+            Self::Brew => "radial_brew",
+            Self::TakeCup => "radial_take_cup",
+            Self::TakeSugar => "radial_take_sugar",
+            Self::TakeSweetener => "radial_take_sweetener",
+            Self::TakeCreamer => "radial_take_creamer",
         }
     }
 }
@@ -228,7 +242,7 @@ fn take_from_hand(world: &mut World, mob: Entity, held: Entity, into: Entity) {
 /// tg `item_interaction`. True when the click was the coffeemaker's.
 pub fn item_interaction(
     world: &mut World,
-    client: Entity,
+    _client: Entity,
     mob: Entity,
     held: Entity,
     e: Entity,
@@ -249,7 +263,7 @@ pub fn item_interaction(
             crate::cooking::give_to(world, mob, e, old);
         }
         set(world, e, |m| m.pot = Some(held));
-        tell(world, client, Span::Notice, "кофейник вставлен");
+        alert(world, mob, e, "кофейник вставлен");
         return true;
     }
     let cup_type = if maker.impressa {
@@ -262,14 +276,9 @@ pub fn item_interaction(
             .get::<Reagents>(held)
             .is_some_and(|r| r.0.total_volume > 0.0)
         {
-            tell(world, client, Span::Warning, "чашка должна быть пустой!");
+            alert(world, mob, e, "чашка должна быть пустой!");
         } else if maker.cups >= MAX_CUPS {
-            tell(
-                world,
-                client,
-                Span::Warning,
-                "отделение для чашек заполнено!",
-            );
+            alert(world, mob, e, "отделение для чашек заполнено!");
         } else {
             world.despawn(held);
             set(world, e, |m| m.cups += 1);
@@ -301,9 +310,9 @@ pub fn item_interaction(
             continue;
         }
         if !full_pack(world, held) {
-            tell(world, client, Span::Warning, "пачка должна быть полной!");
+            alert(world, mob, e, "пачка должна быть полной!");
         } else if count >= MAX_PACKS {
-            tell(world, client, Span::Warning, full);
+            alert(world, mob, e, full);
         } else {
             world.despawn(held);
             set(world, e, add);
@@ -316,28 +325,23 @@ pub fn item_interaction(
             crate::cooking::give_to(world, mob, e, old);
         }
         set(world, e, |m| m.cartridge = Some(held));
-        tell(world, client, Span::Notice, "картридж вставлен");
+        alert(world, mob, e, "картридж вставлен");
         return true;
     }
     if maker.impressa && is_under(&path, BEAN) {
         if maker.beans.len() >= BEAN_CAPACITY {
-            tell(world, client, Span::Warning, "емкость для кофе заполнена!");
+            alert(world, mob, e, "емкость для кофе заполнена!");
         } else if world.get::<crate::food::Dried>(held).is_none() {
-            tell(
-                world,
-                client,
-                Span::Warning,
-                "кофейные зерна должны быть сухими!",
-            );
+            alert(world, mob, e, "кофейные зерна должны быть сухими!");
         } else {
             take_from_hand(world, mob, held, e);
             set(world, e, |m| m.beans.push(held));
-            tell(world, client, Span::Notice, "добавлено кофе");
+            alert(world, mob, e, "добавлено кофе");
         }
         return true;
     }
     if maker.impressa && is_under(&path, COFFEEPACK) {
-        load_pack(world, client, held, e);
+        load_pack(world, mob, held, e);
         return true;
     }
     false
@@ -345,12 +349,12 @@ pub fn item_interaction(
 
 /// The Impressa's coffee pack branch: its dried beans until the grinder is full; a bean that is
 /// not dried stops the loading (tg returns at once).
-fn load_pack(world: &mut World, client: Entity, pack: Entity, e: Entity) {
+fn load_pack(world: &mut World, mob: Entity, pack: Entity, e: Entity) {
     if world
         .get::<CoffeeMaker>(e)
         .is_some_and(|m| m.beans.len() >= BEAN_CAPACITY)
     {
-        tell(world, client, Span::Warning, "емкость для кофе заполнена!");
+        alert(world, mob, e, "емкость для кофе заполнена!");
         return;
     }
     let inside: Vec<Entity> = world
@@ -380,7 +384,12 @@ fn load_pack(world: &mut World, client: Entity, pack: Entity, e: Entity) {
     } else {
         "нет зёрен!"
     };
-    tell(world, client, Span::Notice, text);
+    alert(world, mob, e, text);
+}
+
+/// `balloon_alert(user, text)` over the machine.
+fn alert(world: &mut World, mob: Entity, e: Entity, text: &str) {
+    crate::balloon::balloon_alert(world, mob, e, text);
 }
 
 fn set(world: &mut World, e: Entity, f: impl FnOnce(&mut CoffeeMaker)) {
@@ -402,6 +411,9 @@ pub fn interact(world: &mut World, client: Entity, mob: Entity, e: Entity, right
         if let Some(pot) = maker.pot {
             set(world, e, |m| m.pot = None);
             crate::cooking::give_to(world, mob, e, pot);
+            alert(world, mob, e, "coffeepot returned");
+        } else {
+            alert(world, mob, e, "no coffeepot to remove!");
         }
         return true;
     }
@@ -424,34 +436,40 @@ pub fn interact(world: &mut World, client: Entity, mob: Entity, e: Entity, right
         }
     }
     if let [only] = options[..] {
-        choose(world, client, mob, e, only);
+        choose(world, mob, e, only);
         return true;
     }
-    let items = options.iter().map(|c| c.label().to_owned()).collect();
-    let prompt = ask_world(
+    let choices = options
+        .iter()
+        .map(|c| RadialChoice {
+            name: c.label().to_owned(),
+            icon: crate::radial::icon_of(world, RADIAL_DMI, c.icon()),
+        })
+        .collect();
+    let title = name_of(world, e);
+    if let Some(prompt) = crate::radial::show(
         world,
-        Ask::new(
+        crate::radial::RadialMenu {
             client,
-            mob,
-            name_of(world, e),
-            "",
-            PromptKind::List {
-                items,
-                default: None,
-            },
-        ),
-    );
-    world.entity_mut(prompt).insert(MenuFor(e, options));
+            actor: mob,
+            anchor: e,
+            title,
+            choices,
+            require_near: true,
+        },
+    ) {
+        world.entity_mut(prompt).insert(MenuFor(e, options));
+    }
     true
 }
 
 /// The menu's answers, revalidated (`brewing`, `can_perform_action`).
 fn menu_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswered>>) {
-    let answers: Vec<(Entity, Entity, Entity, Option<PromptAnswer>)> = cursor
+    let answers: Vec<(Entity, Entity, Option<PromptAnswer>)> = cursor
         .read(world.resource::<Messages<PromptAnswered>>())
-        .map(|a| (a.prompt, a.client, a.actor, a.answer.clone()))
+        .map(|a| (a.prompt, a.actor, a.answer.clone()))
         .collect();
-    for (prompt, client, actor, answer) in answers {
+    for (prompt, actor, answer) in answers {
         let Some(MenuFor(e, options)) = world.get::<MenuFor>(prompt).cloned() else {
             continue;
         };
@@ -461,20 +479,18 @@ fn menu_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswere
         let Some(&choice) = options.get(i) else {
             continue;
         };
-        let able = world.get::<crate::health::Stat>(actor) == Some(&crate::health::Stat::Conscious)
-            && !crate::status_effects::incapacitation(world, actor).incapacitated
-            && world.get_entity(e).is_ok()
-            && crate::storage::in_reach(world, actor, e)
+        let able = world.get_entity(e).is_ok()
+            && crate::radial::can_still_use(world, actor, e)
             && world
                 .get::<CoffeeMaker>(e)
                 .is_some_and(|m| m.brewing_until.is_none());
         if able {
-            choose(world, client, actor, e, choice);
+            choose(world, actor, e, choice);
         }
     }
 }
 
-fn choose(world: &mut World, client: Entity, mob: Entity, e: Entity, choice: Choice) {
+fn choose(world: &mut World, mob: Entity, e: Entity, choice: Choice) {
     let Some(maker) = world.get::<CoffeeMaker>(e).cloned() else {
         return;
     };
@@ -493,6 +509,7 @@ fn choose(world: &mut World, client: Entity, mob: Entity, e: Entity, choice: Cho
             if let Some(pot) = maker.pot {
                 set(world, e, |m| m.pot = None);
                 crate::cooking::give_to(world, mob, e, pot);
+                alert(world, mob, e, "coffeepot returned");
             }
         }
         Choice::EjectCartridge => {
@@ -501,7 +518,7 @@ fn choose(world: &mut World, client: Entity, mob: Entity, e: Entity, choice: Cho
                 crate::cooking::give_to(world, mob, e, c);
             }
         }
-        Choice::Brew => brew(world, client, e),
+        Choice::Brew => brew(world, mob, e),
         Choice::TakeCup if maker.cups > 0 => {
             let cup = if maker.impressa {
                 IMPRESSA_CUP_OUT
@@ -510,6 +527,9 @@ fn choose(world: &mut World, client: Entity, mob: Entity, e: Entity, choice: Cho
             };
             if take(world, cup) {
                 set(world, e, |m| m.cups -= 1);
+                if maker.impressa {
+                    crate::balloon::balloon_alert_to_viewers(world, e, "чашка взята!", None, &[]);
+                }
             }
         }
         Choice::TakeSugar if maker.sugar > 0 && take(world, SUGAR) => {
@@ -525,45 +545,62 @@ fn choose(world: &mut World, client: Entity, mob: Entity, e: Entity, choice: Cho
     }
 }
 
-/// `try_brew` failures, `None` when it can brew.
-fn brew_problem(world: &World, maker: &CoffeeMaker, e: Entity) -> Option<&'static str> {
+/// `try_brew` failures, `None` when it can brew; the Impressa tells everyone who sees it.
+fn brew_problem(world: &World, maker: &CoffeeMaker, e: Entity) -> Option<String> {
+    let pot = maker.pot;
+    let full = pot
+        .and_then(|p| world.get::<Reagents>(p))
+        .is_none_or(|r| r.0.total_volume >= r.0.maximum_volume);
+    let unpowered = world.get::<crate::power::Unpowered>(e).is_some();
     if maker.impressa {
-        if maker.beans.is_empty() {
-            return Some("нет кофейных зерен!");
-        }
-    } else {
-        let Some(cartridge) = maker.cartridge else {
-            return Some("не вставлен картридж для кофе!");
+        // `coffeepot.declent_ru` of a missing pot is a runtime in tg: the plain text here.
+        return if maker.beans.is_empty() {
+            Some("нет кофейных зерен!".to_owned())
+        } else if pot.is_none() {
+            Some("нет кофейника внутри!".to_owned())
+        } else if unpowered {
+            Some(format!("{} без питания!", name_of(world, e)))
+        } else if full {
+            Some(format!(
+                "{} уже полон!",
+                pot.map(|p| name_of(world, p)).unwrap_or_default()
+            ))
+        } else {
+            None
         };
-        if world
-            .get::<Cartridge>(cartridge)
-            .is_none_or(|c| c.charges < 1)
-        {
-            return Some("кофейный картридж пуст!");
-        }
     }
-    let Some(pot) = maker.pot else {
-        return Some("нет кофейника внутри!");
+    let Some(cartridge) = maker.cartridge else {
+        return Some("не вставлен картридж для кофе!".to_owned());
     };
-    if world.get::<crate::power::Unpowered>(e).is_some() {
-        return Some("кофеварка обесточена!");
-    }
     if world
-        .get::<Reagents>(pot)
-        .is_none_or(|r| r.0.total_volume >= r.0.maximum_volume)
+        .get::<Cartridge>(cartridge)
+        .is_none_or(|c| c.charges < 1)
     {
-        return Some("кофейник уже полон!");
+        return Some("кофейный картридж пуст!".to_owned());
+    }
+    if pot.is_none() {
+        return Some("нет кофейника внутри!".to_owned());
+    }
+    if unpowered {
+        return Some("кофеварка обесточена!".to_owned());
+    }
+    if full {
+        return Some("кофейник уже полон!".to_owned());
     }
     None
 }
 
 /// `brew`: `operate_for(brew_time)` and the coffee into the pot.
-fn brew(world: &mut World, client: Entity, e: Entity) {
+fn brew(world: &mut World, mob: Entity, e: Entity) {
     let Some(maker) = world.get::<CoffeeMaker>(e).cloned() else {
         return;
     };
     if let Some(problem) = brew_problem(world, &maker, e) {
-        tell(world, client, Span::Warning, problem);
+        if maker.impressa {
+            crate::balloon::balloon_alert_to_viewers(world, e, &problem, None, &[]);
+        } else {
+            alert(world, mob, e, &problem);
+        }
         return;
     }
     let Some(pot) = maker.pot else {
@@ -577,6 +614,13 @@ fn brew(world: &mut World, client: Entity, e: Entity) {
     let watts = world
         .get::<DmPower>(e)
         .map_or(0.0, |p| p.active_power_usage);
+    // `operate_for`: the sound, then the energy.
+    if let Some(&pos) = world.get::<TilePos>(e) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, BREW_SOUND, 20.0, true),
+        );
+    }
     crate::kitchen::machine_use_energy(world, e, watts * secs);
     let until = now(world) + secs / speed(world, e);
     let Some(chem) = world.get_resource::<Chem>().map(|c| c.0.clone()) else {

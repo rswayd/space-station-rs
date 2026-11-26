@@ -146,7 +146,7 @@ pub enum Family {
     Bouldertech,
 }
 
-const FAMILIES: [(&str, Family); 54] = [
+const FAMILIES: [(&str, Family); 55] = [
     (CELL_CHARGER, Family::Charger),
     (RECHARGER, Family::Charger),
     (crate::kitchen::MICROWAVE_ROOT, Family::Kitchen),
@@ -158,6 +158,7 @@ const FAMILIES: [(&str, Family); 54] = [
     (crate::gibber::GIBBER_ROOT, Family::Kitchen),
     (crate::coffee::COFFEEMAKER_ROOT, Family::Kitchen),
     (crate::stove::STOVE_ROOT, Family::Kitchen),
+    (crate::monkey_recycler::RECYCLER, Family::Kitchen),
     (crate::chem_dispenser::DISPENSER_ROOT, Family::ChemDispenser),
     (crate::smartfridge::FRIDGE_ROOT, Family::SmartFridge),
     (crate::chem_master::MASTER_ROOT, Family::ChemMaster),

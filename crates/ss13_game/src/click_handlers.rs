@@ -245,6 +245,7 @@
 //! | 600 | `cooking::interact` |
 //! | 700 | `smartfridge::interact` |
 //! | 800 | `gibber::interact` |
+//! | 804 | `monkey_recycler::interact` (the cubes out) |
 //! | 900 | `coffee::interact` |
 //! | 1000 | `stove::interact` |
 //! | 1100 | `barsign::interact` |
@@ -472,6 +473,7 @@
 //! | 1590 | `teapot::item_interaction` (before `machine_frame` takes it apart) |
 //! | 1591 | `service::slots` (coins, holochips, multitool and emag on a slot machine) |
 //! | 1593 | `devices::door_remote::use_on` (a door remote on a door or turf next to the user; far clicks: `RangedClick`) |
+//! | 1594 | `monkey_recycler::tool_act` (multitool buffer, prying an unpowered recycler open) |
 //! | 1595 | `science::bitrunning::avatar::crowbar_act` (prying a netpod open) |
 //! | 1597 | `science::quantum_pad::item_interaction` (multitool links, keycards) |
 //! | 1599 | `eng_machines::sheetifier::item_interaction` (meat in, wrench) |

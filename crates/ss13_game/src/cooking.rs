@@ -21,8 +21,7 @@
 //! - What nothing bakes or grills burns (`fire_act(1000)`, [`scorch`]): 20 damage a tick until
 //!   it is ash; a griddle uses its active power only for those, as tg does, and exposes its tile
 //!   to 800 K.
-// shortcut: no sounds but the looping ones (`crate::looping_sound`), smoke particles, emissive
-// light, grilling by hot air, the `burning` component of burning items, pancake batter on a
+// shortcut: no smoke particles (no BYOND particles client-side), grilling by hot air, the `burning` component of burning items, pancake batter on a
 // griddle, freeze cubes, dunking mobs in the fryer, the fryer's fishing spot or its `chem_temp`;
 // the tray and griddle contents are drawn as their base sprites. The range's burner is `crate::stove`.
 
@@ -30,6 +29,7 @@ use bevy::prelude::*;
 use ss13_mapload::{DmAtom, DmFood, DmItem, DmName, DmPower, IconIndex};
 use ss13_reagents::{Holder, Owner, flags, is_under};
 use ss13_shared::chat::Span;
+use ss13_shared::protocol::ClickModifiers;
 use ss13_shared::{Appearance, Overlay, TilePos};
 
 use crate::chem::{Chem, Reagents, name_of, visible};
@@ -50,6 +50,10 @@ pub const GRIDDLE_MAX_ITEMS: usize = 8;
 /// `OVEN_TRAY_X_OFFSET`, `OVEN_TRAY_Y_OFFSET`, `OVEN_LID_Y_OFFSET`.
 const TRAY_OFFSET: [i16; 2] = [-2, -16];
 const LID_OFFSET: i16 = -15;
+const OVEN_OPEN: &str = "sound/machines/oven/oven_open.ogg";
+const OVEN_CLOSE: &str = "sound/machines/oven/oven_close.ogg";
+/// `SFX_TRAY_INSERT`.
+const TRAY_INSERT: &str = "tray_insert";
 /// `FRYING_TIME_FRIED`, `_PERFECT`, `_BURNT`, `_WARNING`, deciseconds.
 pub const FRYING_TIME_FRIED: f32 = 150.0;
 pub const FRYING_TIME_PERFECT: f32 = 500.0;
@@ -138,7 +142,7 @@ impl Plugin for CookingServerPlugin {
         // Food on a mob (eating) and tools on food (slicing); before chem.
         app.add_click_handler(ClickPhase::HeldOnTarget, 1900, |w, c| {
             c.held.is_some_and(|h| {
-                crate::cooking::item_interaction(w, c.client, c.mob, h, c.target, c.modifiers.pixel)
+                crate::cooking::item_interaction(w, c.client, c.mob, h, c.target, c.modifiers)
             })
         });
         app.add_systems(
@@ -258,13 +262,13 @@ pub fn item_interaction(
     mob: Entity,
     held: Entity,
     target: Entity,
-    pixel: Option<[i8; 2]>,
+    modifiers: ClickModifiers,
 ) -> bool {
     if world.get::<Oven>(target).is_some() {
-        return oven_item(world, client, mob, held, target);
+        return oven_item(world, client, mob, held, target, modifiers);
     }
     if world.get::<Griddle>(target).is_some() {
-        return griddle_item(world, client, mob, held, target, pixel);
+        return griddle_item(world, client, mob, held, target, modifiers.pixel);
     }
     if world.get::<DeepFryer>(target).is_some() {
         return fryer_item(world, client, mob, held, target);
@@ -341,26 +345,47 @@ pub(crate) fn from_hand(world: &mut World, item: Entity, into: Entity) {
 
 // --- Oven --------------------------------------------------------------------------------
 
-fn oven_item(world: &mut World, client: Entity, mob: Entity, held: Entity, e: Entity) -> bool {
+fn oven_item(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    e: Entity,
+    modifiers: ClickModifiers,
+) -> bool {
     let oven = world.get::<Oven>(e).cloned().expect("checked");
     if oven.open
         && let Some(tray) = oven.tray
     {
+        // `oven_tray/item_interaction_secondary`: the tray's food into the storage.
+        if is_storage(world, held) && modifiers.right {
+            for item in contents(world, tray) {
+                world
+                    .entity_mut(item)
+                    .remove::<crate::kitchen_ware::OnPlate>();
+                put_inside(world, item, held);
+            }
+            refresh_look(world, e);
+            return true;
+        }
         if is_storage(world, held) {
             crate::kitchen::handle_dumping(world, client, mob, held, e);
             return true;
         }
         // The open tray takes the item (`plate/item_interaction` -> `AddToPlate`).
-        if world.get::<DmFood>(held).is_none() {
-            return false;
-        }
-        if contents(world, tray).len() >= TRAY_MAX_ITEMS {
-            tell(world, client, Span::Warning, "заполнено!");
-            return true;
-        }
-        from_hand(world, held, tray);
+        // The click is on the oven; the tray is drawn at `TRAY_OFFSET` in it.
+        let on_tray = ClickModifiers {
+            pixel: modifiers.pixel.map(|[x, y]| {
+                [
+                    x.saturating_sub(TRAY_OFFSET[0] as i8),
+                    y.saturating_sub(TRAY_OFFSET[1] as i8),
+                ]
+            }),
+            ..modifiers
+        };
+        let placed = crate::kitchen_ware::add_to_plate(world, mob, held, tray, on_tray);
         refresh_look(world, e);
-        return true;
+        return placed;
     }
     if !oven.open || oven.tray.is_some() || !is_under(&item_path(world, held), OVEN_TRAY) {
         return false;
@@ -370,6 +395,8 @@ fn oven_item(world: &mut World, client: Entity, mob: Entity, held: Entity, e: En
     if let Some(mut o) = world.get_mut::<Oven>(e) {
         o.tray = Some(held);
     }
+    // `add_tray_to_oven`.
+    play(world, e, TRAY_INSERT, 50.0);
     tell(
         world,
         client,
@@ -396,13 +423,24 @@ fn toggle_oven(world: &mut World, client: Entity, e: Entity) {
         o.open = open;
     }
     let name = name_of(world, e);
-    let text = if open {
-        format!("Вы открываете {name}.")
+    let (text, sound) = if open {
+        (format!("Вы открываете {name}."), OVEN_OPEN)
     } else {
-        format!("Вы закрываете {name}.")
+        (format!("Вы закрываете {name}."), OVEN_CLOSE)
     };
+    play(world, e, sound, 75.0);
     tell(world, client, Span::Notice, text);
     refresh_look(world, e);
+}
+
+/// `playsound(src, sound, volume, TRUE)`.
+fn play(world: &mut World, e: Entity, sound: &str, volume: f32) {
+    if let Some(&pos) = world.get::<TilePos>(e) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, sound, volume, true),
+        );
+    }
 }
 
 /// tg `appears_active()`: closed, food on the tray, powered.
@@ -571,9 +609,14 @@ fn finish_cooking(
         name_of(world, made),
         name_of(world, machine),
     );
+    let on_plate = world.get::<crate::kitchen_ware::OnPlate>(item).copied();
     world.despawn(item);
     if let Some(tray) = tray {
         put_inside(world, made, tray);
+        // `baked_result.pixel_x = original_object.pixel_x` and `AddToPlate`.
+        if let Some(on_plate) = on_plate {
+            world.entity_mut(made).insert(on_plate);
+        }
         let text = if good {
             format!("Вы чувствуете, как {name} источает приятный запах.")
         } else {
@@ -1148,10 +1191,11 @@ fn item_overlays(world: &World, items: &[Entity], shift: [i16; 2]) -> Vec<Overla
             let look = world.get::<Appearance>(i)?;
             let mut o = Overlay::new(look.icon_state);
             o.color = look.color;
-            o.pixel_offset = [
-                look.pixel_offset[0] + shift[0],
-                look.pixel_offset[1] + shift[1],
-            ];
+            // Food on the tray is drawn at its plate offset (`pixel_w`, `pixel_z`).
+            let at = world
+                .get::<crate::kitchen_ware::OnPlate>(i)
+                .map_or(look.pixel_offset, |p| p.0);
+            o.pixel_offset = [at[0] + shift[0], at[1] + shift[1]];
             Some(o)
         })
         .collect()
@@ -1189,8 +1233,19 @@ pub fn refresh_look(world: &mut World, e: Entity) {
                 overlays.push(o);
                 overlays.extend(item_overlays(world, &contents(world, tray), TRAY_OFFSET));
             }
-        } else if let Some(id) = icon_state(world, e, &format!("{base_state}_lid_closed")) {
-            overlays.push(Overlay::new(id));
+        } else {
+            if let Some(id) = icon_state(world, e, &format!("{base_state}_lid_closed")) {
+                overlays.push(Overlay::new(id));
+            }
+            // `emissive_appearance(icon, "[base_icon_state]_light_mask")` with food on the tray.
+            if oven.tray.is_some_and(|t| !contents(world, t).is_empty())
+                && let Some(id) = icon_state(world, e, &format!("{base_state}_light_mask"))
+            {
+                overlays.push(Overlay {
+                    plane: Some(ss13_shared::EMISSIVE_PLANE),
+                    ..Overlay::new(id)
+                });
+            }
         }
         (state, overlays)
     } else if let Some(griddle) = world.get::<Griddle>(e) {

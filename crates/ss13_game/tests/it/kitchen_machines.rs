@@ -493,17 +493,23 @@ impl Station {
             .any(|line| line.contains(text))
     }
 
-    /// The newest list prompt: its window and items.
+    /// The newest list or radial prompt: its window and items.
     fn list(&self) -> Option<(u32, Vec<String>)> {
+        use ss13_tgui::interfaces::radial::{RadialData, RadialUi};
         let received = self.players[0].app.world().resource::<Received>();
         received
             .windows
             .iter()
-            .filter(|(_, (name, _))| name == ListInputUi::NAME)
+            .filter(|(_, (name, _))| name == ListInputUi::NAME || name == RadialUi::NAME)
             .max_by_key(|(id, _)| **id)
-            .map(|(id, (_, data))| {
-                let data: ListInputData = ss13_tgui::decode(data).unwrap();
-                (*id, data.items)
+            .map(|(id, (name, data))| {
+                if name == RadialUi::NAME {
+                    let data: RadialData = ss13_tgui::decode(data).unwrap();
+                    (*id, data.items.into_iter().map(|i| i.key).collect())
+                } else {
+                    let data: ListInputData = ss13_tgui::decode(data).unwrap();
+                    (*id, data.items)
+                }
             })
     }
 
