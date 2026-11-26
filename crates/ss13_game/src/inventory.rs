@@ -242,9 +242,7 @@ impl Inventory {
     /// hand, the ID slot, then the belt (a card, or the card in a PDA there). `None` without
     /// any ID.
     pub fn access<'a>(&self, cards: &'a IdCards) -> Option<&'a [String]> {
-        self.id_search()
-            .find_map(|e| cards.card(e))
-            .map(|card| card.access.as_slice())
+        self.id_search().find_map(|e| cards.access_of(e))
     }
 
     /// The card entity `get_idcard(hand_first = TRUE)` finds.
@@ -269,26 +267,19 @@ pub fn get_id(world: &World, item: Entity) -> Option<Entity> {
         .filter(|&card| world.get::<IdCard>(card).is_some())
 }
 
-/// `/obj/item/storage/wallet`.
-const WALLET: &str = "/obj/item/storage/wallet";
-
-/// A wallet's `front_id`: the first ID card in it.
-// shortcut: tg puts a magnetic (agent) card or the card with the most command access in
-// front and gives the wallet the combined access of all its cards; here the first card
-// alone counts.
+/// A wallet's `front_id` (`crate::wallet`).
 fn wallet_id(world: &World, item: Entity) -> Option<Entity> {
-    if !world
-        .get::<DmItem>(item)
-        .is_some_and(|i| ss13_mapload::fidelity::is_under(&i.path, WALLET))
-    {
-        return None;
+    crate::wallet::front_id(world, item)
+}
+
+/// tg `GetAccess()` of the ID-holding `item` [`get_id`] accepts: a wallet's `combined_access`,
+/// else its card's access.
+pub fn item_access(world: &World, item: Entity) -> Option<Vec<String>> {
+    let card = get_id(world, item)?;
+    if crate::wallet::is_wallet(world, item) {
+        return Some(crate::wallet::combined_access(world, item));
     }
-    world
-        .get::<crate::storage::Stored>(item)?
-        .items()
-        .iter()
-        .copied()
-        .find(|&e| world.get::<IdCard>(e).is_some())
+    world.get::<IdCard>(card).map(|c| c.access.clone())
 }
 
 /// [`get_id`] for systems.
@@ -297,6 +288,8 @@ pub struct IdCards<'w, 's> {
     cards: Query<'w, 's, &'static IdCard>,
     computers: Query<'w, 's, &'static crate::modpc::pda::ModularComputer>,
     wallets: Query<'w, 's, (&'static DmItem, &'static crate::storage::Stored)>,
+    magnetic: Query<'w, 's, (), With<crate::wallet::MagneticId>>,
+    wallet_access: Query<'w, 's, &'static crate::wallet::WalletAccess>,
 }
 
 impl IdCards<'_, '_> {
@@ -307,12 +300,11 @@ impl IdCards<'_, '_> {
         }
         // A wallet's `front_id` (see [`get_id`]).
         if let Ok((dm, stored)) = self.wallets.get(item)
-            && ss13_mapload::fidelity::is_under(&dm.path, WALLET)
-            && let Some(card) = stored
-                .items()
-                .iter()
-                .copied()
-                .find(|&e| self.cards.contains(e))
+            && ss13_mapload::fidelity::is_under(&dm.path, crate::wallet::WALLET)
+            && let Some(card) = crate::wallet::pick_front(stored.items().iter().filter_map(|&e| {
+                let card = self.cards.get(e).ok()?;
+                Some((e, self.magnetic.contains(e), card.access.as_slice()))
+            }))
         {
             return Some(card);
         }
@@ -325,6 +317,15 @@ impl IdCards<'_, '_> {
 
     pub fn card(&self, item: Entity) -> Option<&IdCard> {
         self.cards.get(self.id_of(item)?).ok()
+    }
+
+    /// [`item_access`]: a wallet's `combined_access` (kept by `crate::wallet`), else the card's.
+    pub fn access_of(&self, item: Entity) -> Option<&[String]> {
+        let card = self.card(item)?;
+        match self.wallet_access.get(item) {
+            Ok(combined) if !combined.0.is_empty() => Some(combined.0.as_slice()),
+            _ => Some(card.access.as_slice()),
+        }
     }
 }
 
@@ -361,9 +362,7 @@ pub struct IdCard {
 pub fn mob_access(world: &World, mob: Entity) -> Vec<String> {
     let mut access = world
         .get::<Inventory>(mob)
-        .and_then(|i| i.id_card(world))
-        .and_then(|card| world.get::<IdCard>(card))
-        .map(|c| c.access.clone())
+        .and_then(|i| i.id_search().find_map(|e| item_access(world, e)))
         .unwrap_or_default();
     // The `simple_access` of an anagraphic abductor gland (`crate::antag::abductor`) and of a
     // drone (`crate::silicon::drones`).
@@ -737,6 +736,15 @@ fn apply(world: &mut World, client: Entity, action: Action) {
                 && crate::service::art::palette_menu(world, client, mob, item)
             {
                 // A paint palette's or spray can's colours (`/datum/component/palette`).
+            } else if let Some(item) = inventory.slot(slot)
+                && crate::duffelbag::attack_hand_secondary(world, client, mob, item)
+            {
+                // A duffel bag zips up.
+            } else if let Some(item) = inventory.slot(slot)
+                && world.get::<crate::storage::Storage>(item).is_some()
+            {
+                // `/datum/storage` `COMSIG_ATOM_ATTACK_HAND_SECONDARY`: `open_storage`.
+                crate::storage::open_view(world, client, mob, item);
             } else if let Some(item) = inventory.slot(slot) {
                 // A jumpsuit's sensors (`attack_self_secondary`, `attack_hand_secondary`).
                 crate::clothing::right_click_slot(world, client, mob, item);

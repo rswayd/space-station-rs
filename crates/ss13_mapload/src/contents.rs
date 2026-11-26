@@ -175,6 +175,16 @@ pub struct DmStorage {
     pub rustle_vary: bool,
     pub open_sound: String,
     pub open_sound_vary: bool,
+    /// `allow_big_nesting`: storage items as big as this one fit too.
+    pub allow_big_nesting: bool,
+    /// `allow_quick_gather` (a click on an item picks it or its tile up), `allow_quick_empty`
+    /// (used in hand, it empties), `quickdraw` (opening it with an empty hand draws the first
+    /// item).
+    pub allow_quick_gather: bool,
+    pub allow_quick_empty: bool,
+    pub quickdraw: bool,
+    /// `silent`: no insertion or opening sound, no quickdraw message.
+    pub silent: bool,
 }
 
 /// What a storage item's `storage_type` may hold (`set_holdable` in the datum's `New`): type
@@ -265,6 +275,11 @@ impl Default for DmStorage {
             rustle_vary: true,
             open_sound: String::new(),
             open_sound_vary: true,
+            allow_big_nesting: false,
+            allow_quick_gather: false,
+            allow_quick_empty: false,
+            quickdraw: false,
+            silent: false,
         }
     }
 }
@@ -440,6 +455,15 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             "open_sound_vary",
             storage.open_sound_vary.to_string(),
         ));
+        for (var, value) in [
+            ("allow_big_nesting", storage.allow_big_nesting),
+            ("allow_quick_gather", storage.allow_quick_gather),
+            ("allow_quick_empty", storage.allow_quick_empty),
+            ("quickdraw", storage.quickdraw),
+            ("silent", storage.silent),
+        ] {
+            out.push(ext("dm_storage", var, value.to_string()));
+        }
     }
     // A cardboard box only folds: it is a fancy box that is always open and has no count.
     let is_box = is_under(path, "/obj/item/storage/box");
@@ -526,6 +550,11 @@ pub fn storage_limits(types: &DmTypes, path: &str) -> Option<DmStorage> {
     storage.do_rustle = flag("do_rustle", true);
     storage.rustle_vary = flag("rustle_vary", true);
     storage.open_sound_vary = flag("open_sound_vary", true);
+    storage.allow_big_nesting = flag("allow_big_nesting", false);
+    storage.allow_quick_gather = flag("allow_quick_gather", false);
+    storage.allow_quick_empty = flag("allow_quick_empty", false);
+    storage.quickdraw = flag("quickdraw", false);
+    storage.silent = flag("silent", false);
     let sound = |var: &str, default: &str| {
         types
             .resolved(datum, var)

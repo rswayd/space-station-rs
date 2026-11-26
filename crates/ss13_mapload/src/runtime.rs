@@ -230,6 +230,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // `power::singularity`, `power::tesla`: what a delamination or a collapsing tear leaves.
     "/obj/singularity",
     "/obj/tesla_ball",
+    // `ss13_game::bag_of_holding`: the rift of two nested bags of holding.
+    "/obj/reality_tear",
     // `mobs::lavaland::minebot`: what a dead minebot leaves.
     "/obj/effect/decal/cleanable/blood/gibs/robot_debris/old",
     // `deployable_turrets`: the shots, the deployed and folded heavy machine guns.
