@@ -42,10 +42,10 @@ use crate::emote::{EMOTE_AUDIO_COOLDOWN_SECS, EmoteOutcome, EmoteSound, EmoteUse
 use crate::language::{self, LanguageHolder, LanguageId, ScrambleSeed, Tongue};
 use crate::speech::{
     ANXIOUS_FILLERS, AlienHivemind, Anxiety, AnxiousSay, BinaryCapable, ChangelingHivemind,
-    EarsWorn, HolopadSpeaker, Impediments, LastBreath, Muffled, RadioExtension, RadioTarget,
-    SpeakerStat, SpeechEffects, Tongueless, VoiceSpan, WhisperHeard, capitalize, derpspeech,
-    last_words, muffle, parse_mods_speaking, slur, stars, stutter, stutter_with, unintelligize,
-    whisper_heard,
+    EarsWorn, HolopadSpeaker, Impediments, LastBreath, Muffled, NativeFallback, RadioExtension,
+    RadioTarget, SpeakerStat, SpeechEffects, Tongueless, VoiceSpan, WhisperHeard, capitalize,
+    derpspeech, last_words, muffle, parse_mods_speaking, slur, stars, stutter, stutter_with,
+    unintelligize, whisper_heard,
 };
 use crate::speech_filter::{NOTIFICATIONS as FILTER_NOTIFICATIONS, SpeechFilter, SpeechFiltered};
 
@@ -190,6 +190,8 @@ pub struct Spoke {
     pub starred: String,
     /// The language spoken; `None` when the speaker can speak none ([`language::STRANGE_SOUND`]).
     pub language: Option<LanguageId>,
+    /// `LANGUAGE_MUTUAL_BONUS` for `language` ([`NativeFallback`]): relaying radios pass it on.
+    pub mutual_bonus: u8,
 }
 
 impl Spoke {
@@ -450,8 +452,21 @@ impl Understanding<'_, '_> {
         spoken: Option<LanguageId>,
         text: &str,
     ) -> Vec<Heard> {
+        self.split_with_bonus(clients, spoken, 0, text)
+    }
+
+    /// [`Self::split`] with a `LANGUAGE_MUTUAL_BONUS` for `spoken` ([`Spoke::mutual_bonus`]).
+    pub fn split_with_bonus(
+        &self,
+        clients: impl IntoIterator<Item = Entity>,
+        spoken: Option<LanguageId>,
+        bonus: u8,
+        text: &str,
+    ) -> Vec<Heard> {
         let levels = clients.into_iter().map(|c| {
-            let level = spoken.map_or(language::FULL, |l| self.of_client(c, l));
+            let level = spoken.map_or(language::FULL, |l| {
+                crate::speech::with_mutual_bonus(self.of_client(c, l), bonus)
+            });
             (c, level)
         });
         split_heard(self.seed(), spoken, text, levels)
@@ -807,7 +822,7 @@ type Body<'a> = (
     Option<&'a LanguageHolder>,
     Option<&'a Tongue>,
     Option<&'a EmoteUser>,
-    Option<&'a Anxiety>,
+    (Option<&'a Anxiety>, Option<&'a NativeFallback>),
 );
 
 fn handle_say(
@@ -923,7 +938,7 @@ fn handle_say(
                 holder,
                 tongue,
                 emote_user,
-                anxiety,
+                (anxiety, native),
             ),
             text,
         ) = match checked {
@@ -1146,15 +1161,19 @@ fn handle_say(
         let spoken_in = mods
             .language
             .or_else(|| language::speaking(holder, tongue, tongueless));
+        // `COMSIG_MOB_SAY`: CSL at low sanity forces the native language, with a bonus.
+        let spoken_in = native.map(|n| n.language).or(spoken_in);
+        let mutual_bonus = native.map_or(0, |n| n.bonus);
         // What each hearer makes of the words (`translate_language`), by their body.
         let understand = |body: Entity| -> u8 {
             let Some(l) = spoken_in else {
                 return language::FULL;
             };
-            match bodies.get(body) {
+            let level = match bodies.get(body) {
                 Ok(b) => language::understanding(b.11, b.4 == Some(&SpeakerStat::Dead), l),
                 Err(_) => language::basic_understanding(l),
-            }
+            };
+            crate::speech::with_mutual_bonus(level, mutual_bonus)
         };
         // tg: an admin verb; anyone else's message goes nowhere.
         if mods.radio == Some(RadioExtension::Deadmin) {
@@ -1352,6 +1371,7 @@ fn handle_say(
                 heard_whisper: false,
                 starred: String::new(),
                 language: spoken_in,
+                mutual_bonus,
             });
             continue;
         }
@@ -1378,6 +1398,7 @@ fn handle_say(
                 String::new()
             },
             language: spoken_in,
+            mutual_bonus,
         });
         let whisper = whisper || target.is_some();
         info!(target: "say", "{client} {name} at {pos:?}: {message}");

@@ -18,8 +18,8 @@ pub fn pick_medicine_allergies(medicines: &[&str], rng: &mut CombatRng) -> Vec<S
     out
 }
 
-/// `/datum/quirk/item_quirk/allergic/add` and `food_allergic/add`: the allergens.
-// shortcut: no Food Allergy preference (always "Random").
+/// `/datum/quirk/item_quirk/allergic/add` and `food_allergic/add`: the allergens (the food one
+/// from the `food_allergy` preference unless "Random").
 pub(super) fn allergy_add(world: &mut World, mob: Entity, quirk: Quirk) {
     let medicines: Vec<String> = if quirk == Quirk::MedicineAllergy {
         let paths: Vec<String> = world
@@ -33,8 +33,11 @@ pub(super) fn allergy_add(world: &mut World, mob: Entity, quirk: Quirk) {
         Vec::new()
     };
     let food = if quirk == Quirk::FoodAllergy {
-        let mut rng = world.get_resource_or_init::<CombatRng>();
-        FOOD_ALLERGIES[rng.range(0, FOOD_ALLERGIES.len() as u32 - 1) as usize].1
+        let index = chosen_index(world, mob, "food_allergy").unwrap_or_else(|| {
+            let mut rng = world.get_resource_or_init::<CombatRng>();
+            rng.range(0, FOOD_ALLERGIES.len() as u32 - 1) as usize
+        });
+        FOOD_ALLERGIES[index].1
     } else {
         0
     };
@@ -233,14 +236,20 @@ pub(super) fn addict_addiction(reagent: &str) -> Option<crate::addictions::Addic
     crate::addictions::of_reagent(reagent, 1.0)
 }
 
-/// `/datum/quirk/item_quirk/addict/add` with the subtypes' `New`: the drug (Junkie: a random
-/// one; Smoker: nicotine and a random pack; Alcoholic: ethanol and a random bottle with its
-/// favourite booze), then its addiction maxed out.
-// shortcut: no Junkie, Smoker or Alcoholic preference (always "Random").
+/// `/datum/quirk/item_quirk/addict/add` with the subtypes' `New` and preferences: the drug
+/// (Junkie: the chosen or a random one; Smoker: nicotine and the chosen or a random pack;
+/// Alcoholic: ethanol and the chosen or a random bottle with its favourite booze), then its
+/// addiction maxed out.
 pub(super) fn addict_add(world: &mut World, mob: Entity, quirk: Quirk) {
+    let key = match quirk {
+        Quirk::Junkie => "junkie",
+        Quirk::Smoker => "smoker",
+        _ => "alcoholic",
+    };
+    let chosen = chosen_index(world, mob, key);
     let state = {
         let mut rng = world.get_resource_or_init::<CombatRng>();
-        let mut pick = |n: usize| rng.range(0, n as u32 - 1) as usize;
+        let mut pick = |n: usize| chosen.unwrap_or_else(|| rng.range(0, n as u32 - 1) as usize);
         match quirk {
             Quirk::Junkie => AddictState {
                 quirk,

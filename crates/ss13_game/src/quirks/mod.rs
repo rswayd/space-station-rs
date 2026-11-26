@@ -26,11 +26,9 @@
 //! Tagger (`crate::crayons`, `crate::syndie_spraycan`), Pyromania (`crate::breath`), Chip
 //! Connector and Chipped (`crate::skillchips`).
 // shortcut: the other tg quirks wait for their mechanics (phobias, hallucinations, wheelchairs...); no medical record lines, no
-// customization options (blindfold colour, glasses type, paraplegic variant, hemiplegic side,
-// CSL strength), no hardcore or random quirks, no mail goodies, no quirk transfer between
+// Bilingual or Paraplegic options, no hardcore quirks, no mail goodies, no quirk transfer between
 // bodies; the point settings are tg's config defaults, not read from `config/game_options.txt`.
-// Removing Paraplegic or Hemiplegic keeps its trauma. CSL does not fall back to the native
-// language at low sanity (`translate_parts`); Light Step leaves bloody soles and glass shards
+// Removing Paraplegic or Hemiplegic keeps its trauma. Light Step leaves bloody soles and glass shards
 // alone (not ported); Smooth-Headed gives no wig; Deviant Tastes swaps the tastes of every
 // tongue, not the one it found; Ageusia still tastes handmade food's complexity.
 
@@ -62,14 +60,17 @@ use afflictions::*;
 pub use afflictions::{
     allergic_reagents, allergy_string, food_allergy_reaction, pick_medicine_allergies,
 };
-pub use defs::{BLACKLIST, QUIRKS};
+pub use defs::{BLACKLIST, NEARSIGHTED_GLASSES, OPTIONS, QUIRKS};
 use effects::*;
 pub use effects::{
-    anxiety_mod, anxiety_mood_mod, booze_multiplier, count_nearby_fire_sources, examined,
-    food_tastes, heat_multiplier, reremove_common, tagger_multiplier,
+    anxiety_mod, anxiety_mood_mod, booze_multiplier, count_nearby_fire_sources, csl_fallback_of,
+    examined, food_tastes, heat_multiplier, reremove_common, tagger_multiplier,
 };
 use lifecycle::*;
-pub use lifecycle::{add_quirk, assign, change_prefs, filter_invalid, has, remove_quirk};
+pub use lifecycle::{
+    QuirkColorPrompt, add_quirk, ask_color, assign, change_prefs, filter_invalid, has,
+    option_infos, random_quirk_set, randomise_quirks, remove_quirk, set_option,
+};
 
 /// `default_quirk_points` (config default).
 pub const DEFAULT_QUIRK_POINTS: i32 = 2;
@@ -350,6 +351,7 @@ pub fn item_paths() -> Vec<String> {
     .iter()
     .map(|p| (*p).to_owned())
     .collect();
+    paths.extend(NEARSIGHTED_GLASSES.iter().map(|p| (*p).to_owned()));
     paths.extend(SMOKER_PACKS.iter().map(|(pack, _)| (*pack).to_owned()));
     paths.extend(
         ALCOHOLIC_BOTTLES
@@ -518,11 +520,42 @@ pub struct LastFireSize(pub i32);
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct RecentExamines(pub Vec<(Entity, f64)>);
 
-/// On a client connection: the character's quirks by name (tg `prefs.all_quirks`).
+/// On a client connection: the character's quirks by name (tg `prefs.all_quirks`) and the
+/// values of their customization options by savefile key ([`OPTIONS`]).
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
-pub struct QuirkPrefs(pub Vec<String>);
+pub struct QuirkPrefs(pub Vec<String>, pub Vec<(String, String)>);
+
+/// One customization option of a quirk (a `/datum/preference` of its `customization_options`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuirkOption {
+    pub quirk: Quirk,
+    pub key: &'static str,
+    pub name: &'static str,
+    /// `init_possible_values`; empty for a colour (`/datum/preference/color`).
+    pub choices: &'static [&'static str],
+    /// `create_default_value`; "" is `random_color()`.
+    pub default: &'static str,
+}
+
+/// CSL's `native_language`.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CslNative(pub Option<ss13_chat::language::LanguageId>);
 
 impl QuirkPrefs {
+    /// `read_preference` of an option: the stored value, else its default.
+    pub fn option(&self, key: &str) -> Option<String> {
+        self.1
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .or_else(|| {
+                OPTIONS
+                    .iter()
+                    .find(|o| o.key == key)
+                    .map(|o| o.default.to_owned())
+            })
+    }
+
     /// tg's menu balance: the free points left after the chosen quirks.
     pub fn balance(&self) -> i32 {
         DEFAULT_QUIRK_POINTS
@@ -550,6 +583,18 @@ impl Plugin for QuirksServerPlugin {
             anxious_speech
                 .after(ss13_chat::server::SaySystems)
                 .run_if(any_with_component::<ss13_chat::speech::Anxiety>),
+        );
+        app.add_systems(
+            Update,
+            csl_speech
+                .before(ss13_chat::server::SaySystems)
+                .run_if(any_with_component::<CslNative>),
+        );
+        app.add_systems(
+            Update,
+            color_answers
+                .in_set(ss13_tgui::server::UiSystems::Handle)
+                .after(ss13_tgui::prompt::PromptSystems::Answer),
         );
         // `crate::addictions` has no plugin of its own: the addict quirks are its only source.
         app.add_systems(

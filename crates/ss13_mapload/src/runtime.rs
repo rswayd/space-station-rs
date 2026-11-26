@@ -1116,6 +1116,12 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/storage/pill_bottle/mannitol/braintumor",
     "/obj/item/clothing/glasses/blindfold/white",
     "/obj/item/clothing/glasses/regular",
+    // Nearsighted's `GLOB.nearsighted_glasses`.
+    "/obj/item/clothing/glasses/regular/circle",
+    "/obj/item/clothing/glasses/regular/hipster",
+    "/obj/item/clothing/glasses/regular/thin",
+    "/obj/item/clothing/glasses/regular/jamjar",
+    "/obj/item/clothing/glasses/regular/kim",
     "/obj/item/clothing/accessory/deaf_pin",
     "/obj/item/cane",
     // The addict quirks' drugs (`ss13_game::quirks`).

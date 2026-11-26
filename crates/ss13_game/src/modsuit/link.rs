@@ -622,7 +622,12 @@ fn relay_speech(
                 .in_radius(pos, range)
                 .filter_map(|e| listeners.client_of(e))
                 .collect();
-            for heard in understanding.split(clients, spoke.language, &spoke.text) {
+            for heard in understanding.split_with_bonus(
+                clients,
+                spoke.language,
+                spoke.mutual_bonus,
+                &spoke.text,
+            ) {
                 chat.write(SendChat {
                     clients: heard.clients,
                     message: tagged(say_message(name.as_str(), &heard.text), heard.tag),

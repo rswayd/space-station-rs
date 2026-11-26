@@ -241,3 +241,98 @@ fn quirk_items_are_runtime_types() {
         "not in ss13_mapload::runtime: {missing:?}"
     );
 }
+
+#[test]
+fn quirk_options_follow_the_menu_rules() {
+    let mut prefs = QuirkPrefs::default();
+    // `is_accessible`: only an option of a chosen quirk.
+    assert!(!set_option(&mut prefs, "glasses", "Thin"));
+    assert!(change_prefs(&mut prefs, "Nearsighted", true));
+    assert_eq!(prefs.option("glasses").as_deref(), Some("Random"));
+    assert!(set_option(&mut prefs, "glasses", "Thin"));
+    assert!(!set_option(&mut prefs, "glasses", "Monocle"));
+    assert!(!set_option(&mut prefs, "no_such_option", "Thin"));
+    assert_eq!(prefs.option("glasses").as_deref(), Some("Thin"));
+    // A colour: `random_color()` once the quirk is taken, then any sanitized hex.
+    assert!(change_prefs(&mut prefs, "Tagger", true));
+    let rolled = prefs.option("paint_color").unwrap();
+    assert!(rolled.len() == 7 && rolled.starts_with('#'), "{rolled}");
+    assert!(set_option(&mut prefs, "paint_color", "ABC"));
+    assert_eq!(prefs.option("paint_color").as_deref(), Some("#aabbcc"));
+    assert!(!set_option(&mut prefs, "paint_color", "zz"));
+    // Every option belongs to a quirk with that name in the menu, every choice list holds its
+    // default.
+    for option in &OPTIONS {
+        assert!(QUIRKS.iter().any(|d| d.quirk == option.quirk));
+        assert!(
+            option.choices.is_empty() || option.choices.contains(&option.default),
+            "{}",
+            option.key
+        );
+    }
+}
+
+#[test]
+fn options_reach_the_quirks_through_the_client() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mut prefs = QuirkPrefs::default();
+    for name in ["Food Allergy", "Junkie", "Alcoholic"] {
+        assert!(change_prefs(&mut prefs, name, true), "{name}");
+    }
+    assert!(set_option(&mut prefs, "food_allergy", "Мясо"));
+    assert!(set_option(&mut prefs, "junkie", "Morphine"));
+    assert!(set_option(&mut prefs, "alcoholic", "Griffeater Gin"));
+    let client = world.spawn(prefs).id();
+    let mob = world.spawn(PlayerMob { client }).id();
+    assert!(add_quirk(&mut world, mob, Quirk::FoodAllergy, false, true));
+    assert_eq!(world.get::<Allergies>(mob).unwrap().foods, MEAT);
+    assert!(add_quirk(&mut world, mob, Quirk::Junkie, false, true));
+    assert!(add_quirk(&mut world, mob, Quirk::Alcoholic, false, true));
+    let addicts = &world.get::<AddictQuirks>(mob).unwrap().0;
+    let junkie = addicts.iter().find(|a| a.quirk == Quirk::Junkie).unwrap();
+    assert_eq!(junkie.reagent, "/datum/reagent/medicine/morphine");
+    let alcoholic = addicts
+        .iter()
+        .find(|a| a.quirk == Quirk::Alcoholic)
+        .unwrap();
+    assert_eq!(alcoholic.container, format!("{BOTTLE_ROOT}gin"));
+    assert_eq!(
+        alcoholic.favorite.as_deref(),
+        Some("/datum/reagent/consumable/ethanol/gin")
+    );
+}
+
+#[test]
+fn random_quirks_never_conflict_or_repeat() {
+    let mut rng = CombatRng(7);
+    for held in [0, 2, 8] {
+        for _ in 0..50 {
+            let set = random_quirk_set(held, &mut rng);
+            assert!(set.len() >= 3);
+            let mut unique = set.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), set.len());
+            for list in &BLACKLIST {
+                assert!(set.iter().filter(|q| list.contains(q)).count() <= 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn csl_falls_back_below_75_sanity() {
+    use ss13_chat::language::LanguageId;
+    assert_eq!(csl_fallback_of(Some(LanguageId::Uncommon), 80.0), None);
+    assert_eq!(csl_fallback_of(None, 10.0), None);
+    let f = csl_fallback_of(Some(LanguageId::Uncommon), 10.0).unwrap();
+    assert_eq!((f.language, f.bonus), (LanguageId::Uncommon, 25));
+    // `round(8 * sqrt(75), 5)`: 69.3 is 70.
+    assert_eq!(
+        csl_fallback_of(Some(LanguageId::Uncommon), 75.0)
+            .unwrap()
+            .bonus,
+        70
+    );
+}

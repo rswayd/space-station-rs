@@ -614,6 +614,8 @@ struct Transmission {
     italics: bool,
     /// The language of the words: listeners hear them translated (`Hear`).
     language: Option<ss13_chat::language::LanguageId>,
+    /// `LANGUAGE_MUTUAL_BONUS` for `language` (`ss13_chat::server::Spoke::mutual_bonus`).
+    mutual_bonus: u8,
     /// From a subspace radio (a headset: tg `subspace_transmission`).
     subspace: bool,
     /// A CentCom radio on the CentCom frequency (`TRANSMISSION_SUPERSPACE`).
@@ -899,6 +901,7 @@ fn transmit_speech(
                 },
                 italics: spoke.whisper,
                 language: spoke.language,
+                mutual_bonus: spoke.mutual_bonus,
                 subspace: radio.subspace(),
                 superspace,
                 race,
@@ -964,6 +967,7 @@ fn transmit_speech(
                 },
                 italics: spoke.heard_whisper,
                 language: spoke.language,
+                mutual_bonus: spoke.mutual_bonus,
                 subspace: false,
                 superspace: radio.special_channels & RADIO_SPECIAL_CENTCOM != 0
                     && (radio.frequency == FREQ_CENTCOM || radio.frequency == FREQ_STATUS_DISPLAYS),
@@ -985,6 +989,7 @@ fn transmit_speech(
                 italics: false,
                 // Machines speak Galactic Common (`atom_basic`).
                 language: Some(ss13_chat::language::LanguageId::Common),
+                mutual_bonus: 0,
                 subspace: false,
                 superspace: false,
                 race: "Machinery",
@@ -1060,7 +1065,9 @@ fn transmit_speech(
             continue;
         }
         info!(target: "say", "radio {} from {}: {}", tx.freq, name, reach.text);
-        for heard in understanding.split(clients, tx.language, &reach.text) {
+        for heard in
+            understanding.split_with_bonus(clients, tx.language, tx.mutual_bonus, &reach.text)
+        {
             // `create_chat_message` of a virtual speaker: over its source, never one's own.
             if let Some(speaker) = tx.speaker {
                 for &client in &heard.clients {
