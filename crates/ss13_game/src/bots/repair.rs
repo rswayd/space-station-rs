@@ -18,7 +18,8 @@
 //! - Emagged: it takes apart windows, floors and walls around it as its RCD would.
 //! - It crowbars firelocks open in its way (`TRAIT_FIREDOOR_OPENER`) and plans paths through
 //!   them (`crate::mobs::ai::movement::bot_opens`).
-//! - Death drops its toolbox; its overlays are the toolbox in its color and the sheets it holds.
+//! - Death drops its toolbox (the one it was built from); its overlays are the toolbox in its
+//!   color and the sheets it holds.
 // shortcut: no robot tipping when emagged (cyborgs cannot be tipped here), no `RepairbotResources`
 // action and no crowbar on floors (only a player-controlled bot uses them: no ghost possession),
 // no welder flash; the toolbox overlay draws over the bot (no underlays) and a carried repairbot
@@ -56,6 +57,7 @@ pub const REPLACE_WINDOWS: u32 = 1 << 1;
 pub const REPLACE_TILES: u32 = 1 << 2;
 pub const FIX_GIRDERS: u32 = 1 << 3;
 pub const BUILD_GIRDERS: u32 = 1 << 4;
+pub const REPAIRBOT: &str = "/mob/living/basic/bot/repairbot";
 /// The toolbox it drops on death (`toolbox`).
 pub const TOOLBOX: &str = "/obj/item/storage/toolbox/mechanical";
 
@@ -94,7 +96,7 @@ const GLASS_SECS: f64 = 2.0;
 const WELD_SECS: f64 = 4.0;
 const BUILD_GIRDER_SECS: f64 = 3.0;
 /// `toolbox_color` of the mechanical toolbox.
-const TOOLBOX_COLOR: [u8; 4] = [0x44, 0x5e, 0xb3, 0xff];
+pub const TOOLBOX_COLOR: [u8; 4] = [0x44, 0x5e, 0xb3, 0xff];
 const CLICK: &str = "sound/machines/click.ogg";
 const DECONSTRUCT_SOUND: &str = "sound/items/deconstruct.ogg";
 
@@ -181,6 +183,9 @@ pub struct RepairStock {
     pub speech_at: f64,
     /// The girder ability's cooldown end.
     pub girder_ready_at: f64,
+    /// `toolbox`: the type it drops on death; `toolbox_color` of its box overlay.
+    pub toolbox: String,
+    pub toolbox_color: [u8; 4],
 }
 
 impl Default for RepairStock {
@@ -195,6 +200,8 @@ impl Default for RepairStock {
             build_girder: false,
             speech_at: 0.0,
             girder_ready_at: 0.0,
+            toolbox: TOOLBOX.to_owned(),
+            toolbox_color: TOOLBOX_COLOR,
         }
     }
 }
@@ -316,6 +323,20 @@ pub(super) fn build(app: &mut App) {
     );
 }
 
+/// `toolbox` and `set_color(toolbox_color)` of a repairbot built from an assembly.
+pub fn set_toolbox(world: &mut World, mob: Entity, toolbox: &str, color: [u8; 4]) {
+    with_stock(world, mob, |s| {
+        s.toolbox = toolbox.to_owned();
+        s.toolbox_color = color;
+    });
+    super::refresh_look(world, mob);
+}
+
+/// The toolbox a dying repairbot drops.
+pub fn toolbox_of(world: &World, mob: Entity) -> String {
+    stock(world, mob).map_or_else(|| TOOLBOX.to_owned(), |s| s.toolbox.clone())
+}
+
 fn stock(world: &World, mob: Entity) -> Option<&RepairStock> {
     world.get::<Bot>(mob)?.repair.as_ref()
 }
@@ -388,7 +409,7 @@ pub fn overlays(world: &World, mob: Entity, icon: &str) -> Vec<Overlay> {
     let mut out = Vec::new();
     if let Some(id) = index.get(icon, "repairbot_box") {
         let mut box_overlay = Overlay::new(id);
-        box_overlay.color = Some(TOOLBOX_COLOR);
+        box_overlay.color = Some(stock.toolbox_color);
         out.push(box_overlay);
     }
     let sheets = [

@@ -92,6 +92,23 @@ const TYPES: &str = r##"{
         "declared_vars": { "name": "incomplete cleanbot assembly", "icon_state": "cleanbot_assembly" } },
     "/obj/item/bot_assembly/medbot": { "parent": "/obj/item/bot_assembly",
         "declared_vars": { "name": "incomplete medibot assembly", "icon_state": "medbot_assembly_generic" } },
+    "/obj/item/bot_assembly/repairbot": { "parent": "/obj/item/bot_assembly",
+        "declared_vars": { "name": "Repairbot Chasis", "icon_state": "repairbot_box" } },
+    "/obj/item/bot_assembly/hygienebot": { "parent": "/obj/item/bot_assembly",
+        "declared_vars": { "name": "incomplete hygienebot assembly", "icon_state": "hygienebot" } },
+    "/obj/item/storage/toolbox": { "parent": "/obj/item/storage", "declared_vars": {
+        "name": "toolbox", "icon_state": "toolbox" } },
+    "/obj/item/storage/toolbox/electrical": { "parent": "/obj/item/storage/toolbox",
+        "declared_vars": { "name": "electrical toolbox" } },
+    "/obj/item/stack": { "parent": "/obj/item", "declared_vars": { "amount": 1,
+        "max_amount": 50, "merge_type": null, "singular_name": null, "turf_type": null } },
+    "/obj/item/stack/conveyor": { "parent": "/obj/item/stack", "declared_vars": {
+        "name": "conveyor belt" } },
+    "/obj/item/stack/ducts": { "parent": "/obj/item/stack", "declared_vars": {
+        "name": "fluid duct" } },
+    "/obj/item/clothing/head": { "parent": "/obj/item/clothing", "declared_vars": {
+        "name": "hat", "slot_flags": 64, "icon_state": "hat",
+        "worn_icon": { "resource": "hd.dmi" } } },
     "/obj/structure": { "parent": "/obj", "declared_vars": { "anchored": 1 } },
     "/obj/structure/closet": { "parent": "/obj/structure", "declared_vars": {
         "icon": { "resource": "cr.dmi" }, "icon_state": "generic", "density": 1,
@@ -173,6 +190,14 @@ const TYPES: &str = r##"{
     "/mob/living/basic/bot/firebot": { "parent": "/mob/living/basic/bot", "declared_vars": {
         "name": "\\improper Firebot", "icon_state": "firebot1",
         "ai_controller": { "path": "/datum/ai_controller/basic_controller/bot/firebot" } } },
+    "/mob/living/basic/bot/repairbot": { "parent": "/mob/living/basic/bot", "declared_vars": {
+        "name": "\\improper Repairbot", "icon_state": "repairbot1",
+        "base_icon_state": "repairbot", "maxHealth": 35, "health": 35,
+        "ai_controller": { "path": "/datum/ai_controller/basic_controller/bot/repairbot" } } },
+    "/mob/living/basic/bot/hygienebot": { "parent": "/mob/living/basic/bot", "declared_vars": {
+        "name": "\\improper Hygienebot", "icon_state": "hygienebot",
+        "base_icon_state": "hygienebot", "maxHealth": 100, "health": 100,
+        "ai_controller": { "path": "/datum/ai_controller/basic_controller/bot/hygienebot" } } },
     "/turf": { "parent": "/atom", "declared_vars": { "icon": { "resource": "t.dmi" } } },
     "/turf/open": { "parent": "/turf" },
     "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
@@ -229,7 +254,13 @@ wwwwwwwwww
     )
 }
 
-const STATES: [(&str, &str); 34] = [
+const STATES: [(&str, &str); 40] = [
+    ("b.dmi", "repairbot_box"),
+    ("b.dmi", "repairbot1"),
+    ("b.dmi", "hygienebot"),
+    ("b.dmi", "hygienebot-on"),
+    ("i.dmi", "toolbox"),
+    ("hd.dmi", "hat"),
     ("b.dmi", "honkbot1"),
     ("b.dmi", "honkbot-c"),
     ("b.dmi", "grievous-c"),
@@ -297,6 +328,14 @@ fn fixture(test: &str, map: &str) -> PathBuf {
         "/obj/item/bot_assembly/secbot",
         "/obj/structure/closet/crate",
         "/obj/item/stock_parts/power_store/cell/upgraded",
+        "/obj/item/storage/toolbox/electrical",
+        "/obj/item/bot_assembly/repairbot",
+        "/obj/item/bot_assembly/hygienebot",
+        "/obj/item/stack/conveyor",
+        "/obj/item/stack/ducts",
+        "/obj/item/clothing/head",
+        "/mob/living/basic/bot/repairbot",
+        "/mob/living/basic/bot/hygienebot",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/area/station/bots_test",
@@ -899,4 +938,214 @@ fn station_bots() {
         }
     }
     assert!(moved > 0, "a patrolling bot left its spot");
+}
+
+#[test]
+fn a_repairbot_is_built_from_a_toolbox_in_its_color() {
+    use bots::construction::BotAssembly;
+    const ELECTRICAL: &str = "/obj/item/storage/toolbox/electrical";
+    const ORANGE: [u8; 4] = [0xb7, 0x79, 0x31, 0xff];
+    let map = room("/mob/living/basic/bot/firebot", "f");
+    let mut s = Station::start("repairbot_build", &map);
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    let client = s.get::<ss13_game::server::PlayerMob>(me).client;
+    let floor = TilePos::new(s.pos(me).x + 1, s.pos(me).y, s.pos(me).z);
+    let toolbox = s.spawn(ELECTRICAL, floor);
+    let use_on = |s: &mut Station, path: &str, target: Entity| {
+        let tool = s.give(p, path);
+        let world = s.0.server.world_mut();
+        assert!(
+            bots::construction::item_interaction(world, client, me, tool, target),
+            "{path} is a step"
+        );
+        world.flush();
+    };
+    use_on(&mut s, "/obj/item/assembly/prox_sensor", toolbox);
+    assert!(
+        s.0.server.world().get_entity(toolbox).is_err(),
+        "the toolbox is used"
+    );
+    let chassis = s.items_at("/obj/item/bot_assembly/repairbot")[0];
+    let a = s.get::<BotAssembly>(chassis).clone();
+    assert_eq!((a.toolbox.as_str(), a.toolbox_color), (ELECTRICAL, ORANGE));
+    assert_eq!(
+        s.get::<ss13_shared::Appearance>(chassis).color,
+        Some(ORANGE),
+        "the chassis in the toolbox's color"
+    );
+    use_on(&mut s, "/obj/item/bodypart/arm/right/robot", chassis);
+    assert_eq!(s.get::<BotAssembly>(chassis).step, 2);
+    use_on(&mut s, "/obj/item/stack/conveyor", chassis);
+    s.run_for(0.2);
+    let built = s.mobs_of("/mob/living/basic/bot/repairbot");
+    assert_eq!(built.len(), 1, "the belt finishes it");
+    let stock = s.bot(built[0]).repair.clone().expect("a repairbot");
+    assert_eq!(
+        (stock.toolbox.as_str(), stock.toolbox_color),
+        (ELECTRICAL, ORANGE)
+    );
+    assert_eq!(s.get::<Name>(built[0]).as_str(), "Repairbot");
+    assert!(s.items_at("/obj/item/bot_assembly/repairbot").is_empty());
+}
+
+#[test]
+fn a_hygienebot_is_piped_up_from_its_assembly() {
+    use bots::construction::BotAssembly;
+    let map = room("/mob/living/basic/bot/firebot", "f");
+    let mut s = Station::start("hygienebot_build", &map);
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    let client = s.get::<ss13_game::server::PlayerMob>(me).client;
+    let floor = TilePos::new(s.pos(me).x + 1, s.pos(me).y, s.pos(me).z);
+    let assembly = s.spawn("/obj/item/bot_assembly/hygienebot", floor);
+    assert_eq!(s.get::<BotAssembly>(assembly).created_name, "Hygienebot");
+    // The water hole is cut (a welder's step).
+    s.0.server
+        .world_mut()
+        .get_mut::<BotAssembly>(assembly)
+        .unwrap()
+        .step = 2;
+    let use_on = |s: &mut Station, path: &str| {
+        let tool = s.give(p, path);
+        let world = s.0.server.world_mut();
+        assert!(bots::construction::item_interaction(
+            world, client, me, tool, assembly
+        ));
+        world.flush();
+    };
+    use_on(&mut s, "/obj/item/assembly/prox_sensor");
+    assert_eq!(s.get::<BotAssembly>(assembly).step, 3);
+    use_on(&mut s, "/obj/item/stack/ducts");
+    assert!(
+        s.mobs_of("/mob/living/basic/bot/hygienebot").is_empty(),
+        "4 s of piping first"
+    );
+    s.run_until_for(6.0, "piped up", |s| {
+        !s.mobs_of("/mob/living/basic/bot/hygienebot").is_empty()
+    });
+    let bot = s.mobs_of("/mob/living/basic/bot/hygienebot")[0];
+    assert_eq!(s.bot(bot).kind, bots::BotKind::Hygiene);
+    assert!(
+        s.items_at("/obj/item/stack/ducts").is_empty(),
+        "the duct is used"
+    );
+    assert!(s.items_at("/obj/item/bot_assembly/hygienebot").is_empty());
+}
+
+#[test]
+fn a_hygienebot_wears_a_hat_until_it_breaks() {
+    let map = room("/mob/living/basic/bot/hygienebot", "f");
+    let mut s = Station::start("hygienebot_hat", &map);
+    let bot = s.mob_of("/mob/living/basic/bot/hygienebot");
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    let next_to_me = TilePos::new(s.pos(me).x + 1, s.pos(me).y, s.pos(me).z);
+    {
+        let world = s.0.server.world_mut();
+        bots::turn_off(world, bot);
+        world.entity_mut(bot).insert(next_to_me);
+    }
+    let hat = s.give(p, "/obj/item/clothing/head");
+    s.seen(p, bot);
+    s.click(p, bot);
+    s.run_until_for(5.0, "the hat is on", |s| {
+        s.try_get::<bots::hats::BotHat>(bot).is_some()
+    });
+    assert_eq!(s.get::<bots::hats::BotHat>(bot).0, hat);
+    assert!(s.try_get::<TilePos>(hat).is_none(), "inside the bot");
+    assert!(
+        s.get::<ss13_shared::Appearance>(bot)
+            .overlays
+            .iter()
+            .any(|o| o.pixel_offset == [1, 1]),
+        "drawn at the hygienebot's offset"
+    );
+    bots::explode(s.0.server.world_mut(), bot);
+    assert_eq!(s.try_get::<TilePos>(hat), Some(&next_to_me), "it falls off");
+}
+
+#[test]
+fn a_blocked_mulebot_buzzes_and_gives_up_on_the_tenth_try() {
+    use bots::mule::{Mule, move_blocked, moving_again};
+    let mut s = Station::start("mule_blocked", MULE_MAP);
+    let mule = s.mob_of("/mob/living/basic/bot/mulebot");
+    s.run_for(0.5);
+    let beacon = |s: &mut Station, location: &str| {
+        let world = s.0.server.world_mut();
+        world
+            .query::<(Entity, &DmNavBeacon)>()
+            .iter(world)
+            .find(|(_, b)| b.location == location)
+            .map(|(e, _)| e)
+            .unwrap()
+    };
+    let (cargo, home) = (beacon(&mut s, "Cargo"), beacon(&mut s, "Home"));
+    let world = s.0.server.world_mut();
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    assert_eq!(move_blocked(world, mule, cargo, now), Some(false));
+    assert_eq!(world.get::<Bot>(mule).unwrap().mode, bots::BOT_BLOCKED);
+    assert_eq!(world.get::<Mule>(mule).unwrap().frustration, 1);
+    assert_eq!(move_blocked(world, mule, cargo, now + 1.0), Some(false));
+    assert_eq!(
+        world.get::<Mule>(mule).unwrap().frustration,
+        1,
+        "2 s between buzzes"
+    );
+    for n in 2..10 {
+        let at = now + 2.0 * f64::from(n);
+        assert_eq!(move_blocked(world, mule, cargo, at), Some(false));
+    }
+    assert_eq!(world.get::<Mule>(mule).unwrap().frustration, 9);
+    assert_eq!(
+        move_blocked(world, mule, cargo, now + 20.0),
+        Some(true),
+        "the tenth: an annoyed buzz, the way is given up"
+    );
+    assert_eq!(world.get::<Mule>(mule).unwrap().frustration, 0);
+    moving_again(world, mule, cargo);
+    assert_eq!(world.get::<Bot>(mule).unwrap().mode, bots::BOT_DELIVER);
+    bots::set_mode(world, mule, bots::BOT_BLOCKED);
+    moving_again(world, mule, home);
+    assert_eq!(
+        world.get::<Bot>(mule).unwrap().mode,
+        bots::BOT_GO_HOME,
+        "heading for its home beacon"
+    );
+    assert_eq!(
+        move_blocked(world, cargo, cargo, now),
+        None,
+        "not a MULEbot"
+    );
+}
+
+#[test]
+fn a_ghoulbot_carries_only_ghosts_until_hacked() {
+    use bots::mule::{Mule, load};
+    let mut s = Station::start("ghoulbot", MULE_MAP);
+    let mule = s.mob_of("/mob/living/basic/bot/mulebot");
+    s.run_for(0.5);
+    let world = s.0.server.world_mut();
+    let crate_ = world
+        .query_filtered::<Entity, With<ss13_mapload::DmCloset>>()
+        .iter(world)
+        .next()
+        .unwrap();
+    world.get_mut::<Mule>(mule).unwrap().paranormal = true;
+    assert!(!load(world, mule, crate_), "not a ghost");
+    let pos = *world.get::<TilePos>(mule).unwrap();
+    let ghost = world
+        .spawn((ss13_game::ghost::Ghost { body: None }, pos))
+        .id();
+    assert!(load(world, mule, ghost), "a ghost appears on it");
+    assert!(world.get::<Mule>(mule).unwrap().ghost_load);
+    world
+        .entity_mut(ghost)
+        .insert(TilePos::new(pos.x, pos.y + 1, pos.z));
+    s.run_for(0.2);
+    assert_eq!(s.get::<Mule>(mule).load, None, "the ghost vanishes");
+    assert!(!s.get::<Mule>(mule).ghost_load);
+    let world = s.0.server.world_mut();
+    ss13_game::wires::cut(world, mule, bots::mule::WIRE_LOADCHECK, None);
+    assert!(load(world, mule, crate_), "hacked: a crate too");
 }

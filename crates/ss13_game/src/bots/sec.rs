@@ -11,15 +11,17 @@
 //! - General Beepsky (`super_beepsky`): hunts like a securitron but cuts with its energy swords
 //!   (30 brute, a random zone), never arrests; its target stepping onto it is cut too.
 //! - Securitrons trip a mob that steps onto them while their target is out of reach.
-//! - Hygienebot (`hygienebot.bt.json`): finds someone to wash within 5 tiles (5 s), chases them
-//!   (trash talk from the 5th try, 4 s apart), sprays its tile and theirs for 3 s: water puts out
-//!   fire, an emagged one sets people alight.
+//! - Hygienebot (`hygienebot.bt.json`): finds a human with blood on what they wear or hold (anyone
+//!   once emagged) within 5 tiles (5 s), chases them onto their tile (bots path through people:
+//!   `PASSMOB`), with trash talk from the 5th try, 4 s apart; then sprays for 3 s everything on
+//!   its tile, what steps in and who it drives over: water washes (`/mob/living/carbon/wash`:
+//!   the body, held items and the worn ones nothing covers) and puts out fire, an emagged one's
+//!   flames set things alight (`fire_act`).
 //! - Dedbot (`dedbot.bt.json`): hunts the living within 2 tiles that are not of its faction and
 //!   slashes everything around it (18 brute each, 0.5 s).
-// shortcut: no ED-209 tackle (an emagged sentient one's ability), hats or sheriff lines; no
-// honkbot slip-dragging (`honkbot_slip`) or deafness; General Beepsky blocks
-// nothing; hygienebots wash from the next tile (bots do not pass mobs here) and only an emagged
-// one finds targets (mobs and clothing carry no blood here); no dedbot gibs.
+// shortcut: no ED-209 tackle (an emagged sentient one's ability) or sheriff lines; no
+// honkbot slip-dragging (`honkbot_slip`); General Beepsky blocks
+// nothing; no dedbot gibs.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -35,6 +37,7 @@ use super::ai::{
 };
 use super::{BOT_HUNT, Bot, BotKind, HONKBOT_MODE_SLIP, bot_name, speak};
 use crate::health::{DEFAULT_MESSAGE_RANGE, DamageType, Health, Stat};
+use crate::inventory::Inventory;
 use crate::mobs::ai::behaviors::{Behavior, FIND_TARGET_RATE, Perform, Strategy, can_see};
 use crate::mobs::ai::bt::{Abort, Cond, Node, decorator, leaf, selector, sequence, subplan};
 use crate::mobs::ai::movement::{Target, can_step, dir_towards};
@@ -275,7 +278,7 @@ fn hygienebot() -> Node {
                         sec_leaf(SecLeaf::Wash),
                         leaf(Behavior::MoveToTarget {
                             key: Key::CurrentTarget,
-                            dist: 1,
+                            dist: 0,
                             finish_on_arrival: false,
                         }),
                     ],
@@ -500,6 +503,17 @@ pub fn honk_post_stun(world: &mut World, mob: Entity, target: Entity) {
     set_timed(world, target, Timed::Stutter, 40.0, false);
     set_timed(world, target, Timed::Jitter, 100.0, true);
     attacking_state(world, mob);
+    // `if(HAS_TRAIT(current_target, TRAIT_DEAF)) return; sound_damage(deafen = 10 SECONDS)`:
+    // the ears ring (`adjustEarDamage(0, 10 SECONDS)`).
+    if !crate::sound::can_hear(world, target) {
+        return;
+    }
+    use crate::medical::organs::{Organ, Slot, organ};
+    if let Some(ears) = organ(world, target, Slot::Ears)
+        && let Some(mut ears) = world.get_mut::<Organ>(ears)
+    {
+        ears.deafness = (ears.deafness + 10.0).max(0.0);
+    }
 }
 
 /// The honkbot's `post_arrest`: a honk (any of the `honkbot_e` sounds once emagged) and the
@@ -555,10 +569,21 @@ pub fn grievous_slash(world: &mut World, mob: Entity, victim: Entity) {
     );
 }
 
-/// `targeting_strategy/capable_human/washable_human`: a conscious human, any while emagged.
-// shortcut: no blood on clothes here, so only an emagged hygienebot finds anyone.
+/// `targeting_strategy/capable_human/washable_human`: a conscious human with blood on what
+/// they wear or hold (`INCLUDE_HELD`), any while emagged.
 fn washable(world: &World, hygienebot: &Bot, e: Entity) -> bool {
-    is_human(world, e) && world.get::<Stat>(e) == Some(&Stat::Conscious) && hygienebot.emagged()
+    if !is_human(world, e) || world.get::<Stat>(e) != Some(&Stat::Conscious) {
+        return false;
+    }
+    hygienebot.emagged()
+        || world.get::<Inventory>(e).is_some_and(|inv| {
+            inv.hands
+                .iter()
+                .flatten()
+                .copied()
+                .chain(inv.equipped())
+                .any(|item| crate::forensics::server::blood_stained(world, item))
+        })
 }
 
 fn frustration(ctx: &AiCtx) -> f64 {
@@ -590,7 +615,8 @@ fn wash_target(ctx: &mut AiCtx) -> Perform {
     let Some((t, pos)) = target(ctx, Key::CurrentTarget) else {
         return DELAY_FAIL;
     };
-    if dist(ctx, pos).is_none_or(|d| d > 1) {
+    // `get_dist(living_pawn, unclean_target) > 0`: on their tile.
+    if dist(ctx, pos).is_none_or(|d| d > 0) {
         return RUNNING;
     }
     start_washing(ctx.world, ctx.pawn, ctx.now);
@@ -616,7 +642,7 @@ fn start_washing(world: &mut World, mob: Entity, now: f64) {
             .on_tile(pos)
             .iter()
             .copied()
-            .filter(|&e| e != mob && world.get::<Health>(e).is_some())
+            .filter(|&e| e != mob && world.get::<ss13_mapload::Turf>(e).is_none())
             .collect();
         for e in here {
             commence_wash(world, mob, e);
@@ -624,18 +650,52 @@ fn start_washing(world: &mut World, mob: Entity, now: f64) {
     }
 }
 
-/// `commence_wash`: water puts out fire; an emagged one's flames set it alight.
+/// `commence_wash`: water washes (`wash(CLEAN_WASH)`) and puts out fire (`extinguish`); an
+/// emagged one's flames set it alight (`fire_act()`).
 fn commence_wash(world: &mut World, mob: Entity, target: Entity) {
-    if world.get::<Bot>(mob).is_some_and(Bot::emagged) {
-        crate::fire::adjust_fire_stacks(world, target, 3.0);
-        crate::fire::ignite_mob(world, target);
+    if world.get_entity(target).is_err() {
         return;
     }
-    let stacks = world
-        .get::<crate::fire::FireStacks>(target)
-        .map_or(0.0, |f| f.stacks);
-    if stacks > 0.0 {
-        crate::fire::adjust_fire_stacks(world, target, -stacks);
+    if world.get::<Bot>(mob).is_some_and(Bot::emagged) {
+        crate::fire::fire_act(world, target, 0.0);
+        return;
+    }
+    if world.get::<Health>(target).is_some() {
+        wash_carbon(world, target);
+        crate::fire::extinguish_mob(world, target);
+    } else {
+        crate::janitor::wash(world, target, crate::janitor::CLEAN_WASH);
+        if world.get_entity(target).is_ok() {
+            crate::fire::extinguish_obj(world, target);
+        }
+    }
+}
+
+/// `/mob/living/carbon/wash`: the mob itself, then what it holds and the worn items nothing
+/// covers (glasses under a mask or helmet that covers the eyes stay).
+fn wash_carbon(world: &mut World, target: Entity) {
+    use crate::clothing::cover::{eyes_covered, obscured, slot_hidden};
+    use ss13_shared::protocol::InventorySlot;
+    crate::janitor::wash(world, target, crate::janitor::CLEAN_WASH);
+    let Some(inventory) = world.get::<Inventory>(target).cloned() else {
+        return;
+    };
+    let hidden = obscured(world, target);
+    let glasses_covered = eyes_covered(world, target).is_some_and(|c| Some(c) != inventory.eyes);
+    let worn = inventory.equipped().filter(|&item| {
+        inventory.slot_of(item).is_some_and(|slot| {
+            !slot_hidden(hidden, slot) && !(slot == InventorySlot::Eyes && glasses_covered)
+        })
+    });
+    let items: Vec<Entity> = inventory
+        .hands
+        .iter()
+        .flatten()
+        .copied()
+        .chain(worn)
+        .collect();
+    for item in items {
+        crate::janitor::wash(world, item, crate::janitor::CLEAN_WASH);
     }
 }
 
@@ -756,6 +816,23 @@ fn stepped_onto(world: &mut World, mut moves: Local<MessageCursor<Moved>>) {
     let now = world.resource::<Time>().elapsed_secs_f64();
     for step in moved {
         let mob = step.entity;
+        // `hygienebot/on_bot_movement`: spraying, it washes the humans it drives over.
+        if world
+            .get::<Bot>(mob)
+            .is_some_and(|b| b.kind == BotKind::Hygiene && now < b.washing_until)
+        {
+            let humans: Vec<Entity> = world
+                .resource::<SpatialIndex>()
+                .on_tile(step.to)
+                .iter()
+                .copied()
+                .filter(|&e| e != mob && is_human(world, e))
+                .collect();
+            for human in humans {
+                commence_wash(world, mob, human);
+            }
+            continue;
+        }
         if world.get::<Health>(mob).is_none() || world.get::<Bot>(mob).is_some() {
             continue;
         }

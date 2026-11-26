@@ -76,15 +76,25 @@ pub fn pathing_of<'a>(
     }
 }
 
-/// Whether `blocker` is a closed door (or a multi-tile door's filler) that `mob` (a bot) opens
-/// by bumping it (tg `CanAStarPass` of doors): an airlock, windoor or plain door, not bolted or
-/// welded, powered, whose access allows the bot's card. Shutters, blast doors and firelocks
-/// never open to a bump.
+/// Whether `mob` (a bot) gets past `blocker`: something its pass flags pass, or a closed door
+/// (or a multi-tile door's filler) it opens by bumping it (tg `CanAStarPass` of doors): an
+/// airlock, windoor or plain door, not bolted or welded, powered, whose access allows the bot's
+/// card. Shutters, blast doors and firelocks never open to a bump.
 pub fn bot_opens(world: &World, mob: Entity, blocker: Entity) -> bool {
     use ss13_mapload::DoorKind;
     let Some(bot) = world.get::<crate::bots::Bot>(mob) else {
         return false;
     };
+    // tg JPS paths bots through what their `pass_flags` pass (`PASSMOB`: people), as their
+    // steps do (`ss13_world` movement).
+    let pass = world.get::<ss13_world::PassFlags>(mob).map_or(0, |p| p.0);
+    if pass != 0
+        && world
+            .get::<ss13_world::PassFlagsSelf>(blocker)
+            .is_some_and(|s| s.0 & pass != 0)
+    {
+        return true;
+    }
     let door = world
         .get::<crate::doors::DoorFiller>(blocker)
         .map_or(blocker, |f| f.0);
@@ -119,6 +129,8 @@ pub struct Order {
     pub min_dist: u32,
     path: Vec<TilePos>,
     fails: u32,
+    /// A step was taken (tg `initial_path_drawn` of the MULEbot's frustration loop).
+    stepped: bool,
 }
 
 /// A controller's `ai_movement` state: where it is moving to, and whether it gave up.
@@ -144,6 +156,7 @@ impl AiMovement {
             min_dist,
             path: Vec::new(),
             fails: 0,
+            stepped: false,
         });
         self.failed = false;
     }
@@ -388,13 +401,26 @@ pub(super) fn step_movers(world: &mut World) {
             }
             Next::Step(dir) => {
                 order.fails = 0;
+                order.stepped = true;
                 world.write_message(MoveRequest { entity: mob, dir });
+                if let Target::Entity(target) = order.target {
+                    crate::bots::mule::moving_again(world, mob, target);
+                }
                 false
             }
-            Next::Blocked => {
-                order.fails += 1;
-                order.fails >= MAX_FAILS
-            }
+            // A MULEbot on its way buzzes instead (`/datum/ai_movement/jps/bot/mulebot`).
+            Next::Blocked => match (order.target, order.stepped) {
+                (Target::Entity(target), true) => {
+                    crate::bots::mule::move_blocked(world, mob, target, now).unwrap_or_else(|| {
+                        order.fails += 1;
+                        order.fails >= MAX_FAILS
+                    })
+                }
+                _ => {
+                    order.fails += 1;
+                    order.fails >= MAX_FAILS
+                }
+            },
         };
         if let Some(mut c) = world.get_mut::<AiController>(mob) {
             if failed {

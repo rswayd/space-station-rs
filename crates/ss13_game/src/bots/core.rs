@@ -365,6 +365,7 @@ impl Plugin for BotsServerPlugin {
                         .before(crate::combat::MeleeSystems)
                         .before(crate::inventory::inventory_intents),
                     run_tasks.before(crate::health::HealthSystems),
+                    firebot_atmos,
                 ),
             );
         ui::build(app);
@@ -389,6 +390,7 @@ fn register_mapped_beacons(world: &mut World) {
     for beacon in beacons {
         register_beacon(world, beacon);
     }
+    super::mule::replace_with_ghoulbots(world);
     super::mule::assign_homes(world);
 }
 
@@ -525,7 +527,12 @@ pub fn refresh_look(world: &mut World, mob: Entity) {
             format!("{base}{digit}")
         }
         BotKind::Fire if !bot.on() => "firebot0".to_owned(),
-        BotKind::Fire if bot.firebot_flags & FIREBOT_STATIONARY_MODE != 0 => "firebots1".to_owned(),
+        // Yellow light: stunned, paralyzed or stationary.
+        BotKind::Fire
+            if bot.firebot_flags & FIREBOT_STATIONARY_MODE != 0 || firebot_stunned(world, mob) =>
+        {
+            "firebots1".to_owned()
+        }
         BotKind::Fire => "firebot1".to_owned(),
         _ => format!("{base}{on}"),
     };
@@ -578,10 +585,12 @@ fn refresh_overlays(world: &mut World, mob: Entity, icon: &str) {
     } else {
         Vec::new()
     };
+    let hat = super::hats::overlay(world, mob);
     let mut overlays: Vec<ss13_shared::Overlay> =
         ids.into_iter().map(ss13_shared::Overlay::new).collect();
     overlays.extend(load);
     overlays.extend(extra);
+    overlays.extend(hat);
     let old = world
         .get::<BotOverlays>(mob)
         .map(|o| o.0.clone())
@@ -656,6 +665,10 @@ pub enum BotUserJob {
     FinishEd209,
     /// A screwdriver securing the Vim assembly's flashlight.
     SecureVimLight,
+    /// A duct finishing a hygienebot assembly.
+    PipeHygienebot,
+    /// `hat_wearer/place_hat`.
+    PlaceHat,
 }
 
 /// End of a [`BotUserJob`] `do_after` (`crate::tools` checked that neither side moved).
@@ -672,6 +685,8 @@ pub fn complete_job(
         BotUserJob::WireEd209 | BotUserJob::FinishEd209 | BotUserJob::SecureVimLight => {
             construction::complete_ed209(world, mob, action, job);
         }
+        BotUserJob::PipeHygienebot => construction::complete_hygienebot(world, mob, action),
+        BotUserJob::PlaceHat => super::hats::place(world, mob, action),
     }
 }
 
@@ -824,6 +839,25 @@ pub fn play(world: &mut World, mob: Entity, file: &str, volume: f32) {
             crate::sound::PlaySound::new(pos, file, volume, false),
         );
     }
+}
+
+/// tg `flick(state, src)` of a state of the bot's own icon.
+pub fn flick(world: &mut World, mob: Entity, state: &str) {
+    let Some(id) = world.get::<BasicMob>(mob).and_then(|b| {
+        world
+            .get_resource::<ss13_mapload::IconIndex>()?
+            .get(&b.def.icon, state)
+    }) else {
+        return;
+    };
+    crate::animation::play(
+        world,
+        mob,
+        ss13_shared::animation::Animation::Flick {
+            state: id,
+            duration_ds: None,
+        },
+    );
 }
 
 /// tg `allowed(user)` of a bot: unlocked, or the user's ID has one of `req_one_access`.
@@ -1071,6 +1105,22 @@ fn item_interaction(
         unlock_with_id(world, mob, user);
         return true;
     }
+    if let Some(client) = world
+        .get::<crate::server::PlayerMob>(user)
+        .map(|p| p.client)
+        && super::hats::attack_by(
+            world,
+            crate::tools::Actor {
+                client,
+                mob: user,
+                item: Some(item),
+            },
+            item,
+            mob,
+        )
+    {
+        return true;
+    }
     // `repairbot/item_interaction`: any stack goes to `attempt_merge`.
     if world
         .get::<Bot>(mob)
@@ -1191,7 +1241,12 @@ pub fn examine_lines(world: &World, mob: Entity, lines: &mut Vec<crate::examine:
             }
         }
         if let Some(load) = mule.load {
-            let what = bot_name(world, load);
+            // No ghost's name on a GHOULbot (no metagaming who died).
+            let what = if mule.ghost_load {
+                "призрачная фигура".to_owned()
+            } else {
+                bot_name(world, load)
+            };
             lines.push((Span::Notice, format!("На платформе погрузки: {what}.")));
         }
     }
@@ -1217,6 +1272,8 @@ pub fn explode(world: &mut World, mob: Entity) {
         (Span::BoldNotice, format!("{name} разлетается на куски!")),
         &[],
     );
+    super::hats::drop_hat(world, mob);
+    let toolbox = super::repair::toolbox_of(world, mob);
     let mut drops: Vec<&str> = Vec::new();
     let roll = |chance: f32, world: &mut World| {
         world
@@ -1258,11 +1315,27 @@ pub fn explode(world: &mut World, mob: Entity) {
                 });
             }
         }
-        BotKind::Fire => drops.extend([PROX_SENSOR, "/obj/item/clothing/head/utility/hardhat/red"]),
+        BotKind::Fire => {
+            drops.extend([PROX_SENSOR, "/obj/item/clothing/head/utility/hardhat/red"]);
+            // `MakeSlippery(TURF_WET_WATER, min_wet_time = 10 SECONDS, wet_time_to_add = 5 SECONDS)`.
+            crate::janitor::make_slippery(world, pos, crate::janitor::TURF_WET_WATER, 10.0, 5.0);
+        }
         // The load comes off; the cell is lost with the bot (`QDEL_NULL(cell)`).
         BotKind::Mule => super::mule::unload(world, mob, None),
-        BotKind::Repair => drops.push(super::repair::TOOLBOX),
-        BotKind::Hygiene | BotKind::Ded | BotKind::Other => {}
+        BotKind::Repair => drops.push(toolbox.as_str()),
+        // `hygienebot/explode`: `do_foam(2, src, loc)` (a bot holds no reagents).
+        BotKind::Hygiene => {
+            crate::effects::foam::do_foam(
+                world,
+                2,
+                pos,
+                None,
+                None,
+                crate::effects::foam::FoamKind::Plain,
+                crate::effects::foam::FoamOptions::default(),
+            );
+        }
+        BotKind::Ded | BotKind::Other => {}
     }
     for path in drops {
         crate::construction::spawn_obj(world, path, pos);
@@ -1293,6 +1366,71 @@ pub fn explode(world: &mut World, mob: Entity) {
         .chance(50.0)
     {
         crate::construction::spawn_obj(world, &bot.robot_arm, pos);
+    }
+}
+
+/// `IsStun() || IsParalyzed()` of a firebot.
+fn firebot_stunned(world: &World, mob: Entity) -> bool {
+    world
+        .get::<crate::status_effects::StatusEffects>(mob)
+        .is_some_and(|e| e.stun > 0.0 || e.paralyze > 0.0)
+}
+
+/// A firebot's foam cooldown (`foam_cooldown`) and the stun its icon last showed.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+struct FirebotState {
+    foam_ready_at: f64,
+    stunned: bool,
+}
+
+/// `firebot.dm` `T0C + 200`, `BODYTEMP_COLD_DAMAGE_LIMIT` (`BODYTEMP_NORMAL - 40`), `FOAM_INTERVAL`.
+const FIREBOT_HOT: f64 = 273.15 + 200.0;
+const FIREBOT_COLD: f64 = 310.15 - 40.0;
+const FIREBOT_FOAM_INTERVAL: f64 = 5.0;
+
+/// Firebot `atmos_sensitive`: air over `T0C + 200` or under `BODYTEMP_COLD_DAMAGE_LIMIT`
+/// around it (`should_atmos_process`) floods firefighting foam (`atmos_expose`: `do_foam(3)`),
+/// 5 s apart; space has no air to process. Its icon follows a stun.
+// Cost: twice a second, per firebot one air lookup (tg processes it with its turf's air).
+fn firebot_atmos(world: &mut World, mut next: Local<f64>) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    if now < *next {
+        return;
+    }
+    *next = now + 0.5;
+    let bots: Vec<(Entity, TilePos, FirebotState)> = world
+        .query::<(Entity, &Bot, &TilePos, Option<&FirebotState>)>()
+        .iter(world)
+        .filter(|(_, b, ..)| b.kind == BotKind::Fire)
+        .map(|(e, _, &p, s)| (e, p, s.copied().unwrap_or_default()))
+        .collect();
+    for (mob, pos, mut state) in bots {
+        let stunned = firebot_stunned(world, mob);
+        if stunned != state.stunned {
+            state.stunned = stunned;
+            refresh_look(world, mob);
+        }
+        let temperature = world
+            .get_resource::<ss13_atmos::Atmos>()
+            .and_then(|a| a.temperature(pos));
+        if now >= state.foam_ready_at
+            && !crate::construction::is_space(world, pos)
+            && temperature.is_some_and(|t| t > FIREBOT_HOT || t < FIREBOT_COLD)
+        {
+            state.foam_ready_at = now + FIREBOT_FOAM_INTERVAL;
+            crate::effects::foam::do_foam(
+                world,
+                3,
+                pos,
+                None,
+                None,
+                crate::effects::foam::FoamKind::Firefighting,
+                crate::effects::foam::FoamOptions::default(),
+            );
+        }
+        if let Ok(mut e) = world.get_entity_mut(mob) {
+            e.insert(state);
+        }
     }
 }
 

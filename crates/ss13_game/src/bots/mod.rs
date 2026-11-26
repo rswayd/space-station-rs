@@ -23,7 +23,7 @@
 //! - [`BotTask`]: the bot's own `do_after` (cleaning, tending, cuffing); the AI pauses while it
 //!   runs (tg pauses controllers during `do_after`), and it ends if either side moves.
 //! - [`construction`]: bot assemblies built from items; [`cleanbot`]: its knife, titles and acid;
-//!   [`repair`]: the repairbot's stock, repairs and girders.
+//!   [`repair`]: the repairbot's stock, repairs and girders; [`hats`]: the hats some kinds wear.
 //!
 //! The `SimpleBot` and `Mule` windows' data is here (both halves); [`client`] draws them.
 // shortcut: no pAI cards, ghost possession (so no `BotAnnouncement` action), path HUD,
@@ -40,6 +40,8 @@ pub mod client;
 pub mod construction;
 #[cfg(feature = "server")]
 mod core;
+#[cfg(feature = "server")]
+pub mod hats;
 #[cfg(feature = "server")]
 pub mod mule;
 #[cfg(feature = "server")]
