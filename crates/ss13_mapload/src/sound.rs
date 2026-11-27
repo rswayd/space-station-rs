@@ -497,7 +497,7 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 531] = [
+    pub const GAME_CODE: [&str; 536] = [
         "sound/effects/emotes/kiss.ogg",
         "sound/mobs/humanoids/ethereal/ethereal_hiss.ogg",
         "sound/mobs/humanoids/human/salute/salute.ogg",
@@ -1036,6 +1036,11 @@ pub mod files {
         // `ss13_game::grenades`).
         "sound/effects/tableheadsmash.ogg",
         "sound/misc/box_deploy.ogg",
+        "sound/items/tools/welderactivate.ogg",
+        "sound/items/zip/un_zip.ogg",
+        "sound/items/zip/zip_up.ogg",
+        "sound/machines/coffeemaker_brew.ogg",
+        "sound/machines/juicer.ogg",
     ];
     /// Admin verbs (`ss13_admin::verbs`): BandaStation's Man Up.
     pub const ADMIN: [&str; 1] = ["modular_bandastation/admin/sound/manup1.ogg"];
