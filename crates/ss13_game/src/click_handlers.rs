@@ -84,6 +84,7 @@
 //! | 2700 | `radio::attack_self` |
 //! | 2800 | `martial::attack_self` |
 //! | 2900 | `botany::attack_self` |
+//! | 2973 | `duffelbag::attack_self` (a duffel bag zips or unzips) |
 //! | 2983 | `storage_quick::mass_empty` (a bag or belt with `allow_quick_empty` empties onto the tile) |
 //! | 2993 | `fancy::attack_self` (a donut, egg or cigarette box opens, closes or folds) |
 //! | 2999 | `service::sparring` contract menu |

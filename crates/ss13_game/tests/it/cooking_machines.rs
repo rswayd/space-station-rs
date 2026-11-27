@@ -21,6 +21,20 @@ use ss13_world::SpatialIndex;
 const TYPES: &str = r##"{
   "schema": 3,
   "types": {
+    "/mob/living/carbon/human": {"parent": "/mob/living/carbon", "declared_vars": {"icon": {"resource": "h.dmi"}, "icon_state": "human_basic"}},
+    "/mob/living/carbon": {"parent": "/mob/living"},
+    "/mob/living": {"parent": "/mob"},
+    "/mob": {"parent": "/atom/movable", "declared_vars": {"layer": 4, "density": 1}},
+    "/obj/item/card/id/advanced": {"parent": "/obj/item/card/id"},
+    "/obj/item/card/id": {"parent": "/obj/item/card", "declared_vars": {"access": {"list": []}, "icon_state": "card_grey", "slot_flags": 256, "worn_icon_state": "nothing"}},
+    "/obj/item/card": {"parent": "/obj/item", "declared_vars": {"inhand_icon_state": "card-id"}},
+    "/obj/item/clothing/under/color/grey": {"parent": "/obj/item/clothing/under/color"},
+    "/obj/item/clothing/under/color": {"parent": "/obj/item/clothing/under"},
+    "/obj/item/clothing/under": {"parent": "/obj/item/clothing", "declared_vars": {"slot_flags": 2}},
+    "/obj/item/clothing": {"parent": "/obj/item"},
+    "/obj/item/clothing/shoes/sneakers/black": {"parent": "/obj/item/clothing/shoes/sneakers"},
+    "/obj/item/clothing/shoes/sneakers": {"parent": "/obj/item/clothing/shoes"},
+    "/obj/item/clothing/shoes": {"parent": "/obj/item/clothing", "declared_vars": {"slot_flags": 128}},
     "/datum": { "parent": null },
     "/datum/reagent": { "parent": "/datum", "declared_vars": {
         "abstract_type": { "path": "/datum/reagent" }, "name": "", "description": "",
