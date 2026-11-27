@@ -965,7 +965,9 @@ pub fn complete_ed209(
             tell(world, ctx.client, Span::Notice, "Вы завершаете ED-209.");
         }
         super::BotUserJob::SecureVimLight => complete_vim(world, mob, action),
-        super::BotUserJob::PipeHygienebot | super::BotUserJob::AttachKnife => {}
+        super::BotUserJob::PipeHygienebot
+        | super::BotUserJob::AttachKnife
+        | super::BotUserJob::PlaceHat => {}
     }
 }
 
