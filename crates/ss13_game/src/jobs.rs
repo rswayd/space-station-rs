@@ -98,6 +98,9 @@ pub struct Jobs {
     pub(crate) rng: Rng,
     /// tg `SSjob.assigned_captain`: someone was made captain or acting captain this shift.
     pub assigned_captain: bool,
+    /// Jobs whose `special_check_latejoin` fails now (the AI without a networked core,
+    /// `crate::silicon::ai`).
+    pub(crate) blocked: HashSet<usize>,
 }
 
 impl Jobs {
@@ -111,6 +114,7 @@ impl Jobs {
             static_data,
             rng: Rng::new(seed ^ 0x6a6f_6273),
             assigned_captain: false,
+            blocked: HashSet::new(),
         }
     }
 
@@ -124,6 +128,7 @@ impl Jobs {
             static_data: self.static_data.clone(),
             rng: Rng::new(self.rng.next_u64()),
             assigned_captain: self.assigned_captain,
+            blocked: self.blocked.clone(),
         }
     }
 
@@ -149,7 +154,8 @@ impl Jobs {
     pub fn unavailable(&self, job: usize) -> Option<String> {
         let j = &self.data.jobs[job];
         let ru = job_ru(&j.title).unwrap_or(&j.title);
-        if !j.unresolved.is_empty() {
+        // `JOB_UNAVAILABLE_GENERIC`, also for a failed `special_check_latejoin`.
+        if !j.unresolved.is_empty() || self.blocked.contains(&job) {
             return Some(format!("{ru} недоступна для выбора."));
         }
         let full = j.total_positions >= 0 && self.positions(job) >= j.total_positions as u32;

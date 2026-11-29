@@ -153,6 +153,7 @@ fn takes_emag(world: &World, target: Entity) -> bool {
         || e.contains::<crate::vending::Vendor>()
         || e.contains::<crate::chem_dispenser::ChemDispenser>()
         || e.contains::<crate::silicon::chassis::Chassis>()
+        || e.contains::<crate::silicon::ai::AiCore>()
         || e.contains::<crate::modpc::pda::ModularComputer>()
         || e.contains::<crate::power::pacman::Pacman>()
         || crate::power::shields::takes_emag(world, target)
@@ -339,6 +340,9 @@ pub fn emag_act(world: &mut World, actor: Actor, card: Entity, target: Entity) -
     }
     if crate::silicon::pai::takes_emag(world, target) {
         return crate::silicon::pai::emag_act(world, client, mob, target);
+    }
+    if world.get::<crate::silicon::ai::AiCore>(target).is_some() {
+        return crate::silicon::ai_defense::emag_act(world, mob, target);
     }
     if world
         .get::<crate::modpc::pda::ModularComputer>(target)

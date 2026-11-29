@@ -333,7 +333,7 @@ fn searching(world: &World, processor: Entity) -> bool {
 }
 
 /// `update_icon_state`, `update_overlays` of the processors.
-fn refresh_look(world: &mut World, e: Entity) {
+pub(crate) fn refresh_look(world: &mut World, e: Entity) {
     let path = path(world, e);
     let (state, overlay) = if is_under(&path, POSIBRAIN) {
         let suffix = if searching(world, e) {
@@ -840,7 +840,11 @@ fn refresh_suit_look(world: &mut World, suit: Entity, state: &RobotSuit) {
 
 /// tg `brain_check`: the processor's brainmob and its client, when the mind is there, alive and
 /// (for an MMI) the brain whole; else why not, to `client`.
-fn brain_check(world: &mut World, client: Entity, processor: Entity) -> Option<(Entity, Entity)> {
+pub(crate) fn brain_check(
+    world: &mut World,
+    client: Entity,
+    processor: Entity,
+) -> Option<(Entity, Entity)> {
     let name = name_of(world, processor);
     let refuse = |world: &mut World, why: &str| {
         tell(

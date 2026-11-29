@@ -450,6 +450,10 @@ pub fn flash_act(
     visual: bool,
     length: f32,
 ) -> bool {
+    // `/mob/living/silicon/ai/flash_act`: no eyes, no flashing.
+    if world.get::<crate::silicon::ai::AiCore>(mob).is_some() {
+        return false;
+    }
     let carbon = world.get::<OrganHost>(mob).is_some();
     // The carbon override: "can't flash what can't see!"
     if carbon && organs::organ(world, mob, Slot::Eyes).is_none() {

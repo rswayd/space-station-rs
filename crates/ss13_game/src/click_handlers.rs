@@ -443,6 +443,7 @@
 //! | 805 | `defenses::turret_build::item_interaction` (a frame's parts and tools) |
 //! | 809 | `forensics::board::item_interaction` (papers and photos pinned to the detective board, its wrench) |
 //! | 815 | `defenses::barricades::item_interaction` (welder and crowbar on barricades, planks on doors and windows) |
+//! | 895 | `silicon::ai_core::link_rack` (a multitool holding an AI core on a law rack) |
 //! | 900 | `silicon::law_rack::item_interaction` |
 //! | 1000 | `forensics::server::item_interaction` (scanner, evidence bag, forensics spoofer) |
 //! | 1100 | `explosions::sources::c4_interact` |
@@ -456,7 +457,7 @@
 //! | 1420 | `silicon::aicard::interact_with_atom` |
 //! | 1425 | `silicon::pai::cable_interaction` (the door jack cable into an airlock) |
 //! | 1450 | `silicon::mmi::item_interaction` |
-//! | 1460 | `silicon::ai_core::item_interaction` |
+//! | 1460 | `silicon::ai_core::item_interaction` (also tools on the AI mob, `silicon::ai_defense`) |
 //! | 1497 | `guns::box_interaction` (rounds into an ammo box or a magazine that is in no gun) |
 //! | 1487 | `gun_pins::pin_interaction` (a firing pin into a gun, the DNA pin keyed on a carbon) |
 //! | 1500 | `bots::construction::item_interaction` |

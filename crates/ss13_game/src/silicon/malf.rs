@@ -371,7 +371,7 @@ pub fn shunt(world: &mut World, ai: Entity, apc: Entity) -> bool {
     if !ready {
         return false;
     }
-    let Some(core) = super::ai_core::spawn_empty_core(world, pos) else {
+    let Some(core) = super::ai_core::spawn_empty_core(world, pos, ai) else {
         warn!(
             "no {} prototype: {ai} cannot shunt",
             super::ai_core::AI_CORE

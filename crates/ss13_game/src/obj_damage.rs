@@ -843,6 +843,7 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         || crate::antag::ashwalker::deconstruct(world, &obj, pos)
         || (!disassembled && crate::defenses::cameras::destroyed(world, target, pos))
         || crate::cars::destroyed(world, target, pos)
+        || crate::silicon::ai_core::deconstruct(world, target, &obj, pos)
     {
         // A chair's, bed's, bathroom fixture's, decor's or flora's debris is out.
     }

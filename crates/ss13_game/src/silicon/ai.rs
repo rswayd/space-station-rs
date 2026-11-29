@@ -1,9 +1,12 @@
 //! The AI (server), after tg `/mob/living/silicon/ai` (`code/modules/mob/living/silicon/ai/`),
 //! its eye `/mob/eye/camera/ai` (`freelook/eye.dm`) and `code/_onclick/ai.dm`.
 //!
-//! - The AI job spawns the AI on the primary `/obj/effect/landmark/start/ai` (tg
-//!   `get_latejoin_spawn_point`), else another AI start. The AI mob is its core: dense, never
-//!   moves, has the laws and health.
+//! - The AI job spawns the AI in the first available networked core (tg
+//!   `get_latejoin_spawn_point`, `super::ai_core::latejoin_available`; the core is used up),
+//!   else on the primary `/obj/effect/landmark/start/ai`, else another AI start. Without an
+//!   available networked core the job takes no latejoiner (`special_check_latejoin`); a
+//!   latejoiner is announced ("... был загружен в пустое ядро ИИ ..."). The AI mob is its
+//!   core: dense, bolted down (`super::ai_defense`), has the laws and health.
 //! - The client controls the eye: one tile per step anywhere on the z-level, through walls
 //!   (tg `setLoc` / `abstract_move`); the replication viewer follows it, and the headless
 //!   `CameraView` sends which tiles of the view the camera network covers (static elsewhere);
@@ -174,6 +177,7 @@ impl Plugin for AiPlugin {
                     .after(WorldSystems::Movement),
             )
             .add_systems(Update, eye_speaker_stat.after(HealthSystems))
+            .add_systems(Update, latejoin_cores)
             .add_systems(
                 Update,
                 (
@@ -184,12 +188,31 @@ impl Plugin for AiPlugin {
     }
 }
 
-/// tg `/datum/job/ai/get_latejoin_spawn_point`: an unused primary AI start, else any AI start.
+/// tg `/datum/job/ai/get_latejoin_spawn_point` (also its roundstart one): the first available
+/// networked core, which is used up, else an unused primary AI start, else any AI start.
 fn spawn_point(world: &mut World, client: Entity) -> Option<TilePos> {
     if let Some(pos) =
         crate::server::dev_spawn(world, client).or(world.resource::<SpawnPoints>().forced)
     {
         return Some(pos);
+    }
+    let mut cores: Vec<Entity> = world
+        .query_filtered::<Entity, With<super::ai_core::LatejoinCore>>()
+        .iter(world)
+        .collect();
+    cores.sort();
+    if let Some(core) = cores
+        .into_iter()
+        .find(|&c| super::ai_core::latejoin_available(world, c))
+    {
+        let pos = world.get::<TilePos>(core).copied();
+        if let Some(mut latejoin) = world.get_mut::<super::ai_core::LatejoinCore>(core) {
+            latejoin.available = false;
+        }
+        super::ai_core::despawn_core(world, core);
+        if pos.is_some() {
+            return pos;
+        }
     }
     let taken: Vec<TilePos> = {
         let mut cores = world.query_filtered::<&TilePos, With<AiCore>>();
@@ -219,7 +242,86 @@ pub(crate) fn join(
         "{name} ({client}) joined as AI at {pos:?}{}",
         if latejoin { " (latejoin)" } else { "" }
     );
+    // tg `/datum/job/ai/announce_job` once the round started, `AREACOORD`.
+    if latejoin {
+        let area = crate::bots::area_name(world, pos);
+        crate::security_level::minor_announce(
+            world,
+            "",
+            &format!(
+                "{name} был загружен в пустое ядро ИИ с блюспейс сетью в {area} ({}, {}, {}).",
+                pos.x, pos.y, pos.z
+            ),
+            false,
+        );
+    }
     Some(core)
+}
+
+/// tg `/obj/effect/landmark/start/ai/after_round_start`: every primary AI start no AI took
+/// (`latejoin_active`, `!used`) gets a networked core.
+pub(crate) fn after_round_start(world: &mut World) {
+    let starts = world.resource::<JobSpawns>().primary_ai.clone();
+    let taken: Vec<TilePos> = world
+        .query_filtered::<&TilePos, With<AiCore>>()
+        .iter(world)
+        .copied()
+        .collect();
+    for pos in starts.into_iter().filter(|p| !taken.contains(p)) {
+        if let Some(core) =
+            crate::construction::spawn_obj(world, super::ai_core::LATEJOIN_CORE, pos)
+        {
+            super::ai_core::frame(world, core);
+        }
+    }
+}
+
+/// tg `/datum/job/ai/special_check_latejoin`: a latejoining AI needs an available networked
+/// core. Kept on `Jobs` once a second (the few networked cores of the map).
+fn latejoin_cores(world: &mut World, mut next: Local<f64>) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    if now < *next || !world.contains_resource::<Jobs>() {
+        return;
+    }
+    *next = now + 1.0;
+    let Some(job) = world
+        .resource::<Jobs>()
+        .data
+        .jobs
+        .iter()
+        .position(|j| j.path == "/datum/job/ai")
+    else {
+        return;
+    };
+    let cores: Vec<Entity> = world
+        .query_filtered::<Entity, With<super::ai_core::LatejoinCore>>()
+        .iter(world)
+        .collect();
+    let open = cores
+        .into_iter()
+        .any(|c| super::ai_core::latejoin_available(world, c));
+    let mut jobs = world.resource_mut::<Jobs>();
+    if open {
+        jobs.blocked.remove(&job);
+    } else if !jobs.blocked.contains(&job) {
+        jobs.blocked.insert(job);
+    }
+}
+
+/// tg `qdel` of the AI mob (its mind already moved out): its shell, doomsday device, rack
+/// link and eye go with it.
+pub(crate) fn despawn_ai(world: &mut World, ai: Entity) {
+    super::ai_shell::undeploy(world, ai);
+    super::malf_doomsday::shut_off(world, ai);
+    super::law_rack::forget_link(world, ai);
+    if let Some(eye) = world.get::<AiCore>(ai).map(|c| c.eye) {
+        world.try_despawn(eye).ok();
+    }
+    let pos = world.get::<TilePos>(ai).copied();
+    world.try_despawn(ai).ok();
+    if let Some(pos) = pos {
+        crate::construction::tile_changed(world, pos);
+    }
 }
 
 /// A new AI mob on `pos` controlled by `client` (tg `new /mob/living/silicon/ai(loc)` with the
@@ -231,6 +333,19 @@ pub(crate) fn spawn_ai(
     pos: TilePos,
     name: &str,
     job: Option<usize>,
+) -> Option<Entity> {
+    spawn_ai_linked(world, client, pos, name, job, None)
+}
+
+/// [`spawn_ai`] linked to `rack` when it takes the AI (tg `default_link`), else to the first
+/// core rack.
+pub(crate) fn spawn_ai_linked(
+    world: &mut World,
+    client: Entity,
+    pos: TilePos,
+    name: &str,
+    job: Option<usize>,
+    rack: Option<Entity>,
 ) -> Option<Entity> {
     let core = crate::construction::spawn_obj(world, AI_TYPE, pos)?;
     let icon = |dmi: &str, state: &str, world: &World| {
@@ -299,14 +414,20 @@ pub(crate) fn spawn_ai(
         living_bundle(),
         super::ai_power::AiPower::default(),
         super::ai_hud::CoreDisplay::default(),
+        // tg `is_anchored`: an AI starts bolted down (`super::ai_defense`).
+        crate::obj_damage::Anchored(true),
     ));
     if let Some(job) = job {
         world.entity_mut(core).insert(PlayerJob(job));
         world.resource_mut::<Jobs>().add_position(job);
     }
-    // tg `make_laws` + `link_to_first_rack`: the core rack's lawset. Without a core rack (test
-    // maps) the round's default lawset stays, where tg would leave the AI lawless.
-    super::law_rack::link_to_first_rack(world, core);
+    // tg `make_laws` + `default_link.link_silicon` or `link_to_first_rack`: the rack's lawset.
+    // Without a core rack (test maps) the round's default lawset stays, where tg would leave the
+    // AI lawless.
+    let linked = rack.is_some_and(|r| super::law_rack::link_silicon(world, r, core, false));
+    if !linked {
+        super::law_rack::link_to_first_rack(world, core);
+    }
     let laws = world.get::<Laws>(core).cloned().unwrap_or(laws);
     attach_client(world, client, eye, pos);
     // The mask now, not when `cameras::assign_view_masks` runs: a join later in the tick would

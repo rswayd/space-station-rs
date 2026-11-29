@@ -877,6 +877,12 @@ fn mob_blob_act(world: &mut World, mob: Entity) {
     if world.get::<Stat>(mob).is_none_or(|s| *s == Stat::Dead) {
         return;
     }
+    // `/mob/living/silicon/ai/blob_act`: 60 brute, no sound.
+    if world.get::<crate::silicon::ai::AiCore>(mob).is_some() {
+        let amount = crate::silicon::ai_defense::BLOB_DAMAGE;
+        super::hurt(world, mob, DamageType::Brute, amount);
+        return;
+    }
     let amount = if world.get::<crate::inventory::Inventory>(mob).is_some() {
         crate::tools::tell_mob(world, mob, Span::Danger, "Блоб атакует вас!");
         5.0

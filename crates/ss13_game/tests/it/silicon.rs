@@ -67,6 +67,17 @@ const TYPES: &str = r##"{
         "name": "screwdriver", "tool_behaviour": "screwdriver" } },
     "/obj/item/multitool": { "parent": "/obj/item", "declared_vars": {
         "name": "multitool", "tool_behaviour": "multitool" } },
+    "/obj/item/wrench": { "parent": "/obj/item", "declared_vars": {
+        "name": "wrench", "tool_behaviour": "wrench" } },
+    "/obj/item/wirecutters": { "parent": "/obj/item", "declared_vars": {
+        "name": "wirecutters", "tool_behaviour": "cutters", "toolspeed": 0.1 } },
+    "/obj/item/brain_processor": { "parent": "/obj/item", "declared_vars": {
+        "name": "brain processor" } },
+    "/obj/item/brain_processor/positronic": { "parent": "/obj/item/brain_processor",
+        "declared_vars": { "name": "positronic brain" } },
+    "/obj/item/circuitboard": { "parent": "/obj/item" },
+    "/obj/item/circuitboard/aicore": { "parent": "/obj/item/circuitboard", "declared_vars": {
+        "name": "AI core board" } },
     "/obj/item/robot_model": { "parent": "/obj/item", "declared_vars": { "name": "Default",
         "cyborg_base_icon": "robot", "basic_modules": { "list": [] } } },
     "/obj/item/robot_model/engineering": { "parent": "/obj/item/robot_model", "declared_vars": {
@@ -321,6 +332,10 @@ fn fixture_assets_on(test: &str, map: &str) -> PathBuf {
         "/obj/machinery/power/apc",
         "/obj/item/screwdriver",
         "/obj/item/multitool",
+        "/obj/item/wrench",
+        "/obj/item/wirecutters",
+        "/obj/item/brain_processor/positronic",
+        "/obj/item/circuitboard/aicore",
         "/obj/item/robot_model/engineering",
         "/obj/machinery/ai_law_rack/base/core",
         "/obj/item/ai_module/law/core/full/crewsimovpp",
@@ -1815,4 +1830,103 @@ fn malf_ai_hacks_an_apc() {
     assert!(world.get::<AiInside>(core).is_none());
     assert!(world.get_entity(linked).is_err());
     assert!(world.get::<ShuntOccupier>(apc).is_none());
+}
+
+/// The AI's deathgasp is its own and dying unbolts its core; a devastating blast gibs it and its
+/// player goes on in a positronic brain copy on the floor.
+#[test]
+fn ai_deathgasp_and_devastation_keep_its_mind() {
+    use ss13_game::explosions::{Severity, ex_act::ex_act_tile};
+    use ss13_game::health::{DamageType, Health};
+    use ss13_game::medical::brainmob::BrainMob;
+    use ss13_game::obj_damage::Anchored;
+    let mut s = Station::start_on("ai_deathgasp_and_devastation_keep_its_mind", MAP, 2, true);
+    let core = s.join("AI");
+    let name = s.get::<Name>(core).as_str().to_owned();
+    // The human next to the core, in room 2.
+    let human = s.controlled(1);
+    s.server
+        .world_mut()
+        .entity_mut(human)
+        .insert(TilePos::new(6, 2, 1));
+    s.step();
+    assert_eq!(s.try_get::<Anchored>(core), Some(&Anchored(true)));
+    s.server
+        .world_mut()
+        .get_mut::<Health>(core)
+        .unwrap()
+        .adjust(DamageType::Brute, 500.0);
+    s.run_until("the room sees the AI's deathgasp", |s| {
+        s.heard(1, None, "скрипит, экран мерцает")
+    });
+    assert!(!s.heard(1, None, "цепенеет"));
+    assert_eq!(s.try_get::<Anchored>(core), Some(&Anchored(false)));
+
+    ex_act_tile(s.server.world_mut(), AI_START, Severity::Devastate);
+    s.step();
+    assert!(s.server.world().get_entity(core).is_err());
+    let brainmob = s.mob();
+    assert_eq!(s.get::<Name>(brainmob).as_str(), name);
+    let processor = s.get::<BrainMob>(brainmob).container;
+    assert_eq!(s.try_get::<TilePos>(processor), Some(&AI_START));
+}
+
+/// A conscious AI with its player resists the wrench; wirecutters on its opened panel disconnect
+/// it into a finished core whose positronic brain holds its player.
+#[test]
+fn wirecutters_disconnect_the_ai_into_a_core() {
+    use ss13_game::inventory::CarriedBy;
+    use ss13_game::medical::brainmob::Occupant;
+    use ss13_game::obj_damage::Anchored;
+    use ss13_game::silicon::ai_core::{CoreFrame, CoreState};
+    use ss13_game::silicon::ai_defense::AiPanel;
+    use ss13_game::tools::DoAfter;
+    let mut s = Station::start_on("wirecutters_disconnect_the_ai_into_a_core", MAP, 2, false);
+    let job = s.server.world().resource::<Jobs>().data.job("AI").unwrap();
+    let link = s.players[1].link;
+    let core = ss13_game::jobs::join(s.server.world_mut(), link, job, false);
+    s.step();
+    let human = s.mob();
+    s.server
+        .world_mut()
+        .entity_mut(human)
+        .insert(TilePos::new(5, 3, 1));
+    let hold = |s: &mut Station, path: &str| {
+        let item = ss13_game::construction::spawn_obj(s.server.world_mut(), path, SPAWN).unwrap();
+        let world = s.server.world_mut();
+        world
+            .entity_mut(item)
+            .remove::<TilePos>()
+            .insert(CarriedBy(human));
+        let mut inventory = world.get_mut::<Inventory>(human).unwrap();
+        let active = inventory.active;
+        inventory.hands[active] = Some(item);
+        item
+    };
+    hold(&mut s, "/obj/item/wrench");
+    s.click(core, PLAIN);
+    s.run_for(0.5);
+    assert!(s.try_get::<DoAfter>(human).is_none());
+    assert_eq!(s.try_get::<Anchored>(core), Some(&Anchored(true)));
+
+    s.server.world_mut().entity_mut(core).insert(AiPanel {
+        opened: true,
+        emagged: false,
+    });
+    hold(&mut s, "/obj/item/wirecutters");
+    s.click(core, PLAIN);
+    s.run_until("the AI is disconnected", |s| {
+        s.server.world().get_entity(core).is_err()
+    });
+    let structure = s.find::<CoreFrame>(AI_START);
+    let frame = s.get::<CoreFrame>(structure).clone();
+    assert_eq!(frame.state, CoreState::Finished);
+    let mmi = frame.mmi.unwrap();
+    let player = s
+        .server
+        .world()
+        .resource::<Players>()
+        .mob(s.players[1].link)
+        .unwrap();
+    assert_eq!(s.get::<Occupant>(mmi), &Occupant(player));
 }

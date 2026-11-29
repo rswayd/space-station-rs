@@ -742,6 +742,8 @@ fn setup(world: &mut World, now: f64) {
     crate::antag::dynamic::execute_roundstart(world, &antags);
     // `equip_characters`: the spare ID's captain, announced `OnRoundstart`.
     crate::jobs::roundstart_captaincy(world, &spawned);
+    // `/obj/effect/landmark/start/after_round_start`: networked AI cores on the free AI starts.
+    crate::silicon::ai::after_round_start(world);
     let reopen = world.resource::<RoundConfig>().reopen_suicide_roles;
     let mut ticker = world.resource_mut::<Ticker>();
     ticker.state = GameState::Playing;

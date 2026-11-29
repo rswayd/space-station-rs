@@ -15,8 +15,8 @@
 //! - Humans (`/mob/living/carbon/human/ex_act`): gibbed by devastation under 50 `bomb` armor,
 //!   else brute and burn over the bodyparts through each part's `bomb` armor, wounds and
 //!   dismemberment, unconsciousness, a knockdown and ringing ears (`soundbang_act`).
-//! - Basic mobs: gibbed by devastation under 50 armor, else 600/60/30 brute. Silicons: 60/60 or
-//!   30 brute while alive.
+//! - Basic mobs: gibbed by devastation under 50 armor, else 600/60/30 brute. Silicons: gibbed by
+//!   devastation (cyborgs and the AI), else 60/60 or 30 brute while alive.
 //! - Contents (`contents_explosion`): storage items and closets pass the same severity on to
 //!   what they hold.
 
@@ -290,9 +290,19 @@ pub fn ex_act_mob(world: &mut World, mob: Entity, severity: Severity) {
     }
 }
 
-/// `/mob/living/silicon/robot/ex_act` and the AI's.
-// shortcut: devastation kills instead of gibbing (no silicon debris, MMI or core remains).
+/// `/mob/living/silicon/robot/ex_act` and the AI's: devastation gibs them (the AI with
+/// `crate::silicon::ai_defense::gib`, its mind into a processor copy).
 fn ex_act_silicon(world: &mut World, mob: Entity, severity: Severity) {
+    if matches!(severity, Severity::Devastate) {
+        if world.get::<crate::silicon::ai::AiCore>(mob).is_some() {
+            crate::silicon::ai_defense::gib(world, mob);
+            return;
+        }
+        if world.get::<crate::silicon::cyborg::Cyborg>(mob).is_some() {
+            crate::health::gib(world, mob);
+            return;
+        }
+    }
     let dead = world.get::<Stat>(mob) == Some(&Stat::Dead);
     let (brute, burn) = match severity {
         Severity::Devastate => (f32::from(u16::MAX), 0.0),
