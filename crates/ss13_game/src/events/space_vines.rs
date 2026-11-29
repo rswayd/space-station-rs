@@ -572,6 +572,7 @@ pub fn destroy_vine(world: &mut World, e: Entity) {
     if let Some(seed) = crate::construction::spawn_obj(world, KUDZU_SEEDS, pos)
         && let Some(mut s) = world.get_mut::<crate::botany::seeds::Seed>(seed)
     {
+        s.vine_mutations |= vine.mutations.0;
         s.potency = (mutativeness / MUTATIVENESS_SCALE).clamp(0.0, 100.0) as f32;
         s.production = (MAX_PRODUCTIVITY + 1.0 - SPREAD_MULTIPLIER_MAX / multiplier)
             .clamp(1.0, MAX_PRODUCTIVITY) as f32;

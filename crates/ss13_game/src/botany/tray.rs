@@ -42,6 +42,9 @@ const BLOOD: &str = "/datum/reagent/blood";
 const AMATOXIN: &str = "/datum/reagent/toxin/amatoxin";
 const PLASMA: &str = "/datum/reagent/toxin/plasma";
 const HOLY_WATER: &str = "/datum/reagent/water/holywater";
+const STERILIZINE: &str = "/datum/reagent/space_cleaner/sterilizine";
+const WELDING_FUEL: &str = "/datum/reagent/fuel";
+const PHENOL: &str = "/datum/reagent/phenol";
 
 /// `plant_status` (`HYDROTRAY_NO_PLANT`, `_PLANT_GROWING`, `_PLANT_DEAD`, `_PLANT_HARVESTABLE`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -457,9 +460,32 @@ pub fn apply_chemicals(
     }
 }
 
+/// `/datum/spacevine_mutation` `quality`: `POSITIVE`, `NEGATIVE`, `MINOR_NEGATIVE`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VineQuality {
+    Positive,
+    Negative,
+    MinorNegative,
+}
+
+fn vine_quality(m: crate::events::space_vines::Mutation) -> VineQuality {
+    use crate::events::space_vines::Mutation as M;
+    match m {
+        M::Light
+        | M::TempStabilisation
+        | M::Transparency
+        | M::Co2Eater
+        | M::PlasmaEater
+        | M::Timid => VineQuality::Positive,
+        M::FireProof | M::ColdProof | M::VineEating => VineQuality::MinorNegative,
+        _ => VineQuality::Negative,
+    }
+}
+
 /// `/obj/item/seeds/kudzu/on_chem_reaction` (the only seed with one) on the tray's
-/// nutrients: blood and amatoxin shift its production, plasma and holy water its potency.
-// shortcut: sterilizine, welding fuel and phenol remove no vine mutations (no space vines yet).
+/// nutrients: sterilizine, welding fuel and phenol each take a negative, positive or minor
+/// negative vine mutation off with 20% chance; blood and amatoxin shift its production, plasma
+/// and holy water its potency.
 pub fn on_chem_reaction(
     seed: &mut Seed,
     nutrients: &Holder,
@@ -473,6 +499,23 @@ pub fn on_chem_reaction(
         chem.id(path)
             .is_some_and(|id| nutrients.amount(id) >= amount)
     };
+    for (reagent, quality) in [
+        (STERILIZINE, VineQuality::Negative),
+        (WELDING_FUEL, VineQuality::Positive),
+        (PHENOL, VineQuality::MinorNegative),
+    ] {
+        if !has(reagent, 5.0) {
+            continue;
+        }
+        let picked: Vec<crate::events::space_vines::Mutation> =
+            crate::events::space_vines::Mutations(seed.vine_mutations)
+                .iter()
+                .filter(|&m| vine_quality(m) == quality)
+                .collect();
+        if dice.prob(20.0) && !picked.is_empty() {
+            seed.vine_mutations &= !picked[dice.pick(picked.len())].bit();
+        }
+    }
     if has(BLOOD, 15.0) {
         seed.adjust_production(dice.rand(15, -5) as f32);
     }
@@ -1098,6 +1141,38 @@ mod tests {
         assert_eq!(seed.production, 3.0);
         // 4 u of plasma is below its 5 u threshold.
         assert_eq!(seed.potency, 10.0);
+    }
+
+    #[test]
+    fn kudzu_loses_vine_mutations_to_cleaners() {
+        use crate::events::space_vines::Mutation;
+        let plants = test_plants();
+        let chem = Chemistry::new(ChemData {
+            glass_styles: Vec::new(),
+            reagents: [WATER, STERILIZINE, PHENOL]
+                .into_iter()
+                .map(reagent)
+                .collect(),
+            reactions: vec![],
+        });
+        let mut seed = Seed::new(plants.seed_def("/obj/item/seeds/tomato").unwrap(), &plants);
+        seed.path = KUDZU.into();
+        seed.vine_mutations =
+            Mutation::Light.bit() | Mutation::Thorns.bit() | Mutation::Explosive.bit();
+        // Sterilizine takes a negative one (the second in type order: thorns), phenol finds no
+        // minor negative one.
+        let nutrients = holder(&chem, &[(STERILIZINE, 5.0), (PHENOL, 5.0)]);
+        let mut dice = Script {
+            rolls: vec![1],
+            probs: vec![true, true],
+        };
+        on_chem_reaction(&mut seed, &nutrients, &chem, &mut dice);
+        let left = Mutation::Light.bit() | Mutation::Explosive.bit();
+        assert_eq!(seed.vine_mutations, left);
+        // The 80% miss keeps them.
+        let mut dice = Script::default();
+        on_chem_reaction(&mut seed, &nutrients, &chem, &mut dice);
+        assert_eq!(seed.vine_mutations, left);
     }
 
     fn planted(plants: &Plants) -> Tray {

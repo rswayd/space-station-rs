@@ -387,10 +387,15 @@ pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
     let Some(def) = plants.seed_def(&seed.path).cloned() else {
         return;
     };
-    let count = seed
-        .harvest_yield(state.tray_flags, state.yieldmod)
-        .max(0.0) as u32;
-    let mut made = 0;
+    // A seedling's harvest is its one mob (`update_tray(product_count = 1)`).
+    let mob_product = super::species::harvest_mob(world, &def.product, tray, mob);
+    let count = if mob_product {
+        1
+    } else {
+        seed.harvest_yield(state.tray_flags, state.yieldmod)
+            .max(0.0) as u32
+    };
+    let mut made = if mob_product { count } else { 0 };
     // tg loops until `count` products exist; a mutation without a product is rolled again.
     let mut attempts = 0;
     while made < count && attempts < count * 20 {
@@ -420,7 +425,9 @@ pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
             }
             mutated.set_instability(dm_round(seed.instability * 0.5));
             let product = mdef.product.clone();
-            spawn_produce(world, &plants, &product, pos, &mutated);
+            if let Some(e) = spawn_produce(world, &plants, &product, pos, &mutated) {
+                super::species::on_harvested(world, e, state.pestlevel, state.tray_flags);
+            }
             made += 1;
             continue;
         }
@@ -431,8 +438,10 @@ pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
             });
             descendent.set_potency(dm_round(seed.potency * factor));
         }
-        if !def.product.is_empty() {
-            spawn_produce(world, &plants, &def.product, pos, &descendent);
+        if !def.product.is_empty()
+            && let Some(e) = spawn_produce(world, &plants, &def.product, pos, &descendent)
+        {
+            super::species::on_harvested(world, e, state.pestlevel, state.tray_flags);
         }
         made += 1;
     }
@@ -695,6 +704,14 @@ pub fn analyze(world: &mut World, client: Entity, target: Entity) -> bool {
             .collect();
         if !mutations.is_empty() {
             lines.push((Span::Info, format!("Mutations: {}", mutations.join(", "))));
+        }
+        // `kudzu/get_unique_analyzer_data`.
+        let vine: Vec<&str> = crate::events::space_vines::Mutations(s.vine_mutations)
+            .iter()
+            .map(|m| m.name())
+            .collect();
+        if !vine.is_empty() {
+            lines.push((Span::Info, format!("Kudzu Traits: {}", vine.join(", "))));
         }
         if def.is_some_and(|d| d.yield_ == -1.0) {
             lines.push((Span::Info, "It cannot be harvested.".to_owned()));

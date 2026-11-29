@@ -34,14 +34,49 @@ pub const PRODUCE_RUNTIME_TYPES: [&str; 2] = [
     "/obj/effect/decal/cleanable/molten_object",
     "/obj/item/stock_parts/power_store/cell/potato",
 ];
-/// What unique genes and logs make (`ss13_game::botany`): planks, rods and bamboo cut from logs,
-/// the mobs of dormant ferocity.
-pub const BOTANY_RUNTIME_TYPES: [&str; 5] = [
+/// What unique genes, logs and single species make (`ss13_game::botany`): planks, rods and
+/// bamboo cut from logs, the mobs of dormant ferocity, seedlings, and what produce is squeezed,
+/// carved, sharpened, hollowed or pulled out into (`ss13_game::botany::species`).
+pub const BOTANY_RUNTIME_TYPES: [&str; 39] = [
     "/obj/item/stack/sheet/mineral/wood",
     "/obj/item/stack/rods",
     "/obj/item/stack/sheet/mineral/bamboo",
     "/mob/living/basic/killer_tomato",
     "/mob/living/basic/mushroom",
+    "/mob/living/basic/seedling",
+    "/mob/living/basic/seedling/meanie",
+    "/obj/item/toy/snappop",
+    "/obj/item/grown/corncob/snap",
+    "/obj/item/cigarette/pipe/cobpipe",
+    "/obj/item/clothing/head/utility/hardhat/pumpkinhead",
+    "/obj/item/clothing/head/utility/hardhat/pumpkinhead/blumpkin",
+    "/obj/item/food/grown/potato/wedges",
+    "/obj/item/food/bait/worm",
+    "/obj/item/flashlight/flare/torch",
+    "/obj/item/food/fishmeat/carp/imitation",
+    "/obj/item/food/butterslice",
+    "/obj/item/food/meat/slab/meatwheat",
+    "/obj/item/knife/shiv/carrot",
+    "/obj/item/claymore/carrot",
+    "/obj/item/knife/shiv/parsnip",
+    "/obj/item/melee/parsnip_sabre",
+    "/obj/item/knife/shiv/root",
+    "/obj/item/knife/combat/root",
+    "/obj/item/food/watermelonmush",
+    "/obj/item/food/holymelonmush",
+    "/obj/item/food/barrelmelonmush",
+    "/obj/item/clothing/suit/armor/durability/watermelon",
+    "/obj/item/clothing/suit/armor/durability/watermelon/fire_resist",
+    "/obj/item/clothing/head/helmet/durability/watermelon",
+    "/obj/item/clothing/head/helmet/durability/watermelon/fire_resist",
+    "/obj/item/clothing/suit/armor/durability/holymelon",
+    "/obj/item/clothing/suit/armor/durability/holymelon/fire_resist",
+    "/obj/item/clothing/head/helmet/durability/holymelon",
+    "/obj/item/clothing/head/helmet/durability/holymelon/fire_resist",
+    "/obj/item/clothing/suit/armor/durability/barrelmelon",
+    "/obj/item/clothing/suit/armor/durability/barrelmelon/fire_resist",
+    "/obj/item/clothing/head/helmet/durability/barrelmelon",
+    "/obj/item/clothing/head/helmet/durability/barrelmelon/fire_resist",
 ];
 const REAGENT_ROOT: &str = "/datum/reagent";
 const URANIUM: &str = "/datum/reagent/uranium";
