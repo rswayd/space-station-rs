@@ -354,6 +354,10 @@ struct TestBody {
     drunk: f32,
     told: Vec<String>,
     overdose_immune: bool,
+    alcohol_factor: f32,
+    liver_damage: f32,
+    /// The reagent type a liver takes over (`reagent_tick`), at 1 u/s.
+    takes_over: Option<&'static str>,
 }
 
 impl Body for TestBody {
@@ -393,6 +397,52 @@ impl Body for TestBody {
     fn overdose_immune(&self) -> bool {
         self.overdose_immune
     }
+    fn alcohol_liver_factor(&self) -> f32 {
+        self.alcohol_factor
+    }
+    fn damage_liver(&mut self, amount: f32) {
+        self.liver_damage += amount;
+    }
+    fn reagent_tick(&mut self, path: &str, _rate: f32, _overdosed: bool) -> Option<f32> {
+        (self.takes_over == Some(path)).then_some(1.0)
+    }
+}
+
+#[test]
+fn drinking_hurts_the_liver_and_a_liver_can_take_a_reagent_over() {
+    let chem = chem();
+    let stomach = mob();
+    // `sqrt(volume) × boozepwr^1.6 × alcohol_tolerance × seconds / 150`.
+    let mut body = TestBody {
+        alcohol_factor: 0.005,
+        ..Default::default()
+    };
+    let mut blood = mob();
+    add(&mut blood, &chem, ETHANOL, 16.0);
+    metabolize(&chem, &mut blood, &stomach, &mut body, 310.15, 2.0);
+    let expected = 4.0 * 65f32.powf(1.6) * 0.005 * 2.0 / 150.0;
+    assert!(
+        (body.liver_damage - expected).abs() < 1e-4,
+        "{}",
+        body.liver_damage
+    );
+    // No liver: no damage.
+    let mut liverless = TestBody::default();
+    let mut blood = mob();
+    add(&mut blood, &chem, ETHANOL, 16.0);
+    metabolize(&chem, &mut blood, &stomach, &mut liverless, 310.15, 2.0);
+    assert_eq!(liverless.liver_damage, 0.0);
+    assert!(liverless.drunk > 0.0);
+    // Taken over: 1 u/s goes, nothing of the reagent's own effect.
+    let mut bones = TestBody {
+        takes_over: Some(ETHANOL),
+        ..Default::default()
+    };
+    let mut blood = mob();
+    add(&mut blood, &chem, ETHANOL, 16.0);
+    metabolize(&chem, &mut blood, &stomach, &mut bones, 310.15, 2.0);
+    assert!((amount(&blood, &chem, ETHANOL) - 14.0).abs() < 1e-5);
+    assert_eq!(bones.drunk, 0.0);
 }
 
 fn mob() -> Holder {

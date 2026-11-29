@@ -126,6 +126,18 @@ pub fn handle_hunger_at(
     seconds: f32,
     sanity: f32,
 ) -> Vec<(Span, &'static str)> {
+    handle_hunger_with(hunger, fat, dead, seconds, sanity, 1.0)
+}
+
+/// [`handle_hunger_at`] with the stomach's `hunger_modifier`.
+pub fn handle_hunger_with(
+    hunger: &mut Hunger,
+    fat: &mut bool,
+    dead: bool,
+    seconds: f32,
+    sanity: f32,
+    hunger_modifier: f32,
+) -> Vec<(Span, &'static str)> {
     let mut told = Vec::new();
     if *fat {
         if hunger.overeat_secs < OVEREAT_TIME_LIMIT {
@@ -151,6 +163,7 @@ pub fn handle_hunger_at(
             hunger.satiety += 1.0;
             rate = 3.0 * HUNGER_FACTOR;
         }
+        rate *= hunger_modifier;
         hunger.adjust(-rate * seconds);
     }
     let nutrition = hunger.nutrition;
@@ -295,12 +308,15 @@ fn hunger_life(
             }
             let (mut h, mut f) = (hunger.clone(), fat.0);
             let sanity = mood.map_or(crate::mood::SANITY_NEUTRAL, |m| m.sanity);
-            let told = handle_hunger_at(
+            let modifier =
+                stomach.map_or(1.0, |s| crate::medical::stomach::hunger_modifier(&s.path));
+            let told = handle_hunger_with(
                 &mut h,
                 &mut f,
                 *stat == Stat::Dead,
                 metabolism::SSMOBS_DT,
                 sanity,
+                modifier,
             );
             // Negative satiety: `SPT_PROB(round(-satiety / 77))` of `set_jitter_if_lower(10 SECONDS)`.
             let junk = hunger.nutrition > 0.0

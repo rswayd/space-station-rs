@@ -18,7 +18,9 @@
 //! `crate::breath`, `crate::chem`, `crate::hunger` and `crate::sound`; without a tongue the
 //! mob's speech gurgles (`ss13_chat::speech::Tongueless`).
 //! A removed brain carries the mind out and an inserted one brings it in
-//! (`super::brainmob`).
+//! (`super::brainmob`). The liver's job traits, drinking and species chemistry are
+//! `super::liver`; the stomach's disgust and nausea `super::stomach`; appendicitis
+//! `super::appendix`. A failing liver throws up, knocks out and drowses through its stages.
 // Skillchips ride in the brain (`crate::skillchips`).
 // shortcut: no organ traits,
 // actions or status effects, no eating organs, no blood DNA, no organ cell lines; eyes
@@ -723,7 +725,10 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
                 heart.stop_at = Some(now + HEART_STOP_DELAY);
             }
         }
-        Slot::Stomach => crate::chem::stomach_removed(world, organ, mob),
+        Slot::Stomach => {
+            crate::chem::stomach_removed(world, organ, mob);
+            super::stomach::clear(world, mob);
+        }
         Slot::Zombie => crate::antag::zombie::infection_removed(world, organ, mob),
         Slot::Eyes => refresh_look(world, mob),
         // `on_mob_remove`: `stop_wag`.
@@ -962,6 +967,7 @@ pub fn regenerate(world: &mut World, mob: Entity) {
         }
     }
     set_heartattack(world, mob, false);
+    super::appendix::cure(world, mob);
 }
 
 /// tg `handle_organs` and the organ parts of human `Life()` (`handle_heart`, `handle_liver`)
@@ -1129,6 +1135,8 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
                 world.entity_mut(organ).insert(changed);
             }
         }
+        Slot::Stomach => super::stomach::on_life(world, mob, &state, secs),
+        Slot::Appendix => super::appendix::on_life(world, mob, organ, secs),
         _ => {}
     }
     world.resource_mut::<crate::combat::CombatRng>().0 = rng.0;
@@ -1158,17 +1166,37 @@ fn organ_failure(world: &mut World, mob: Entity, slot: Slot, failure_time: f32, 
         }
         _ => None,
     };
-    if let Some(text) = text
-        && let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client)
-    {
-        tell(world, client, Span::Danger, text);
+    if let Some(text) = text {
+        if let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
+            tell(world, client, Span::Danger, text);
+        }
+        // The stage's vomiting (`VOMIT_CATEGORY_DEFAULT`, then `VOMIT_CATEGORY_BLOOD`).
+        let mut rng = super::fork_rng(world);
+        match stage as u32 {
+            2 => super::diseases::vomit(world, mob, 10.0, true, false, 1),
+            3 => super::diseases::vomit(world, mob, 10.0, true, true, 1),
+            4 | 5 => {
+                let distance = rng.range(1, if stage as u32 == 4 { 2 } else { 3 });
+                super::diseases::vomit(world, mob, 10.0, true, true, distance);
+                crate::speech::run_emote(world, mob, "scream");
+                let secs = if stage as u32 == 4 { 2.5 } else { 5.0 };
+                crate::status_effects::adjust(
+                    world,
+                    mob,
+                    crate::status_effects::Incap::Unconscious,
+                    secs,
+                );
+            }
+            _ => {}
+        }
     }
-    let (tox, organ_damage) = match stage as u32 {
-        0 => (0.0, 0.0),
-        1 => (0.2, 0.0),
-        2 => (0.4, 0.0),
-        3 => (0.6, 0.2),
-        _ => (0.8, 0.5),
+    // (toxin, organ damage, drowsiness seconds, disgust, drool chance) per second of the stage.
+    let (tox, organ_damage, drowsiness, disgust, drool) = match stage as u32 {
+        0 => (0.0, 0.0, 0.0, 0.0, 0.0),
+        1 => (0.2, 0.0, 0.0, 0.1, 0.0),
+        2 => (0.4, 0.0, 0.5, 0.3, 0.0),
+        3 => (0.6, 0.2, 1.0, 0.6, 1.5),
+        _ => (0.8, 0.5, 1.6, 1.2, 3.0),
     };
     if tox > 0.0 {
         super::hurt_limb(world, mob, BodyZone::Chest, DamageType::Tox, tox * secs);
@@ -1176,6 +1204,16 @@ fn organ_failure(world: &mut World, mob: Entity, slot: Slot, failure_time: f32, 
     if organ_damage > 0.0 {
         let target = random_failure_target(world);
         adjust_organ_loss(world, mob, target, organ_damage * secs);
+    }
+    if drowsiness > 0.0 {
+        use crate::status_effects::{Timed, adjust_timed};
+        adjust_timed(world, mob, Timed::Drowsiness, drowsiness * secs, None);
+    }
+    if disgust > 0.0 {
+        super::stomach::adjust_disgust(world, mob, disgust * secs);
+    }
+    if drool > 0.0 && super::wounds::spt_prob(&mut super::fork_rng(world), drool, secs) {
+        crate::speech::run_emote(world, mob, "drool");
     }
 }
 

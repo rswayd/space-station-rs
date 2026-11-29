@@ -986,6 +986,7 @@ fn halted(world: &World, mob: Entity, irr: &Irradiated, now: f64) -> bool {
         || crate::medical::stasis::in_stasis(world, mob)
         || blood_amount(world, mob, POTASS_IODIDE) > 0.0
         || blood_amount(world, mob, PEN_ACID) > 0.0
+        || crate::medical::liver::screwdriver_halts_radiation(world, mob)
 }
 
 /// The radiation side of `on_mob_life`, every `SSmobs` tick (`crate::chem`): potassium iodide

@@ -2387,6 +2387,17 @@ struct MobBody<'a> {
     overdose_immune: bool,
     /// tg `reagents_metabolized` of this tick.
     metabolized: Vec<metabolism::Metabolized>,
+    /// The liver's job traits (`crate::jobs::LiverTraits`).
+    liver_traits: &'a [String],
+    /// [`metabolism::Body::alcohol_liver_factor`].
+    alcohol_factor: f32,
+    /// The liver damage drinks did this tick.
+    alcohol_damage: f32,
+    /// The type of the working liver (none or failing: no `handle_chemical`).
+    liver_path: Option<&'a str>,
+    /// The reagents the liver took over (`crate::medical::liver::reagent_tick`), and whether
+    /// each was overdosed.
+    taken_over: Vec<(String, bool)>,
 }
 
 impl Body for MobBody<'_> {
@@ -2450,6 +2461,24 @@ impl Body for MobBody<'_> {
     fn metabolized(&mut self, reagent: metabolism::Metabolized) {
         self.metabolized.push(reagent);
     }
+    fn has_liver_trait(&self, name: &str) -> bool {
+        self.liver_traits.iter().any(|t| t == name)
+    }
+    fn alcohol_liver_factor(&self) -> f32 {
+        self.alcohol_factor
+    }
+    fn damage_liver(&mut self, amount: f32) {
+        self.alcohol_damage += amount;
+    }
+    fn reagent_tick(&mut self, path: &str, rate: f32, overdosed: bool) -> Option<f32> {
+        let units = crate::medical::liver::reagent_tick(self.liver_path?, path, rate)?;
+        self.taken_over.push((path.to_owned(), overdosed));
+        Some(units)
+    }
+    fn digests(&self, path: &str) -> bool {
+        self.liver_path
+            .is_none_or(|liver| crate::medical::liver::digests(liver, path))
+    }
 }
 
 /// tg `Life()` -> `handle_organs` of every carbon each `SSmobs` fire: the stomach digests, the
@@ -2469,19 +2498,22 @@ fn metabolize_mobs(world: &mut World, mut last_fired: Local<u64>) {
     let seconds = metabolism::SSMOBS_DT;
     // `TRAIT_STASIS`: nothing metabolizes (`handle_stasis_chems` runs none of the ported).
     // A drug that just left the blood still ends its effects (`crate::drugs::DrugsActive`).
-    let mut query = world.query_filtered::<
-        (Entity, &MobReagents, Has<crate::drugs::DrugsActive>),
-        Without<crate::medical::stasis::InStasis>,
-    >();
+    let mut query = world.query_filtered::<(
+        Entity,
+        &MobReagents,
+        Has<crate::drugs::DrugsActive>,
+        Has<crate::medical::liver::BeepskySmashed>,
+    ), Without<crate::medical::stasis::InStasis>>();
     let mobs: Vec<Entity> = query
         .iter(world)
-        .filter(|(_, m, drugs)| {
+        .filter(|(_, m, drugs, smashed)| {
             !m.blood.reagents.is_empty()
                 || !m.stomach.reagents.is_empty()
                 || m.drunk > 0.0
                 || *drugs
+                || *smashed
         })
-        .map(|(e, _, _)| e)
+        .map(|(e, ..)| e)
         .collect();
     for mob in mobs {
         for _ in 0..fires {
@@ -2543,7 +2575,18 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
         .is_some_and(|f| f.on_fire);
     let overdose_immune =
         crate::species::has_trait(world, mob, crate::species::Trait::OverdoseImmune);
+    let liver_traits = liver_organ
+        .and_then(|l| world.get::<crate::jobs::LiverTraits>(l))
+        .map(|t| t.0.clone())
+        .unwrap_or_default();
+    let alcohol_factor = crate::medical::liver::alcohol_liver_factor(world, mob);
+    let liver_path = liver_organ
+        .and_then(|o| world.get::<organs::Organ>(o))
+        .filter(|l| !l.failing)
+        .map(|l| l.path.clone());
     let liver_damage;
+    let alcohol_damage;
+    let taken_over;
     let (told, metabolized) = {
         let mut body = MobBody {
             health: &mut health,
@@ -2558,6 +2601,11 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
             on_fire,
             overdose_immune,
             metabolized: Vec::new(),
+            liver_traits: &liver_traits,
+            alcohol_factor,
+            alcohol_damage: 0.0,
+            liver_path: liver_path.as_deref(),
+            taken_over: Vec::new(),
         };
         if !dead && has_stomach {
             metabolism::digest(chem, &mut reagents.stomach, &mut reagents.blood, seconds);
@@ -2573,6 +2621,8 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
             liver,
         );
         metabolism::inebriation_tick(&mut body);
+        alcohol_damage = body.alcohol_damage;
+        taken_over = body.taken_over;
         (body.told, body.metabolized)
     };
     world.resource_mut::<CombatRng>().0 = rng.0;
@@ -2606,6 +2656,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     }
     // The drunk stage's side effects on the same 2 s tick.
     if !dead {
+        crate::medical::liver::ballmer_peak(world, mob, drunk);
         crate::status_effects::drunk_pulse(world, mob, drunk);
     }
     // What `metabolize_reagent` and `metabolize` do beyond `ss13_reagents`, in tg's order:
@@ -2618,10 +2669,18 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     crate::genetics::mutation_toxin::metabolized(world, chem, mob, &metabolized, seconds);
     crate::pyrotechnics::metabolized(world, chem, mob, &metabolized, seconds);
     crate::species::bone_liver(world, chem, mob, &metabolized, seconds);
+    crate::medical::liver::metabolized(world, chem, mob, &metabolized, seconds);
+    crate::medical::liver::taken_over(world, mob, &taken_over, seconds);
     crate::drugs::stacked_effects(world, chem, mob, &metabolized, seconds);
     if let Some(liver) = liver_organ {
         if liver_damage > 0.0 {
             organs::damage_organ(world, liver, liver_damage, organs::STANDARD_ORGAN_THRESHOLD);
+        }
+        if alcohol_damage > 0.0 {
+            let max = world
+                .get::<organs::Organ>(liver)
+                .map_or(organs::STANDARD_ORGAN_THRESHOLD, |l| l.spec().max_health);
+            organs::damage_organ(world, liver, alcohol_damage, max);
         }
         // "the higher the damage the higher the probability".
         let damage = world.get::<organs::Organ>(liver).map_or(0.0, |l| l.damage);

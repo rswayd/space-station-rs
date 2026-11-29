@@ -860,7 +860,9 @@ fn check_liked(world: &mut World, eater: Entity, food: Entity, dm: &DmFood) {
     }
     let handmade = world.get::<Handmade>(food).is_some();
     // `check_liked` callbacks (`FOOD_LIKED`) of produce.
-    let quality = if crate::botany::species::check_liked(world, eater, food) {
+    let quality = if crate::botany::species::check_liked(world, eater, food)
+        || crate::medical::liver::check_liked(world, eater, food)
+    {
         LIKED_CHANGE
     } else {
         perceived_quality(dm, handmade, palate_of(world, eater))

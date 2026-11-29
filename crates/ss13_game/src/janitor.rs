@@ -661,7 +661,13 @@ pub fn expose_by(
             // `min(6 * toxpwr, volume * toxpwr)` brute, injected 1.5 times that.
             let toxpwr = chem.def(r.id).toxpwr;
             let burn = (6.0 * toxpwr).min(round_to(volume, 0.1) * toxpwr);
-            let carbon = world.get::<crate::chem::MobReagents>(target).is_some();
+            // A human AI's liver shrugs it off.
+            let carbon = world.get::<crate::chem::MobReagents>(target).is_some()
+                && !crate::jobs::liver_has_trait(
+                    world,
+                    target,
+                    crate::medical::liver::HUMAN_AI_METABOLISM,
+                );
             if carbon && methods & (INGEST | INHALE) != 0 {
                 crate::mobs::defense::hurt(world, target, DamageType::Brute, burn, None);
             } else if carbon && methods & INJECT != 0 {

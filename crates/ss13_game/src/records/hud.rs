@@ -192,7 +192,8 @@ pub fn glasses_huds(path: &str) -> (bool, bool) {
 /// tg `med_hud_set_status` of a human: dead (`huddefib` while a defibrillator could bring
 /// back a player), the worst disease a scanner sees (`check_virus`), broken suit sensors,
 /// else healthy.
-// shortcut: no xenomorph hosts, ghost-role revival or disease-like traits (none ported).
+// shortcut: no xenomorph hosts or ghost-role revival; the only disease-like trait is the
+// inflamed appendix's (`crate::medical::appendix`).
 pub fn med_status(
     world: &World,
     mob: Entity,
@@ -209,7 +210,10 @@ pub fn med_status(
             "huddead"
         };
     }
-    if let Some(state) = virus_state(crate::medical::diseases::of_mob(world, mob)) {
+    // `TRAIT_DISEASELIKE_SEVERITY_MEDIUM`.
+    let base = crate::medical::appendix::inflamed(world, mob)
+        .then_some(crate::medical::diseases::Severity::Medium);
+    if let Some(state) = virus_state_with(crate::medical::diseases::of_mob(world, mob), base) {
         return state;
     }
     let broken = inventory
@@ -222,8 +226,16 @@ pub fn med_status(
 /// `check_virus`: the icon of the most severe disease not `HIDDEN_SCANNER` (an uncurable one
 /// is the lowest value and gives way to any other, as in tg).
 pub fn virus_state(diseases: &[crate::medical::diseases::Disease]) -> Option<&'static str> {
+    virus_state_with(diseases, None)
+}
+
+/// [`virus_state`] starting from a disease-like trait's severity.
+pub fn virus_state_with(
+    diseases: &[crate::medical::diseases::Disease],
+    base: Option<crate::medical::diseases::Severity>,
+) -> Option<&'static str> {
     use crate::medical::diseases::{HIDDEN_SCANNER, Severity};
-    let mut worst: Option<Severity> = None;
+    let mut worst: Option<Severity> = base;
     for d in diseases
         .iter()
         .filter(|d| d.visibility & HIDDEN_SCANNER == 0)

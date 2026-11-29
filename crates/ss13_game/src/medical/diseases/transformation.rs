@@ -361,6 +361,16 @@ pub fn reagent_expose(
         ASLIMETOXIN => Kind::TransformSlime,
         // "This prevents microdosing from infecting masses of people".
         GLUTTONYTOXIN if volume > 1.0 => Kind::TransformMorph,
+        // A human AI's liver is already "barely human".
+        NANOMACHINES
+            if crate::jobs::liver_has_trait(
+                world,
+                mob,
+                super::super::liver::HUMAN_AI_METABOLISM,
+            ) =>
+        {
+            return;
+        }
         NANOMACHINES => Kind::TransformRobot,
         XENOMICROBES => Kind::TransformXeno,
         FUNGALSPORES => Kind::Tuberculosis,

@@ -716,6 +716,10 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
             return;
         }
         hit_living(world, item, thrown, hit);
+        // `apple/throw_impact`, not caught.
+        if world.get_entity(item).is_ok() && world.get::<CarriedBy>(item).is_none() {
+            crate::medical::liver::apple_hit(world, item, hit, thrown.thrower);
+        }
         crate::holodeck::dodgeball_hit(world, item, hit);
         // `security/throw_impact` (not caught), a boomerang's rebound.
         if world.get_entity(item).is_ok() {

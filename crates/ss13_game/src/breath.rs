@@ -192,6 +192,8 @@ pub enum AlertCategory {
     ShoesKnotted,
     /// `/atom/movable/screen/alert/status_effect/void_prison` (`crate::antag::heretic`).
     VoidPrison,
+    /// `ALERT_DISGUST` (`crate::medical::stomach`): `gross`, `verygross`, `disgusted`.
+    Disgust,
 }
 
 /// One thrown alert: its type's base `icon_state` and `severity` (0: none).
@@ -433,6 +435,12 @@ impl Alert {
             "paralysis" => (
                 "Припадок",
                 "ФЫВАПРОЛДЖЭЙЦУКЕНГШЩЗХЪ <--- это вы прямо сейчас",
+            ),
+            "gross" => ("Мерзко", "Это было довольно противно..."),
+            "gross2" => ("Очень мерзко", "Вы чувствуете себя не очень хорошо..."),
+            "gross3" => (
+                "ОТВРАЩЕНИЕ",
+                "Вас очень сильно мутит и, кажется, сейчас вас стошнит...",
             ),
             "woozy" => (
                 "Вялость",

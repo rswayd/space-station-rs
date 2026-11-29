@@ -31,6 +31,7 @@
 // shortcut: no `try_inject` check (thick clothing blocks treatment in tg), no sounds, balloon
 // alerts are chat notices.
 
+pub mod appendix;
 pub mod bioware;
 pub mod blood;
 pub mod bodyparts;
@@ -44,6 +45,7 @@ pub mod imaginary_friend;
 pub mod iv_drip;
 pub mod kiosk;
 pub mod limbgrower;
+pub mod liver;
 pub mod obsession;
 pub mod operating;
 pub mod organs;
@@ -53,6 +55,7 @@ pub mod sleeper;
 pub mod special_traumas;
 pub mod split_personality;
 pub mod stasis;
+pub mod stomach;
 pub mod strange_reagent;
 pub mod strong_limbs;
 pub mod surgery;
@@ -280,6 +283,7 @@ impl Plugin for MedicalServerPlugin {
         operating::build(app);
         defib::build(app);
         organs::build(app);
+        liver::build(app);
         brainmob::build(app);
         cyberimps::build(app);
         split_personality::build(app);

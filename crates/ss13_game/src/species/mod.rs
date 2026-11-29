@@ -1807,8 +1807,8 @@ const MILK_HEALING: f32 = 2.5;
 /// `/obj/item/organ/liver/bone/handle_chemical` of milk metabolized this tick: a working bone
 /// liver (skeletons; plasmamen without the burn healing) sheds milk above 50 units and heals
 /// `0.5 * 2.5` brute and burn a second.
-// shortcut: no bone hurting juice reaction and no wound `on_xadone` (the liver
-// `handle_chemical` of the organ group's livers is unported, and so are wound cryo effects).
+// Bone hurting juice is `crate::medical::liver::reagent_tick`'s.
+// shortcut: no wound `on_xadone` (wound cryo effects are unported).
 pub fn bone_liver(
     world: &mut World,
     chem: &ss13_reagents::Chemistry,
