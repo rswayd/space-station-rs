@@ -612,10 +612,6 @@ fn order_deliver_open_sell_and_payday() {
         export_value(world, world.resource::<Exports>(), crate_entity, now),
         (227, true)
     );
-    s.run_until_for(10.0, "the window shows the docked shuttle", |s| {
-        s.data().location == "Test Cargo Bay" && !s.data().away
-    });
-
     let manifest = world.get::<Stored>(crate_entity).unwrap().items()[2];
     assert_eq!(closet.manifest, Some(manifest), "attached to the crate");
     let text = &world.get::<Paper>(manifest).unwrap().inputs[0].raw_text;
@@ -628,6 +624,9 @@ fn order_deliver_open_sell_and_payday() {
         world.get::<ManifestPaper>(manifest).unwrap().order_cost,
         300
     );
+    s.run_until_for(10.0, "the window shows the docked shuttle", |s| {
+        s.data().location == "Test Cargo Bay" && !s.data().away
+    });
 
     // The first empty-hand click tears the manifest off into the hand.
     s.walk(Dir::South);

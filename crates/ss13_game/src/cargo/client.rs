@@ -906,10 +906,12 @@ fn cart_view(data: &CargoData, st: &CargoStatic) -> impl Scene + use<> {
                 let shown = amount.clone();
                 // Kept while the amount stays, so typing survives data updates.
                 let key = {
-                    use std::hash::{BuildHasher, Hash, Hasher};
-                    let mut h = bevy::platform::hash::FixedHasher.build_hasher();
-                    (&entry.object, entry.amount, st.max_order).hash(&mut h);
-                    h.finish()
+                    use std::hash::BuildHasher;
+                    bevy::platform::hash::FixedHasher.hash_one((
+                        &entry.object,
+                        entry.amount,
+                        st.max_order,
+                    ))
                 };
                 let amount_field = memo(key, move || {
                     bsn! {
