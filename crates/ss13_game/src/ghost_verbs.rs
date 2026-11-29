@@ -1052,7 +1052,7 @@ fn ghost_acts(
                 if let Some(mut requests) =
                     world.get_resource_mut::<crate::t_scanner::TRayRequests>()
                 {
-                    requests.0.push(ghost);
+                    requests.0.push((ghost, crate::t_scanner::SCAN_RANGE));
                 }
             }
             MenuAct::Boo => {

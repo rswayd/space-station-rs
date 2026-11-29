@@ -699,6 +699,13 @@ pub fn incapacitation(world: &World, mob: Entity) -> Incapacitation {
         .unwrap_or_default()
 }
 
+/// What the `dead` argument of [`StatusEffects::adjust_staggered_up_to`] stands for: tg
+/// `staggered/on_creation` refuses the dead and `TRAIT_NO_STAGGER` (the MOD bulwark).
+pub fn cannot_stagger(world: &World, mob: Entity) -> bool {
+    world.get::<Stat>(mob) == Some(&Stat::Dead)
+        || crate::clothing::traits::has_trait(world, mob, crate::clothing::traits::NO_STAGGER)
+}
+
 /// The mob's status effects, added when missing; `None` for things that are not living mobs.
 pub fn effects_mut(world: &mut World, mob: Entity) -> Option<Mut<'_, StatusEffects>> {
     let entity = world.get_entity(mob).ok()?;

@@ -24,8 +24,8 @@
 //!
 //! The stacked effects: coffee with sugar or tea with sugar give their moodlets, coffee with
 //! iced coffee (and hot iced coffee) heal suffocation.
-// shortcut: no blast-off, saturn-x or gore; no `TRAIT_BATON_RESISTANCE` of cocaine (batons
-// have no resistance check, `crate::security`), no surgery speed of tramadol on the skin
+// shortcut: no blast-off, saturn-x or gore; no `TRAIT_BATON_RESISTANCE` of cocaine (`crate::security`
+// reads it from clothing and MOD modules only), no surgery speed of tramadol on the skin
 // (`add_surgery_speed_mod` exists for no reagent); no psychotic brawling of bath
 // salts, no monkey AI calming, no `stoned` status effect, no mushroom colour shift or kronkaine
 // sound environment and heartbeat, no maintenance metabolism (`TRAIT_MAINTENANCE_METABOLISM`),

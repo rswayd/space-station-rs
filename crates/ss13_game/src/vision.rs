@@ -1019,6 +1019,24 @@ mod tests {
         assert_eq!(v.sight, Flags::SEE_MOBS);
         let expected = [25.0, 8.0, 5.0].map(|c| (c + (15.0_f32 - 38.0 / 3.0).max(0.0)) / 100.0);
         assert!((v.cutoff[0] - expected[0]).abs() < 1e-4, "{:?}", v.cutoff);
+        // A MOD meson visor with the night vision module, no glasses: turfs through walls and
+        // LIGHTING_CUTOFF_HIGH.
+        world.get_mut::<Inventory>(mob).unwrap().eyes = None;
+        world.entity_mut(mob).insert((
+            crate::modsuit::modules::VisorHud {
+                meson: true,
+                ..Default::default()
+            },
+            crate::modsuit::modules::ModNightVision,
+        ));
+        let v = worn_vision(&world, mob);
+        assert_eq!(v.sight, Flags::SEE_TURFS);
+        assert!((v.cutoff[0] - 0.30).abs() < 1e-4, "{:?}", v.cutoff);
+        assert!(crate::hallucination::madness_immune(&world, mob));
+        world.entity_mut(mob).remove::<(
+            crate::modsuit::modules::VisorHud,
+            crate::modsuit::modules::ModNightVision,
+        )>();
         // A corpse keeps nothing.
         world.entity_mut(mob).insert(Stat::Dead);
         assert_eq!(worn_vision(&world, mob), WornVision::default());

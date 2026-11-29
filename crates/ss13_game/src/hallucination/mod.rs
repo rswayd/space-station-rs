@@ -22,7 +22,8 @@
 //! - The Mass Hallucination event is `crate::events::mass_hallucination`.
 // shortcut: only humans hallucinate (tg: every living mob without robotic or spirit biotypes);
 // `TRAIT_HALLUCINATION_IMMUNE` only from the perceptomatrix (`crate::clothing::special_helmets`),
-// no `TRAIT_MADNESS_IMMUNE` or `TRAIT_FEARLESS` (no sources),
+// `TRAIT_MADNESS_IMMUNE` only from the psychologist's skillchip and the meson MOD visor, no
+// `TRAIT_FEARLESS` (no sources),
 // no advanced health scanner line (scanners are `SCANPOWER_BASIC`), no airlock-bump shocks
 // (no `COMSIG_CARBON_BUMPED_AIRLOCK_OPEN`), no limb self-check damage, no perceptomatrix
 // variant, no admin give-hallucination verbs and no investigate log (a debug log instead).
@@ -178,6 +179,12 @@ pub fn can_hallucinate(world: &World, mob: Entity) -> bool {
         && !crate::clothing::special_helmets::hallucination_immune(world, mob)
 }
 
+/// `HAS_MIND_TRAIT(mob, TRAIT_MADNESS_IMMUNE)`: the psychologist's skillchip, a meson MOD visor.
+pub fn madness_immune(world: &World, mob: Entity) -> bool {
+    crate::skillchips::has_trait(world, mob, "supermatter_madness_immune")
+        || crate::modsuit::modules::madness_immune(world, mob)
+}
+
 /// Seconds of hallucination `mob` has left (tg `get_timed_status_effect_duration`).
 pub fn remaining(world: &World, mob: Entity) -> f32 {
     world.get::<Hallucinating>(mob).map_or(0.0, |h| h.remaining)
@@ -280,7 +287,7 @@ pub fn hallucination_pulse(
             let pos = world.get::<TilePos>(e)?;
             Some((e, pos.chebyshev(center)?))
         })
-        .filter(|&(e, _)| can_hallucinate(world, e))
+        .filter(|&(e, _)| can_hallucinate(world, e) && !madness_immune(world, e))
         .collect();
     for (mob, dist) in mobs {
         let factor = (1.0 / dist.max(1) as f32).sqrt();

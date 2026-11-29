@@ -146,11 +146,22 @@ fn fireman_carry(world: &mut World, actor: Actor, target: Entity) {
         tell(world, actor.client, Span::Warning, text);
         return;
     }
+    // `carrydelay`: `TRAIT_QUICKER_CARRY` takes 2 s off, `TRAIT_QUICK_CARRY` 1 s.
+    let delay = {
+        use crate::clothing::traits::{QUICK_CARRY, QUICKER_CARRY, has_trait};
+        if has_trait(world, actor.mob, QUICKER_CARRY) {
+            FIREMAN_CARRY_DS - 20.0
+        } else if has_trait(world, actor.mob, QUICK_CARRY) {
+            FIREMAN_CARRY_DS - 10.0
+        } else {
+            FIREMAN_CARRY_DS
+        }
+    };
     if !crate::tools::do_after(
         world,
         actor,
         target,
-        FIREMAN_CARRY_DS,
+        delay,
         0,
         crate::construction::Job::Interact(crate::drag::DragJob::FiremanCarry),
     ) {

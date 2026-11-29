@@ -8,7 +8,7 @@
 //! for each thrust. A MOD shell becomes a unit of its plating's theme with its core; skins and
 //! paint apply to the parts; MODlink calls show the other wearer's hologram and end when a
 //! wearer is gone; an AI moves into the unit and out, and a despawned unit leaves its AI in a
-//! mini-card.
+//! mini-card. A sealed bulwark module gives its wearer its traits.
 
 use std::path::{Path, PathBuf};
 
@@ -36,6 +36,7 @@ const CHESTPLATE: &str = "/obj/item/clothing/suit/mod";
 const STORAGE: &str = "/obj/item/mod/module/storage";
 const BIG: &str = "/obj/item/mod/module/big";
 const JETPACK: &str = "/obj/item/mod/module/jetpack";
+const BULWARK: &str = "/obj/item/mod/module/shove_blocker";
 /// `HIDEEARS`, `HIDEHAIR`.
 const HIDEEARS: u32 = 1 << 5;
 const HIDEHAIR: u32 = 1 << 8;
@@ -105,6 +106,7 @@ const TYPES: &str = r##"{
         "name": "MOD storage module" } },
     "/obj/item/mod/module/big": { "parent": "/obj/item/mod/module" },
     "/obj/item/mod/module/jetpack": { "parent": "/obj/item/mod/module" },
+    "/obj/item/mod/module/shove_blocker": { "parent": "/obj/item/mod/module" },
     "/obj/item/stock_parts": { "parent": "/obj/item" },
     "/obj/item/stock_parts/power_store": { "parent": "/obj/item/stock_parts" },
     "/obj/item/stock_parts/power_store/cell": { "parent": "/obj/item/stock_parts/power_store" },
@@ -172,6 +174,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         STORAGE,
         BIG,
         JETPACK,
+        BULWARK,
         CORE,
         CELL,
         "/turf/open/floor",
@@ -273,6 +276,15 @@ fn data() -> ModData {
                 required_slots: vec![1 << 10],
                 removable: true,
                 incompatible: vec![JETPACK.into()],
+                ..Default::default()
+            },
+            // `/obj/item/mod/module/shove_blocker` (on the unit's slot here).
+            ModuleDef {
+                path: BULWARK.into(),
+                complexity: 3,
+                required_slots: vec![1 << 10],
+                removable: true,
+                incompatible: vec![BULWARK.into()],
                 ..Default::default()
             },
         ],
@@ -524,6 +536,39 @@ fn jetpack_thrusts_a_weightless_wearer() {
     assert!(modules::deactivate(world, control, jet, false));
     assert!(world.get::<Jetpack>(mob).is_none());
     assert!(!process_spacemove(world, mob, Some(Dir::East), false));
+}
+
+#[test]
+fn sealed_modules_give_their_wearer_traits() {
+    use ss13_game::clothing::traits::{BRAWLING_KNOCKDOWN_BLOCKED, NO_STAGGER, has_trait};
+
+    let (mut app, control, mob) = setup("bulwark");
+    let world = app.world_mut();
+    let bulwark = ss13_game::construction::spawn_obj(world, BULWARK, FLOOR).unwrap();
+    ss13_game::modsuit::modules::init_module(world, bulwark);
+    assert!(install(world, control, bulwark, None));
+    wear(&mut app, control, mob);
+    assert!(quick_deploy(app.world_mut(), control, mob));
+    app.update();
+    assert!(
+        !has_trait(app.world(), mob, BRAWLING_KNOCKDOWN_BLOCKED),
+        "not sealed yet"
+    );
+
+    assert!(toggle_activate(app.world_mut(), control, Some(mob), false));
+    for _ in 0..steps(3.5) {
+        app.update();
+    }
+    let world = app.world();
+    assert!(has_trait(world, mob, BRAWLING_KNOCKDOWN_BLOCKED));
+    assert!(has_trait(world, mob, NO_STAGGER));
+    assert!(ss13_game::status_effects::cannot_stagger(world, mob));
+
+    assert!(toggle_activate(app.world_mut(), control, Some(mob), false));
+    for _ in 0..steps(3.5) {
+        app.update();
+    }
+    assert!(!has_trait(app.world(), mob, NO_STAGGER), "unsealed");
 }
 
 /// `item` into `mob`'s active hand.

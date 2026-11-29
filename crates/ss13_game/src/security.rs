@@ -49,8 +49,9 @@
 //! itself half the time; the hypnotic flash never burns out and hypnotises (a trance for the
 //! vulnerable, else confusion, dizziness, drowsiness and pacifism); the arm implant overheats
 //! for 2 s instead of burning out; a cyborg's flash is restored in a recharging station.
-// shortcut: no `TRAIT_BATON_RESISTANCE`, force_say, baton or flash light, nunchaku block in
-// throw mode, the electrostaff's block charge cost and powerless halving, the stunprod and
+// shortcut: `TRAIT_BATON_RESISTANCE` only from clothing and the MOD shock absorber (no
+// reagents); no force_say, baton or flash light, nunchaku block in throw mode, the electrostaff's
+// block charge cost and powerless halving, the stunprod and
 // boomerang crafting recipes (crafting group), flashes as assembly parts (assemblies group);
 // the cell taken out is a new cell of the same type with the charge (its other state is lost);
 // the cane's safety is toggled by using it in hand (tg: an action button); no walking-aid
@@ -891,6 +892,9 @@ fn baton_effect(
             }
         }
     }
+    // `trait_check`: `TRAIT_BATON_RESISTANCE` shortens the stun and halves the side effects.
+    let resists = baton_resistant(world, target);
+    let factor = if resists { 0.5 } else { 1.0 };
     if world
         .get::<crate::silicon::cyborg::Cyborg>(target)
         .is_some()
@@ -903,8 +907,9 @@ fn baton_effect(
             world,
             target,
             crate::status_effects::Incap::Paralyze,
-            STUN_TIME_CYBORG,
+            STUN_TIME_CYBORG * if resists { 0.1 } else { 1.0 },
         );
+        crate::modsuit::modules::batoned(world, target);
         return true;
     }
     // `run_armor_check(BODY_ZONE_CHEST, armour_type_against_stun, armour_penetration =
@@ -930,25 +935,27 @@ fn baton_effect(
     let contractor = dm.path.starts_with(CONTRACTOR_BATON);
     if dm.uses_cell || contractor {
         use crate::status_effects::{Timed, set_timed};
-        set_timed(world, target, Timed::Jitter, 40.0, true);
+        set_timed(world, target, Timed::Jitter, 40.0 * factor, true);
         set_timed(
             world,
             target,
             Timed::Stutter,
-            if contractor { 40.0 } else { 16.0 },
+            (if contractor { 40.0 } else { 16.0 }) * factor,
             true,
         );
     }
     if dm.uses_cell {
         // `stun_override = 0`: the knockdown comes 2 s later (`apply_stun_effect_end`).
         if let Some(mut e) = effects_mut(world, target) {
-            e.set_confusion_if_lower(BATON_CONFUSION);
+            e.set_confusion_if_lower(BATON_CONFUSION * factor);
         }
         let at = now + BATON_STUN_DELAY;
         let effect = PendingEffect::BatonKnockdown(dm.knockdown_time / 10.0);
         schedule(world, target, at, effect);
     } else {
-        knockdown(world, target, dm.knockdown_time / 10.0, 0.0);
+        if !resists {
+            knockdown(world, target, dm.knockdown_time / 10.0, 0.0);
+        }
         if dm.telescopic {
             let dead = world.get::<Stat>(target) == Some(&Stat::Dead);
             if let Some(mut e) = effects_mut(world, target)
@@ -966,7 +973,14 @@ fn baton_effect(
     } else if is_under(&dm.path, SNATCHERPROD) {
         snatcherprod_effect(world, baton, user, target, clumsy);
     }
+    // `COMSIG_MOB_BATONED`.
+    crate::modsuit::modules::batoned(world, target);
     true
+}
+
+/// `TRAIT_BATON_RESISTANCE`.
+pub(crate) fn baton_resistant(world: &World, mob: Entity) -> bool {
+    crate::clothing::traits::has_trait(world, mob, crate::clothing::traits::BATON_RESISTANCE)
 }
 
 /// `teleprod/baton_effect`: the victim blinks away (`move_resist` of mobs is below
@@ -1137,15 +1151,19 @@ fn run_pending(world: &mut World) {
                 let down = world
                     .get::<crate::status_effects::StatusEffects>(mob)
                     .is_some_and(|e| e.knockdown > 0.0);
+                let resists = baton_resistant(world, mob);
                 if !down {
-                    tell_mob(
-                        world,
-                        mob,
-                        Span::Warning,
-                        "Ваши мышцы сводит судорогой, заставляя вас упасть!".to_owned(),
-                    );
+                    let text = if resists {
+                        "Ваши мышцы сводит судорогой, заставляя вас упасть, но ваше тело быстро \
+                         восстанавливается..."
+                    } else {
+                        "Ваши мышцы сводит судорогой, заставляя вас упасть!"
+                    };
+                    tell_mob(world, mob, Span::Warning, text.to_owned());
                 }
-                knockdown(world, mob, secs, 0.0);
+                if !resists {
+                    knockdown(world, mob, secs, 0.0);
+                }
             }
             PendingEffect::EndKnockdown => {
                 if let Some(mut e) = effects_mut(world, mob) {
@@ -2494,6 +2512,15 @@ pub(crate) fn flash_mob_from(
     true
 }
 
+/// `TRAIT_BRAWLING_KNOCKDOWN_BLOCKED` (`get_shove_flags`' `SHOVE_KNOCKDOWN_BLOCKED`).
+pub(crate) fn knockdown_blocked(world: &World, mob: Entity) -> bool {
+    crate::clothing::traits::has_trait(
+        world,
+        mob,
+        crate::clothing::traits::BRAWLING_KNOCKDOWN_BLOCKED,
+    )
+}
+
 /// tg `/mob/living/proc/disarm` with an empty hand (`can_disarm`, carbon `get_shove_flags`).
 pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
     let lying = |world: &World, e: Entity| world.get::<BodyPosition>(e).is_some_and(|b| b.lying());
@@ -2509,7 +2536,7 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
     let Some(dir) = dir_between(from, target_at) else {
         return;
     };
-    let dead = world.get::<Stat>(target) == Some(&Stat::Dead);
+    let dead = crate::status_effects::cannot_stagger(world, target);
     let effects = world
         .get::<crate::status_effects::StatusEffects>(target)
         .cloned()
@@ -2539,8 +2566,12 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
             .copied()
             .find(|&e| e != target && world.get::<Inventory>(e).is_some());
         if let Some(other) = other {
-            knockdown(world, target, SHOVE_KNOCKDOWN_HUMAN, DAZED_SECS);
-            knockdown(world, other, SHOVE_KNOCKDOWN_COLLATERAL, DAZED_SECS);
+            if !knockdown_blocked(world, target) {
+                knockdown(world, target, SHOVE_KNOCKDOWN_HUMAN, DAZED_SECS);
+            }
+            if !knockdown_blocked(world, other) {
+                knockdown(world, other, SHOVE_KNOCKDOWN_COLLATERAL, DAZED_SECS);
+            }
             let name_other = name_of(world, other);
             show(
                 world,
@@ -2566,7 +2597,7 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
             );
             return;
         }
-        if !kick_side {
+        if !kick_side && !knockdown_blocked(world, target) {
             knockdown(world, target, SHOVE_KNOCKDOWN_SOLID, DAZED_SECS);
             show(
                 world,

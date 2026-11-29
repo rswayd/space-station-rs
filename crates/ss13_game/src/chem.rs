@@ -87,6 +87,18 @@ const PATCH_RATE: f32 = 0.75;
 pub const REAGENTS_WAIT_SECS: f64 = 0.25;
 /// tg `try_drink` on someone else, `try_syringe` and `applicator` `application_delay`: 3 s.
 pub const CHEM_INTERACT_DELAY: f32 = 30.0;
+
+/// tg `CHEM_INTERACT_DELAY(3 SECONDS, user)` of syringes and applicators: halved by
+/// `TRAIT_FASTMED` (nitrile gloves, the MOD quick carry module).
+pub fn chem_interact_delay(world: &World, user: Entity) -> f32 {
+    use crate::clothing::traits::{FASTMED, has_trait};
+    if has_trait(world, user, FASTMED) {
+        CHEM_INTERACT_DELAY * 0.5
+    } else {
+        CHEM_INTERACT_DELAY
+    }
+}
+
 /// A carbon's blood holder (`/mob/living/carbon` `create_reagents(1000, REAGENT_HOLDER_ALIVE)`)
 /// and the stomach's (`reagent_vol`).
 pub const MOB_REAGENT_VOLUME: f32 = 1000.0;
@@ -926,7 +938,7 @@ fn syringe_inject(world: &mut World, actor: Actor, target: Entity) {
             world,
             actor,
             target,
-            CHEM_INTERACT_DELAY,
+            chem_interact_delay(world, actor.mob),
             0,
             crate::construction::Job::Chem(ChemJob::Inject),
         );
@@ -1054,7 +1066,7 @@ fn apply_pill(world: &mut World, actor: Actor, target: Entity) {
         world,
         actor,
         target,
-        CHEM_INTERACT_DELAY,
+        chem_interact_delay(world, actor.mob),
         0,
         crate::construction::Job::Chem(ChemJob::ForcePill),
     );

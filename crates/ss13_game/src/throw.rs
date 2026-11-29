@@ -786,6 +786,10 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
 
 /// `/atom/movable/hitby`: an unanchored thing hit hard enough steps along the item's direction.
 fn push(world: &mut World, hit: Entity, thrown: &Thrown) {
+    // `TRAIT_NO_THROW_HITPUSH` (the MOD bulwark).
+    if crate::clothing::traits::has_trait(world, hit, crate::clothing::traits::NO_THROW_HITPUSH) {
+        return;
+    }
     if let Some(dir) = thrown.last_dir.or(thrown.path.init_dir) {
         let _ = step_once(world, hit, dir, None);
     }

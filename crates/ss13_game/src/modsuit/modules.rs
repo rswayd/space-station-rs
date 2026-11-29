@@ -21,8 +21,21 @@
 //!   `use_energy_cost` per step; with stabilizers (configurable, on by default) it also stops
 //!   drifting, without them it always drifts, `drift_force` times faster; an ion trail follows
 //!   it and it is 0.3 ds per tile faster while floating (`jetpack/full_speed`).
-//! - medical and security visors: the wearer sees the medical / security data HUD
-//!   (`crate::records::hud`, [`VisorHud`]).
+//! - visors ([`VisorHud`]): the medical and security ones give the wearer that data HUD
+//!   (`crate::records::hud`); the meson, thermal and night ones their vision trait
+//!   (`crate::vision::worn_vision`), the meson one also `TRAIT_MADNESS_IMMUNE`
+//!   (`crate::hallucination`); the night vision module night vision next to any visor.
+//! - t-ray scan: while on, the wearer t-ray scans 4 tiles around on the scanners' pulse
+//!   (`crate::t_scanner`).
+//! - traits of sealed modules ([`wearer_trait`], read by `crate::clothing::traits::has_trait`):
+//!   head protection (`TRAIT_HEAD_INJURY_BLOCKED`: tackle splats), constructor
+//!   (`TRAIT_QUICK_BUILD`: stack recipes; used, an RCD scan sound), quick carry
+//!   (`TRAIT_FASTMED`, `TRAIT_QUICK(ER)_CARRY`: syringes, pills, blood draws, fireman carries),
+//!   bulwark (`TRAIT_BRAWLING_KNOCKDOWN_BLOCKED`: shoves, tackles; `TRAIT_NO_STAGGER`;
+//!   `TRAIT_NO_THROW_HITPUSH`), shock absorber (`TRAIT_BATON_RESISTANCE`: `crate::security`;
+//!   each baton hit costs `use_energy_cost` and sparks).
+//! - longfall: a fall costs `use_energy_cost` per level instead of hurting, staggering after
+//!   two levels or more (`crate::multiz`).
 //! - megaphone: the wearer speaks loudly (`VoiceSpan`), each line paying `use_energy_cost`.
 //! - restraint assist (`quick_cuff`): sealed gauntlets cuff in 0.75 of the time
 //!   (`TRAIT_FAST_CUFFING`, [`FastCuffing`]).
@@ -44,12 +57,12 @@
 //! - the Spider Clan's modules ([`super::ninja`]): cloaks, hacker, weapon recall, energy net,
 //!   adrenaline boost, EMP pulse, star dispenser, DNA locks.
 //!
-// shortcut: t-ray, tethers, the diagnostic, meson, thermal and night visors and the remaining
-// department modules toggle and pay power but have no effect yet (no t-ray reveal, diagnostic HUD,
-// vision modes); the radiation counter panel is not drawn; overlays with `mask_worn_overlay` (an
-// alpha mask of the part) and BandaStation species overlay files are not drawn; no light color
-// picker, the light is omnidirectional (tg: directional), no chemical scan mode effect. Add them
-// with their mechanics.
+// shortcut: tethers, the diagnostic visor and the remaining department modules toggle and pay
+// power but have no effect yet (no tether component, diagnostic HUD); the radiation counter panel,
+// the constructor's RCD holograms (no `rcd_memory`) and the longfall's mook dust are not drawn;
+// overlays with `mask_worn_overlay` (an alpha mask of the part) and BandaStation species overlay
+// files are not drawn; no light color picker, the light is omnidirectional (tg: directional), no
+// chemical scan mode effect. Add them with their mechanics.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -90,6 +103,11 @@ pub const FAST_CUFFING_FACTOR: f32 = 0.75;
 /// The megaphone's voice span (`SPAN_COMMAND`; bold, as the handheld megaphone's).
 const MEGAPHONE_VOICE: Span = Span::Bold;
 const BIKEHORN_SOUND: &str = "sound/items/bikehorn.ogg";
+/// The t-ray module's `range`.
+const T_RAY_RANGE: u32 = 4;
+const RCD_SCAN_SOUND: &str = "sound/items/tools/rcdscan.ogg";
+/// A used module's sound: path, volume, `vary`.
+struct PlaySoundArgs(&'static str, f32, bool);
 /// The holster's sound both ways.
 const HOLSTER_SOUND: &str = "sound/items/weapons/gun/revolver/empty.ogg";
 /// `WEIGHT_CLASS_BULKY`: the biggest gun the holster takes.
@@ -113,11 +131,10 @@ pub enum Kind {
     Jetpack {
         advanced: bool,
     },
-    /// `visor/sechud`, `visor/medhud`.
-    Visor {
-        security: bool,
-        medical: bool,
-    },
+    /// `visor/*`: what its `visor_traits` give.
+    Visor(VisorHud),
+    /// `/obj/item/mod/module/night`: `TRAIT_TRUE_NIGHT_VISION`, compatible with the visors.
+    NightVision,
     Megaphone,
     QuickCuff,
     Holster,
@@ -160,6 +177,19 @@ pub enum Kind {
     },
     /// `demoralizer`: the wearer demoralises those around (`crate::syndie_spraycan`).
     Demoralizer,
+    /// `t_ray`: while on, the wearer t-ray scans 4 tiles around (`crate::t_scanner`).
+    TRay,
+    /// Modules whose sealed parts give the wearer traits ([`part_traits`]): `headprotector`,
+    /// `constructor` (also used: an RCD scan), `quick_carry`, `shove_blocker`, `shock_absorber`.
+    HeadProtector,
+    Constructor,
+    QuickCarry {
+        advanced: bool,
+    },
+    ShoveBlocker,
+    ShockAbsorber,
+    /// `longfall`: falls are paid in charge instead of damage ([`longfall_landing`]).
+    Longfall,
     Other,
 }
 
@@ -190,16 +220,16 @@ impl Kind {
             Self::Jetpack { advanced: true }
         } else if under("jetpack") {
             Self::Jetpack { advanced: false }
-        } else if under("visor/sechud") {
-            Self::Visor {
-                security: true,
-                medical: false,
-            }
-        } else if under("visor/medhud") {
-            Self::Visor {
-                security: false,
-                medical: true,
-            }
+        } else if under("visor") {
+            Self::Visor(VisorHud {
+                security: under("visor/sechud"),
+                medical: under("visor/medhud"),
+                meson: under("visor/meson"),
+                thermal: under("visor/thermal"),
+                night: under("visor/night"),
+            })
+        } else if under("night") {
+            Self::NightVision
         } else if under("megaphone") {
             Self::Megaphone
         } else if under("quick_cuff") {
@@ -244,6 +274,22 @@ impl Kind {
             Self::Pathfinder
         } else if under("demoralizer") {
             Self::Demoralizer
+        } else if under("t_ray") {
+            Self::TRay
+        } else if under("headprotector") {
+            Self::HeadProtector
+        } else if under("constructor") {
+            Self::Constructor
+        } else if under("quick_carry/advanced") {
+            Self::QuickCarry { advanced: true }
+        } else if under("quick_carry") {
+            Self::QuickCarry { advanced: false }
+        } else if under("shove_blocker") {
+            Self::ShoveBlocker
+        } else if under("shock_absorber") {
+            Self::ShockAbsorber
+        } else if under("longfall") {
+            Self::Longfall
         } else {
             Self::Other
         }
@@ -287,12 +333,21 @@ pub struct Jetpack {
     pub cost: f64,
 }
 
-/// On a wearer: the data HUDs of an active visor (`TRAIT_SECURITY_HUD`, `TRAIT_MEDICAL_HUD`).
+/// On a wearer: the `visor_traits` of an active visor (`TRAIT_SECURITY_HUD`, `TRAIT_MEDICAL_HUD`,
+/// `TRAIT_MESON_VISION` with `TRAIT_MADNESS_IMMUNE`, `TRAIT_THERMAL_VISION`,
+/// `TRAIT_TRUE_NIGHT_VISION`).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VisorHud {
     pub security: bool,
     pub medical: bool,
+    pub meson: bool,
+    pub thermal: bool,
+    pub night: bool,
 }
+
+/// On a wearer: an active `/obj/item/mod/module/night` (`TRAIT_TRUE_NIGHT_VISION`).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct ModNightVision;
 
 /// On a wearer: `TRAIT_NO_SLIP_WATER` from the anti-slip module.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -787,8 +842,10 @@ pub fn used(world: &mut World, control: Entity, module: Entity, activator: Optio
 
 /// tg `on_use(activator)` of the usable modules ported here (the others do nothing).
 fn on_use(world: &mut World, control: Entity, module: Entity, activator: Entity) {
-    match kind(world, module) {
-        Kind::Bikehorn => {}
+    let sound = match kind(world, module) {
+        Kind::Bikehorn => PlaySoundArgs(BIKEHORN_SOUND, 100.0, false),
+        // `rcd_scan(src, fade_time = 10 SECONDS)`.
+        Kind::Constructor => PlaySoundArgs(RCD_SCAN_SOUND, 50.0, true),
         Kind::Holster => return holster_use(world, control, module),
         Kind::Gps => return super::supply::gps_use(world, control, module),
         Kind::OreBag => return super::supply::orebag_use(world, control, module),
@@ -797,13 +854,10 @@ fn on_use(world: &mut World, control: Entity, module: Entity, activator: Entity)
             super::ninja::on_use(world, control, module, k);
             return;
         }
-    }
-    // `playsound(src, 'bikehorn.ogg', 100, FALSE)`.
+    };
     if let Some(pos) = crate::chem::map_pos(world, control) {
-        crate::sound::playsound(
-            world,
-            crate::sound::PlaySound::new(pos, BIKEHORN_SOUND, 100.0, false),
-        );
+        let PlaySoundArgs(path, volume, vary) = sound;
+        crate::sound::playsound(world, crate::sound::PlaySound::new(pos, path, volume, vary));
     }
     let cost = def_of(world, module).map_or(0.0, |d| d.use_energy_cost);
     drain_power(world, control, cost);
@@ -941,10 +995,11 @@ fn on_activation(world: &mut World, control: Entity, module: Entity) {
                 crate::effects::trail::Trail::new(crate::effects::trail::TrailKind::Ion),
             ));
         }
-        Kind::Visor { security, medical } => {
-            world
-                .entity_mut(wearer)
-                .insert(VisorHud { security, medical });
+        Kind::Visor(hud) => {
+            world.entity_mut(wearer).insert(hud);
+        }
+        Kind::NightVision => {
+            world.entity_mut(wearer).insert(ModNightVision);
         }
         Kind::Megaphone => {
             world
@@ -979,8 +1034,11 @@ fn strip_wearer(world: &mut World, module: Entity, kind: Kind, wearer: Entity) {
                     .remove::<(Jetpack, crate::effects::trail::Trail)>();
             }
         }
-        Kind::Visor { .. } => {
+        Kind::Visor(_) => {
             world.entity_mut(wearer).remove::<VisorHud>();
+        }
+        Kind::NightVision => {
+            world.entity_mut(wearer).remove::<ModNightVision>();
         }
         Kind::ReagentScanner { .. }
             if world
@@ -1084,6 +1142,128 @@ pub fn visor_huds(world: &World, mob: Entity) -> (bool, bool) {
     world
         .get::<VisorHud>(mob)
         .map_or((false, false), |v| (v.security, v.medical))
+}
+
+/// Whether `mob`'s MOD gives it the trait `name` (`crate::clothing::traits` names, read by
+/// `crate::clothing::traits::has_trait`): an active visor's `visor_traits`, the night vision
+/// module, and the `on_part_activation` traits of modules whose parts are sealed.
+// Cost: per check, a worn suit lookup (its slots) and a pass over its modules (a handful).
+pub fn wearer_trait(world: &World, mob: Entity, name: &str) -> bool {
+    use crate::clothing::traits::{MESON_VISION, THERMAL_VISION, TRUE_NIGHT_VISION};
+    let visor = world.get::<VisorHud>(mob).copied().unwrap_or_default();
+    let vision = match name {
+        MESON_VISION => visor.meson,
+        THERMAL_VISION => visor.thermal,
+        TRUE_NIGHT_VISION => visor.night || world.get::<ModNightVision>(mob).is_some(),
+        _ => false,
+    };
+    if vision {
+        return true;
+    }
+    let Some(suit) = super::server::worn_suit(world, mob).and_then(|c| world.get::<ModSuit>(c))
+    else {
+        return false;
+    };
+    suit.modules.iter().any(|&m| {
+        world
+            .get::<ModModule>(m)
+            .is_some_and(|s| s.part_activated && part_traits(s.kind).contains(&name))
+    })
+}
+
+/// The traits a module's `on_part_activation` adds to the wearer.
+fn part_traits(kind: Kind) -> &'static [&'static str] {
+    use crate::clothing::traits as t;
+    match kind {
+        Kind::HeadProtector => &[t::HEAD_INJURY_BLOCKED],
+        Kind::Constructor => &[t::QUICK_BUILD],
+        Kind::QuickCarry { advanced: false } => &[t::FASTMED, t::QUICK_CARRY],
+        Kind::QuickCarry { advanced: true } => &[t::FASTMED, t::QUICKER_CARRY],
+        Kind::ShoveBlocker => &[
+            t::BRAWLING_KNOCKDOWN_BLOCKED,
+            t::NO_STAGGER,
+            t::NO_THROW_HITPUSH,
+        ],
+        Kind::ShockAbsorber => &[t::BATON_RESISTANCE],
+        _ => &[],
+    }
+}
+
+/// The sealed module of `kind` in `mob`'s MOD: (control unit, module).
+fn sealed_module(world: &World, mob: Entity, kind: Kind) -> Option<(Entity, Entity)> {
+    let control = super::server::worn_suit(world, mob)?;
+    let suit = world.get::<ModSuit>(control)?;
+    suit.modules
+        .iter()
+        .copied()
+        .find(|&m| {
+            world
+                .get::<ModModule>(m)
+                .is_some_and(|s| s.part_activated && s.kind == kind)
+        })
+        .map(|m| (control, m))
+}
+
+/// `shock_absorber/mob_batoned` (`COMSIG_MOB_BATONED`): the hit costs `use_energy_cost` and
+/// sparks.
+pub fn batoned(world: &mut World, mob: Entity) {
+    let Some((control, module)) = sealed_module(world, mob, Kind::ShockAbsorber) else {
+        return;
+    };
+    let cost = def_of(world, module).map_or(0.0, |d| d.use_energy_cost);
+    drain_power(world, control, cost);
+    if let Some(pos) = crate::explosions::turf_of(world, mob) {
+        crate::effects::particles::do_sparks(world, 5, true, pos);
+    }
+}
+
+/// `longfall/z_impact_react` (`COMSIG_LIVING_Z_IMPACT`): with the charge for
+/// `use_energy_cost × levels` the wearer lands unhurt (staggered after two levels or more).
+/// True when it cancelled the damage.
+pub fn longfall_landing(world: &mut World, mob: Entity, levels: u32) -> bool {
+    let Some((control, module)) = sealed_module(world, mob, Kind::Longfall) else {
+        return false;
+    };
+    let cost = def_of(world, module).map_or(0.0, |d| d.use_energy_cost) * f64::from(levels);
+    if !drain_power(world, control, cost) {
+        return false;
+    }
+    let extreme = levels >= 2;
+    if extreme {
+        let dead = crate::status_effects::cannot_stagger(world, mob);
+        if let Some(mut e) = crate::status_effects::effects_mut(world, mob) {
+            e.adjust_staggered_up_to(
+                crate::security::STAGGERED_SLOWDOWN_LENGTH * levels as f32,
+                10.0,
+                dead,
+            );
+        }
+    }
+    let who = crate::security::name_of(world, mob);
+    let others = if extreme {
+        format!("{who} безопасно приземляется, но едва удерживается на ногах.")
+    } else {
+        format!("{who} безопасно и весьма стильно приземляется на ноги.")
+    };
+    let own = format!("{} защищает вас от урона!", name(world, module));
+    if let Some(pos) = crate::explosions::turf_of(world, mob) {
+        let lines = crate::pull::visible_message(
+            world,
+            pos,
+            ss13_shared::chat::ChatChannel::Info,
+            (Span::Notice, others),
+            &[(mob, Span::Notice, own)],
+        );
+        for line in lines {
+            world.write_message(line);
+        }
+    }
+    true
+}
+
+/// `TRAIT_MADNESS_IMMUNE` from an active meson visor.
+pub fn madness_immune(world: &World, mob: Entity) -> bool {
+    world.get::<VisorHud>(mob).is_some_and(|v| v.meson)
 }
 
 /// `get_current_overlay_state`.
@@ -1207,6 +1387,16 @@ pub fn on_process(world: &mut World, control: Entity, module: Entity, dt: f64) {
                 }
             }
             Kind::Kinesis => super::science::kinesis_process(world, control, module, dt),
+            // `t_ray/on_active_process`: `t_ray_scan(mod.wearer, 0.8 SECONDS, range)` on the
+            // shared pulse.
+            Kind::TRay => {
+                if let Some(wearer) = suit(world, control).and_then(|s| s.wearer)
+                    && let Some(mut requests) =
+                        world.get_resource_mut::<crate::t_scanner::TRayRequests>()
+                {
+                    requests.0.push((wearer, T_RAY_RANGE));
+                }
+            }
             _ => {}
         }
     } else {
@@ -1432,16 +1622,35 @@ mod tests {
         );
         assert_eq!(
             Kind::of(&def("/obj/item/mod/module/visor/sechud")),
-            Kind::Visor {
+            Kind::Visor(VisorHud {
                 security: true,
-                medical: false
-            }
+                ..default()
+            })
         );
         assert_eq!(
             Kind::of(&def("/obj/item/mod/module/visor/thermal")),
-            Kind::Other
+            Kind::Visor(VisorHud {
+                thermal: true,
+                ..default()
+            })
         );
-        assert_eq!(Kind::of(&def("/obj/item/mod/module/t_ray")), Kind::Other);
+        assert_eq!(
+            Kind::of(&def("/obj/item/mod/module/night")),
+            Kind::NightVision
+        );
+        assert_eq!(Kind::of(&def("/obj/item/mod/module/t_ray")), Kind::TRay);
+        assert_eq!(
+            Kind::of(&def("/obj/item/mod/module/quick_carry/advanced")),
+            Kind::QuickCarry { advanced: true }
+        );
+        assert_eq!(
+            Kind::of(&def("/obj/item/mod/module/shove_blocker/locked")),
+            Kind::ShoveBlocker
+        );
+        assert_eq!(
+            Kind::of(&def("/obj/item/mod/module/longfall")),
+            Kind::Longfall
+        );
         assert_eq!(
             Kind::of(&def("/obj/item/mod/module/holster")),
             Kind::Holster

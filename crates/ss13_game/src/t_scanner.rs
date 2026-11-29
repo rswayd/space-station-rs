@@ -34,7 +34,7 @@ const PULSE_SECS: f64 = 1.0;
 /// `flick_time = 8` deciseconds.
 const FLICK_SECS: f64 = 0.8;
 /// `distance = 3`.
-const SCAN_RANGE: u32 = 3;
+pub const SCAN_RANGE: u32 = 3;
 /// `MA.alpha = 128`.
 const T_RAY_ALPHA: u8 = 128;
 /// The [`AltAppearance`] key of a scanned object.
@@ -52,10 +52,10 @@ pub struct TRayShown {
     pub until: f64,
 }
 
-/// Mobs scanned by the next pulse once, without a scanner (a ghost's "T-ray scan",
-/// `crate::ghost_verbs`).
+/// Mobs scanned by the next pulse once, without a scanner, with the range (a ghost's "T-ray
+/// scan", `crate::ghost_verbs`; an active MOD t-ray module, `crate::modsuit::modules`).
 #[derive(Resource, Default, Debug)]
-pub struct TRayRequests(pub Vec<Entity>);
+pub struct TRayRequests(pub Vec<(Entity, u32)>);
 
 /// The shared pulse clock.
 #[derive(Resource, Default)]
@@ -133,7 +133,8 @@ fn t_ray_color(color: Option<[u8; 4]>) -> [u8; 4] {
     ]
 }
 
-/// Every second: each scanning mob's surroundings (`orange(3)`) are shown to it.
+/// Every second: each scanning mob's surroundings (`orange(3)`, a MOD module's 4) are shown to
+/// it.
 /// Cost: one pass over the scanners (a few dozen) per second, a 7x7 tile box each.
 fn pulse(world: &mut World) {
     let now = world.resource::<Time>().elapsed_secs_f64();
@@ -142,23 +143,24 @@ fn pulse(world: &mut World) {
     }
     world.resource_mut::<TRayClock>().next = now + PULSE_SECS;
     let mut scanners = world.query::<(&TScanner, &CarriedBy)>();
-    let mut viewers: Vec<Entity> = scanners
+    let mut viewers: Vec<(Entity, u32)> = scanners
         .iter(world)
         .filter(|(s, _)| s.on)
-        .map(|(_, c)| c.0)
+        .map(|(_, c)| (c.0, SCAN_RANGE))
         .collect();
     viewers.append(&mut world.resource_mut::<TRayRequests>().0);
-    viewers.sort();
-    viewers.dedup();
+    // The widest scan of each mob.
+    viewers.sort_by_key(|&(mob, range)| (mob, std::cmp::Reverse(range)));
+    viewers.dedup_by_key(|v| v.0);
     let mut seen: Vec<(Entity, Entity)> = Vec::new();
-    for mob in viewers {
+    for (mob, range) in viewers {
         let Some(&pos) = world.get::<TilePos>(mob) else {
             continue;
         };
         let index = world.resource::<SpatialIndex>();
         seen.extend(
             index
-                .in_radius(pos, SCAN_RANGE)
+                .in_radius(pos, range)
                 .filter(|&e| {
                     world.get::<HiddenUnderTile>(e).is_some()
                         && world.get::<TilePos>(e).is_some_and(|p| p.z == pos.z)

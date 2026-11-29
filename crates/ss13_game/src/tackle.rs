@@ -13,7 +13,7 @@
 //! dense obstacle splats the tackler (`splat`): the faster the gloves, the worse.
 // shortcut: the leap is instant (steps this tick, like `crate::martial::fling`); the roll reads
 // arms, clumsiness, health, nakedness and `TRAIT_NOGUNS` only (no drunkenness, leg wounds,
-// height, wings, tails, spine implants, sanity or riot armor); no table messes, vendor tilting
+// height, wings, tails, spine implants or sanity); no table messes, vendor tilting
 // or window shards; the splat's paralysis and skull-crack traumas are the mild concussion and
 // the paraplegic paralysis only. Add with the throw engine for mobs and the missing traits.
 
@@ -272,6 +272,10 @@ fn roll(world: &mut World, sacker: Entity, target: Entity, skill_mod: i32) -> i3
     }) {
         defense += 2;
     }
+    // Riot armour and the like.
+    if crate::security::knockdown_blocked(world, target) {
+        defense += 5;
+    }
     let mut attack = if crate::martial::active_arm(world, sacker).is_some() {
         1
     } else {
@@ -283,6 +287,11 @@ fn roll(world: &mut World, sacker: Entity, target: Entity, skill_mod: i32) -> i3
     if crate::martial::no_guns(world, sacker) {
         attack += 2;
     }
+    // Tackling in riot armour is effective but tiring.
+    if crate::security::knockdown_blocked(world, sacker) {
+        attack += 2;
+        crate::status_effects::adjust_stamina(world, sacker, 20.0);
+    }
     crate::martial::roll(world, 0, 6) as i32 - 3 - defense + attack + skill_mod
 }
 
@@ -290,7 +299,7 @@ fn roll(world: &mut World, sacker: Entity, target: Entity, skill_mod: i32) -> i3
 const STAGGER: f32 = crate::security::STAGGERED_SLOWDOWN_LENGTH;
 
 fn stagger(world: &mut World, mob: Entity, secs: f32) {
-    let dead = crate::martial::stat(world, mob) == crate::health::Stat::Dead;
+    let dead = crate::status_effects::cannot_stagger(world, mob);
     if let Some(mut e) = crate::status_effects::effects_mut(world, mob) {
         e.adjust_staggered_up_to(secs, 10.0, dead);
     }
@@ -522,9 +531,10 @@ fn concussion(world: &mut World, mob: Entity) {
     }
 }
 
-/// The `splat` severity: `rand(danger_zone, 100) + oopsie_mod`.
-pub fn oopsie(roll_from_danger: u32, clumsy: bool) -> u32 {
-    roll_from_danger + if clumsy { 6 } else { 0 }
+/// The `splat` severity: `rand(danger_zone, 100) + oopsie_mod`; `blocks`: how many of
+/// `TRAIT_BRAWLING_KNOCKDOWN_BLOCKED` and `TRAIT_HEAD_INJURY_BLOCKED` the tackler has (−6 each).
+pub fn oopsie(roll_from_danger: u32, clumsy: bool, blocks: u32) -> u32 {
+    (roll_from_danger + if clumsy { 6 } else { 0 }).saturating_sub(6 * blocks)
 }
 
 /// `splat`: the tackler flew into something dense.
@@ -560,7 +570,13 @@ fn splat(world: &mut World, user: Entity, hit: Entity, gloves: &Gloves) {
     let danger = (((gloves.speed - 1.0) * 13.0) as u32).clamp(1, 100);
     let rolled = crate::martial::roll(world, danger, 100);
     let clumsy = crate::genetics::is_clumsy(world, user);
-    match oopsie(rolled, clumsy) {
+    let blocks = u32::from(crate::security::knockdown_blocked(world, user))
+        + u32::from(crate::clothing::traits::has_trait(
+            world,
+            user,
+            crate::clothing::traits::HEAD_INJURY_BLOCKED,
+        ));
+    match oopsie(rolled, clumsy, blocks) {
         99.. => {
             tell(
                 world,

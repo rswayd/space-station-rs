@@ -367,7 +367,7 @@ fn organs(world: &mut World, mut cursor: Local<MessageCursor<EmpAct>>) {
                 if ev.severity == EMP_HEAVY {
                     crate::status_effects::apply(world, owner, Incap::Paralyze, 0.25 * damage);
                 }
-                let dead = world.get::<Stat>(owner) == Some(&Stat::Dead);
+                let dead = crate::status_effects::cannot_stagger(world, owner);
                 if let Some(mut fx) = crate::status_effects::effects_mut(world, owner) {
                     fx.adjust_staggered_up_to(stagger * damage, 20.0, dead);
                 }

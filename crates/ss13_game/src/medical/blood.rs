@@ -766,7 +766,7 @@ pub fn syringe_draw_blood(world: &mut World, actor: Actor, syringe: Entity, targ
             world,
             actor,
             target,
-            crate::chem::CHEM_INTERACT_DELAY,
+            crate::chem::chem_interact_delay(world, actor.mob),
             0,
             crate::construction::Job::Medical(super::MedJob::DrawBlood),
         );

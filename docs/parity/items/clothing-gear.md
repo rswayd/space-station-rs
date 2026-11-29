@@ -17,7 +17,7 @@
 Медицинский HUD показывает здоровье и статус над людьми, диагностический — состояние роботов и мехов; совмещённые варианты с ПНВ и солнечными очками. HUD СБ — см. ../security/.
 
 - **Код:** [`/obj/item/clothing/glasses/hud`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/clothing/glasses/hud.dm#L1), [`/obj/item/clothing/glasses/hud/health`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/clothing/glasses/hud.dm#L57), [`/obj/item/clothing/glasses/hud/diagnostic`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/clothing/glasses/hud.dm#L119)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/records/hud.rs`: медицинские и охранные HUD-очки (по типу, включая medsechud) дают свой data HUD; нет диагностического HUD, переключаемых и ночных вариантов как отдельной механики
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/records/hud.rs`: медицинские и охранные HUD-очки (по типу, включая medsechud) дают свой data HUD; нет диагностического HUD (и `TRAIT_BOT_PATH_HUD`; им же должен пользоваться диагностический визор MOD — перенесено из science/mod-modules.md), переключаемых и ночных вариантов как отдельной механики
 
 ### Корректирующие и прочие очки
 Очки по рецепту (убирают близорукость), монокль, повязка на глаз, цветные очки, психоделические и т.п.

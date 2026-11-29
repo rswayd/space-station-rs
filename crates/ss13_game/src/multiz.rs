@@ -390,6 +390,10 @@ fn on_z_impact(world: &mut World, e: Entity, at: TilePos, levels: u32) {
         .unwrap_or_default();
     let name = name_of(world, e);
     let living = world.get::<Health>(e).is_some();
+    // `COMSIG_LIVING_Z_IMPACT`: the MOD longfall module cancels the damage and the message.
+    if living && crate::modsuit::modules::longfall_landing(world, e, levels) {
+        return;
+    }
     // `ZImpactDamage`: a freerunner (the quirk) who can brace takes a short fall unscathed.
     // shortcut: no cyberspine, wings or spin emote.
     let incap = crate::status_effects::incapacitation(world, e);

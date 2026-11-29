@@ -15,9 +15,10 @@
 //! - The result appears on the builder's tile facing the builder's dir (a turf is placed on
 //!   top, a stack gets `res_amount × multiplier`), `req_amount × multiplier` is used up, an item
 //!   goes into the hands, a new storage is emptied ("BubbleWrap").
+//! - A builder with `TRAIT_QUICK_BUILD` (tinker gloves, the MOD constructor) takes the recipe's
+//!   `trait_modifier` of its time.
 // shortcut: the menu is tg's list input instead of the `StackCrafting` window (no icons,
-// categories or search); `TRAIT_QUICK_BUILD` (`trait_modifier`) is not ported, the speed-up is
-// kept in the data; `CRAFT_MUST_BE_LEARNED` recipes are hidden (no learned recipes yet);
+// categories or search); `CRAFT_MUST_BE_LEARNED` recipes are hidden (no learned recipes yet);
 // materials of the result (`set_custom_materials`) are not applied.
 
 pub mod data;
@@ -336,7 +337,15 @@ pub fn make_item(
             mob,
             item: Some(stack),
         };
-        return do_after(world, actor, mob, recipe.time_ds, 0, Job::StackRecipe(job));
+        // `trait_booster` (always `TRAIT_QUICK_BUILD`) with its `trait_modifier`.
+        let time =
+            if crate::clothing::traits::has_trait(world, mob, crate::clothing::traits::QUICK_BUILD)
+            {
+                recipe.time_ds * recipe.quick_build
+            } else {
+                recipe.time_ds
+            };
+        return do_after(world, actor, mob, time, 0, Job::StackRecipe(job));
     }
     build(world, client, mob, job)
 }

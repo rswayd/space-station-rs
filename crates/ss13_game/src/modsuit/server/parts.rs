@@ -399,6 +399,7 @@ pub(super) fn clean_up(world: &mut World, control: Entity) {
         world
             .entity_mut(old)
             .remove::<(SuitSlowdown, ModuleSelected, modules::NoSlip)>()
-            .remove::<(modules::Jetpack, modules::VisorHud, modules::FastCuffing)>();
+            .remove::<(modules::Jetpack, modules::VisorHud, modules::FastCuffing)>()
+            .remove::<modules::ModNightVision>();
     }
 }

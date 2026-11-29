@@ -8,7 +8,8 @@
 //! Consumers here: wet floor slips (`TRAIT_NO_SLIP_*`, `crate::janitor`), cuffing speed
 //! (`TRAIT_FAST_CUFFING`, `crate::restraints`), gloves leaving prints
 //! (`TRAIT_FINGERPRINT_PASSTHROUGH`, `crate::forensics`). Prescription and science glasses keep
-//! their own flags (`DmClothing::vision_correction`, `reagent_scanner`).
+//! their own flags (`DmClothing::vision_correction`, `reagent_scanner`). A worn MOD adds the
+//! traits of its visors and sealed modules (`crate::modsuit::modules::wearer_trait`).
 
 use bevy::prelude::*;
 use ss13_mapload::{DmClothing, DmItem};
@@ -38,6 +39,24 @@ pub const FINGERPRINT_PASSTHROUGH: &str = "fingerprint_passthrough";
 /// `TRAIT_MESON_VISION`: mesons (a singularity's stare does not stun).
 pub const MESON_VISION: &str = "meson_vision";
 
+/// `TRAIT_HEAD_INJURY_BLOCKED`: hard hats, helmets.
+pub const HEAD_INJURY_BLOCKED: &str = "head_injury_blocked";
+/// `TRAIT_QUICK_BUILD`: stack recipes with it as `trait_booster` build faster.
+pub const QUICK_BUILD: &str = "quick-build";
+/// `TRAIT_FASTMED`: `CHEM_INTERACT_DELAY` halves syringe and applicator delays.
+pub const FASTMED: &str = "fast_med_use";
+/// `TRAIT_QUICK_CARRY`, `TRAIT_QUICKER_CARRY`: a faster fireman carry.
+pub const QUICK_CARRY: &str = "quick-carry";
+pub const QUICKER_CARRY: &str = "quicker-carry";
+/// `TRAIT_BRAWLING_KNOCKDOWN_BLOCKED`: riot armour.
+pub const BRAWLING_KNOCKDOWN_BLOCKED: &str = "brawling_knockdown_blocked";
+/// `TRAIT_NO_STAGGER`.
+pub const NO_STAGGER: &str = "no_stagger";
+/// `TRAIT_NO_THROW_HITPUSH`.
+pub const NO_THROW_HITPUSH: &str = "no_throw_hitpush";
+/// `TRAIT_BATON_RESISTANCE`.
+pub const BATON_RESISTANCE: &str = "baton_resistance";
+
 /// The items whose `clothing_traits` `mob` has: worn in a slot their `slot_flags` allow.
 pub fn trait_sources(world: &World, mob: Entity) -> impl Iterator<Item = Entity> + '_ {
     let inventory = world.get::<Inventory>(mob);
@@ -54,7 +73,7 @@ pub fn has_trait(world: &World, mob: Entity, name: &str) -> bool {
         world
             .get::<DmClothing>(item)
             .is_some_and(|c| c.clothing_traits.iter().any(|t| t == name))
-    })
+    }) || crate::modsuit::modules::wearer_trait(world, mob, name)
 }
 
 /// `/mob/living/carbon/human/slip` on a wet floor of strength `wet` (`TURF_WET_*`, the

@@ -304,7 +304,7 @@ fn tussle(world: &mut World, style: Style, a: Entity, d: Entity) {
 }
 
 fn stagger(world: &mut World, mob: Entity) {
-    let dead = super::stat(world, mob) == Stat::Dead;
+    let dead = crate::status_effects::cannot_stagger(world, mob);
     if let Some(mut e) = effects_mut(world, mob) {
         e.adjust_staggered_up_to(STAGGER, STAGGER_MAX, dead);
     }

@@ -715,7 +715,7 @@ fn trip(world: &mut World, mob: Entity, laces: Laces, pos: TilePos) {
                 Span::Danger,
                 format!("Вы немного спотыкаетесь о свои {noun}, которые {adjective}!"),
             );
-            let dead = world.get::<Stat>(mob) == Some(&Stat::Dead);
+            let dead = crate::status_effects::cannot_stagger(world, mob);
             if let Some(mut e) = crate::status_effects::effects_mut(world, mob) {
                 e.adjust_staggered_up_to(STAGGER_SECS, STAGGER_MAX, dead);
             }

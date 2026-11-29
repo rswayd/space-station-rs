@@ -807,7 +807,7 @@ fn bang(world: &mut World, at: TilePos, mob: Entity, soundbang: bool) {
         return;
     }
     // `adjust_staggered_up_to(max(200 / distance, 5), 10 SECONDS)`.
-    let dead = world.get::<Stat>(mob) == Some(&Stat::Dead);
+    let dead = crate::status_effects::cannot_stagger(world, mob);
     if let Some(mut e) = crate::status_effects::effects_mut(world, mob) {
         e.adjust_staggered_up_to((200.0 / d).max(5.0) / 10.0, 10.0, dead);
     }
