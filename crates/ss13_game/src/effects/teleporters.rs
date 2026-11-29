@@ -8,18 +8,19 @@
 //!   sparks and smoke, limited uses), `sound_effect` (a sound, to everyone or only the
 //!   triggerer); ghosts only with `affect_ghosts`, non-mobs not with `mobs_only`;
 //! - bump teleporters (dense, invisible): whatever bumps one is moved onto the teleporter whose
-//!   `id` is its `id_target` (BandaStation: any movable, not only mobs);
+//!   `id` is its `id_target` (BandaStation: any movable, not only mobs); the `filtering` kind
+//!   goes through `do_teleport`, so the anti-teleport implant and no-teleport areas stop it;
 //! - permanent portals: whatever bumps or uses one goes onto the other permanent portal with the
 //!   same `id`; `one_way` goes to a random `/obj/effect/landmark/portal_exit` with its `id`,
 //!   `one_use` closes after carrying something alive.
 //!
 //! Cost: per step one look at the target tile's contents; per bump of a teleporter one pass over
 //! the triggers.
-// shortcut: no `thrower` (move loops, only on the museum away mission) and no `outfitter` (event
-// maps, outfit datums): they are inert, as is `stopper`. Only steps trigger: something put on a
-// trigger's tile by a teleport does not set it off (tg `on_entered` runs on `forceMove` too; the
-// offset teleporter guards against exactly that loop). `bump_teleporter/filtering` moves like
-// the plain one (no `TRAIT_NO_TELEPORT` here yet). Ghosts cannot click portals.
+// shortcut: `thrower` (move loops; only the museum away mission, not loaded) and `outfitter` (no
+// map places one; admin events) are inert, as is `stopper`. Only steps trigger: something put on
+// a trigger's tile by a teleport does not set it off (tg `on_entered` runs on `forceMove` too;
+// the offset teleporter guards against exactly that loop); upgrade when `ss13_world` reports
+// `forceMove`. Ghosts cannot click portals.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -38,6 +39,7 @@ use crate::obj_damage::is_under;
 const INVISIBILITY_ABSTRACT: u8 = 101;
 const EFFECT: &str = "/obj/effect";
 const MECHA: &str = "/obj/vehicle/sealed/mecha";
+const BUMP_FILTERING: &str = "/obj/effect/bump_teleporter/filtering";
 const ONE_WAY: &str = "/obj/effect/portal/permanent/one_way";
 const ONE_USE: &str = "/obj/effect/portal/permanent/one_way/one_use";
 /// `SFX_PORTAL_ENTER`, `SFX_PORTAL_CLOSE`, `SHORT_RANGE_SOUND_EXTRARANGE`.
@@ -326,9 +328,22 @@ fn bump_teleport(world: &mut World, teleporter: Entity, bumper: Entity) {
         warn!("bump teleporter {teleporter:?} has no id_target set");
         return;
     }
-    match with_id(world, BUMP_TELEPORTER_ROOT, &target, Entity::PLACEHOLDER).first() {
-        Some(&dest) => force_move(world, bumper, dest),
-        None => warn!("bump teleporter {teleporter:?} found no teleporter with id {target}"),
+    let Some(&dest) = with_id(world, BUMP_TELEPORTER_ROOT, &target, Entity::PLACEHOLDER).first()
+    else {
+        warn!("bump teleporter {teleporter:?} found no teleporter with id {target}");
+        return;
+    };
+    // `filtering/teleport_action`: `do_teleport` on the quantum channel, which refuses
+    // `TRAIT_NO_TELEPORT` and `NOTELEPORT` areas.
+    let filtering = obj_path(world, teleporter).is_some_and(|p| is_under(&p, BUMP_FILTERING));
+    if filtering {
+        let tele = crate::teleport::Tele {
+            channel: crate::teleport::Channel::Quantum,
+            ..default()
+        };
+        crate::teleport::do_teleport(world, bumper, dest, tele);
+    } else {
+        force_move(world, bumper, dest);
     }
 }
 

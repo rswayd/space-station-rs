@@ -75,6 +75,8 @@ pub struct SpawnPoints {
     pub blobstart: Vec<TilePos>,
     /// `/obj/effect/landmark/ert_spawn` (tg `GLOB.emergencyresponseteamspawn`, `crate::antag::ert`).
     pub ert: Vec<TilePos>,
+    /// `/obj/effect/landmark/event_spawn` (tg `GLOB.generic_event_spawns`, `crate::events`).
+    pub event_spawn: Vec<TilePos>,
     /// Dev: handshake token -> spawn tile ([`DEV_SPAWNS_ENV`]).
     dev: HashMap<String, TilePos>,
 }
@@ -197,6 +199,8 @@ const MAINTENANCE_LANDMARK: &str = "/obj/effect/landmark/generic_maintenance_lan
 const BLOBSTART_LANDMARK: &str = "/obj/effect/landmark/blobstart";
 /// `GLOB.emergencyresponseteamspawn`.
 const ERT_LANDMARK: &str = "/obj/effect/landmark/ert_spawn";
+/// `GLOB.generic_event_spawns`.
+const EVENT_SPAWN_LANDMARK: &str = "/obj/effect/landmark/event_spawn";
 /// `GLOB.secequipment` (`crate::jobs::security::spawn_extra_lockers`).
 const SECEQUIPMENT_LANDMARK: &str = "/obj/effect/landmark/secequipment";
 /// tg `/obj/effect/landmark/start/ai` with `primary_ai = TRUE` (not its `/secondary`).
@@ -610,6 +614,7 @@ fn find_spawn_points(world: &mut World) {
     let mut maintenance = Vec::new();
     let mut blobstart = Vec::new();
     let mut ert = Vec::new();
+    let mut event_spawn = Vec::new();
     let protos = world.get_resource::<ss13_proto::Prototypes>();
     for loaded in &report.maps {
         let map = match DmmMap::from_file(&loaded.path) {
@@ -686,6 +691,15 @@ fn find_spawn_points(world: &mut World) {
             .iter()
             .map(|p| p.objects.iter().any(|o| is_under(&o.path, ERT_LANDMARK)))
             .collect();
+        let event_marks: Vec<bool> = map
+            .prefabs
+            .iter()
+            .map(|p| {
+                p.objects
+                    .iter()
+                    .any(|o| is_under(&o.path, EVENT_SPAWN_LANDMARK))
+            })
+            .collect();
         let secequipment_marks: Vec<bool> = map
             .prefabs
             .iter()
@@ -723,6 +737,9 @@ fn find_spawn_points(world: &mut World) {
                     }
                     if ert_marks[i] {
                         ert.push(pos);
+                    }
+                    if event_marks[i] {
+                        event_spawn.push(pos);
                     }
                     if secequipment_marks[i] {
                         jobs.secequipment.push(pos);
@@ -770,6 +787,7 @@ fn find_spawn_points(world: &mut World) {
         maintenance,
         blobstart,
         ert,
+        event_spawn,
         dev: dev_spawns(),
     });
     world.insert_resource(jobs);

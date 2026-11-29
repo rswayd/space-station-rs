@@ -103,6 +103,7 @@ mod medical_machines;
 mod medicine;
 mod megafauna;
 mod meteors;
+mod mines;
 mod minigames;
 mod mining;
 mod misc_items;

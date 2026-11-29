@@ -49,3 +49,9 @@
 
 - **Код:** [`/atom/movable/render_step`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/visuals/render_steps.dm#L5), [`render_step/emissive_blocker`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/visuals/render_steps.dm#L71)
 - **Статус в ss13-rs:** 🟡 частично — `crates/ss13_render/src/sprites.rs`, `crates/ss13_render/src/lighting/mod.rs`: эмиссивные оверлеи светятся в темноте; общего механизма render steps и блокировщиков эмиссива нет
+
+### Сигналы входа и выхода при `forceMove`
+`COMSIG_ATOM_ENTERED` / `COMSIG_ATOM_EXITED` (`connect_loc`) срабатывают на любой смене `loc`, не только на шаге: телепорт на мину нажимает её пластину, телепорт на триггер наступания запускает его. Перенесено из ../effects/misc-effects.md (мины, триггеры наступания).
+
+- **Код:** [`/atom/movable/proc/forceMove`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/atoms_movable.dm), [`/datum/element/connect_loc`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/elements/connect_loc.dm)
+- **Статус в ss13-rs:** ❌ нет — `ss13_world` пишет `Moved` только за шаги (`crates/ss13_world/src/movement.rs`); вставка `TilePos` (телепорт, бросок) обновляет индекс без сообщения. Уход с нажатой пластины мины без шага уже обрабатывается самой миной (`crates/ss13_game/src/effects/mines.rs`, `forced_off_plates`)

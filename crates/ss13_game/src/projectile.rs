@@ -508,6 +508,8 @@ fn select_target(world: &World, p: &Projectile, me: Entity, tile: TilePos) -> Op
         && (world.get::<Health>(original).is_some()
             || world.get::<Density>(original).is_some()
             || crate::misc_items::target::is_target(world, original)
+            // A mine is hit only when fired at (`direct_target`).
+            || crate::effects::mines::is_mine(world, original)
             // A chef's kiss lands on the food it was blown at.
             || crate::devices::hand_items::kisses_food(world, me, original))
     {
@@ -628,6 +630,10 @@ fn impact(world: &mut World, p: &Projectile, name: &str, target: Entity) {
         return;
     }
     incendiary_hit(world, p, target);
+    // `mine/take_damage`: it goes off.
+    if crate::effects::mines::bullet_act(world, target) {
+        return;
+    }
     // `hydroponics/bullet_act`: a somatoray shot on a planted tray.
     if crate::botany::bullet_act(world, &p.data.path, target) {
         return;

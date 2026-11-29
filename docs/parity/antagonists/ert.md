@@ -12,7 +12,7 @@
 Админ-окно настройки ОБР: тип, число, призыв призраков с опросом, превью внешности, телепорт к станции/на шаттл.
 
 - **Код:** [`/datum/admins/proc/makeERTTemplateModified()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/verbs/ert.dm#L9), [`/datum/admins/proc/makeERTPreviewIcon()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/verbs/ert.dm#L34)
-- **Статус в ss13-rs:** 🟡 частично — `AdminRequest::ErtSummon` (`R_FUN`, проверка прав и значений на сервере в `ss13_admin::server`/`verbs::ert_summon`), секция «ОБР» во вкладке «Игра» админ-панели (`crates/ss13_admin/src/client.rs`): шаблон, размер, миссия, описание опроса, `enforce_human`, случайные имена; набор через `ghost_poll` (30 с), появление на `ert_spawn` или, без него, в прибытии. Нет: превью внешности, себя как офицера брифинга, кастомного шаттла и телепорта/шаттла (ЦК не загружается)
+- **Статус в ss13-rs:** 🟡 частично — `AdminRequest::ErtSummon` (`R_FUN`, проверка прав и значений на сервере в `ss13_admin::server`/`verbs::ert_summon`), секция «ОБР» во вкладке «Игра» админ-панели (`crates/ss13_admin/src/client.rs`): шаблон, размер, миссия, описание опроса, `enforce_human`, случайные имена; набор через `ghost_poll` (30 с), появление на `ert_spawn` или, без него, в прибытии. Нет: превью внешности, себя как офицера брифинга, кастомного шаттла и телепорта/шаттла (ЦК не загружается). Из ../effects/misc-effects.md сюда: метки `ert_shuttle_spawn`, `ert_shuttle_brief_spawn`
 
 ### Менеджер ОБР (BandaStation)
 TGUI `ErtManager`: число слотов по специальностям (СБ, медики, инженеры, уборщики, капелланы, клоуны), тип отряда, выбор опытного лидера по наигранному времени, точка брифинга.

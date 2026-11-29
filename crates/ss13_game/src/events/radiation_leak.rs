@@ -3,9 +3,9 @@
 //! threshold `RAD_MEDIUM_INSULATION`, every 2 s) and to puff polonium and mutagen smoke, three
 //! times over the event's 5 minutes. One to three of eight tool methods, told on examine, stop
 //! it early: a 30 s `use_tool` (a welder burns 2 fuel).
-// shortcut: no `GLOB.generic_event_spawns` (the event landmarks are not loaded): the machine is
-// any fitting one of the station, not one within 3 tiles of a landmark; no ghost alert; no
-// "прервано!" balloon on an interrupted repair; balloon alerts are chat lines.
+// shortcut: the machine is any fitting one of the station, not one within 3 tiles of a
+// `GLOB.generic_event_spawns` landmark (`crate::server::SpawnPoints::event_spawn`); no ghost
+// alert; no "прервано!" balloon on an interrupted repair; balloon alerts are chat lines.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
