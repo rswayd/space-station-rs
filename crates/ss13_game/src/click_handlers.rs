@@ -41,6 +41,7 @@
 //! | 997 | `guns::box_attack_self` (a round out of a held ammo box or magazine) |
 //! | 1000 | `guns::attack_self` (also the crank guns, `gun_crank`, and bows, `bows`) |
 //! | 1013 | `silicon::drones::open_item_uplink` (an open item uplink, the syndrone's, opens) |
+//! | 1092 | `cocaine::split` (a cocaine dose divides, a cocaine brick breaks) |
 //! | 1093 | `food::open_can` (a canned food's tab) |
 //! | 1097 | `sprays::attack_self` (stream or spray mode; lets `chem::attack_self` run) |
 //! | 1100 | `chem::attack_self` |
@@ -168,11 +169,13 @@
 //! | 455 | `inducer::item_interaction` (screwdriver, a cell, plasma onto the inducer) |
 //! | 457 | `devices::rhd::load` (a cartridge onto the RSF, cable onto the RWD) |
 //! | 459 | `custom_food::customizable_attack` (food onto a custom food base in the other hand) |
+//! | 462 | `cocaine::cut_crack` (a sharp item on a crack brick in the other hand) |
 //! | 460 | `devices::rcd::load` (matter or a disk onto the RCD) |
 //! | 465 | `devices::taperecorder::item_interaction` (tape in, respool), `attack_hand` (eject) |
 //! | 467 | `devices::laser_pointer::item_interaction` (diode, crystal lens, their removal) |
 //! | 469 | `electric_chair::item_interaction` (a helmet on the electropack, a wrench on the shock kit in the other hand) |
 //! | 471 | `antag::nukeop::core_theft::other_hand` (a core and a core container on each other) |
+//! | 472 | `instruments::drums::unfold` (a wrench on the folded drum kit in the other hand) |
 //! | 473 | `cargo::money::item_interaction` (cash onto the ID in the other hand) |
 //! | 477 | `instruments::boombox::other_hand` (a music tape into the boombox in the other hand, its menu) |
 //! | 479 | `toys::item_on_item` (caps into a cap gun, toy sword tools, filling and bursting balloons, emagging a Mini-Meteor) |
@@ -371,6 +374,7 @@
 //! | 3565 | `recycling::conveyor::switch_hand` (the lever; right click: backwards) |
 //! | 3575 | `legcuffs::attack_hand` (an energy snare springs on the hand that touches it) |
 //! | 3585 | `cargo::black_market::ltsrbt_hand` (the LTSRBT opens and closes; right click: its window) |
+//! | 3592 | `cocaine::start_snort` (right click: a cocaine dose within reach is snorted) |
 //! | 3595 | `furniture::fold_emergency_bed` (right click: an empty emergency bed folds into the hands) |
 //! | 3605 | `genetics::dna_vault` (the DNA vault's window) |
 //! | 3613 | `minigames::basketball::empty_hand` (a ball its scorer may not pick up yet, a grabbed mob dunked into a hoop) |
@@ -590,6 +594,7 @@
 //! | 3649 | `toys::held_on_target` (caps, toy swords, balloons, the Mini-Meteor; water balloons never hit mobs) |
 //! | 3660 | `mobs::farm` milking, `mobs::critters::turtle_drink` (before `chem::item_interaction`) |
 //! | 3663 | `minigames::basketball::held_on_target` (a ball passed to a carbon out of combat mode, an item dunked into a hoop) |
+//! | 3692 | `cocaine` (a dose clicked on oneself is snorted, a sharp item cuts a crack brick) |
 //! | 3700 | `chem::item_interaction` |
 //! | 3800 | `medical::item_interaction` |
 //! | 3809 | `medical::surgery::notes_interaction` (research notes onto research notes) |

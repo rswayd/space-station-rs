@@ -129,6 +129,16 @@ pub fn look(ctx: &ConvertContext, path: &str) -> Option<DmLook> {
         look.icon_state = state.into();
         let [normal, glow] = lit(overlay_icon, state);
         look.overlays = vec![glow, normal];
+    } else if under("/obj/structure/light_fake") {
+        // BandaStation `fake_light.dm` `update_overlays()`: the glow mask while lit.
+        if v.truthy("light_on") {
+            let state = v.text("icon_state")?;
+            look.overlays.push(DmSprite {
+                icon: v.text("overlay_icon").unwrap_or_default().into(),
+                state: state.into(),
+                emissive: true,
+            });
+        }
     } else if under("/obj/machinery/computer") {
         if let Some(keyboard) = v.text("icon_keyboard") {
             look.overlays.push(own(keyboard));
@@ -386,6 +396,30 @@ mod tests {
 
     fn ty(parent: &str, vars: serde_json::Value) -> serde_json::Value {
         serde_json::json!({ "parent": parent, "declared_vars": vars })
+    }
+
+    #[test]
+    fn lit_fake_lights_glow_and_broken_ones_do_not() {
+        let t = types(serde_json::json!({
+            "/atom": ty("/datum", serde_json::json!({ "light_on": 1 })),
+            "/obj": ty("/atom", serde_json::json!({})),
+            "/obj/structure": ty("/obj", serde_json::json!({})),
+            "/obj/structure/light_fake": ty("/obj/structure", serde_json::json!({
+                "icon_state": "tube",
+                "overlay_icon": {"resource": "lights/lighting_overlay.dmi"}})),
+            "/obj/structure/light_fake/broken": ty("/obj/structure/light_fake",
+                serde_json::json!({ "icon_state": "tube-broken", "light_on": 0 })),
+        }));
+        let ctx = ConvertContext::new(&t);
+        let lit = look(&ctx, "/obj/structure/light_fake").unwrap();
+        assert_eq!(lit.overlays.len(), 1);
+        assert!(lit.overlays[0].emissive);
+        assert_eq!(lit.overlays[0].state, "tube");
+        assert_eq!(lit.overlays[0].icon, "lights/lighting_overlay.dmi");
+        assert_eq!(
+            look(&ctx, "/obj/structure/light_fake/broken"),
+            Some(DmLook::default())
+        );
     }
 
     #[test]

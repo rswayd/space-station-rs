@@ -265,6 +265,9 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
     let Some(dm) = world.get::<DmItem>(item).cloned() else {
         return false;
     };
+    if crate::fake_light::refuse_bulb(world, actor.client, item, target) {
+        return true;
+    }
     // `/obj/structure/grille/item_interaction`: a conductive item on a live grille.
     if is_under(&obj.path, GRILLE)
         && world
@@ -310,6 +313,9 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
     // `/obj/machinery/vending/attacked_by`: a hit that did damage may tip it or shake goods out.
     if hit.damage > 0.0 && !hit.destroyed {
         crate::vending::tilt::attacked(world, actor.mob, target);
+    }
+    if !hit.destroyed && world.get_entity(target).is_ok() {
+        crate::fake_light::attacked_by(world, actor.mob, item, target);
     }
     let tail = if hit.damage > 0.0 {
         ".".to_owned()
@@ -435,6 +441,7 @@ pub fn play_attack_sound(world: &mut World, target: Entity, amount: f32, damtype
     };
     if crate::wallmount::cabinets::ignores_damage(world, target)
         || crate::flora::play_attack_sound(world, target)
+        || crate::fake_light::play_attack_sound(world, target, damtype)
     {
         return;
     }
@@ -632,6 +639,7 @@ fn apply_damage(
         crate::defenses::server::damaged(world, target);
         // `clowncar/take_damage`: lube foam.
         crate::cars::damaged(world, target);
+        crate::fake_light::damaged(world, target, hit.damage);
         crate::wallmount::cabinets::damaged_look(world, target);
         refresh_look(world, target);
     }
@@ -707,6 +715,7 @@ fn atom_break(world: &mut World, target: Entity, obj: &DmObj) {
         || crate::wallmount::cabinets::atom_break(world, target)
         || crate::defenses::server::atom_break(world, target)
         || crate::defenses::cameras::atom_break(world, target)
+        || crate::instruments::drums::atom_break(world, target)
     {
         return;
     }

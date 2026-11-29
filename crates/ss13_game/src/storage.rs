@@ -558,7 +558,13 @@ pub fn finish_item(world: &mut World, item: Entity, depth: u32) {
         world.entity_mut(item).insert(card);
     }
     // Filled before it locks: the lock does not apply to its own contents program.
-    if let Some(storage) = storage {
+    if let Some(mut storage) = storage {
+        if let Some(hold) = path
+            .as_deref()
+            .and_then(|p| initialize_storage(p, &mut storage))
+        {
+            world.entity_mut(item).insert(hold);
+        }
         world.entity_mut(item).insert(storage);
         populate_storage(world, item, depth);
         let extra = path.map_or(&[][..], |p| {
@@ -573,6 +579,58 @@ pub fn finish_item(world: &mut World, item: Entity, depth: u32) {
     crate::toolbox::init(world, item);
 }
 
+/// `/obj/item/storage/fancy/ringbox/Initialize` (`max_slots = 1`, rings only).
+const RINGBOX: &str = "/obj/item/storage/fancy/ringbox";
+const RING: &str = "/obj/item/clothing/accessory/gloves_accessory/ring";
+/// `/obj/item/storage/bag/material_pouch/Initialize`: `matpouch_holdables`.
+const MATERIAL_POUCH: &str = "/obj/item/storage/bag/material_pouch";
+const MATPOUCH_HOLDABLES: [&str; 20] = [
+    "/obj/item/stack/sheet/iron",
+    "/obj/item/stack/sheet/plasteel",
+    "/obj/item/stack/sheet/plasmaglass",
+    "/obj/item/stack/sheet/bluespace_crystal",
+    "/obj/item/stack/sheet/bronze",
+    "/obj/item/stack/sheet/glass",
+    "/obj/item/stack/sheet/plasmarglass",
+    "/obj/item/stack/sheet/titaniumglass",
+    "/obj/item/stack/sheet/plastic",
+    "/obj/item/stack/sheet/rglass",
+    "/obj/item/stack/sheet/mineral/wood",
+    "/obj/item/stack/sheet/mineral/adamantine",
+    "/obj/item/stack/sheet/mineral/bamboo",
+    "/obj/item/stack/sheet/mineral/bananium",
+    "/obj/item/stack/sheet/mineral/diamond",
+    "/obj/item/stack/sheet/mineral/gold",
+    "/obj/item/stack/sheet/mineral/metal_hydrogen",
+    "/obj/item/stack/sheet/mineral/uranium",
+    "/obj/item/stack/sheet/mineral/silver",
+    "/obj/item/stack/sheet/mineral/titanium",
+];
+
+/// What BandaStation storages set on their `atom_storage` in their own `Initialize`, which the
+/// converter does not read (it reads the storage datum): the limits change in place, the lists
+/// come back.
+// shortcut: no `numerical_stacking` (the pouch's grid shows each stack, not one cell per type
+// with its total); add with the storage grid's numbered display.
+fn initialize_storage(path: &str, storage: &mut Storage) -> Option<ss13_mapload::DmHoldable> {
+    let only = |roots: &[&str]| ss13_mapload::DmHoldable {
+        can_hold: roots.iter().map(|r| (*r).to_owned()).collect(),
+        ..Default::default()
+    };
+    if ss13_mapload::fidelity::is_under(path, RINGBOX) {
+        storage.max_slots = 1;
+        return Some(only(&[RING]));
+    }
+    if ss13_mapload::fidelity::is_under(path, MATERIAL_POUCH) {
+        // `WEIGHT_CLASS_NORMAL`, `INFINITY`.
+        storage.max_specific_storage = 3;
+        storage.max_total_storage = u32::MAX;
+        storage.max_slots = 2;
+        return Some(only(&MATPOUCH_HOLDABLES));
+    }
+    None
+}
+
 /// tg `/obj/item/storage/Initialize` -> `PopulateContents`.
 fn populate_storage(world: &mut World, storage: Entity, depth: u32) {
     if depth > MAX_FILL_DEPTH {
@@ -583,8 +641,35 @@ fn populate_storage(world: &mut World, storage: Entity, depth: u32) {
     };
     spawn_contents(world, storage, &contents.immediate, depth);
     spawn_contents(world, storage, &contents.populate, depth);
+    id_sticker_box(world, storage);
     crate::coffee::populated(world, storage);
     crate::clothing::collar_bomb::populated(world, storage);
+}
+
+const ID_STICKER_BOX: &str = "/obj/item/storage/box/id_stickers";
+
+/// `/obj/item/storage/box/id_stickers/PopulateContents`: three picks of
+/// `subtypesof(/obj/item/id_sticker)` (the converter cannot lower `subtypesof`).
+fn id_sticker_box(world: &mut World, storage: Entity) {
+    let is_box = world
+        .get::<DmItem>(storage)
+        .is_some_and(|i| ss13_mapload::fidelity::is_under(&i.path, ID_STICKER_BOX));
+    if !is_box {
+        return;
+    }
+    let stickers = &ss13_mapload::runtime::ID_STICKERS;
+    for _ in 0..3 {
+        let roll = world
+            .get_resource_mut::<ContentsRng>()
+            .map_or(0.0, |mut rng| rng.unit());
+        let path = stickers[((roll * stickers.len() as f64) as usize).min(stickers.len() - 1)];
+        let Some(sticker) = crate::construction::spawn_detached(world, path) else {
+            continue;
+        };
+        world
+            .entity_mut(sticker)
+            .insert((Networked, StoredIn(storage)));
+    }
 }
 
 /// Runs `fills` with `container` as `src`.
@@ -1217,6 +1302,36 @@ pub(crate) fn put_in_hands(world: &mut World, mob: Entity, inventory: &Inventory
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bandastation_initialize_limits_ring_boxes_and_the_material_pouch() {
+        let mut limits = Storage {
+            max_slots: 7,
+            max_specific_storage: 2,
+            max_total_storage: 14,
+        };
+        let ring = initialize_storage("/obj/item/storage/fancy/ringbox/diamond", &mut limits)
+            .expect("ring boxes hold rings only");
+        assert_eq!(limits.max_slots, 1);
+        assert_eq!(ring.can_hold, [RING]);
+        let mut pouch = limits;
+        let sheets = initialize_storage(MATERIAL_POUCH, &mut pouch).unwrap();
+        assert_eq!(
+            (
+                pouch.max_slots,
+                pouch.max_specific_storage,
+                pouch.max_total_storage
+            ),
+            (2, 3, u32::MAX)
+        );
+        assert!(
+            sheets
+                .can_hold
+                .iter()
+                .any(|p| p == "/obj/item/stack/sheet/iron")
+        );
+        assert!(initialize_storage("/obj/item/storage/box", &mut pouch).is_none());
+    }
 
     #[test]
     fn storages_rustle_with_their_datum_sounds() {

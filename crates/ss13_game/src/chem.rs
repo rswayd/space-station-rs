@@ -166,6 +166,13 @@ pub enum ChemJob {
     ForcePill,
     /// A patch put on someone (anyone, oneself too).
     Patch,
+    /// BandaStation's cocaine snorted, a dose divided or a brick broken (`crate::cocaine`).
+    Snort {
+        dose: Entity,
+    },
+    Split {
+        dose: Entity,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -568,7 +575,7 @@ pub(crate) fn inject_into_mob(world: &mut World, from: Entity, mob: Entity, amou
     transfer_to_mob(world, from, mob, amount, false)
 }
 
-fn holder(world: &World, e: Entity) -> Option<&Holder> {
+pub(crate) fn holder(world: &World, e: Entity) -> Option<&Holder> {
     world.get::<Reagents>(e).map(|r| &r.0)
 }
 
@@ -1661,6 +1668,11 @@ pub fn attack_self(world: &mut World, client: Entity, item: Entity) -> bool {
 
 /// The rest of a [`ChemJob`] after its `do_after`, with tg's checks at that moment.
 pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: ChemJob) {
+    match job {
+        ChemJob::Snort { dose } => return crate::cocaine::finish_snort(world, mob, action, dose),
+        ChemJob::Split { dose } => return crate::cocaine::finish_split(world, mob, action, dose),
+        _ => {}
+    }
     let Some(held) = action.item else {
         return;
     };
@@ -1737,6 +1749,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: ChemJob) 
             );
             swallow(world, held, target);
         }
+        ChemJob::Snort { .. } | ChemJob::Split { .. } => {}
     }
 }
 
@@ -1941,10 +1954,15 @@ pub(crate) fn refresh_container(world: &mut World, chem: &Chemistry, e: Entity) 
         }
         // `/datum/chemical_reaction/food/on_reaction`: `created_volume` of the reaction's
         // food where the container is (dough, cheese, tofu, chocolate...).
+        // BandaStation's cocaine reactions spawn their doses the same way.
         let foods: Vec<(String, u32)> = reacted
             .iter()
             .filter_map(|&(i, made)| {
-                let food = chem.reactions[i as usize].def.food.clone()?;
+                let def = &chem.reactions[i as usize].def;
+                let food = def
+                    .food
+                    .clone()
+                    .or_else(|| crate::cocaine::reaction_item(&def.path).map(str::to_owned))?;
                 Some((food, made.floor() as u32))
             })
             .collect();

@@ -455,9 +455,12 @@ pub const CONTRACTOR_TABLET: &str = "/obj/item/modular_computer/pda/syndicate_co
 /// `/obj/item/modular_computer/pda/crew/heads`: `head_programs` are added after the rest.
 const HEADS_PDA: &str = "/obj/item/modular_computer/pda/crew/heads";
 
+/// BandaStation's CentCom officer PDA (an `internal_cell` of `cell/infinite`).
+pub const CENTCOM_PDA: &str = "/obj/item/modular_computer/pda/heads/centcom";
+
 /// tg `starting_programs` of the PDA types (`role_tablet_presets.dm`), the ones this port has;
 /// a type without an entry inherits its parent's.
-const STARTING_PROGRAMS: [(&str, &[ProgramKind]); 24] = {
+const STARTING_PROGRAMS: [(&str, &[ProgramKind]); 25] = {
     use ProgramKind::*;
     use StationProgram::*;
     [
@@ -555,6 +558,17 @@ const STARTING_PROGRAMS: [(&str, &[ProgramKind]); 24] = {
         (
             "/obj/item/modular_computer/pda/crew/janitor",
             &[Station(CustodialLocator)],
+        ),
+        // BandaStation `objects/code/items/role_tablet_presets.dm`.
+        (
+            CENTCOM_PDA,
+            &[
+                StatusDisplay,
+                Station(ScienceHub),
+                MedRecords,
+                SecRecords,
+                Station(BudgetOrders),
+            ],
         ),
     ]
 };

@@ -587,8 +587,27 @@ fn blast_wound(world: &mut World, mob: Entity, zone: BodyZone, severities: &[u8]
     world.entity_mut(mob).insert(limbs);
 }
 
-/// tg `get_ear_protection(ignore_deafness = TRUE)` of a carbon: earmuffs, and vacuum around.
-// shortcut: other ear-protecting headgear (`wearertargeting/earprotection`) and the ears'
+/// The ear-slot items with `wearertargeting/earprotection` (`EAR_PROTECTION_NORMAL`): earmuffs,
+/// the bowman headsets of tg and BandaStation (whose fork call passes the slot list as the
+/// amount, a runtime error; the intended normal protection is kept), abductor and psyker ones.
+const EAR_PROTECTORS: [&str; 12] = [
+    EARMUFFS,
+    "/obj/item/radio/headset/syndicate/alt",
+    "/obj/item/radio/headset/headset_sec/alt",
+    "/obj/item/radio/headset/heads/captain/alt",
+    "/obj/item/radio/headset/heads/hos/alt",
+    "/obj/item/radio/headset/headset_cent/alt",
+    "/obj/item/radio/headset/abductor",
+    "/obj/item/radio/headset/psyker",
+    "/obj/item/radio/headset/psyker_seer",
+    "/obj/item/radio/headset/blueshield/alt",
+    "/obj/item/radio/headset/heads/nanotrasen_representative/alt",
+    "/obj/item/radio/headset/heads/magistrate/alt",
+];
+
+/// tg `get_ear_protection(ignore_deafness = TRUE)` of a carbon: ear protection on the ears,
+/// and vacuum around.
+// shortcut: ear protection on the head slot (perceptomatrix, MOD helmets) and the ears'
 // `bang_protect` are 0.
 fn ear_protection(world: &World, mob: Entity) -> f32 {
     let mut protection = 0.0;
@@ -596,7 +615,7 @@ fn ear_protection(world: &World, mob: Entity) -> f32 {
         .get::<crate::inventory::Inventory>(mob)
         .and_then(|i| i.ears)
         .and_then(|e| world.get::<DmItem>(e))
-        .is_some_and(|i| is_under(&i.path, EARMUFFS));
+        .is_some_and(|i| EAR_PROTECTORS.iter().any(|root| is_under(&i.path, root)));
     if muffs {
         protection += EAR_PROTECTION_NORMAL;
     }

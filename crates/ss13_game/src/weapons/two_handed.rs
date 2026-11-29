@@ -106,6 +106,10 @@ pub const SPECS: &[Spec] = &[
     spec("/obj/item/binoculars", Force::Fixed(8.0, 12.0), false),
     // BandaStation `electrostaff.dm`: its look and switch are `crate::security::on_wield`.
     spec(crate::security::ELECTROSTAFF, Force::TwoHandForce, false),
+    // BandaStation `objects/code/items/instruments.dm`: the Soundhand guitars.
+    required("/obj/item/instrument/soundhand_metal_guitar", Force::Same),
+    required("/obj/item/instrument/soundhand_bass_guitar", Force::Same),
+    required("/obj/item/instrument/soundhand_rock_guitar", Force::Same),
 ];
 
 /// The spec of an item type.

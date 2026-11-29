@@ -15,6 +15,9 @@
 //! - Signs and plaques: an empty hand examines them; a wrench (4 s) takes one off the wall as an
 //!   item with its name, description and look (`/obj/item/sign`, `/obj/item/plaque`; flags,
 //!   logos, posters, paintings and picture frames stay); a lit welder (4 s) repairs a damaged one.
+//!   A sign item clicked on a wall in line with its user goes up on that wall's face of the
+//!   user's tile as the sign it came off as (a folded BandaStation flag as its flag, a backing
+//!   as a blank sign: `sign_path`).
 //! - Statues: a wrench (2 s) fastens or unfastens them, a lit welder (4 s) slices one into its
 //!   material's sheets (5, two fewer when destroyed); a station map statue takes the rest of the
 //!   map with it and cannot be unfastened.
@@ -25,9 +28,8 @@
 //! - Showcases (`showcase.dm`): a screwdriver loosens or tightens an unanchored one's screws, a
 //!   wrench fastens or unfastens a screwed one (2 s), a crowbar (2 s) pries one into 4 iron.
 // shortcut: no crayon recolouring of curtains, no mechanical (shuttle button) curtains; mirrors:
-// no reflections, no revenant prisons, no omen for whoever breaks one; sign items
-// are not hung back on walls (no wallframes) and keep no integrity, no pen redesign of blank
-// signs, no fountain pen engraving of plaques (no text prompt for items here); statues: no
+// no reflections, no revenant prisons, no omen for whoever breaks one; sign items keep no
+// integrity and do not go up on tram walls, no pen redesign of blank signs, no fountain pen engraving of plaques (no text prompt for items here); statues: no
 // carving from material blocks, no custom material statues, no beauty or art elements, no
 // rotation, no emissive eyes. Posters: no glass shard traps, no random rolled posters from loot
 // (only posters taken off a wall), no diagonal-wall check, no hanging animation (the poster
@@ -99,6 +101,8 @@ const WIRECUTTER_SOUND: &str = "sound/items/tools/wirecutter.ogg";
 const SCREWDRIVER_SOUND: &str = "sound/items/tools/screwdriver.ogg";
 const CROWBAR_SOUND: &str = "sound/items/tools/crowbar.ogg";
 const CLOSED_TURF: &str = "/turf/closed";
+/// `iswallturf`.
+const WALL_TURF: &str = "/turf/closed/wall";
 /// `PLACE_SPEED`: the poster hanging `do_after`, deciseconds.
 const POSTER_PLACE_DS: f32 = 37.0;
 const SHOWCASE: &str = "/obj/structure/showcase";
@@ -202,6 +206,10 @@ pub struct RolledPoster {
     pub icon_state: IconStateId,
     pub name: DmName,
 }
+
+/// `sign_path` of a sign item taken off a wall: the structure it was.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SignPath(pub String);
 
 /// `/obj/structure/showcase` at `SHOWCASE_SCREWDRIVERED` (absent: `SHOWCASE_CONSTRUCTED`).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,6 +457,9 @@ pub fn item_interaction(
 ) -> bool {
     if world.get::<RolledPoster>(held).is_some() && closed_turf(world, target) {
         start_hanging(world, client, mob, held, target);
+        return true;
+    }
+    if wall_turf(world, target) && hang_sign(world, client, mob, held, target) {
         return true;
     }
     let Some(path) = path(world, target).map(str::to_owned) else {
@@ -893,6 +904,72 @@ fn closed_turf(world: &World, e: Entity) -> bool {
         .is_some_and(|t| is_under(&t.path, CLOSED_TURF))
 }
 
+fn wall_turf(world: &World, e: Entity) -> bool {
+    world
+        .get::<DmTurfBuild>(e)
+        .is_some_and(|t| is_under(&t.path, WALL_TURF))
+}
+
+/// `sign_path` of a sign item: the structure it came off the wall as, a folded flag's own flag
+/// (the same subpath), else the blank sign. `None` for anything but a sign item.
+fn sign_path(world: &World, item: Entity) -> Option<String> {
+    let path = &world.get::<ss13_mapload::DmItem>(item)?.path;
+    if !is_under(path, SIGN_ITEM) {
+        return None;
+    }
+    if let Some(taken) = world.get::<SignPath>(item) {
+        return Some(taken.0.clone());
+    }
+    match path.strip_prefix(FOLDED_FLAG) {
+        Some(kind) if kind.is_empty() || kind.starts_with('/') => Some(format!("{FLAG}{kind}")),
+        _ => Some(SIGN_BLANK.to_owned()),
+    }
+}
+
+/// `/obj/item/sign/interact_with_atom` on a wall: the sign on the user's tile, shifted onto
+/// that wall, the item used up. False for anything but a sign item.
+fn hang_sign(world: &mut World, client: Entity, mob: Entity, held: Entity, wall: Entity) -> bool {
+    let Some(structure) = sign_path(world, held) else {
+        return false;
+    };
+    let (Some(&from), Some(&to)) = (world.get::<TilePos>(mob), world.get::<TilePos>(wall)) else {
+        return true;
+    };
+    let Some(dir) = crate::pull::dir_between(from, to)
+        .filter(|d| Dir::CARDINALS.contains(d) && from.chebyshev(to) == Some(1))
+    else {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "встаньте на одной линии со стеной!",
+        );
+        return true;
+    };
+    let Some(sign) = crate::construction::spawn_obj(world, &structure, from) else {
+        return true;
+    };
+    if let Some(mut appearance) = world.get_mut::<Appearance>(sign) {
+        appearance.pixel_offset = poster_offset(dir);
+    }
+    let (user, what) = (name_of(world, mob), name_of(world, held));
+    visible(
+        world,
+        mob,
+        "Вы прикрепляете табличку к стене.",
+        &format!("{user} закрепляет {what} на стене."),
+        Span::Notice,
+    );
+    playsound(world, PlaySound::new(to, DECONSTRUCT, 50.0, true));
+    if let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(mob)
+        && let Some(slot) = inventory.slot_of(held)
+    {
+        *inventory.slot_mut(slot) = None;
+    }
+    world.despawn(held);
+    true
+}
+
 /// The pixel offset of a poster hung on the `dir` wall of its tile.
 fn poster_offset(dir: Dir) -> [i16; 2] {
     let (dx, dy) = dir.offset();
@@ -1034,6 +1111,9 @@ fn sign_item(world: &mut World, target: Entity, path: &str, pos: TilePos) {
     let Some(item) = crate::construction::spawn_obj(world, item_path, pos) else {
         return;
     };
+    if !plaque {
+        world.entity_mut(item).insert(SignPath(path.to_owned()));
+    }
     if !blank && let Some(dm_name) = dm_name {
         let desc = if plaque {
             dm_name.desc.clone()
