@@ -1,11 +1,13 @@
 //! Icemoon fauna on a fixture station (`ss13_game::mobs::lavaland::icemoon`): an ice whelp
-//! breathes a line of cold fire that burns and freezes a player.
+//! breathes a line of cold fire that burns and freezes a player; a wolf the crusher killed drops
+//! its trophy (`crusher_loot`).
 
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use ss13_game::health::Health;
+use ss13_game::health::{DamageType, Health, Stat};
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
+use ss13_mapload::{DmItem, DmMob};
 
 const TYPES: &str = r##"{
   "schema": 3,
@@ -57,6 +59,11 @@ const TYPES: &str = r##"{
         "melee_damage_lower": 20, "melee_damage_upper": 20,
         "ai_controller": { "path": "/datum/ai_controller/basic_controller/ice_whelp" },
         "icon_state": "ice_whelp", "icon_living": "ice_whelp", "icon_dead": "ice_whelp_dead" } },
+    "/mob/living/basic/mining/wolf": { "parent": "/mob/living/basic/mining",
+        "declared_vars": { "name": "white wolf", "icon_state": "toy" } },
+    "/obj/item/crusher_trophy": { "parent": "/obj/item" },
+    "/obj/item/crusher_trophy/wolf_ear": { "parent": "/obj/item/crusher_trophy",
+        "declared_vars": { "name": "wolf ear" } },
     "/turf": { "parent": "/atom", "declared_vars": { "icon": { "resource": "t.dmi" } } },
     "/turf/open": { "parent": "/turf" },
     "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
@@ -101,6 +108,21 @@ wwwwwwwwwwww
 "}
 "##;
 
+/// A wolf, walled in alone.
+const WOLF_MAP: &str = r##""w" = (/turf/closed/wall,/area/station/ice_test)
+"f" = (/turf/open/floor,/area/station/ice_test)
+"s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/station/ice_test)
+"O" = (/mob/living/basic/mining/wolf,/turf/open/floor,/area/station/ice_test)
+
+(1,1,1) = {"
+wwwwwwwwwwww
+wsfwfffffffw
+wffwfffOfffw
+wffwfffffffw
+wwwwwwwwwwww
+"}
+"##;
+
 fn fixture(test: &str, map: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("icemoon_fauna_fixture")
@@ -108,6 +130,8 @@ fn fixture(test: &str, map: &str) -> PathBuf {
     let used = [
         "/obj/effect/landmark/start/assistant",
         "/mob/living/basic/mining/ice_whelp",
+        "/mob/living/basic/mining/wolf",
+        "/obj/item/crusher_trophy/wolf_ear",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -157,4 +181,32 @@ fn an_ice_whelp_freezes_a_player_with_its_breath() {
         ss13_game::status_effects::incapacitation(s.0.server.world(), me).immobilized,
         "frozen in a cube"
     );
+}
+
+#[test]
+fn a_wolf_the_crusher_killed_drops_its_ear() {
+    let mut s = Station::start("wolf_trophy", WOLF_MAP);
+    let wolf = {
+        let world = s.0.server.world_mut();
+        world
+            .query::<(Entity, &DmMob)>()
+            .iter(world)
+            .find(|(_, m)| m.path == "/mob/living/basic/mining/wolf")
+            .map(|(e, _)| e)
+            .expect("a wolf")
+    };
+    let ears = |s: &mut Station| {
+        let world = s.0.server.world_mut();
+        world
+            .query::<&DmItem>()
+            .iter(world)
+            .filter(|i| i.path == "/obj/item/crusher_trophy/wolf_ear")
+            .count()
+    };
+    // Crusher hits far past its health: `prob(damage / maxHealth × 25)` is certain.
+    let world = s.0.server.world_mut();
+    ss13_game::mobs::lavaland::add_crusher_damage(world, wolf, 1000.0);
+    ss13_game::mobs::defense::hurt(world, wolf, DamageType::Brute, 10_000.0, None);
+    s.run_until_for(2.0, "the wolf dies", |s| *s.get::<Stat>(wolf) == Stat::Dead);
+    assert_eq!(ears(&mut s), 1, "the trophy drops");
 }

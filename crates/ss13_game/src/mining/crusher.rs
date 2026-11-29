@@ -16,7 +16,7 @@
 // shortcut: wielding is the crusher's own flag (no `two_handed` component yet: no wielded
 // icon, no unwield on swapping hands beyond the hand check each tick); an unwielded hit does
 // no damage instead of being refused; no light, reskins, butchering, radial trophy removal,
-// `crusher_damage` loot tracking, parry, ally-ignoring raptor feather; the other trophies
+// parry, ally-ignoring raptor feather; the other trophies
 // (watcher, ice and magma wings, megafauna) attach without their effects.
 
 use bevy::ecs::message::MessageCursor;
@@ -363,12 +363,16 @@ pub fn trophy_bonus(world: &mut World, paths: &[String], user: Entity, target: E
     bonus
 }
 
-/// `kinetic_crusher/afterattack` of a wielded hit (`crate::combat`): the mark detonates.
-pub fn after_attack(world: &mut World, user: Entity, target: Entity, weapon: Entity) {
-    if !is_crusher(world, weapon)
-        || world
-            .get::<crate::afflictions::CrusherMark>(target)
-            .is_none()
+/// `kinetic_crusher/attack` and `afterattack` of a hit doing `force` (`crate::combat`): the hit
+/// counts as crusher damage (`crusher_damage`), a wielded one detonates the mark.
+pub fn after_attack(world: &mut World, user: Entity, target: Entity, weapon: Entity, force: f32) {
+    if !is_crusher(world, weapon) {
+        return;
+    }
+    crate::mobs::lavaland::add_crusher_damage(world, target, force);
+    if world
+        .get::<crate::afflictions::CrusherMark>(target)
+        .is_none()
     {
         return;
     }
@@ -392,10 +396,13 @@ pub fn after_attack(world: &mut World, user: Entity, target: Entity, weapon: Ent
     if is_behind || boosted {
         play(world, user, BACKSTAB_SOUND, 100.0);
     }
-    crate::afflictions::detonate_crusher_mark(world, target, Some(BACKSTAB_BONUS), is_behind);
+    let dealt =
+        crate::afflictions::detonate_crusher_mark(world, target, Some(BACKSTAB_BONUS), is_behind)
+            .unwrap_or(0.0);
     if bonus > 0.0 {
         crate::medical::diseases::damage(world, target, crate::health::DamageType::Brute, bonus);
     }
+    crate::mobs::lavaland::add_crusher_damage(world, target, dealt + bonus);
 }
 
 /// Trophy and crusher clicks: `crusher_trophy/add_to` either way round, a crowbar takes all off.
