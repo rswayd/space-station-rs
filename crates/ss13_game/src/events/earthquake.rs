@@ -8,7 +8,7 @@
 //! explosion queue (`SSexplosions.*turf`) without an explosion, so the turfs break down to the
 //! level below.
 // shortcut: no turf `Shake` animation, no ghost notification, no achievement, no admin epicenter;
-// the epicenter is a random station tile (tg: a `generic_event_spawn` landmark, not loaded) and
+// a map without `event_spawn` landmarks takes a random station tile (tg refuses the event) and
 // asteroid turfs are not scraped away besides the blast.
 
 use bevy::ecs::message::Messages;
@@ -126,8 +126,17 @@ impl RoundEvent for Earthquake {
             ev.killed = true;
             return;
         };
+        let landmarks = world
+            .get_resource::<crate::server::SpawnPoints>()
+            .map(|s| s.event_spawn.clone())
+            .unwrap_or_default();
         let rng = &mut world.resource_mut::<EventRng>().0;
-        let (_, spot) = tiles[rng.range(0, tiles.len() as i64 - 1) as usize];
+        // `pick(GLOB.generic_event_spawns)`; a map without them falls back to a station tile.
+        let spot = if landmarks.is_empty() {
+            tiles[rng.range(0, tiles.len() as i64 - 1) as usize].1
+        } else {
+            landmarks[rng.range(0, landmarks.len() as i64 - 1) as usize]
+        };
         let clamp = |x: i64, y: i64| {
             TilePos::new(
                 x.clamp(1, size.0 as i64) as i32,

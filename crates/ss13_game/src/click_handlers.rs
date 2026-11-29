@@ -142,6 +142,7 @@
 //! | 3387 | `clothing::laces::attack_self` (shoes in hand tied or untied) |
 //! | 3389 | `antag::voidwalker::use_skull` (the cosmic skull stared into) |
 //! | 3396 | `language_manuals` (a language manual read in hand) |
+//! | 3406 | `effects::mines::minespawner_attack_self` (the landmine deployment device arms) |
 //! | 4993 | `id_show::show` (an ID card shown to everyone around; after the cards with their own use) |
 //!
 //! [`ClickPhase::OtherHand`] (the other hand's item clicked; `held` is the active hand's):

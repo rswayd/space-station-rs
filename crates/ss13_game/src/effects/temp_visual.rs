@@ -13,8 +13,8 @@
 //!
 //! The other visuals belong to their mechanics and are spawned there with [`spawn`] (older
 //! ones keep their own copies: `crate::point`, `crate::emp`, `crate::mobs::megafauna`).
-// shortcut: the splatter does not slide 16 px and fade over its 0.5 s (`animate`): it shows
-// still and vanishes; it is always red (no blood type colours).
+// shortcut: the splatter slides its 16 px but does not fade (no alpha in `TransformAnimation`):
+// it vanishes when tg's fade ends.
 
 use bevy::prelude::*;
 use ss13_mapload::IconIndex;
@@ -25,7 +25,9 @@ use ss13_shared::{Appearance, Dir, Facing, IconStateId, Layer, MouseOpacity, Til
 pub const ABOVE_MOB_LAYER: f32 = 4.1;
 pub const BELOW_MOB_LAYER: f32 = 3.7;
 pub const GAME_PLANE: i16 = -4;
-/// `BLOOD_COLOR_RED`.
+/// `bloodsplatter/duration = 5`.
+const SPLATTER_SECS: f64 = 0.5;
+/// `BLOOD_COLOR_RED`: a bleeding mob without a known blood type.
 const BLOOD_RED: [u8; 4] = [0xC8, 0x00, 0x00, 0xFF];
 const BLOOD_DMI: &str = "icons/effects/blood.dmi";
 
@@ -208,11 +210,40 @@ pub fn blood_splatter(world: &mut World, mob: Entity, dir: Dir) {
     }
     let roll = world.resource_mut::<crate::combat::CombatRng>().range(0, 2);
     let (state, layer) = splatter_look(dir, roll);
-    let mut v = Visual::new(BLOOD_DMI, state, 0.5);
+    let mut v = Visual::new(BLOOD_DMI, state, SPLATTER_SECS);
     v.layer = layer;
-    v.color = Some(BLOOD_RED);
+    // `get_bloodtype()?.color`.
+    v.color = Some(
+        world
+            .get::<crate::medical::blood::Blood>(mob)
+            .map_or(BLOOD_RED, |b| {
+                crate::forensics::server::blood_type_color(b.blood_type)
+            }),
+    );
     v.dir = Some(dir);
-    spawn(world, pos, v);
+    let Some(splatter) = spawn(world, pos, v) else {
+        return;
+    };
+    // `animate(pixel_x, pixel_y, alpha = 0, time = duration, CUBIC_EASING | EASE_OUT)`: 16 px
+    // the way the blood flies.
+    let (dx, dy) = dir.offset();
+    let slide = ss13_shared::animation::AnimationStep {
+        offset: [dx as f32 * 16.0, dy as f32 * 16.0],
+        time_ds: (SPLATTER_SECS * 10.0) as f32,
+        easing: ss13_shared::animation::Easing::with(
+            ss13_shared::animation::EaseCurve::Cubic,
+            ss13_shared::animation::EaseMode::Out,
+        ),
+        ..ss13_shared::animation::AnimationStep::rest(0.0)
+    };
+    crate::animation::play(
+        world,
+        splatter,
+        ss13_shared::animation::Animation::Transform(ss13_shared::animation::TransformAnimation {
+            steps: vec![slide],
+            loops: 1,
+        }),
+    );
 }
 
 #[cfg(test)]

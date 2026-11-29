@@ -24,6 +24,9 @@ pub const SHRAPNEL_MEGA: &str = "/obj/projectile/bullet/shrapnel/mega";
 /// The stingbangs' and the rotsting's stingballs (`ss13_game::grenades`).
 pub const STINGBALL: &str = "/obj/projectile/bullet/pellet/stingball";
 pub const STINGBALL_MEGA: &str = "/obj/projectile/bullet/pellet/stingball/mega";
+/// The AP mine the landmine deployment device drops, and its pellets (`ss13_game::effects::mines`).
+pub const AP_MINE: &str = "/obj/effect/mine/shrapnel/capspawn";
+pub const CAPMINE_PELLET: &str = "/obj/projectile/bullet/pellet/capmine";
 /// The smoke of smoke grenades (`ss13_game::grenades`).
 pub const SMOKE_BAD: &str = "/obj/effect/particle_effect/fluid/smoke/bad";
 /// The master R&D server's source code hard drive (`ss13_game::science::server`).
@@ -1009,6 +1012,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     SHRAPNEL_MEGA,
     STINGBALL,
     STINGBALL_MEGA,
+    AP_MINE,
+    CAPMINE_PELLET,
     SMOKE_BAD,
     // The effect systems' particles, smoke, foam and foam results (`ss13_game::effects`).
     "/obj/effect/particle_effect/sparks",

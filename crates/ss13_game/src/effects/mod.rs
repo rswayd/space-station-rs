@@ -58,8 +58,11 @@ impl Plugin for EffectsPlugin {
                         .run_if(any_with_component::<temp_visual::TempVisual>),
                     forcefields::expire_forcefields
                         .run_if(any_with_component::<forcefields::Forcefield>),
+                    mines::arm_mines.run_if(any_with_component::<mines::MineArming>),
+                    mines::deploy_mines.run_if(any_with_component::<mines::MineDeploying>),
                 ),
             )
+            .add_observer(mines::arm_delay)
             .add_systems(
                 Update,
                 (
@@ -70,6 +73,12 @@ impl Plugin for EffectsPlugin {
                     frozen::thaw_moved.run_if(any_with_component::<frozen::Frozen>),
                 )
                     .after(ss13_world::WorldSystems::Movement),
+            )
+            .add_systems(
+                Update,
+                mines::forced_off_plates
+                    .run_if(any_with_component::<mines::MinePlate>)
+                    .after(mines::step_on_mines),
             );
         // Click chain hooks (`crate::click_handlers`): `portal/attack_hand`, `item_interaction`.
         use crate::click_handlers::{AddClickHandler, ClickPhase};
@@ -78,6 +87,9 @@ impl Plugin for EffectsPlugin {
         });
         app.add_click_handler(ClickPhase::HeldOnTarget, 3465, |w, c| {
             teleporters::portal_click(w, c.mob, c.mob_pos, c.target)
+        });
+        app.add_click_handler(ClickPhase::AttackSelf, 3406, |w, c| {
+            mines::minespawner_attack_self(w, c.mob, c.target)
         });
     }
 }
