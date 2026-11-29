@@ -252,14 +252,19 @@ fn lay(world: &mut World, actor: Actor, coil: Entity, pos: TilePos) -> bool {
 
 /// `wirecutter_act`: the cable is cut and one length drops.
 fn cut(world: &mut World, client: Entity, cable: Entity, pos: TilePos) -> bool {
+    deconstruct(world, cable, pos);
+    tell(world, client, Span::Notice, "Вы перерезаете кабель.");
+    true
+}
+
+/// `/obj/structure/cable/deconstruct`: off its powernet, one length of coil drops.
+pub fn deconstruct(world: &mut World, cable: Entity, pos: TilePos) {
     if let Some(mut grid) = world.get_resource_mut::<crate::power::grid::Grid>() {
         grid.remove_cable(cable);
     }
     world.despawn(cable);
     crate::construction::spawn_stack(world, COIL, pos, 1);
     rhd::relink_around(world, pos);
-    tell(world, client, Span::Notice, "Вы перерезаете кабель.");
-    true
 }
 
 /// `/obj/structure/cable` `ex_act` (`take_damage(BOMB)`): a quarter of the damage under a floor

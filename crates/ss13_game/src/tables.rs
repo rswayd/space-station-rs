@@ -22,6 +22,10 @@
 //!   click with a welder). A wrench takes a frame apart; a stack whose `table_type` is set builds
 //!   that table on it. A wrench (right click) turns a rack into parts, parts used in hand build a
 //!   rack, a wrench turns parts into a sheet.
+//! - A tg platform (`/obj/structure/platform`) is a surface like a table, without the flip and
+//!   the placing of items: climbed, walked across, elevating, smashed and shoved onto; on its
+//!   tile nothing slows or slips (`give_turf_traits`); its tools are
+//!   `crate::window_structures`'.
 // shortcut: no rolling tables, no greyscale (material) tables, no card decks dealing onto
 // tables (no playing cards yet), no neck grabs (the limb smash), no fireman carry, no shock from
 // a cable under a reinforced table, no table damage from slams; add with those systems.
@@ -50,11 +54,17 @@ const TABLE: &str = "/obj/structure/table";
 const FRAME: &str = "/obj/structure/table_frame";
 const RACK: &str = "/obj/structure/rack";
 const RACK_PARTS: &str = "/obj/item/rack_parts";
-const RAILING_CORNER: &str = "/obj/structure/railing/corner";
+/// Railings with `climbable = FALSE`.
+const NOT_CLIMBABLE_RAILINGS: [&str; 3] = [
+    "/obj/structure/railing/corner",
+    "/obj/structure/railing/platform/corner",
+    "/obj/structure/railing/platform/reinforced/corner",
+];
 const GLASS_TABLE: &str = "/obj/structure/table/glass";
 const REINFORCED_TABLE: &str = "/obj/structure/table/reinforced";
 const TRAY: &str = "/obj/item/storage/bag/tray";
 const IRON: &str = "/obj/item/stack/sheet/iron";
+const PLATFORM: &str = crate::window_structures::PLATFORM;
 
 /// `TABLE_LAYER`, `LOW_ITEM_LAYER`, `ABOVE_MOB_LAYER`.
 const TABLE_LAYER: f32 = 2.8;
@@ -117,6 +127,7 @@ impl Plugin for TablesPlugin {
         });
         app.add_observer(add_table)
             .add_observer(add_rack)
+            .add_observer(add_platform)
             .add_systems(Update, elevate_moved.after(WorldSystems::Movement));
     }
 }
@@ -144,8 +155,9 @@ pub struct Elevated(pub i16);
 pub enum TableJob {
     /// Flipping or standing up the target table.
     Flip,
-    /// Climbing onto the target table or rack.
-    Climb,
+    /// Climbing onto the target table or rack; where the drag ended on its icon
+    /// (`ClickModifiers::pixel`), which picks the edge a diagonal railing is vaulted over.
+    Climb { pixel: Option<[i8; 2]> },
     /// Laying the target (a pulled mob) onto `table`.
     Place { table: Entity },
     /// A screwdriver takes the top off.
@@ -182,6 +194,33 @@ fn add_rack(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Commands) {
     if objs.get(add.entity).is_ok_and(|o| is_under(&o.path, RACK)) {
         commands.entity(add.entity).insert(Elevating(ELEVATION));
     }
+}
+
+/// tg platforms: `climb_walkable`, `climbable`, `elevation` and `table_smash`, which this module
+/// gives what has a [`TableState`].
+fn add_platform(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Commands) {
+    if objs
+        .get(add.entity)
+        .is_ok_and(|o| is_under(&o.path, PLATFORM))
+    {
+        commands.entity(add.entity).insert((
+            TableState::default(),
+            Elevating(ELEVATION),
+            ClimbWalkable,
+        ));
+    }
+}
+
+fn is_platform(world: &World, e: Entity) -> bool {
+    obj_path(world, e).is_some_and(|p| is_under(p, PLATFORM))
+}
+
+/// A tg platform stands on `pos` (`TRAIT_TURF_IGNORE_SLOWDOWN`, `TRAIT_TURF_IGNORE_SLIPPERY`).
+// Cost: one tile lookup, per mob step on the callers' paths.
+pub fn platform_on(world: &World, pos: TilePos) -> bool {
+    world
+        .get_resource::<SpatialIndex>()
+        .is_some_and(|i| i.on_tile(pos).iter().any(|&e| is_platform(world, e)))
 }
 
 /// tg `elevation`: mobs that moved are drawn up on a table or rack, down off it.
@@ -267,10 +306,12 @@ fn is_rack(world: &World, e: Entity) -> bool {
     obj_path(world, e).is_some_and(|p| is_under(p, RACK))
 }
 
-/// A climbable railing (`railing/climbable`: not the corners and ends).
+/// A climbable railing (`railing/climbable`: not the corners and ends, nor BandaStation's
+/// platform corners).
 fn is_railing(world: &World, e: Entity) -> bool {
     obj_path(world, e).is_some_and(|p| {
-        is_under(p, ss13_mapload::border::RAILING_ROOT) && !is_under(p, RAILING_CORNER)
+        is_under(p, ss13_mapload::border::RAILING_ROOT)
+            && !NOT_CLIMBABLE_RAILINGS.iter().any(|r| is_under(p, r))
     }) && world.get::<Border>(e).is_some()
 }
 
@@ -312,7 +353,8 @@ pub fn place(
     modifiers: ClickModifiers,
 ) -> bool {
     let table = is_table(world, target);
-    if !table && !is_rack(world, target) {
+    // A platform takes no items (no `table_place_act`).
+    if (!table && !is_rack(world, target)) || is_platform(world, target) {
         return false;
     }
     if flipped(world, target) {
@@ -437,7 +479,7 @@ fn knock_climbers_off(world: &mut World, mob: Entity, target: Entity) -> bool {
     let climbers: Vec<Entity> = query
         .iter(world)
         .filter(|(e, d)| {
-            *e != mob && d.target == target && matches!(d.job, Job::Table(TableJob::Climb))
+            *e != mob && d.target == target && matches!(d.job, Job::Table(TableJob::Climb { .. }))
         })
         .map(|(e, _)| e)
         .collect();
@@ -581,8 +623,15 @@ fn pushable(world: &World, e: Entity) -> bool {
     thing && !anchored
 }
 
-/// tg `climbable/mousedrop_receive`: `dropped` is the user, onto a table or rack it reaches.
-pub fn mousedropped_onto(world: &mut World, actor: Actor, over: Entity, dropped: Entity) -> bool {
+/// tg `climbable/mousedrop_receive`: `dropped` is the user, onto a table or rack it reaches;
+/// `pixel`: where on `over`'s tile the drag ended.
+pub fn mousedropped_onto(
+    world: &mut World,
+    actor: Actor,
+    over: Entity,
+    dropped: Entity,
+    pixel: Option<[i8; 2]>,
+) -> bool {
     // Sandbags are climbable too (`crate::defenses::barricades`).
     if dropped != actor.mob
         || (!is_table(world, over)
@@ -608,7 +657,14 @@ pub fn mousedropped_onto(world: &mut World, actor: Actor, over: Entity, dropped:
     let delay = (CLIMB_TIME_DS - fitness).clamp(1.0, CLIMB_TIME_DS)
         * if hands_blocked { 2.0 } else { 1.0 }
         * freerunning(world, actor.mob);
-    if do_after(world, actor, over, delay, 0, Job::Table(TableJob::Climb)) {
+    if do_after(
+        world,
+        actor,
+        over,
+        delay,
+        0,
+        Job::Table(TableJob::Climb { pixel }),
+    ) {
         say(
             world,
             at,
@@ -621,14 +677,14 @@ pub fn mousedropped_onto(world: &mut World, actor: Actor, over: Entity, dropped:
 }
 
 /// tg `climbable/do_climb` onto the target's tile, the stun, and the operating table's buckle.
-fn climb(world: &mut World, action: &DoAfter, mob: Entity) {
+fn climb(world: &mut World, action: &DoAfter, mob: Entity, pixel: Option<[i8; 2]>) {
     let target = action.target;
     if flipped(world, target) || !crate::storage::in_reach(world, mob, target) {
         return;
     }
     let what = name_of(world, target);
     let landed = if is_railing(world, target) {
-        vault(world, mob, target)
+        vault(world, mob, target, pixel)
     } else {
         onto_tile(world, mob, action.target_pos, target)
     };
@@ -673,10 +729,10 @@ fn climb(world: &mut World, action: &DoAfter, mob: Entity) {
 }
 
 /// tg `climbable/do_climb` of a border railing: one step with the railing out of the way, over
-/// its edge (into the next tile) from its own tile or from the side it does not face.
-// shortcut: a diagonal railing is vaulted from its own tile over its vertical edge (tg picks the
-// edge by where the drag ended on the icon); a diagonal vault from another tile fails.
-fn vault(world: &mut World, mob: Entity, railing: Entity) -> bool {
+/// its edge (into the next tile) from its own tile or from the side it does not face. From its
+/// own tile a diagonal railing is vaulted over the edge nearer to where the drag ended
+/// (`ICON_X`/`ICON_Y`; the tile's center without a point: the east or west one).
+fn vault(world: &mut World, mob: Entity, railing: Entity, pixel: Option<[i8; 2]>) -> bool {
     let (Some(&from), Some(&at)) = (world.get::<TilePos>(mob), world.get::<TilePos>(railing))
     else {
         return false;
@@ -694,16 +750,29 @@ fn vault(world: &mut World, mob: Entity, railing: Entity) -> bool {
     let same_loc = from == at;
     let mut step = toward(at);
     if same_loc || step.is_some_and(|d| d as u8 & facing.reverse() as u8 == 0) {
-        step = toward(at.step(facing));
-        if same_loc && !Dir::CARDINALS.contains(&facing) {
-            step = Some(if facing as u8 & Dir::North as u8 != 0 {
-                Dir::North
+        if !Dir::CARDINALS.contains(&facing) && same_loc {
+            let [x, y] = pixel.map_or([0, 0], |p| p.map(i32::from));
+            let x_dist = if facing as u8 & Dir::West as u8 != 0 {
+                -x
             } else {
-                Dir::South
-            });
+                x
+            };
+            let y_dist = if facing as u8 & Dir::South as u8 != 0 {
+                -y
+            } else {
+                y
+            };
+            let axis = if x_dist >= y_dist {
+                Dir::East as u8 | Dir::West as u8
+            } else {
+                Dir::North as u8 | Dir::South as u8
+            };
+            step = Dir::from_bits(axis & facing as u8);
+        } else {
+            step = toward(at.step(facing));
         }
     }
-    let Some(step) = step.filter(|d| Dir::CARDINALS.contains(d)) else {
+    let Some(step) = step else {
         return false;
     };
     step_passing(world, mob, step, |_, e| e == railing).is_ok()
@@ -1120,7 +1189,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: TableJob)
                 toggle_flip(world, mob, target);
             }
         }
-        TableJob::Climb => climb(world, action, mob),
+        TableJob::Climb { pixel } => climb(world, action, mob, pixel),
         TableJob::Place { table } => {
             let pulling = world.get::<Pulling>(mob).map(|p| p.0) == Some(target);
             if pulling && is_table(world, table) && !flipped(world, table) {
@@ -1255,14 +1324,37 @@ mod tests {
             .id();
         let mob = world.spawn((TilePos::new(5, 4, 1), Density)).id();
         // From the side it does not face: onto its tile.
-        assert!(vault(world, mob, railing));
+        assert!(vault(world, mob, railing, None));
         assert_eq!(world.get::<TilePos>(mob), Some(&at));
         // Walking north off its tile is blocked; vaulting crosses the edge.
         assert!(crate::pull::step_once(world, mob, Dir::North, None).is_err());
-        assert!(vault(world, mob, railing));
+        assert!(vault(world, mob, railing, None));
         assert_eq!(world.get::<TilePos>(mob), Some(&TilePos::new(5, 6, 1)));
         // From the side it faces: back over the edge onto its tile.
-        assert!(vault(world, mob, railing));
+        assert!(vault(world, mob, railing, None));
         assert_eq!(world.get::<TilePos>(mob), Some(&at));
+    }
+
+    /// A railing facing north-east, vaulted from its own tile: a drop near its top edge goes
+    /// north, one near its right edge east.
+    #[test]
+    fn a_diagonal_railing_is_vaulted_over_the_nearer_edge() {
+        let mut app = App::new();
+        app.add_plugins(ss13_world::WorldPlugin);
+        let world = app.world_mut();
+        world
+            .resource_mut::<SpatialIndex>()
+            .create_level(1, 10, 10)
+            .unwrap();
+        let at = TilePos::new(5, 5, 1);
+        let railing = world
+            .spawn((at, Density, Border::facing(Dir::NorthEast, true)))
+            .id();
+        let mob = world.spawn((at, Density)).id();
+        assert!(vault(world, mob, railing, Some([2, 12])));
+        assert_eq!(world.get::<TilePos>(mob), Some(&TilePos::new(5, 6, 1)));
+        world.entity_mut(mob).insert(at);
+        assert!(vault(world, mob, railing, Some([12, 2])));
+        assert_eq!(world.get::<TilePos>(mob), Some(&TilePos::new(6, 5, 1)));
     }
 }

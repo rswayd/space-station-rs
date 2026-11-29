@@ -82,6 +82,26 @@ pub const GIFT_TYPES: &[&str] = &[
 /// Constant paths `ss13_game` spawns that no other table of this crate lists: leftovers,
 /// products and printouts of machines, decals, grenade payloads, quirk items, paper kinds.
 pub const GAME_RUNTIME_TYPES: &[&str] = &[
+    // `window_structures`: broken windows' shards and glass, a paper frame's paper, what
+    // railings and platforms come apart into.
+    "/obj/item/shard/plasma",
+    "/obj/item/shard/titanium",
+    "/obj/item/shard/plastitanium",
+    "/obj/effect/decal/cleanable/glass",
+    "/obj/effect/decal/cleanable/glass/plasma",
+    "/obj/effect/decal/cleanable/glass/titanium",
+    "/obj/effect/decal/cleanable/glass/plastitanium",
+    "/obj/item/paper/natural",
+    "/obj/item/stack/sheet/mineral/titanium",
+    "/obj/item/stack/sheet/mineral/plastitanium",
+    "/obj/item/stack/sheet/mineral/silver",
+    "/obj/item/stack/sheet/mineral/gold",
+    "/obj/item/stack/sheet/bronze",
+    "/obj/item/stack/sheet/mineral/uranium",
+    "/obj/item/stack/sheet/mineral/bamboo",
+    "/obj/item/stack/sheet/mineral/sandstone",
+    "/obj/item/stack/sheet/runed_metal",
+    "/obj/item/stack/sheet/paperframes",
     // `silicon::drones`: the drones, their shells (dispensers print them), default storage and
     // headwear, built-in tools, the oil a cannibalized drone leaves; the dispensers' products.
     "/mob/living/basic/drone",

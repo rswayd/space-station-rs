@@ -320,6 +320,7 @@
 //! | 2900 | `mining::interact` |
 //! | 2903 | `mining::boulders::attack_hand` (a BRM teleports a boulder; right click: toggles it, a boulder out of a refinery) |
 //! | 2907 | `mobs::megafauna::elites::tumor_hand` (a human wakes a lavaland elite tumor) |
+//! | 2991 | `window_structures::attack_hand` (knocking on or bashing a window, hitting a grille) |
 //! | 3000 | `holosign::attack_hand` |
 //! | 3097 | `plumbing_net::interact` (plumbing machine settings) |
 //! | 3100 | `plumbing::interact` |
@@ -636,6 +637,7 @@
 //! | 4495 | `events::space_vines::attacked_by` (an item hitting kudzu) |
 //! | 4467 | `misc_items::flatpacks::load` (a flatpack onto a flatpack cart) |
 //! | 4475 | `golems::item_interaction` (minerals or a crowbar on an incomplete golem shell, a crowbar on a completed one) |
+//! | 4481 | `window_structures::item_interaction` (railing and platform tools, paper or fire on a paper frame, tools on an unreachable or hardened window) |
 //! | 4497 | `mineral_floor::hot_item` (a hot item floods a plasma floor) |
 //! | 4500 | `construction::item_interaction` |
 //! | 4517 | `mineral_floor::touched` (a hit uranium floor radiates, a bananium floor honks; never takes the click) |

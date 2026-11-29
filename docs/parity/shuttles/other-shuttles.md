@@ -41,7 +41,7 @@ _«Шаттлы майнинга и трудового лагеря» описа
 Чертежи шаттла (`shuttle_blueprints`) превращают отстроенную в космосе конструкцию с двигателями в мобильный порт; консоль кастомного шаттла и её навигатор; визуализация границ при постройке.
 
 - **Код:** [`/obj/item/shuttle_blueprints`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/shuttle/mobile_port/variants/custom/blueprints.dm#L122), [`/obj/docking_port/mobile/custom`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/shuttle/mobile_port/variants/custom/custom.dm#L1), [`/obj/machinery/computer/shuttle/custom_shuttle`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/shuttle/mobile_port/variants/custom/custom_consoles.dm#L1); tgui: [`ShuttleBlueprints.tsx`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/ShuttleBlueprints.tsx)
-- **Статус в ss13-rs:** ❌ нет
+- **Статус в ss13-rs:** ❌ нет (сюда же решётки и мостики шаттловой постройки: `shuttle_construction_lattice`, `shuttle_construction_turf` — перенесено из ../engineering/windows-grilles.md «Решётчатый настил и мостик»)
 
 ### Пульт шаттла и навигационный маяк
 Ручной пульт вызова шаттла (`shuttle_remote`) и разворачиваемый навигационный маяк (`spaceship_navigation_beacon`), который добавляет точку прыжка для навигаторов.

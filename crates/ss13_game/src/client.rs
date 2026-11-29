@@ -598,7 +598,14 @@ fn send_clicks(
                     Release::Drag(from, to) => ClientIntent::Drag {
                         from: from.drag_end(),
                         to: to.drag_end(),
-                        modifiers: modifiers(PointerButton::Primary),
+                        // tg `params` of `MouseDrop`: where on the drop target (climbing a
+                        // diagonal railing picks its edge by it).
+                        modifiers: match to {
+                            MouseTarget::Atom(id) => {
+                                with_pixel(modifiers(PointerButton::Primary), id, at)
+                            }
+                            MouseTarget::Slot(_) => modifiers(PointerButton::Primary),
+                        },
                     },
                     Release::Nothing => continue,
                 };

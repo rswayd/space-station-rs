@@ -262,6 +262,8 @@ pub enum Job {
     Interact(crate::drag::DragJob),
     /// Flipping, climbing, taking apart tables and racks ([`crate::tables`]).
     Table(crate::tables::TableJob),
+    /// Railing repairs, tg platforms apart, paper frame patches ([`crate::window_structures`]).
+    Window(crate::window_structures::WindowJob),
     /// Taking an item off someone or putting one on them ([`crate::strip`]).
     Strip(crate::strip::StripJob),
     /// A crafting menu recipe ([`crate::crafting`]).
@@ -540,6 +542,7 @@ impl Plugin for ConstructionServerPlugin {
         });
         app.init_resource::<BuildTemplates>()
             .add_plugins(crate::holosign::HolosignServerPlugin)
+            .add_plugins(crate::window_structures::WindowStructuresPlugin)
             .add_systems(
                 Update,
                 (
@@ -981,7 +984,7 @@ fn window_tool(world: &mut World, actor: Actor, kind: ToolKind, window: Entity) 
         return Interact::None;
     };
     let client = actor.client;
-    // shortcut: `can_be_reached` (a directional window behind another blocker) is not checked.
+    // `can_be_reached` and the hardened shuttle window's `tool_blocker`: `crate::window_structures`.
     let state = obj_state(world, window);
     let anchored = anchored(world, window);
     if obj.reinf {
@@ -1748,6 +1751,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
         }
         Job::PlatePress => crate::brig::labor::complete_press(world, mob, target),
         &Job::Table(job) => crate::tables::complete(world, mob, action, job),
+        &Job::Window(job) => crate::window_structures::complete(world, mob, action, job),
         Job::Strip(job) => crate::strip::complete(world, mob, action, *job),
         &Job::Craft(job) => crate::crafting::complete(world, mob, action, job),
         Job::Medical(job) => crate::medical::complete_med(world, mob, action, *job),
@@ -2060,6 +2064,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
             if let Some(mut integrity) = world.get_mut::<Integrity>(target) {
                 integrity.current = max;
             }
+            crate::window_structures::refresh(world, target);
             tell(world, client, Span::Notice, "Вы чините окно.");
         }
         Job::GlassOnGrille => {

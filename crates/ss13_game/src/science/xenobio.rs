@@ -1715,6 +1715,10 @@ pub struct TurfSlowdown(pub f32);
 // shortcut: only the two xenobiology floors; other turfs' `slowdown` (lava, snow, water) is not
 // carried by the converter yet.
 pub fn turf_slowdown(world: &World, pos: TilePos) -> f32 {
+    // A tg platform's `give_turf_traits`: `TRAIT_TURF_IGNORE_SLOWDOWN`.
+    if crate::tables::platform_on(world, pos) {
+        return 0.0;
+    }
     world
         .resource::<SpatialIndex>()
         .on_tile(pos)

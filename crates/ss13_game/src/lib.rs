@@ -840,6 +840,8 @@ pub mod weapons;
 pub mod weather;
 #[cfg(feature = "server")]
 pub mod weather_announcer;
+#[cfg(feature = "server")]
+pub mod window_structures;
 /// Shared window data; `wiremod::circuit` and `wiremod::server` with `server`, `wiremod::client`
 /// with `client`.
 pub mod wiremod;
