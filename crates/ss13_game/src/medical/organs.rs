@@ -672,7 +672,10 @@ fn on_insert(world: &mut World, organ: Entity, mob: Entity, slot: Slot) {
             super::traumas::refresh(world, mob);
             super::brainmob::brain_inserted(world, organ, mob);
         }
-        Slot::Stomach => crate::chem::stomach_inserted(world, organ, mob),
+        Slot::Stomach => {
+            crate::chem::stomach_inserted(world, organ, mob);
+            super::stomach::move_contents(world, organ, mob, true);
+        }
         Slot::Eyes | Slot::Tail => refresh_look(world, mob),
         Slot::Ears => {
             let good = world
@@ -754,6 +757,7 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
         }
         Slot::Stomach => {
             crate::chem::stomach_removed(world, organ, mob);
+            super::stomach::move_contents(world, mob, organ, false);
             super::stomach::clear(world, mob);
         }
         Slot::Zombie => crate::antag::zombie::infection_removed(world, organ, mob),
@@ -1269,7 +1273,7 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
                 world.entity_mut(organ).insert(changed);
             }
         }
-        Slot::Stomach => super::stomach::on_life(world, mob, &state, secs),
+        Slot::Stomach => super::stomach::on_life(world, mob, organ, &state, secs),
         Slot::Appendix => super::appendix::on_life(world, mob, organ, secs),
         _ => {}
     }

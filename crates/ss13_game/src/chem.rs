@@ -1414,7 +1414,9 @@ fn process_patches(world: &mut World) {
 pub struct PillShell(pub f32);
 
 /// A swallowed pill whose shell is dissolving in `eater`'s stomach (tg `stomach.consume_thing`
-/// and `on_digestion`): off the map, its contents go in at `at` (`Time` seconds).
+/// and `on_digestion`): off the map, its contents go in at `at` (`Time` seconds). In a stomach
+/// out of a body `eater` is that stomach and `at` the seconds left
+/// (`crate::medical::stomach::move_contents`).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct DigestingPill {
     pub eater: Entity,
@@ -1542,6 +1544,10 @@ fn digest_pills(world: &mut World) {
     for (pill, eater) in due {
         if world.get_entity(eater).is_err() {
             world.despawn(pill);
+            continue;
+        }
+        // In a stomach out of a body it waits (`crate::medical::stomach::move_contents`).
+        if world.get::<crate::medical::organs::Organ>(eater).is_some() {
             continue;
         }
         digest(world, pill, eater);

@@ -537,6 +537,7 @@
 //! | 2631 | `skillchips` excision (a sharp-edged tool on a brain with chips on the floor) |
 //! | 2635 | `medical::brain::hit` (anything with force on a brain lying around fails it) |
 //! | 2641 | `skill_station::item_interaction` (a skillchip into the station) |
+//! | 2645 | `medical::stomach::tool_act` (a scalpel cuts a stomach lying around open, a cautery mends it) |
 //! | 2700 | `wallmount::item_interaction` |
 //! | 2703 | `airlock_controllers` (any item presses an access button or console) |
 //! | 2707 | `wallmount::frames::item_interaction` (wall frames on walls, their screwdriver and wrench) |

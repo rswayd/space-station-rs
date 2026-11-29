@@ -117,11 +117,27 @@ pub(crate) fn vomit(
     blood: bool,
     distance: u32,
 ) {
+    vomit_with(world, mob, lost_nutrition, stun, blood, distance, false);
+}
+
+/// [`vomit`] with `MOB_VOMIT_FORCE`: even an empty stomach throws up, and at least one
+/// swallowed thing comes out.
+pub(crate) fn vomit_with(
+    world: &mut World,
+    mob: Entity,
+    lost_nutrition: f32,
+    stun: bool,
+    blood: bool,
+    distance: u32,
+    force: bool,
+) {
+    // `COMSIG_CARBON_VOMITED`: the stomach's `on_vomit`.
+    crate::medical::stomach::on_vomit(world, mob, force);
     let name = super::super::name_of(world, mob);
     let nutrition = world
         .get::<crate::hunger::Hunger>(mob)
         .map_or(f32::MAX, |h| h.nutrition);
-    if !blood && nutrition < 100.0 {
+    if !force && !blood && nutrition < 100.0 {
         super::super::visible(
             world,
             mob,
