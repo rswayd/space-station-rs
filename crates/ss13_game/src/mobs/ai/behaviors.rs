@@ -982,14 +982,23 @@ pub(crate) fn candidates(ctx: &AiCtx, range: u32) -> Vec<Entity> {
 /// tg `update_combat_targets` (`vision_range` 9, `target_loss_distance` 16,
 /// `TARGET_RESELECT_WITH_SELECTION` without a priority strategy: a valid target is kept).
 fn acquire_combat_target(ctx: &mut AiCtx, key: Key, strategy: Strategy) -> Perform {
-    const VISION: u32 = 9;
+    acquire_combat_target_within(ctx, key, strategy, 9)
+}
+
+/// `update_combat_targets` with `vision_range` `vision`.
+pub(crate) fn acquire_combat_target_within(
+    ctx: &mut AiCtx,
+    key: Key,
+    strategy: Strategy,
+    vision: u32,
+) -> Perform {
     const LOSS: u32 = 16;
     let current = ctx.bb.entity(key);
-    if current.is_some_and(|t| strategy.valid(ctx, t, VISION)) {
+    if current.is_some_and(|t| strategy.valid(ctx, t, vision)) {
         return DELAY_SUCCEED;
     }
-    let found = candidates(ctx, VISION);
-    match found.into_iter().find(|&t| strategy.valid(ctx, t, VISION)) {
+    let found = candidates(ctx, vision);
+    match found.into_iter().find(|&t| strategy.valid(ctx, t, vision)) {
         Some(t) => {
             ctx.bb.set(key, Value::Entity(t));
             DELAY_SUCCEED

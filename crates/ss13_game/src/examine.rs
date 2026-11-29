@@ -454,6 +454,7 @@ pub fn examine_more_lines(world: &World, examiner: Entity, target: Entity) -> Ve
     let mut lines = Vec::new();
     // `carbon/examine_more`.
     crate::medical::wounds::scars::examine_more_lines(world, examiner, target, &mut lines);
+    crate::mobs::snakes::examine_more_lines(world, target, &mut lines);
     if world.get::<crate::human::HumanLook>(target).is_some() {
         human_more_lines(world, target, &mut lines);
     }

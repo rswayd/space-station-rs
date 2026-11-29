@@ -200,6 +200,28 @@ pub fn attack(ctx: &mut AiCtx, key: Key, max_range: u32, avoid_friendly_fire: bo
     DELAY_SUCCEED
 }
 
+/// `ranged_attacks/fire_ranged_attack` of a player's mob (`COMSIG_MOB_ATTACK_RANGED`): at what
+/// it clicked on `to`, once the cooldown is over, with the rest of its burst queued.
+pub fn player_fire(world: &mut World, firer: Entity, target: Entity, to: TilePos) {
+    let (Some(ranged), Some(&from)) = (
+        world.get::<RangedAttacks>(firer).cloned(),
+        world.get::<TilePos>(firer),
+    ) else {
+        return;
+    };
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    if now < ranged.next {
+        return;
+    }
+    if let Some(mut r) = world.get_mut::<RangedAttacks>(firer) {
+        r.next = now + ranged.cooldown;
+        for i in 1..ranged.burst {
+            r.queued.push((now + f64::from(i) * BURST_INTERVAL, target));
+        }
+    }
+    shoot(world, firer, &ranged, target, from, to);
+}
+
 /// `async_fire_ranged_attack`: faces the target, plays the sound, fires every pellet.
 fn shoot(
     world: &mut World,

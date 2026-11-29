@@ -359,6 +359,10 @@ mod server {
                 ],
             ));
         }
+        if crate::mobs::snakes::has_verbs(world, mob) {
+            use crate::mobs::snakes::{VERB_CHASETAIL, VERB_TAB};
+            tabs.push((VERB_TAB, vec![VERB_CHASETAIL]));
+        }
         if world.get::<crate::silicon::drones::Drone>(mob).is_some() {
             use crate::silicon::drones::{VERB_LAWS, VERB_PING, VERB_TAB};
             tabs.push((VERB_TAB, vec![VERB_LAWS, VERB_PING]));

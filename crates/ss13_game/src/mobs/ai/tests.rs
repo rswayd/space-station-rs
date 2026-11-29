@@ -613,6 +613,49 @@ fn hivebot_trees_shoot_or_bite() {
     }
 }
 
+/// `hivebot_mechanic.bt.json`: a damaged machine in view is walked to and repaired in full.
+#[test]
+fn hivebot_mechanic_repairs_a_damaged_machine() {
+    let def = ss13_mapload::mobs::MobDef::default();
+    let built = super::trees::build(&format!("{BASIC}/hivebot/mechanic"), &def).unwrap();
+    let mut w = world();
+    w.init_resource::<Time>();
+    w.init_resource::<crate::construction::BuildTemplates>();
+    w.insert_resource(CombatRng(5));
+    let pawn = basic_mob(
+        &mut w,
+        5,
+        5,
+        "hivebot",
+        "/mob/living/basic/hivebot/mechanic",
+    );
+    let machine = w
+        .spawn((
+            TilePos::new(6, 5, 1),
+            ss13_mapload::DmObj {
+                path: "/obj/machinery/vending".to_owned(),
+                max_integrity: 300.0,
+                ..Default::default()
+            },
+            crate::obj_damage::Integrity {
+                current: 120.0,
+                broken: false,
+            },
+        ))
+        .id();
+    let mut bb = Blackboard::default();
+    let mut tree = Tree::new(built.roots);
+    run(&mut w, pawn, &mut tree, &mut bb, 12);
+    assert_eq!(
+        w.get::<crate::obj_damage::Integrity>(machine)
+            .unwrap()
+            .current,
+        300.0,
+        "repaired to max_integrity"
+    );
+    assert_eq!(bb.entity(Key::MachineTarget), None, "always_reset_target");
+}
+
 #[test]
 fn troopers_fight_shoot_in_bursts_or_wait_to_be_hit() {
     let def = ss13_mapload::mobs::MobDef::default();

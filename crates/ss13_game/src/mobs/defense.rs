@@ -258,6 +258,7 @@ fn attacked_by_humans(
                     },
                 );
                 pet_bonus(world, user, mob, mob_stat, &basic);
+                super::snakes::touched(world, mob, false);
                 super::parrot::on_pet(world, mob);
                 super::oneoffs::festivus_touch(world, mob);
             }
@@ -266,6 +267,7 @@ fn attacked_by_humans(
                     .entity_mut(user)
                     .insert(NextMove(now + CLICK_CD_MELEE));
                 if pacifist(world, click.client, user) {
+                    super::snakes::touched(world, mob, true);
                     continue;
                 }
                 let mut rng = CombatRng(world.resource::<CombatRng>().0);
@@ -287,6 +289,7 @@ fn attacked_by_humans(
                 );
                 hurt(world, mob, DamageType::Brute, damage, None);
                 ai::record_attacker(world, mob, user);
+                super::snakes::touched(world, mob, true);
             }
         }
     }
@@ -342,8 +345,19 @@ fn pet_bonus(world: &mut World, user: Entity, mob: Entity, stat: Stat, basic: &B
     if stat == Stat::HardCrit {
         return;
     }
+    let roll = world.resource_mut::<CombatRng>().chance(33.0);
+    heart(world, mob);
+    if let Some(text) = text
+        && roll
+    {
+        emote(world, mob, text);
+    }
+    crate::mood::pet_animal(world, user, mob, path);
+}
+
+/// `/obj/effect/temp_visual/heart` over `mob` (`rand(-4, 4)` pixels off).
+pub(super) fn heart(world: &mut World, mob: Entity) {
     let mut rng = CombatRng(world.resource::<CombatRng>().0);
-    let roll = rng.chance(33.0);
     let offset = [0, 0].map(|_: i16| rng.range(0, 8) as i16 - 4);
     world.resource_mut::<CombatRng>().0 = rng.0;
     if let Some(&pos) = world.get::<TilePos>(mob) {
@@ -353,12 +367,6 @@ fn pet_bonus(world: &mut World, user: Entity, mob: Entity, stat: Stat, basic: &B
         };
         crate::effects::temp_visual::spawn(world, pos, heart);
     }
-    if let Some(text) = text
-        && roll
-    {
-        emote(world, mob, text);
-    }
-    crate::mood::pet_animal(world, user, mob, path);
 }
 
 /// tg `manual_emote` / `emote`: `<b>Name</b> text` to everyone in view.
@@ -479,6 +487,7 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
     super::bees::after_melee(world, attacker, target);
     super::jungle::after_melee(world, attacker, target);
     super::farm::after_melee(world, attacker, target);
+    super::snakes::after_melee(world, attacker, target, zone);
     true
 }
 

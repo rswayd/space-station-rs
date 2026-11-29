@@ -631,7 +631,12 @@ fn zap_target(world: &mut World, plant: Entity, target: Entity, seed: &Seed) {
 
 /// `living.can_inject()` without a user: the chest is not under thick clothing.
 pub(crate) fn can_inject(world: &World, mob: Entity) -> bool {
-    let bit = crate::chem::body_part_bit(crate::zone::BodyZone::Chest);
+    can_inject_zone(world, mob, crate::zone::BodyZone::Chest)
+}
+
+/// `living.can_inject(target_zone = zone)` without a user: `zone` is not under thick clothing.
+pub(crate) fn can_inject_zone(world: &World, mob: Entity, zone: crate::zone::BodyZone) -> bool {
+    let bit = crate::chem::body_part_bit(zone);
     !world.get::<Inventory>(mob).is_some_and(|inv| {
         inv.equipped().any(|item| {
             world.get::<DmClothing>(item).is_some_and(|c| {

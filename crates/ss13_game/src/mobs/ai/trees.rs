@@ -562,14 +562,14 @@ fn generic(path: &str) -> Option<Built> {
             FIND_TARGET_RATE,
         )])
     } else if is("hivebot/mechanic") {
-        // `hivebot_mechanic.bt.json`; left out: repairing machines, relaying to a partner.
-        hivebot(Some((0.6, false)))
+        // `hivebot_mechanic.bt.json`.
+        hivebot(Some((0.6, false)), true)
     } else if is("hivebot/ranged/rapid") {
-        hivebot(Some((1.5, true)))
+        hivebot(Some((1.5, true)), false)
     } else if is("hivebot/ranged") {
-        hivebot(Some((3.0, true)))
+        hivebot(Some((3.0, true)), false)
     } else if is("hivebot") {
-        hivebot(None)
+        hivebot(None, false)
     } else if is("simple/simple_ranged_retaliate") {
         // `simple_ranged_retaliate_combat.bt.json`.
         retaliates = true;
@@ -1321,9 +1321,13 @@ fn ranged_combat(targeting: Node) -> Node {
 }
 
 /// `hivebot.bt.json` (melee, `None`) and `hivebot_ranged*.bt.json`/`hivebot_mechanic.bt.json`
-/// (`Some((time_between_perform, avoid_friendly_fire))`): they close in to one tile either way.
-/// Left out: escape captivity, attacking obstructions, relaying to a hive partner.
-fn hivebot(ranged: Option<(f64, bool)>) -> Node {
+/// (`Some((time_between_perform, avoid_friendly_fire))`): they close in to one tile either way;
+/// the mechanic repairs damaged machines it sees; all now and then relay to a hive partner
+/// (`relay_to_hive_partner.bt.json`, `crate::mobs::hivebots`). Left out: escape captivity,
+/// attacking obstructions (shared subtrees not ported).
+fn hivebot(ranged: Option<(f64, bool)>, mechanic: bool) -> Node {
+    use crate::mobs::hivebots::HiveLeaf;
+    let hive = |l: HiveLeaf| leaf(Behavior::Fauna(FaunaLeaf::Hivebot(l)));
     let attack = match ranged {
         Some((cooldown, avoid)) => ranged_attack(cooldown, avoid),
         None => leaf(Behavior::MeleeAttack {
@@ -1331,36 +1335,78 @@ fn hivebot(ranged: Option<(f64, bool)>) -> Node {
             strategy: Strategy::Basic,
         }),
     };
-    par(
-        vec![
-            subplan(
-                selector(vec![
-                    decorator(
-                        Cond::KeySet(Key::CurrentTarget),
-                        false,
-                        Abort::Both,
-                        while_closing_in(
-                            attack,
-                            leaf(Behavior::MoveToTarget {
-                                key: Key::CurrentTarget,
-                                dist: 1,
-                                finish_on_arrival: false,
-                            }),
-                        ),
-                    ),
-                    random_walk(25.0),
-                ]),
-                true,
-                true,
-                0.0,
-            ),
-            leaf(Behavior::AcquireCombatTarget {
+    let mut branches = vec![decorator(
+        Cond::KeySet(Key::CurrentTarget),
+        false,
+        Abort::Both,
+        while_closing_in(
+            attack,
+            leaf(Behavior::MoveToTarget {
                 key: Key::CurrentTarget,
-                strategy: Strategy::Basic,
+                dist: 1,
+                finish_on_arrival: false,
             }),
-        ],
-        FIND_TARGET_RATE,
-    )
+        ),
+    )];
+    if mechanic {
+        branches.push(decorator(
+            Cond::KeySet(Key::MachineTarget),
+            false,
+            Abort::Lower,
+            sequence(vec![
+                leaf(Behavior::MoveToTarget {
+                    key: Key::MachineTarget,
+                    dist: 1,
+                    finish_on_arrival: true,
+                }),
+                hive(HiveLeaf::RepairMachine),
+            ]),
+        ));
+    }
+    branches.push(decorator(
+        Cond::KeySet(Key::HivePartner),
+        false,
+        Abort::Lower,
+        sequence(vec![
+            leaf(Behavior::MoveToTarget {
+                key: Key::HivePartner,
+                dist: 1,
+                finish_on_arrival: true,
+            }),
+            hive(HiveLeaf::RelayMessage),
+            leaf(Behavior::ClearKey(Key::HivePartner)),
+        ]),
+    ));
+    branches.push(random_walk(25.0));
+    let mut children = vec![
+        subplan(selector(branches), true, true, 0.0),
+        leaf(Behavior::AcquireCombatTarget {
+            key: Key::CurrentTarget,
+            strategy: Strategy::Basic,
+        }),
+    ];
+    if mechanic {
+        children.push(hive(HiveLeaf::AcquireDamagedMachine));
+    }
+    let find_partner = decorator(
+        Cond::RandomChance(0.1),
+        false,
+        Abort::None,
+        hive(HiveLeaf::AcquirePartner),
+    );
+    // The melee tree wraps the search in a non-looping subplan, the others search only without
+    // a partner.
+    children.push(if ranged.is_none() {
+        subplan(find_partner, false, false, 1.0)
+    } else {
+        decorator(
+            Cond::KeySet(Key::HivePartner),
+            true,
+            Abort::None,
+            find_partner,
+        )
+    });
+    par(children, FIND_TARGET_RATE)
 }
 
 /// `turtle/turtle.bt.json`: uses its tree's ability when ready, headbutts legs and sniffs
