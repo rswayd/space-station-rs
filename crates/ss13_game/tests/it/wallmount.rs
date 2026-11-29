@@ -75,6 +75,9 @@ const TYPES: &str = r##"{
     "/obj/item/stack/sheet": { "parent": "/obj/item/stack" },
     "/obj/item/stack/sheet/iron": { "parent": "/obj/item/stack/sheet", "declared_vars": {
         "name": "iron", "merge_type": { "path": "/obj/item/stack/sheet/iron" } } },
+    "/obj/item/stack/sheet/glass": { "parent": "/obj/item/stack/sheet", "declared_vars": {
+        "name": "glass", "merge_type": { "path": "/obj/item/stack/sheet/glass" } } },
+    "/obj/item/shard": { "parent": "/obj/item", "declared_vars": { "name": "shard" } },
     "/obj/item/wallframe": { "parent": "/obj/item", "declared_vars": { "result_path": null,
         "pixel_shift": null } },
     "/obj/item/wallframe/light_switch": { "parent": "/obj/item/wallframe", "declared_vars": {
@@ -127,11 +130,11 @@ const TYPES: &str = r##"{
     "/obj/structure": { "parent": "/obj", "declared_vars": { "anchored": 1 } },
     "/obj/structure/extinguisher_cabinet": { "parent": "/obj/structure", "declared_vars": {
         "name": "extinguisher cabinet", "icon": { "resource": "wm.dmi" },
-        "icon_state": "extinguisher" } },
+        "icon_state": "extinguisher", "max_integrity": 200, "integrity_failure": 0.25 } },
     "/obj/structure/fireaxecabinet": { "parent": "/obj/structure", "declared_vars": {
         "name": "fire axe cabinet", "icon": { "resource": "wm.dmi" }, "icon_state": "fireaxe",
         "locked": 1, "item_path": { "path": "/obj/item/fireaxe" }, "item_overlay": "axe",
-        "populate_contents": 1 } },
+        "populate_contents": 1, "max_integrity": 150, "integrity_failure": 0.33 } },
     "/mob": { "parent": "/atom/movable", "declared_vars": { "layer": 4, "density": 1 } },
     "/mob/living": { "parent": "/mob" },
     "/mob/living/carbon": { "parent": "/mob/living" },
@@ -251,6 +254,8 @@ fn states() -> Vec<(&'static str, &'static str)> {
             "axe",
             "glass",
             "glass_raised",
+            "glass2",
+            "glass4",
             "locked",
             "unlocked",
         ]
@@ -289,6 +294,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/wallframe/extinguisher_cabinet",
         "/obj/item/wrench",
         "/obj/item/stack/sheet/iron",
+        "/obj/item/stack/sheet/glass",
+        "/obj/item/shard",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -754,6 +761,60 @@ fn cabinets() {
     s.click(axe_cabinet);
     s.run_until("the axe is in hand", |s| s.held() == Some(axe));
     assert!(!s.overlays(axe_cabinet).contains(&state_id("wm.dmi", "axe")));
+}
+
+#[test]
+fn cabinet_glass_breaks_and_mends() {
+    use ss13_game::health::DamageType;
+    use ss13_game::obj_damage::{Integrity, take_damage};
+    let mut s = Station::start("cabinet_glass");
+    let cabinet = s.find::<ExtinguisherCabinet>(MOUNTS, |_, _| true);
+    let axe_cabinet = s.find::<FireaxeCabinet>(MOUNTS, |_, _| true);
+    let extinguisher = s.get::<ExtinguisherCabinet>(cabinet).stored.unwrap();
+
+    // 90 of 150 left: the glass cracks; 30 left (under a third): it breaks into two shards.
+    take_damage(s.server.world_mut(), axe_cabinet, 60.0, DamageType::Brute);
+    assert!(
+        s.overlays(axe_cabinet)
+            .contains(&state_id("wm.dmi", "glass2"))
+    );
+    take_damage(s.server.world_mut(), axe_cabinet, 60.0, DamageType::Brute);
+    assert!(s.get::<Integrity>(axe_cabinet).broken);
+    assert!(
+        s.overlays(axe_cabinet)
+            .contains(&state_id("wm.dmi", "glass4"))
+    );
+    let shards = {
+        let world = s.server.world();
+        world
+            .resource::<SpatialIndex>()
+            .on_tile(MOUNTS)
+            .iter()
+            .filter(|&&e| {
+                world
+                    .get::<DmItem>(e)
+                    .is_some_and(|i| i.path == "/obj/item/shard")
+            })
+            .count()
+    };
+    assert_eq!(shards, 2);
+
+    // Two glass sheets mend it in 2 s.
+    let glass = s.give_new("/obj/item/stack/sheet/glass");
+    s.server
+        .world_mut()
+        .get_mut::<ss13_game::tools::Stack>(glass)
+        .unwrap()
+        .amount = 2;
+    s.click(axe_cabinet);
+    s.run_until("mended", |s| !s.get::<Integrity>(axe_cabinet).broken);
+    assert_eq!(s.get::<Integrity>(axe_cabinet).current, 150.0);
+
+    // Broken, the extinguisher cabinet drops its extinguisher and stays open.
+    take_damage(s.server.world_mut(), cabinet, 160.0, DamageType::Brute);
+    assert!(s.get::<ExtinguisherCabinet>(cabinet).opened);
+    assert!(s.get::<ExtinguisherCabinet>(cabinet).stored.is_none());
+    assert_eq!(s.get::<TilePos>(extinguisher), &MOUNTS);
 }
 
 /// MetaStation's wall mounts: counts by kind, buttons that reach something, the brig flashers;

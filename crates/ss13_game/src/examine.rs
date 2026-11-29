@@ -271,6 +271,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::plumbing_net::examine_lines(world, target, &mut lines);
     crate::tank_storage::examine_lines(world, target, &mut lines);
     crate::safes::examine_lines(world, target, &mut lines);
+    crate::reflectors::examine_lines(world, target, &mut lines);
     crate::secure_safes::examine_lines(world, target, &mut lines);
     crate::closets::picklock::examine_lines(world, target, &mut lines);
     crate::displaycase::examine_lines(world, target, &mut lines);

@@ -960,6 +960,7 @@ fn singularity_act(world: &mut World, thing: Entity) -> f64 {
         || world
             .get::<crate::events::immovable_rod::ImmovableRod>(thing)
             .is_some()
+        || crate::reflectors::is_admin(world, thing)
     {
         return 0.0;
     }

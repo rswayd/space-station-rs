@@ -1800,6 +1800,14 @@ pub const EXPLORATION_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/trash/chips",
     "/obj/item/weldingtool",
     "/obj/item/wirecutters",
+    // `ss13_game::reflectors`: a finished frame and what a dismantled one leaves.
+    "/obj/structure/reflector/single",
+    "/obj/structure/reflector/double",
+    "/obj/structure/reflector/box",
+    "/obj/item/stack/sheet/glass",
+    "/obj/item/stack/sheet/rglass",
+    "/obj/item/stack/sheet/mineral/diamond",
+    "/obj/item/stack/sheet/iron",
 ];
 
 /// `ss13_game::minigames::basketball`: the team and referee outfits (`/datum/outfit/basketball/*`);

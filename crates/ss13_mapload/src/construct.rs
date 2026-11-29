@@ -231,6 +231,8 @@ pub struct DmObj {
     pub reclaim_rate: f32,
     /// Airlocks: `assemblytype`, the assembly they are built from and leave.
     pub assembly_type: String,
+    /// Reflectors: `rotation_angle`, -1 = from `dir`.
+    pub rotation_angle: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -363,6 +365,9 @@ const DOOR_ASSEMBLY_VARS: [(&str, &str, Kind); 12] = [
 ];
 
 const AIRLOCK_VARS: [(&str, &str, Kind); 1] = [("assemblytype", "assembly_type", Kind::Path)];
+
+const REFLECTOR: &str = "/obj/structure/reflector";
+const REFLECTOR_VARS: [(&str, &str, Kind); 1] = [("rotation_angle", "rotation_angle", Kind::Int)];
 
 const CHAIR_VARS: [(&str, &str, Kind); 5] = [
     ("buildstacktype", "build_stack", Kind::Path),
@@ -665,6 +670,9 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
         if is_under(path, AIRLOCK) {
             fields(types, path, OBJ_COMPONENT, &AIRLOCK_VARS, &mut out);
         }
+        if is_under(path, REFLECTOR) {
+            fields(types, path, OBJ_COMPONENT, &REFLECTOR_VARS, &mut out);
+        }
         if is_under(path, "/obj/structure/chair") {
             fields(types, path, OBJ_COMPONENT, &CHAIR_VARS, &mut out);
         }
@@ -684,8 +692,14 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
     out
 }
 
-/// `.dmm` var edits: a stack's `amount`.
+/// `.dmm` var edits: a stack's `amount`, a reflector's `rotation_angle`.
 pub fn ext_field(path: &str, var: &str, value: Val) -> Result<Field, Skip> {
+    if var == "rotation_angle" && is_under(path, REFLECTOR) {
+        return match value {
+            Val::Num(n) => Ok(ext(OBJ_COMPONENT, "rotation_angle", (n as i32).to_string())),
+            _ => Err(Skip::Unsupported),
+        };
+    }
     if var != "amount" || !is_under(path, "/obj/item/stack") {
         return Err(Skip::UnknownVar);
     }

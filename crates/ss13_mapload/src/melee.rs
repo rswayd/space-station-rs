@@ -13,6 +13,7 @@ use crate::fidelity::{ext, is_under, num, truthy};
 use crate::value::Field;
 
 pub const MELEE_COMPONENT: &str = "dm_melee";
+pub const DEMOLITION_COMPONENT: &str = "dm_demolition";
 pub const SHIELD_ROOT: &str = "/obj/item/shield";
 pub const ENERGY_ROOT: &str = "/obj/item/melee/energy";
 
@@ -41,6 +42,54 @@ pub struct DmMelee {
     pub shield_break_sound: String,
     pub shield_break_leftover: String,
     pub max_integrity: f32,
+}
+
+/// `/obj::demolition_mod` and `/obj/item::armour_penetration`: what an item's hit does to
+/// objects (`/obj/attacked_by`). Only items whose values differ from the defaults, or that
+/// declare them, get it; without it they are 1 and 0.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+pub struct DmDemolition {
+    pub demolition_mod: f32,
+    pub armour_penetration: f32,
+}
+
+impl Default for DmDemolition {
+    fn default() -> Self {
+        Self {
+            demolition_mod: 1.0,
+            armour_penetration: 0.0,
+        }
+    }
+}
+
+/// [`DmDemolition`] fields of `path`, resolved (a subtype resetting the parent's value still
+/// declares it, so it gets the component back at the defaults).
+pub fn demolition_fields(types: &DmTypes, path: &str) -> Vec<Field> {
+    let Some(ty) = types.types.get(path) else {
+        return Vec::new();
+    };
+    if !is_under(path, "/obj/item") {
+        return Vec::new();
+    }
+    let vars = ["demolition_mod", "armour_penetration"];
+    let demolition = num(types.resolved(path, vars[0])).unwrap_or(1.0) as f32;
+    let penetration = num(types.resolved(path, vars[1])).unwrap_or(0.0) as f32;
+    let declares = vars.iter().any(|v| ty.declared_vars.contains_key(*v));
+    if !declares && demolition == 1.0 && penetration == 0.0 {
+        return Vec::new();
+    }
+    vec![
+        ext(
+            DEMOLITION_COMPONENT,
+            "demolition_mod",
+            format!("{demolition:?}"),
+        ),
+        ext(
+            DEMOLITION_COMPONENT,
+            "armour_penetration",
+            format!("{penetration:?}"),
+        ),
+    ]
 }
 
 fn text(v: Option<&Value>) -> String {
@@ -191,5 +240,34 @@ mod tests {
             assert!(buckler.contains(part), "{part} in {buckler}");
         }
         assert!(type_fields(&types, "/obj/item/pen").is_empty());
+    }
+
+    #[test]
+    fn demolition_vars_resolve_and_reset() {
+        let types = DmTypes::parse(
+            br##"{
+          "schema": 3,
+          "types": {
+            "/obj": { "parent": null, "declared_vars": { "demolition_mod": 1 } },
+            "/obj/item": { "parent": "/obj", "declared_vars": { "armour_penetration": 0 } },
+            "/obj/item/hammer": { "parent": "/obj/item", "declared_vars": {
+                "demolition_mod": 4, "armour_penetration": 30 } },
+            "/obj/item/hammer/toy": { "parent": "/obj/item/hammer",
+                "declared_vars": { "demolition_mod": 1 } },
+            "/obj/item/hammer/big": { "parent": "/obj/item/hammer" },
+            "/obj/item/pen": { "parent": "/obj/item" }
+          }
+        }"##
+            .as_slice(),
+        )
+        .unwrap();
+        let ron = |p: &str| crate::value::patch_ron(&demolition_fields(&types, p));
+        let hammer = ron("/obj/item/hammer/big");
+        assert!(hammer.contains("demolition_mod: 4.0"), "{hammer}");
+        assert!(hammer.contains("armour_penetration: 30.0"), "{hammer}");
+        let toy = ron("/obj/item/hammer/toy");
+        assert!(toy.contains("demolition_mod: 1.0"), "{toy}");
+        assert!(toy.contains("armour_penetration: 30.0"), "{toy}");
+        assert!(demolition_fields(&types, "/obj/item/pen").is_empty());
     }
 }

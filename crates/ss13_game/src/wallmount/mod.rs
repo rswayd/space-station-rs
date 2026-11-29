@@ -25,7 +25,7 @@
 //! firelocks and buttons with a pending flick or timer; everything else runs on a click or a
 //! power change.
 // shortcut: no construction or deconstruction beyond [`frames`] (screwdriver panels, wires,
-// electronics), no damage, breaking or emag (EMPs: `crate::emp::machines`), no silicon access (AI clicks, ctrl-click
+// electronics), no damage, breaking or emag but the cabinets' (EMPs: `crate::emp::machines`), no silicon access (AI clicks, ctrl-click
 // thermal sensors), no circuit USB ports; the light switch's `area` var (controlling another
 // area) is not read. Add each with its mechanic.
 
@@ -76,6 +76,12 @@ pub enum WallJob {
     FlasherBulb,
     /// `flasher/wrench_act`: the flasher off the wall into its frame.
     UnsecureFlasher,
+    /// `extinguisher_cabinet/wrench_act`: the cabinet off the wall into its frame.
+    DeconstructCabinet,
+    /// `fireaxecabinet/item_interaction`: two sheets of `glass` mend the broken glass.
+    GlassCabinet { glass: Entity },
+    /// `fireaxecabinet/welder_act`: `welder` repairs the damage.
+    WeldCabinet { welder: Entity },
 }
 
 pub struct WallMountPlugin;
@@ -230,6 +236,9 @@ pub fn complete(world: &mut World, client: Entity, mob: Entity, target: Entity, 
         WallJob::UnsecureBoard => crate::forensics::board::finish_unsecure(world, target),
         WallJob::FlasherBulb => controls::finish_bulb_out(world, client, mob, target),
         WallJob::UnsecureFlasher => controls::finish_unsecure(world, client, target),
+        WallJob::DeconstructCabinet
+        | WallJob::GlassCabinet { .. }
+        | WallJob::WeldCabinet { .. } => cabinets::finish_job(world, mob, target, job),
     }
 }
 

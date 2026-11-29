@@ -126,7 +126,7 @@ pub use load::{
 };
 pub use look::{DmLook, DmSprite};
 pub use medical::{DmDefib, DmMedical, DmWounding, MEDICAL_RUNTIME_TYPES};
-pub use melee::DmMelee;
+pub use melee::{DmDemolition, DmMelee};
 pub use mining::{
     DmMineral, DmModkit, DmOrderConsole, DmOre, DmOreRedemption, DmStacker, OrderItem, VoucherSet,
 };
@@ -392,6 +392,7 @@ impl Plugin for DmProtoPlugin {
             .register_proto_component::<DmTank>("dm_tank")
             .register_proto_component::<DmBaton>("dm_baton")
             .register_proto_component::<DmMelee>(melee::MELEE_COMPONENT)
+            .register_proto_component::<DmDemolition>(melee::DEMOLITION_COMPONENT)
             .register_proto_component::<DmEmbed>(embed::EMBED_COMPONENT)
             .register_proto_component::<DmHandcuffs>("dm_handcuffs")
             .register_proto_component::<DmLegcuffs>("dm_legcuffs")

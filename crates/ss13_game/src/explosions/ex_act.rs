@@ -96,7 +96,11 @@ pub fn contents_of(world: &World, thing: Entity) -> Vec<Entity> {
     let holds = world.get::<crate::storage::Storage>(thing).is_some()
         || world
             .get::<DmObj>(thing)
-            .is_some_and(|o| is_under(&o.path, CLOSET));
+            .is_some_and(|o| is_under(&o.path, CLOSET))
+        // `extinguisher_cabinet/contents_explosion`: its extinguisher.
+        || world
+            .get::<crate::wallmount::cabinets::ExtinguisherCabinet>(thing)
+            .is_some();
     if !holds {
         return Vec::new();
     }
@@ -161,7 +165,9 @@ fn ex_act_obj(world: &mut World, obj: Entity, severity: Severity) {
     let Some(dm) = world.get::<DmObj>(obj).cloned() else {
         return;
     };
-    if dm.resistance_flags & (INDESTRUCTIBLE | BOMB_PROOF) != 0 {
+    if dm.resistance_flags & (INDESTRUCTIBLE | BOMB_PROOF) != 0
+        || crate::reflectors::is_admin(world, obj)
+    {
         return;
     }
     if super::sources::fueltank_ex_act(world, obj) {

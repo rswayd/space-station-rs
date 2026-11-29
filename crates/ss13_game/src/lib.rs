@@ -617,6 +617,11 @@ pub mod recoil;
 pub mod records;
 #[cfg(feature = "server")]
 pub mod recycling;
+#[cfg(feature = "client")]
+pub mod reflector_client;
+pub mod reflector_ui;
+#[cfg(feature = "server")]
+pub mod reflectors;
 #[cfg(feature = "server")]
 pub mod reinforced;
 #[cfg(feature = "server")]

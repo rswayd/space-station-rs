@@ -17,7 +17,7 @@
 Сварщик заваривает шкаф (не открыть изнутри и снаружи) и разваривает; разобранный сваркой шкаф даёт металл; гаечный ключ (правый клик) прикручивает к полу; шкафы можно тащить.
 
 - **Код:** [`welder_act()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/crates_lockers/closets.dm#L924), [`wrench_act_secondary()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/crates_lockers/closets.dm#L972), [`handle_deconstruct()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/crates_lockers/closets.dm#L640)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/closets.rs`, `crates/ss13_game/src/pull.rs`: заваренное на карте состояние держит шкаф закрытым, шкафы тащатся; нет сварки инструментом, разборки, прикручивания
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/closets.rs`, `crates/ss13_game/src/pull.rs`: заваренное на карте состояние держит шкаф закрытым, шкафы тащатся; нет сварки инструментом, разборки, прикручивания, урона и разрушения шкафов ударами (`atom_deconstruct`) (перенесено из [../engineering/structures-misc.md](../engineering/structures-misc.md) «Прочность и разрушение объектов»: общая модель урона, `demolition_mod` и звуки ударов готовы в `crates/ss13_game/src/obj_damage.rs`)
 
 ### Моб внутри шкафа
 Можно залезть в шкаф (перетаскиванием себя) или запихнуть другого; изнутри видно содержимое (затемнённый шкаф), сопротивление вырывается из запертого/заваренного шкафа за время, шкаф трясётся; толчок в открытый шкаф заталкивает внутрь.

@@ -666,6 +666,15 @@ fn can_harvest(kind: &FloraKind, behaviour: Option<&str>) -> bool {
     }
 }
 
+/// `flora/play_attack_sound` of `e`; false when `e` is no flora.
+pub fn play_attack_sound(world: &mut World, e: Entity) -> bool {
+    let Some((_, kind)) = flora_kind(world, e) else {
+        return false;
+    };
+    attack_sound(world, e, &kind);
+    true
+}
+
 /// tg `play_attack_sound` of flora (no default sound otherwise: the hit has its own).
 fn attack_sound(world: &mut World, e: Entity, kind: &FloraKind) {
     let Some(&pos) = world.get::<TilePos>(e) else {

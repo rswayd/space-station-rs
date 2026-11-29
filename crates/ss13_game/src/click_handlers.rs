@@ -373,6 +373,7 @@
 //! | 3605 | `genetics::dna_vault` (the DNA vault's window) |
 //! | 3613 | `minigames::basketball::empty_hand` (a ball its scorer may not pick up yet, a grabbed mob dunked into a hoop) |
 //! | 3623 | `storage_quick::open_secondary` (right click: a storage within reach opens) |
+//! | 3635 | `reflectors::interact` (a finished reflector's `Reflector` window) |
 //!
 //! [`ClickPhase::HeldOnTarget`] (a world click with the active hand's item; tg
 //! `item_interaction`, `interact_with_atom`, `pre_attack`, `attackby`):
@@ -569,6 +570,7 @@
 //! | 3442 | `fireplace::item_interaction` (fuel, lighting, bonfire rods and grill) |
 //! | 3447 | `instruments::item_interaction` (a wrench on pianos and jukeboxes, music tapes into boomboxes) |
 //! | 3449 | `sheets::item_interaction` (a hot tool on burning sheets, rods on titanium) |
+//! | 3445 | `reflectors::item_interaction` (tools and sheets on reflectors) |
 //! | 3450 | `decor::item_interaction` |
 //! | 3455 | `clothing::item_interaction` |
 //! | 3465 | `effects::teleporters::portal_click` (permanent portals) |

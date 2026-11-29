@@ -336,6 +336,8 @@ pub enum Job {
     Cannon(crate::cannons::CannonJob),
     /// The punching bag and the loom ([`crate::gym`]).
     Gym(crate::gym::GymJob),
+    /// Dismantling, repairing or welding a reflector ([`crate::reflectors`]).
+    Reflector(crate::reflectors::ReflectorJob),
     /// Taking a gun's firing pin out with a tool ([`crate::gun_pins`]).
     RemovePin(Entity),
     /// Breaking out of a locked or welded closet ([`crate::closets`]).
@@ -1644,6 +1646,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
         &Job::DeployableTurret(job) => crate::deployable_turrets::complete(world, mob, action, job),
         &Job::Cannon(job) => crate::cannons::complete(world, mob, action, job),
         &Job::Gym(job) => crate::gym::complete(world, mob, action, job),
+        &Job::Reflector(job) => crate::reflectors::complete(world, mob, action, job),
         &Job::Kneecap(zone) => crate::weapons::kneecap::complete(world, mob, action, zone),
         &Job::Embed(job) => crate::embedding::complete(world, mob, action, job),
         Job::DrawCrossbow => crate::guns::complete_draw(world, action),

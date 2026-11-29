@@ -256,6 +256,7 @@ impl Plugin for GameServerPlugin {
             crate::deployable_turrets::DeployableTurretsPlugin,
             crate::cannons::CannonsPlugin,
             crate::gym::GymPlugin,
+            crate::reflectors::ReflectorsPlugin,
             crate::instruments::InstrumentsPlugin,
             crate::transit_tubes::TransitTubePlugin,
             crate::wall_support::WallSupportPlugin,

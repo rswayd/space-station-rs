@@ -60,6 +60,10 @@ const FRAME: &str = "/obj/structure/frame";
 const VENT_PUMP: &str = "/obj/machinery/atmospherics/components/unary/vent_pump";
 const SHARD: &str = "/obj/item/shard";
 const VENDING: &str = "/obj/machinery/vending";
+/// BandaStation's sledgehammers (`modular_bandastation/weapon/code/melee/sledgehammer.dm`).
+const SLEDGEHAMMER: &str = "/obj/item/sledgehammer";
+const CHAINSAW: &str = "/obj/item/chainsaw";
+const MAGIC_KNIFE: &str = "/obj/item/knife/kitchen/magic";
 
 /// `/a/b` is under `/a` and `/a/b`, not under `/a/bc`.
 pub fn is_under(path: &str, root: &str) -> bool {
@@ -217,6 +221,8 @@ fn add_obj_state(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Command
     .iter()
     .any(|root| is_under(&obj.path, root))
         || crate::decor::breakable(&obj.path)
+        || crate::reflectors::breakable(&obj.path)
+        || crate::wallmount::cabinets::breakable(&obj.path)
         || crate::tank_storage::breakable(&obj.path)
         || crate::displaycase::breakable(&obj.path)
         || crate::spawners::breakable(&obj.path)
@@ -294,8 +300,13 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
             .unwrap_or_else(|| "что-то".to_owned())
     };
     let (user, thing, weapon) = (name(actor.mob), name(target), name(item));
-    // shortcut: `demolition_mod` and `armour_penetration` are 1 and 0 for every item.
-    let hit = take_damage(world, target, dm.force, damtype);
+    let demolition = demolition_modifier(world, item, &obj.path);
+    let force = dm.force * demolition;
+    let penetration = world
+        .get::<ss13_mapload::DmDemolition>(item)
+        .map_or(0.0, |d| d.armour_penetration);
+    play_attack_sound(world, target, force, damtype);
+    let hit = take_damage_penetrating(world, target, force, damtype, penetration);
     // `/obj/machinery/vending/attacked_by`: a hit that did damage may tip it or shake goods out.
     if hit.damage > 0.0 && !hit.destroyed {
         crate::vending::tilt::attacked(world, actor.mob, target);
@@ -305,7 +316,18 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
     } else {
         ", не оставляя следов!".to_owned()
     };
-    // shortcut: tg picks one of the item's `attack_verb_continuous`; "атакует" is its default.
+    // The item's own `attack_verb_*` lists are the combat group's (items hitting mobs pick
+    // them too); "атакует" is their default.
+    let pulverise = demolition > 1.0 && world.resource_mut::<CombatRng>().chance(hit.damage * 5.0);
+    let (verb, verb_simple) = if pulverise && inverted_demolition(&obj.path) {
+        ("крошит", "крошите")
+    } else if pulverise {
+        ("пульверизирует", "пульверизируете")
+    } else if demolition < 1.0 {
+        ("слабо атакует", "слабо атакуете")
+    } else {
+        ("атакует", "атакуете")
+    };
     let pos = world.get::<TilePos>(actor.mob).copied();
     let others = pos.map_or_else(Vec::new, |pos| {
         clients_in_range(world, pos, COMBAT_MESSAGE_RANGE, &[actor.mob])
@@ -316,11 +338,11 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
     };
     world.write_message(ss13_net::chat::server::SendChat {
         clients: others,
-        message: message(format!("{user} атакует {thing} с помощью {weapon}{tail}")),
+        message: message(format!("{user} {verb} {thing} с помощью {weapon}{tail}")),
     });
     world.write_message(ss13_net::chat::server::SendChat {
         clients: vec![actor.client],
-        message: message(format!("Вы атакуете {thing} с помощью {weapon}{tail}")),
+        message: message(format!("Вы {verb_simple} {thing} с помощью {weapon}{tail}")),
     });
     // `/obj/item/fireaxe/afterattack`: wielded, it destroys windows and grilles in one hit.
     if !hit.destroyed
@@ -333,6 +355,167 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
     true
 }
 
+/// `TRAIT_INVERTED_DEMOLITION` of `/obj/structure/spacevine`, `spider`, `curtain` and
+/// `alien/resin` (`Initialize`): soft things heavy tools barely hurt.
+pub fn inverted_demolition(path: &str) -> bool {
+    [
+        crate::events::space_vines::VINE,
+        crate::effects::webs::SPIDER_STRUCTURE,
+        "/obj/structure/curtain",
+        "/obj/structure/alien/resin",
+    ]
+    .iter()
+    .any(|root| is_under(path, root))
+}
+
+/// tg `item.get_demolition_modifier(target)` with the overrides of the ported items.
+pub fn demolition_modifier(world: &World, item: Entity, target_path: &str) -> f32 {
+    let Some(path) = world.get::<DmItem>(item).map(|i| i.path.as_str()) else {
+        return 1.0;
+    };
+    let base = world
+        .get::<ss13_mapload::DmDemolition>(item)
+        .map_or(1.0, |d| d.demolition_mod);
+    let wielded = || crate::weapons::two_handed::is_wielded(world, item);
+    let modifier = if is_under(path, crate::weapons::FIREAXE) {
+        if wielded() { base } else { 0.8 }
+    } else if is_under(path, SLEDGEHAMMER) {
+        // `sledgehammer/melee_attack_chain`: 2 against blobs and carp rifts.
+        let base = if is_under(target_path, crate::antag::blob::structures::BLOB_ROOT)
+            || is_under(target_path, crate::antag::space_dragon::RIFT)
+        {
+            2.0
+        } else {
+            base
+        };
+        if wielded() { base } else { 0.5 }
+    } else if is_under(path, ss13_mapload::melee::ENERGY_ROOT) {
+        let active = world
+            .get::<crate::antag::syndie_items::EnergyBlade>(item)
+            .is_some_and(|b| b.active);
+        if active { base } else { 1.0 }
+    } else if is_under(path, CHAINSAW) {
+        // The chainsaw's on state (`TRAIT_TRANSFORM_ACTIVE`) is not ported: it is always off.
+        0.8
+    } else if is_under(path, MAGIC_KNIFE) {
+        // `knife/kitchen/magic`: anything but a mob.
+        100.0
+    } else {
+        base
+    };
+    if inverted_demolition(target_path) {
+        1.0 / modifier
+    } else {
+        modifier
+    }
+}
+
+/// `PENETRATE_ARMOUR`, clamped as `run_atom_armor` does.
+pub fn penetrate_armor(armor: f32, penetration: f32) -> f32 {
+    if armor == 0.0 {
+        return 0.0;
+    }
+    let penetrated = if penetration >= 100.0 {
+        0.0
+    } else {
+        100.0 * (armor - penetration) / (100.0 - penetration)
+    };
+    penetrated.clamp(armor.min(0.0), 100.0)
+}
+
+/// tg `play_attack_sound(damage_amount, damage_type)` of `target`: the default smash, tap
+/// and weld, or the type's own.
+pub fn play_attack_sound(world: &mut World, target: Entity, amount: f32, damtype: DamageType) {
+    use crate::sound::{PlaySound, playsound};
+    let (Some(path), Some(&pos)) = (
+        world.get::<DmObj>(target).map(|o| o.path.clone()),
+        world.get::<TilePos>(target),
+    ) else {
+        return;
+    };
+    if crate::wallmount::cabinets::ignores_damage(world, target)
+        || crate::flora::play_attack_sound(world, target)
+    {
+        return;
+    }
+    let broken = world.get::<Integrity>(target).is_some_and(|i| i.broken);
+    let sound = attack_sound(&path, broken, amount > 0.0, damtype);
+    if let Some((file, volume)) = sound {
+        playsound(world, PlaySound::new(pos, file, volume, true));
+    }
+}
+
+/// The file and volume of [`play_attack_sound`].
+pub fn attack_sound(
+    path: &str,
+    broken: bool,
+    damaged: bool,
+    damtype: DamageType,
+) -> Option<(&'static str, f32)> {
+    const TAP: (&str, f32) = ("sound/items/weapons/tap.ogg", 50.0);
+    const WELD: &str = "sound/items/tools/welder.ogg";
+    const GLASSHIT: &str = "sound/effects/glass/glasshit.ogg";
+    const SHATTERED: &str = "sound/effects/hit_on_shattered_glass.ogg";
+    const ATTACKBLOB: &str = "sound/effects/blob/attackblob.ogg";
+    const SLASH: &str = "sound/items/weapons/slash.ogg";
+    let under = |root: &str| is_under(path, root);
+    let brute = damtype == DamageType::Brute;
+    if damtype != DamageType::Brute && damtype != DamageType::Burn {
+        return None;
+    }
+    // (brute when damaged, burn); a brute hit without damage taps.
+    let (hit, burn) = if under("/obj/structure/window/paperframe") {
+        (("sound/items/weapons/slashmiss.ogg", 75.0), (WELD, 100.0))
+    } else if under(WINDOW) {
+        ((GLASSHIT, 75.0), (WELD, 100.0))
+    } else if under(GRILLE) {
+        (("sound/effects/grillehit.ogg", 80.0), (WELD, 80.0))
+    } else if under("/obj/structure/fireaxecabinet") {
+        let glass = if broken { SHATTERED } else { GLASSHIT };
+        return Some(if brute { (glass, 90.0) } else { (WELD, 100.0) });
+    } else if under("/obj/structure/displaycase") {
+        return Some(if brute {
+            (GLASSHIT, 75.0)
+        } else {
+            (WELD, 100.0)
+        });
+    } else if under("/obj/structure/mirror") {
+        return Some((SHATTERED, 70.0));
+    } else if under(crate::holosign::HOLOSIGN) {
+        return Some(("sound/items/weapons/egloves.ogg", 80.0));
+    } else if under(crate::effects::webs::SPIDER_STRUCTURE) {
+        // The stickiness mutes everything but fire.
+        return (!brute).then_some((WELD, 100.0));
+    } else if under(crate::antag::ashwalker::EGGSHELL) || under("/obj/structure/alien") {
+        if !brute && !damaged {
+            return None;
+        }
+        ((ATTACKBLOB, 100.0), (WELD, 100.0))
+    } else if under(crate::antag::blob::structures::BLOB_ROOT) {
+        ((ATTACKBLOB, 50.0), (WELD, 100.0))
+    } else if under("/obj/structure/curtain") {
+        ((SLASH, 80.0), (WELD, 80.0))
+    } else if under(crate::events::space_vines::VINE) {
+        ((SLASH, 50.0), (WELD, 100.0))
+    } else if under("/obj/structure/rack") {
+        (("sound/items/dodgeball.ogg", 80.0), (WELD, 40.0))
+    } else if under("/obj/machinery/computer") {
+        let glass = if broken {
+            (SHATTERED, 70.0)
+        } else {
+            (GLASSHIT, 75.0)
+        };
+        return Some(if brute { glass } else { (WELD, 100.0) });
+    } else {
+        (("sound/items/weapons/smash.ogg", 50.0), (WELD, 100.0))
+    };
+    Some(match (brute, damaged) {
+        (true, true) => hit,
+        (true, false) => TAP,
+        (false, _) => burn,
+    })
+}
+
 /// BYOND `\proper` / `\improper`.
 pub fn strip(name: &str) -> &str {
     name.trim_start_matches("\\proper ")
@@ -342,6 +525,17 @@ pub fn strip(name: &str) -> &str {
 /// tg `take_damage` with its effects: `atom_break` at `integrity_failure`, `atom_destruction`
 /// at 0.
 pub fn take_damage(world: &mut World, target: Entity, amount: f32, damtype: DamageType) -> Hit {
+    take_damage_penetrating(world, target, amount, damtype, 0.0)
+}
+
+/// [`take_damage`] with the attack's `armour_penetration`.
+pub fn take_damage_penetrating(
+    world: &mut World,
+    target: Entity,
+    amount: f32,
+    damtype: DamageType,
+    penetration: f32,
+) -> Hit {
     // Blob structures have their own resistances (`crate::antag::blob::structures`).
     use crate::antag::blob::strains::Flag;
     if let Some(hit) =
@@ -370,6 +564,11 @@ pub fn take_damage(world: &mut World, target: Entity, amount: f32, damtype: Dama
     } else {
         amount
     };
+    if penetration != 0.0 {
+        let mut obj = obj;
+        obj.armor_melee = penetrate_armor(obj.armor_melee, penetration);
+        return apply_damage(world, target, &obj, amount, damtype);
+    }
     apply_damage(world, target, &obj, amount, damtype)
 }
 
@@ -380,6 +579,13 @@ fn apply_damage(
     amount: f32,
     damtype: DamageType,
 ) -> Hit {
+    if crate::wallmount::cabinets::ignores_damage(world, target) {
+        return Hit {
+            damage: 0.0,
+            broke: false,
+            destroyed: false,
+        };
+    }
     // A modular shield field passes its damage to its generator (`take_damage` override).
     let brute_or_burn = matches!(damtype, DamageType::Brute | DamageType::Burn);
     if crate::eng_machines::modular_shield::absorb(world, target, amount, brute_or_burn) {
@@ -426,6 +632,7 @@ fn apply_damage(
         crate::defenses::server::damaged(world, target);
         // `clowncar/take_damage`: lube foam.
         crate::cars::damaged(world, target);
+        crate::wallmount::cabinets::damaged_look(world, target);
         refresh_look(world, target);
     }
     hit
@@ -497,6 +704,7 @@ fn atom_break(world: &mut World, target: Entity, obj: &DmObj) {
     }
     if crate::decor::atom_break(world, target)
         || crate::displaycase::atom_break(world, target)
+        || crate::wallmount::cabinets::atom_break(world, target)
         || crate::defenses::server::atom_break(world, target)
         || crate::defenses::cameras::atom_break(world, target)
     {
@@ -619,6 +827,7 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         || crate::decor::deconstruct(world, target, &obj, pos, disassembled)
         || crate::tank_storage::deconstruct(world, target, &obj, pos)
         || crate::displaycase::deconstruct(world, target, &obj, pos, disassembled)
+        || crate::wallmount::cabinets::deconstruct(world, target, pos, disassembled)
         || crate::flora::deconstruct(world, target, &obj)
         || crate::defenses::barricades::deconstruct(world, &obj, pos)
         || crate::chem_machines::separator::deconstruct(world, target, &obj, pos)
@@ -802,5 +1011,87 @@ mod tests {
             .insert((Density, Mover::new(0.0)));
         app.update();
         assert!(!pushable(&app, e), "walks by itself");
+    }
+
+    #[test]
+    fn armour_penetration_lowers_armor_only_where_there_is_some() {
+        assert_eq!(penetrate_armor(0.0, 30.0), 0.0);
+        assert_eq!(penetrate_armor(50.0, 0.0), 50.0);
+        assert!((penetrate_armor(50.0, 30.0) - 100.0 * 20.0 / 70.0).abs() < 1e-4);
+        assert_eq!(penetrate_armor(50.0, 100.0), 0.0);
+        // Penetration above the armor never makes it negative.
+        assert_eq!(penetrate_armor(20.0, 50.0), 0.0);
+    }
+
+    #[test]
+    fn demolition_scales_and_inverts() {
+        let mut world = World::new();
+        let hammer = world
+            .spawn((
+                DmItem {
+                    path: "/obj/item/crowbar/large".into(),
+                    ..default()
+                },
+                ss13_mapload::DmDemolition {
+                    demolition_mod: 2.0,
+                    armour_penetration: 0.0,
+                },
+            ))
+            .id();
+        let plain = world
+            .spawn(DmItem {
+                path: "/obj/item/pen".into(),
+                ..default()
+            })
+            .id();
+        assert_eq!(demolition_modifier(&world, hammer, GRILLE), 2.0);
+        assert_eq!(
+            demolition_modifier(&world, hammer, "/obj/structure/curtain/cloth"),
+            0.5
+        );
+        assert_eq!(demolition_modifier(&world, plain, GRILLE), 1.0);
+        let axe = world
+            .spawn((
+                DmItem {
+                    path: "/obj/item/fireaxe".into(),
+                    ..default()
+                },
+                ss13_mapload::DmDemolition {
+                    demolition_mod: 1.25,
+                    armour_penetration: 0.0,
+                },
+            ))
+            .id();
+        // Not wielded.
+        assert_eq!(demolition_modifier(&world, axe, WINDOW), 0.8);
+    }
+
+    #[test]
+    fn attack_sounds_follow_the_type() {
+        let b = DamageType::Brute;
+        assert_eq!(
+            attack_sound("/obj/structure/statue", false, true, b),
+            Some(("sound/items/weapons/smash.ogg", 50.0))
+        );
+        assert_eq!(
+            attack_sound("/obj/structure/statue", false, false, b),
+            Some(("sound/items/weapons/tap.ogg", 50.0))
+        );
+        assert_eq!(
+            attack_sound(GRILLE, false, true, DamageType::Burn),
+            Some(("sound/items/tools/welder.ogg", 80.0))
+        );
+        assert_eq!(
+            attack_sound("/obj/structure/window/fulltile", false, true, b),
+            Some(("sound/effects/glass/glasshit.ogg", 75.0))
+        );
+        assert_eq!(
+            attack_sound("/obj/structure/spider/stickyweb", false, true, b),
+            None
+        );
+        assert_eq!(
+            attack_sound("/obj/structure/statue", false, true, DamageType::Tox),
+            None
+        );
     }
 }

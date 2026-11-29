@@ -127,6 +127,7 @@ mod quantum_pad;
 mod radiation;
 mod radio;
 mod records;
+mod reflectors;
 mod religion;
 mod repairbot;
 mod requests_console;

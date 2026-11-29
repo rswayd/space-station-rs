@@ -23,7 +23,7 @@
 Предметы бьют структуры и машины (`attack_atom`), нанося им урон с учётом их брони и `armor_penetration`.
 
 - **Код:** [`proc/attack_atom()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/_onclick/item_attack.dm#L280)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/obj_damage.rs`: урон объектам от предметов; детали — у агента engineering/items
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/obj_damage.rs` (`attackby`): урон объектам от предметов с бронёй, `demolition_mod` и `armour_penetration`, звуки `play_attack_sound` (детали — [../engineering/structures-misc.md](../engineering/structures-misc.md) «Прочность и разрушение объектов»). Нет (перенесено оттуда): глаголов атаки предмета (`attack_verb_continuous`, всегда «атакует»), `demolition_mod` снарядов (`bullet_act`), звуков `play_attack_sound` при ударах мобов и снарядов, бронепробития по структурам блоба
 
 ### Удары без оружия
 Пустая рука в режиме боя бьёт (5–10 brute, шанс промаха зависит от урона атакующего), по лежачему — пинок (7–15, без промаха); вид определяет урон и вербы; вне боя — объятия, похлопывание, встряхивание лежачего, CPR.

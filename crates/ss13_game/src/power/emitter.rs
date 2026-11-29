@@ -20,7 +20,7 @@
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use ss13_mapload::fidelity::{IconIndex, is_under};
-use ss13_mapload::{DmAtom, DmObj, Turf};
+use ss13_mapload::{DmAtom, Turf};
 use ss13_shared::chat::Span;
 use ss13_shared::{Appearance, Dir, EMISSIVE_PLANE, IconStateId, Overlay, TilePos};
 use ss13_world::{Density, SpatialIndex};
@@ -327,32 +327,6 @@ fn init_emitters(world: &mut World) {
         }
         world.entity_mut(e).insert(emitter);
     }
-    let mut reflectors =
-        world.query_filtered::<(Entity, &DmObj, Option<&DmAtom>), With<ss13_world::Mapped>>();
-    let found: Vec<(Entity, Reflector)> = reflectors
-        .iter(world)
-        .filter_map(|(e, obj, atom)| {
-            let kind = if is_under(&obj.path, "/obj/structure/reflector/single") {
-                ReflectorKind::Single
-            } else if is_under(&obj.path, "/obj/structure/reflector/double") {
-                ReflectorKind::Double
-            } else if is_under(&obj.path, "/obj/structure/reflector/box") {
-                ReflectorKind::Box
-            } else {
-                return None;
-            };
-            let dir = Dir::from_bits(atom.map_or(1, |a| a.dir)).unwrap_or(Dir::North);
-            Some((
-                e,
-                Reflector {
-                    kind,
-                    angle: dir2angle(dir),
-                },
-            ))
-        })
-        .collect();
-    info!("emitters: {} reflectors", found.len());
-    world.insert_batch(found);
     if let Some(index) = index {
         world.insert_resource(index);
     }
