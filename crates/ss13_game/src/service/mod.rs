@@ -95,9 +95,9 @@ pub use library_console::{ConsoleAct as LibraryConsoleAct, emag_act as library_e
 #[cfg(feature = "server")]
 pub use maint_sect::{MaintAdapted, is_totem as is_ritual_totem, totem_refuses_pickup};
 #[cfg(feature = "server")]
-pub use office::{Clipboard, Fax, Photocopier, Toner};
+pub use office::fax_name;
 #[cfg(feature = "server")]
-pub use office::{Fax, fax_name};
+pub use office::{Clipboard, Fax, Photocopier, Toner};
 #[cfg(feature = "server")]
 pub use paper::{Paper, PaperBin, write_printed};
 #[cfg(feature = "server")]
