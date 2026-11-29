@@ -1860,7 +1860,10 @@ fn ai_deathgasp_and_devastation_keep_its_mind() {
         s.heard(1, None, "скрипит, экран мерцает")
     });
     assert!(!s.heard(1, None, "цепенеет"));
-    assert_eq!(s.try_get::<Anchored>(core), Some(&Anchored(false)));
+    // The deathgasp reaches the client first; the core unbolts once its death is processed.
+    s.run_until("the dead core unbolts", |s| {
+        s.try_get::<Anchored>(core) == Some(&Anchored(false))
+    });
 
     ex_act_tile(s.server.world_mut(), AI_START, Severity::Devastate);
     s.step();
