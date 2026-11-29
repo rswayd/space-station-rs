@@ -144,9 +144,13 @@ pub enum Family {
     SmesBank,
     /// The BRM, boulder refineries and smelters (`crate::mining::boulders`).
     Bouldertech,
+    /// E.X.P.E.R.I-MENTORs (`crate::science::experimentor`).
+    Experimentor,
+    /// R&D servers (`crate::science::points`; the master server has no board).
+    RdServer,
 }
 
-const FAMILIES: [(&str, Family); 55] = [
+const FAMILIES: [(&str, Family); 57] = [
     (CELL_CHARGER, Family::Charger),
     (RECHARGER, Family::Charger),
     (crate::kitchen::MICROWAVE_ROOT, Family::Kitchen),
@@ -244,6 +248,11 @@ const FAMILIES: [(&str, Family); 55] = [
     (crate::mining::boulders::BRM, Family::Bouldertech),
     (crate::mining::boulders::BOULDERTECH, Family::Bouldertech),
     (crate::power::smes_portable::BANK, Family::SmesBank),
+    (
+        crate::science::experimentor::EXPERIMENTOR_ROOT,
+        Family::Experimentor,
+    ),
+    (crate::science::points::SERVER_ROOT, Family::RdServer),
 ];
 
 /// The covered family of a machine type (`None`: not built or taken apart here).
@@ -441,6 +450,7 @@ pub fn item_interaction(
     {
         let open = panel_open(world, target);
         world.entity_mut(target).insert(PanelOpen(!open));
+        crate::science::lathe::update_overlays(world, target);
         let text = if open {
             "панель обслуживания закрыта"
         } else {
@@ -1231,6 +1241,8 @@ pub fn setup_built(world: &mut World, machine: Entity) {
         Family::PowerMonitor => crate::power::monitor::setup(world, machine),
         Family::SmesBank => crate::power::smes_portable::setup_bank(world, machine),
         Family::Bouldertech => crate::mining::boulders::setup(world, machine),
+        Family::Experimentor => crate::science::experimentor::setup(world, machine),
+        Family::RdServer => crate::science::points::setup_server(world, machine),
     }
 }
 

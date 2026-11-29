@@ -10,10 +10,14 @@
 //! malfunctions, scaled by `(100 - malfunction_probability_coeff) / 100`. After each experiment
 //! the machine may have a global malfunction (`handle_global_reactions`). The cooldown is
 //! `2 s / servo tier` (0.5..2 s), the coefficient `2 × scanner tiers + laser tiers` from the parts.
+//!
+//! As an R&D machine it has the R&D wires (`crate::device_wires`: the disable wire stops
+//! insertion) and a panel; a crowbar with the panel open takes it apart into a frame, dropping
+//! the loaded item (`crate::machine_frame`).
 // Not tg: tg adds the part tiers to `malfunction_probability_coeff` on every `RefreshParts` without
 // resetting it (a bug that drives malfunctions to zero after a few part swaps); it is computed from
 // the current parts here.
-// shortcut: no wires, panel, Ian/Runtime theft (a new corgi or cat spawns), suspicious coffee,
+// shortcut: no Ian/Runtime theft (a new corgi or cat spawns), suspicious coffee,
 // space-time throws, thrown items (they eject), sounds, the loading flick or admin logs.
 
 use std::collections::HashMap;
@@ -446,7 +450,7 @@ fn item_name(world: &World, item: Entity) -> String {
 }
 
 fn path_of(world: &World, item: Entity) -> Option<String> {
-    world.get::<DmObj>(item).map(|o| o.path.clone())
+    crate::construction::path_of(world, item)
 }
 
 /// `visible_message` of the machine.
@@ -1217,15 +1221,7 @@ pub fn item_interaction(
     if world.get::<CombatMode>(mob).is_some_and(|c| c.0) {
         return false;
     }
-    // `is_insertion_ready`.
-    let refusal = if world.get::<Unpowered>(target).is_some() {
-        Some("no power!")
-    } else if loaded {
-        Some("item already loaded!")
-    } else {
-        None
-    };
-    if let Some(text) = refusal {
+    if let Some(text) = super::analyzer::insertion_refusal(world, target, false, loaded) {
         tell(world, client, Span::Warning, text);
         return true;
     }

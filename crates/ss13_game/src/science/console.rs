@@ -15,8 +15,15 @@
 //! (`absorb_techdisk`) or adds the design disk's designs (the BEPIS disk also unhides and
 //! researches its node); `loadTech` copies the researched nodes onto the tech disk; tech disk
 //! copies share one 5 s cooldown (`cooldowncopy`); `ejectDisk` drops the disk.
-// shortcut: no emagging, multitool relinking or the experiments section of the nodes; the disk
-// menu is a header section, not a routed view.
+//!
+//! An emag (`emag_act`) turns the security protocols off: the lock opens for good
+//! (`toggleLock` refuses) and the board stops announcing researched nodes. Researched nodes are
+//! announced on their radio channels (`announce_research`).
+//!
+//! A multitool with a techweb in its buffer relinks the console (`multitool_act`): the station
+//! has one techweb, so the link never changes.
+// shortcut: no experiments section of the nodes or search bars in the window; the disk menu is a
+// header section, not a routed view.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -54,7 +61,14 @@ const ACCESS_RD: &str = "rd";
 /// An R&D console: its board's lock and the access that toggles it.
 #[derive(Component, Clone, Debug)]
 pub struct RdConsole {
+    /// The board's `locked`.
     pub locked: bool,
+    /// `obj_flags & EMAGGED`: security protocols off, the lock stuck open.
+    pub emagged: bool,
+    /// The board's `silence_announcements`.
+    pub silence_announcements: bool,
+    /// The board's `obj_flags & EMAGGED`: every node announced on the common channel.
+    pub board_emagged: bool,
     pub req_access: Vec<String>,
     catalogue: Arc<TechwebStatic>,
     /// `t_disk`: the inserted tech disk.
@@ -90,7 +104,8 @@ pub fn ensure_disk(world: &mut World, disk: Entity) -> bool {
     if world.get::<TechDisk>(disk).is_some() || world.get::<DesignDisk>(disk).is_some() {
         return true;
     }
-    let Some(path) = world.get::<DmObj>(disk).map(|o| o.path.clone()) else {
+    // Items carry their path in `DmItem`.
+    let Some(path) = crate::construction::path_of(world, disk) else {
         return false;
     };
     let Some(db) = world.get_resource::<ResearchDb>() else {
@@ -155,9 +170,76 @@ impl Plugin for ConsolePlugin {
                         .before(UiSystems::Open),
                     console_acts.in_set(UiSystems::Handle),
                     unpowered_windows.in_set(UiSystems::StatusHook),
+                    announce_research.run_if(|web: Option<Res<Techweb>>| {
+                        web.is_some_and(|w| !w.announcements.is_empty())
+                    }),
                 ),
             );
     }
+}
+
+/// `/datum/aas_config_entry/researched_node`'s line.
+pub const RESEARCHED_NODE_LINE: &str = "Исследован технологический узел «%NODE»";
+
+/// tg `/datum/techweb_node/on_station_research`: each node researched since the last run is
+/// announced on its `announce_channels` by the announcement system; a console's board silences
+/// it or, emagged, sends it to the common channel.
+// shortcut: the announcement system's message is not configurable and its emagged lines are not
+// picked; add with the announcement system's console.
+fn announce_research(world: &mut World) {
+    let pending = std::mem::take(&mut world.resource_mut::<Techweb>().announcements);
+    for (node, source) in pending {
+        let board = source.and_then(|c| world.get::<RdConsole>(c));
+        if board.is_some_and(|b| b.silence_announcements) {
+            continue;
+        }
+        let common = board.is_some_and(|b| b.board_emagged);
+        let Some(def) = world.resource::<ResearchDb>().nodes.get(node) else {
+            continue;
+        };
+        let freqs: Vec<u16> = if common {
+            vec![ss13_chat::radio::FREQ_COMMON]
+        } else {
+            def.announce_channels
+                .iter()
+                .filter_map(|c| ss13_chat::radio::channel_freq(c))
+                .collect()
+        };
+        let text = RESEARCHED_NODE_LINE.replace("%NODE", &def.name);
+        for freq in freqs {
+            crate::arrivals::aas_announce_on(world, freq, &text);
+        }
+    }
+}
+
+/// tg `/obj/machinery/computer/rdconsole/emag_act`: the security protocols go off, the board
+/// unlocks and, unless emagged itself, falls silent.
+pub fn emag_act(world: &mut World, client: Entity, console: Entity) -> bool {
+    let Some(mut c) = world.get_mut::<RdConsole>(console) else {
+        return false;
+    };
+    if c.emagged {
+        return false;
+    }
+    c.emagged = true;
+    if !c.board_emagged {
+        c.silence_announcements = true;
+    }
+    c.locked = false;
+    tell(
+        world,
+        client,
+        Span::Notice,
+        "протоколы безопасности отключены",
+    );
+    if let Some(&pos) = world.get::<TilePos>(console) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, "sparks", 75.0, true)
+                .extrarange(crate::sound::SHORT_RANGE_SOUND_EXTRARANGE),
+        );
+    }
+    true
 }
 
 /// tg `ui_static_data`: every node and the designs they unlock.
@@ -249,6 +331,9 @@ pub(crate) fn setup_console(world: &mut World, e: Entity, shared: Option<Arc<Tec
     let console = RdConsole {
         locked: def.is_some_and(|d| d.locked),
         req_access: def.map(|d| d.req_access.clone()).unwrap_or_default(),
+        emagged: false,
+        silence_announcements: false,
+        board_emagged: false,
         catalogue,
         t_disk: None,
         d_disk: None,
@@ -266,6 +351,9 @@ pub(crate) fn program_console(world: &mut World, pc: Entity) {
     world.entity_mut(pc).insert(RdConsole {
         locked: false,
         req_access: vec!["research".to_owned()],
+        emagged: false,
+        silence_announcements: false,
+        board_emagged: false,
         catalogue,
         t_disk: None,
         d_disk: None,
@@ -389,7 +477,7 @@ pub fn console_data(
             .map(|(t, n)| (t.clone(), *n))
             .collect(),
         web_org: web.organization.clone(),
-        sec_protocols: true,
+        sec_protocols: !console.emagged,
         completed_experiments: web.completed_experiments.iter().cloned().collect(),
     }
 }
@@ -510,6 +598,15 @@ fn console_acts(
             continue;
         }
         match act {
+            ConsoleAct::ToggleLock if state.emagged => {
+                tell(
+                    world,
+                    client,
+                    Span::BoldWarning,
+                    "Ошибка протокола безопасности: не удается получить доступ к протоколам \
+                     блокировки.",
+                );
+            }
             ConsoleAct::ToggleLock => {
                 let (access, _) = id_access(world, actor);
                 if check_access(&state.req_access, &[], &access) {
@@ -570,7 +667,7 @@ fn research(world: &mut World, console: Entity, actor: Entity, path: &str) -> bo
     let price = web.price(db, node);
     let researched = world.resource_scope(|world, mut web: Mut<Techweb>| {
         let db = world.resource::<ResearchDb>();
-        web.research_node(db, node, false, true)
+        web.research_node_from(db, node, false, true, Some(console))
     });
     if !researched {
         machine_say(
@@ -775,10 +872,7 @@ pub fn item_interaction(
         return false;
     };
     let (t_disk, d_disk) = (state.t_disk, state.d_disk);
-    if !world
-        .get::<DmObj>(held)
-        .is_some_and(|o| is_under(&o.path, DISK_ROOT))
-    {
+    if !crate::construction::path_of(world, held).is_some_and(|p| is_under(&p, DISK_ROOT)) {
         return false;
     }
     if !ensure_disk(world, held) {
@@ -838,4 +932,95 @@ fn console_name(world: &World, console: Entity) -> String {
         .get::<DmName>(console)
         .map(|n| n.name.clone())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::radio::MachineRadio;
+    use ss13_chat::radio::{FREQ_COMMON, FREQ_SCIENCE};
+    use ss13_mapload::research::{NodeDef, ResearchData};
+
+    /// A powered announcement system and one MODsuit node announced on the science channel.
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<Messages<MachineRadio>>();
+        world.init_resource::<Messages<ss13_net::chat::server::SendChat>>();
+        let node = NodeDef {
+            id: "/datum/techweb_node/mod".into(),
+            name: "MODsuits".into(),
+            announce_channels: vec![ss13_chat::radio::RADIO_CHANNEL_SCIENCE.into()],
+            ..default()
+        };
+        world.insert_resource(ResearchDb::new(ResearchData {
+            nodes: vec![node],
+            ..default()
+        }));
+        world.insert_resource(Techweb::default());
+        world.spawn((
+            DmObj {
+                path: crate::arrivals::ANNOUNCEMENT_SYSTEM.into(),
+                ..default()
+            },
+            TilePos::new(1, 1, 1),
+        ));
+        world
+    }
+
+    fn console(world: &mut World) -> Entity {
+        world
+            .spawn(RdConsole {
+                locked: true,
+                emagged: false,
+                silence_announcements: false,
+                board_emagged: false,
+                req_access: Vec::new(),
+                catalogue: Arc::new(TechwebStatic::default()),
+                t_disk: None,
+                d_disk: None,
+            })
+            .id()
+    }
+
+    fn heard(world: &mut World) -> Vec<(u16, String)> {
+        announce_research(world);
+        world
+            .resource_mut::<Messages<MachineRadio>>()
+            .drain()
+            .map(|m| (m.freq, m.text))
+            .collect()
+    }
+
+    #[test]
+    fn researched_nodes_are_announced_unless_the_board_is_silenced() {
+        let mut world = world();
+        let line = "Исследован технологический узел «MODsuits»".to_owned();
+        world
+            .resource_mut::<Techweb>()
+            .announcements
+            .push((0, None));
+        assert_eq!(heard(&mut world), vec![(FREQ_SCIENCE, line.clone())]);
+
+        let console = console(&mut world);
+        let client = world.spawn_empty().id();
+        assert!(emag_act(&mut world, client, console));
+        assert!(!emag_act(&mut world, client, console), "once");
+        let state = world.get::<RdConsole>(console).unwrap();
+        assert!(state.emagged && !state.locked && state.silence_announcements);
+        world
+            .resource_mut::<Techweb>()
+            .announcements
+            .push((0, Some(console)));
+        assert!(heard(&mut world).is_empty(), "the emag silenced the board");
+
+        // An emagged board announces everything on the common channel.
+        let mut c = world.get_mut::<RdConsole>(console).unwrap();
+        c.silence_announcements = false;
+        c.board_emagged = true;
+        world
+            .resource_mut::<Techweb>()
+            .announcements
+            .push((0, Some(console)));
+        assert_eq!(heard(&mut world), vec![(FREQ_COMMON, line)]);
+    }
 }

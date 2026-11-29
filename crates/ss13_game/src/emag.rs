@@ -23,6 +23,7 @@
 //!     `emag_act`;
 //!   - a meteor shield satellite: `crate::station_goals::emag_act`.
 //!   - a security gas mask: its vocal circuit fries (`crate::clothing::secgear`).
+//!   - an R&D console or server control console (`crate::science`).
 //! - Bots take emags through their own clicks (`crate::bots`), after [`can_emag`].
 // shortcut: no bluespace emag reach (`prox_check`), no emags stuck together, no Donk Co. fake
 // emag, no `emag_act` of the unported families; no hacked-APC flicker; no blackbox or
@@ -166,6 +167,8 @@ fn takes_emag(world: &World, target: Entity) -> bool {
         || crate::devices::door_remote::is_remote(world, target)
         || e.contains::<crate::airlock_controllers::AccessControl>()
         || crate::clothing::secgear::is_hailer(world, target)
+        || e.contains::<crate::science::console::RdConsole>()
+        || e.contains::<crate::science::server_control::ServerControl>()
 }
 
 fn name(world: &World, e: Entity) -> String {
@@ -372,6 +375,19 @@ pub fn emag_act(world: &mut World, actor: Actor, card: Entity, target: Entity) -
         .is_some()
     {
         return crate::airlock_controllers::emag_act(world, mob, target);
+    }
+    // A modular computer's Science Hub is not a console: the computer took the emag above.
+    if world
+        .get::<crate::science::console::RdConsole>(target)
+        .is_some()
+    {
+        return crate::science::console::emag_act(world, client, target);
+    }
+    if world
+        .get::<crate::science::server_control::ServerControl>(target)
+        .is_some()
+    {
+        return crate::science::server_control::emag_act(world, client, target);
     }
     false
 }

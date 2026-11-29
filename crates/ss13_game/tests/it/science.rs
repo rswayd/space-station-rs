@@ -137,6 +137,7 @@ const TYPES: &str = r##"{
         "icon": { "resource": "r.dmi" }, "icon_state": "server" } },
     "/obj/machinery/rnd/server": { "parent": "/obj/machinery/rnd", "declared_vars": {
         "name": "\\improper R&D Server" } },
+    "/obj/machinery/rnd/server/master": { "parent": "/obj/machinery/rnd/server" },
     "/obj/machinery/rnd/destructive_analyzer": { "parent": "/obj/machinery/rnd",
         "declared_vars": { "name": "destructive analyzer", "icon_state": "d_analyzer" } },
     "/obj/machinery/rnd/production": { "parent": "/obj/machinery/rnd", "declared_vars": {
@@ -196,6 +197,19 @@ const TYPES: &str = r##"{
         "merge_type": { "path": "/obj/item/stack/sheet/glass" },
         "mats_per_unit": { "list": [ { "assoc": [ { "path": "/datum/material/glass" }, 100 ] } ] } } },
     "/obj/item/card": { "parent": "/obj/item" },
+    "/obj/item/card/emag": { "parent": "/obj/item/card", "declared_vars": {
+        "name": "cryptographic sequencer" } },
+    "/obj/item/multitool": { "parent": "/obj/item", "declared_vars": { "name": "multitool",
+        "tool_behaviour": "multitool", "toolspeed": 1, "heat": 0 } },
+    "/obj/item/crowbar": { "parent": "/obj/item", "declared_vars": { "name": "crowbar",
+        "tool_behaviour": "crowbar", "toolspeed": 0.01, "heat": 0 } },
+    "/obj/item/wirecutters": { "parent": "/obj/item", "declared_vars": {
+        "name": "wirecutters", "tool_behaviour": "cutters", "toolspeed": 0.01, "heat": 0 } },
+    "/obj/item/screwdriver/real": { "parent": "/obj/item/screwdriver", "declared_vars": {
+        "tool_behaviour": "screwdriver", "toolspeed": 0.01, "heat": 0 } },
+    "/obj/item/disk/computer": { "parent": "/obj/item/disk" },
+    "/obj/item/disk/computer/hdd_theft": { "parent": "/obj/item/disk/computer",
+        "declared_vars": { "name": "r&d server hard disk drive" } },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "icon_state": "card_grey", "slot_flags": 256 } },
     "/obj/item/card/id/advanced": { "parent": "/obj/item/card/id" },
@@ -306,6 +320,13 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/disk/design_disk",
         "/obj/machinery/destructive_scanner",
         "/obj/machinery/computer/rdservercontrol",
+        "/obj/machinery/rnd/server/master",
+        "/obj/item/card/emag",
+        "/obj/item/multitool",
+        "/obj/item/crowbar",
+        "/obj/item/wirecutters",
+        "/obj/item/screwdriver/real",
+        "/obj/item/disk/computer/hdd_theft",
         "/turf/open/floor",
         "/turf/open/floor/plating",
         "/turf/closed/wall",
@@ -913,7 +934,7 @@ fn server_control_toggles_servers() {
     s.server
         .world_mut()
         .entity_mut(console)
-        .insert(ServerControl);
+        .insert(ServerControl::default());
     s.open::<ServerControlUi>(console);
     let (_, (), data): (u32, (), ServerControlData) = s.window::<ServerControlUi>().unwrap();
     assert!(data.server_connected);
@@ -964,9 +985,6 @@ fn server_control_toggles_servers() {
 /// Tech and design disks in the R&D console: a design disk's designs upload; a tech disk starts
 /// with the starting nodes, its nodes are researched on upload, the researched nodes copy onto
 /// it behind the 5 s copy cooldown; both eject onto the console's tile.
-// FIXME(wave 21): written blind and fails: the console never takes the held disk (no chat,
-// the disk stays in hand) / the relic is not offered; parked until the click path is traced.
-#[cfg(any())]
 #[test]
 fn rd_console_disks() {
     use ss13_game::science::console::{DesignDisk, TechDisk};
@@ -1069,9 +1087,6 @@ fn rd_console_disks() {
 /// The E.X.P.E.R.I-MENTOR: a loaded relic is revealed by `Discover` and ejected east, then its
 /// power fires in hand and waits out its cooldown; a scan that is not the item's reaction fails;
 /// the matching scan unhides a node the item unlocks (Obliterate destroys the screwdriver).
-// FIXME(wave 21): written blind and fails: the console never takes the held disk (no chat,
-// the disk stays in hand) / the relic is not offered; parked until the click path is traced.
-#[cfg(any())]
 #[test]
 fn experimentor_reveals_relics() {
     use ss13_game::science::experimentor::{Experimentor, Scan};
@@ -1329,4 +1344,144 @@ fn metastation_research() {
     s.run_until_for(30.0, "points from the servers", |s| {
         s.web().points_of(POINT_GENERIC) >= 2.0
     });
+}
+
+impl Lab {
+    /// Empties the active hand (the item is gone).
+    fn drop_held(&mut self) {
+        let mob = self.mob();
+        let world = self.server.world_mut();
+        let item = {
+            let mut inventory = world.get_mut::<Inventory>(mob).unwrap();
+            let hand = inventory.active;
+            inventory.hands[hand].take()
+        };
+        if let Some(item) = item {
+            world.despawn(item);
+        }
+    }
+
+    /// Swaps the active hand's item for a new `path`.
+    fn swap(&mut self, path: &str) -> Entity {
+        self.drop_held();
+        self.give(path, 1)
+    }
+}
+
+/// The R&D console's emag; the destructive analyzer's alt-click unload and its R&D wires
+/// refusing insertion while the panel is open; the master server's hard drive theft (antags
+/// only) halving research income.
+#[test]
+fn rnd_emag_wires_and_master_server() {
+    use ss13_game::science::server::{HddState, MasterServer};
+    let mut s = Lab::start("rnd_emag_wires_and_master_server");
+
+    // An emag turns the console's security protocols off for good.
+    let console = s.machine::<RdConsole>(CONSOLE);
+    s.give("/obj/item/card/emag", 1);
+    s.click(console);
+    s.run_until_for(5.0, "console emagged", |s| {
+        s.server.world().get::<RdConsole>(console).unwrap().emagged
+    });
+    assert!(!s.server.world().get::<RdConsole>(console).unwrap().locked);
+    s.drop_held();
+    s.open::<TechwebUi>(console);
+    let (_, _, data): (u32, TechwebStatic, TechwebData) = s.window::<TechwebUi>().unwrap();
+    assert!(!data.sec_protocols);
+    s.act::<TechwebUi>("toggleLock", &[]);
+    s.run_until_for(5.0, "lock refused", |s| {
+        s.said("Ошибка протокола безопасности")
+    });
+    assert!(!s.server.world().get::<RdConsole>(console).unwrap().locked);
+
+    // The analyzer: loaded by hand, unloaded by an alt-click.
+    let analyzer = s.machine::<Analyzer>(ANALYZER);
+    let loaded = |s: &Lab| {
+        s.server
+            .world()
+            .get::<Analyzer>(analyzer)
+            .unwrap()
+            .loaded
+            .is_some()
+    };
+    s.give("/obj/item/wrench", 1);
+    s.click(analyzer);
+    s.run_until_for(5.0, "loaded", |s| loaded(s));
+    s.steps(testing::steps(1.5) as usize);
+    s.click_with(
+        0,
+        analyzer,
+        ss13_shared::protocol::ClickModifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    s.run_until_for(5.0, "alt-click unloads", |s| !loaded(s));
+    assert_eq!(s.items_on(ANALYZER, "/obj/item/wrench"), 1);
+    // An open panel refuses items; the multitool shows the wires instead.
+    s.server
+        .world_mut()
+        .entity_mut(analyzer)
+        .insert(ss13_game::construction::PanelOpen(true));
+    s.give("/obj/item/multitool", 1);
+    s.click(analyzer);
+    s.run_until_for(5.0, "panel refusal", |s| s.said("panel open!"));
+    s.run_until_for(5.0, "the wires window", |s| {
+        s.client()
+            .world()
+            .resource::<Windows>()
+            .0
+            .iter()
+            .any(|w| w.0 == "Wires")
+    });
+    assert!(!loaded(&s));
+
+    // The master server: nobody but an antag finds its hatch.
+    let master = ss13_game::construction::spawn_obj(
+        s.server.world_mut(),
+        "/obj/machinery/rnd/server/master",
+        TilePos::new(3, 4, 1),
+    )
+    .unwrap();
+    s.server
+        .world_mut()
+        .entity_mut(master)
+        .insert((ResearchServer::default(), MasterServer::default()));
+    s.swap("/obj/item/screwdriver/real");
+    s.click(master);
+    s.run_until_for(5.0, "no hatch", |s| {
+        s.said("you can't find an obvious maintenance hatch!")
+    });
+    let mob = s.mob();
+    s.server
+        .world_mut()
+        .entity_mut(mob)
+        .insert(ss13_game::antag::AntagHudData::default());
+    let state = |s: &Lab| s.server.world().get::<MasterServer>(master).unwrap().state;
+    s.click(master);
+    s.run_until_for(10.0, "every screw out", |s| state(s) == HddState::PanelOpen);
+    assert!(s.said("Only 1 left..."));
+    s.swap("/obj/item/crowbar");
+    s.click(master);
+    s.run_until_for(10.0, "pried", |s| state(s) == HddState::Pried);
+    assert_eq!(s.web().income_modifier, 1.0);
+    s.swap("/obj/item/wirecutters");
+    s.click(master);
+    s.run_until_for(10.0, "cut loose", |s| state(s) == HddState::CutLoose);
+    assert_eq!(s.web().income_modifier, 0.5);
+    let other_hand = {
+        let inventory = s.server.world().get::<Inventory>(s.mob()).unwrap();
+        inventory.hands[1 - inventory.active].unwrap()
+    };
+    assert_eq!(
+        s.server.world().get::<DmItem>(other_hand).unwrap().path,
+        "/obj/item/disk/computer/hdd_theft"
+    );
+    assert!(
+        s.server
+            .world()
+            .get::<ResearchServer>(master)
+            .unwrap()
+            .hdd_missing
+    );
 }

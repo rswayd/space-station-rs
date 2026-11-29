@@ -235,6 +235,9 @@ pub struct LatheDef {
     pub matter_bins: u32,
     /// `payment_department`.
     pub payment_department: String,
+    /// `stripe_color` of departmental lathes (`#RRGGBB`, empty: no stripe).
+    #[serde(default)]
+    pub stripe_color: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -451,6 +454,7 @@ pub fn resolve(types: &DmTypes) -> ResearchData {
                 servos: count(SERVO),
                 matter_bins: count(MATTER_BIN),
                 payment_department: text(types.resolved(p, "payment_department")),
+                stripe_color: text(types.resolved(p, "stripe_color")),
             }
         })
         .collect();

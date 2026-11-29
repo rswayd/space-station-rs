@@ -445,6 +445,8 @@ pub enum Job {
     FishMount(crate::fishing::mount::MountJob),
     /// Linking or unlinking a quantum keycard ([`crate::science::quantum_pad`]).
     QuantumPad(crate::science::quantum_pad::PadJob),
+    /// The master R&D server's hard drive theft ([`crate::science::server`]).
+    RdServer(crate::science::server::ServerJob),
     /// Door seals, table clock repairs, hand gestures ([`crate::devices`]).
     Device(crate::devices::DeviceJob),
     /// Deploying a flatpack ([`crate::eng_machines`]).
@@ -1634,6 +1636,10 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
         &Job::TransitTube(job) => crate::transit_tubes::complete(world, action, job),
         &Job::NukeCore(job) => crate::antag::nukeop::core_theft::complete(world, mob, action, job),
         &Job::QuantumPad(job) => crate::science::quantum_pad::complete(world, client, target, job),
+        &Job::RdServer(job) => {
+            let actor = crate::tools::Actor { client, mob, item };
+            crate::science::server::complete(world, actor, target, job);
+        }
         &Job::Device(job) => crate::devices::complete_job(world, client, mob, target, job),
         &Job::AgentCardScan { card } => {
             crate::antag::syndie_items::complete_scan(world, client, mob, target, card);

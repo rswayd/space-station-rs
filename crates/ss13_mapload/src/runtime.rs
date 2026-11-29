@@ -26,6 +26,8 @@ pub const STINGBALL: &str = "/obj/projectile/bullet/pellet/stingball";
 pub const STINGBALL_MEGA: &str = "/obj/projectile/bullet/pellet/stingball/mega";
 /// The smoke of smoke grenades (`ss13_game::grenades`).
 pub const SMOKE_BAD: &str = "/obj/effect/particle_effect/fluid/smoke/bad";
+/// The master R&D server's source code hard drive (`ss13_game::science::server`).
+pub const SOURCE_CODE_HDD: &str = "/obj/item/disk/computer/hdd_theft";
 /// A newscaster's printed newspaper (`ss13_game::newscaster_server`).
 pub const NEWSPAPER: &str = "/obj/item/newspaper";
 /// The uplink failsafe's item (`ss13_game::antag::uplink`).
@@ -332,6 +334,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // `science::experimentor` (critical sheets, the honk's peel) and `science::relics` (the
     // animals a strange object summons).
     "/obj/item/grown/bananapeel",
+    // `science::server`: the master server's hard drive.
+    SOURCE_CODE_HDD,
     // `science::gizmo`: the food dispenser.
     "/obj/item/food/donut/plain",
     "/obj/item/food/burger/plain",

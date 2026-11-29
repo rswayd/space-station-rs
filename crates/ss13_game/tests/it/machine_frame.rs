@@ -597,7 +597,7 @@ fn metastation_families() {
         "covered families on MetaStation: {:?}",
         picked.iter().map(|p| p.0).collect::<Vec<_>>()
     );
-    assert_eq!(picked.len(), 25, "every family is mapped: {picked:?}");
+    assert_eq!(picked.len(), 27, "every family is mapped: {picked:?}");
     for (fam, machine, path, pos) in picked {
         let board = world.get::<DmMachine>(machine).unwrap().circuit.clone();
         let def = world
@@ -735,6 +735,8 @@ fn metastation_families() {
                     || e.contains::<ss13_game::chem_machines::pandemic::Pandemic>()
             }
             Family::Ltsrbt => e.contains::<ss13_game::cargo::black_market::Ltsrbt>(),
+            Family::Experimentor => e.contains::<ss13_game::science::experimentor::Experimentor>(),
+            Family::RdServer => e.contains::<ss13_game::science::points::ResearchServer>(),
         };
         assert!(live, "{fam:?}: {} has its live state", def.build_path);
         println!("{fam:?}: {path} -> {board} -> {}", def.build_path);

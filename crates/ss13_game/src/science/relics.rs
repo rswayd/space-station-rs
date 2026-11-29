@@ -16,7 +16,7 @@
 // gift auto-reveal, relic mob cap, assembly signals or admin warnings.
 
 use bevy::prelude::*;
-use ss13_mapload::{DmName, DmObj};
+use ss13_mapload::DmName;
 use ss13_shared::TilePos;
 use ss13_shared::chat::Span;
 
@@ -196,7 +196,8 @@ pub fn ensure_relic(world: &mut World, item: Entity) -> bool {
     if world.get::<Relic>(item).is_some() {
         return true;
     }
-    let Some(path) = world.get::<DmObj>(item).map(|o| o.path.clone()) else {
+    // Items carry their path in `DmItem`, not `DmObj`.
+    let Some(path) = crate::construction::path_of(world, item) else {
         return false;
     };
     if !is_relic(&path) {
@@ -242,9 +243,8 @@ pub fn reveal(world: &mut World, item: Entity) {
         return;
     }
     let cooldown = f64::from(rand_range(world, MIN_COOLDOWN, MAX_COOLDOWN));
-    let necrotech = world
-        .get::<DmObj>(item)
-        .is_some_and(|o| is_under(&o.path, NECROTECH));
+    let necrotech =
+        crate::construction::path_of(world, item).is_some_and(|p| is_under(&p, NECROTECH));
     let powers: &[RelicPower] = if necrotech {
         &NECROTECH_POWERS
     } else {
@@ -381,10 +381,7 @@ pub fn activate(world: &mut World, client: Entity, user: Entity, item: Entity) -
                 &format!("{name} emits a loud pop!"),
                 Span::Info,
             );
-            let path = world
-                .get::<DmObj>(item)
-                .map(|o| o.path.clone())
-                .unwrap_or_default();
+            let path = crate::construction::path_of(world, item).unwrap_or_default();
             for _ in 0..rand_range(world, 5, 10) {
                 let Some(tile) = random_tile(world, pos, 7) else {
                     continue;

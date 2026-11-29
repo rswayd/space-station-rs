@@ -7,7 +7,8 @@
 //! [`lathe`], the destructive analyzer (tgui `DestructiveAnalyzer`) in [`analyzer`], experiments
 //! (`code/modules/experisci/`) in [`experiments`] with their handlers (the experi-scanner, the
 //! destructive scanner, tgui `ExperimentConfigure`) in [`experi_scanner`], and the server control
-//! console (tgui `ServerControl`) in [`server_control`]. Xenobiology's slimes, extracts and
+//! console (tgui `ServerControl`) in [`server_control`], the servers' multitool links and the master
+//! server's hard drive in `server`. Xenobiology's slimes, extracts and
 //! potions are in [`xenobio`]; exploration drones and the scanner array in [`exodrone`];
 //! bitrunning (the quantum server, netpods, virtual domains) in [`bitrunning`]; the teleporter,
 //! hand tele, launchpads, gateways and satellite console in [`teleportation`]; the ordnance lab
@@ -60,6 +61,8 @@ pub mod relics;
 #[cfg(feature = "server")]
 pub mod scipaper;
 #[cfg(feature = "server")]
+pub mod server;
+#[cfg(feature = "server")]
 pub mod server_control;
 #[cfg(feature = "server")]
 pub mod techweb;
@@ -78,8 +81,13 @@ impl bevy::prelude::Plugin for ScienceServerPlugin {
     fn build(&self, app: &mut bevy::prelude::App) {
         // Click chain hooks (`crate::click_handlers`).
         use crate::click_handlers::{AddClickHandler, ClickPhase};
-        // tg `item_interaction` of R&D machines: stacks into lathes, items into the destructive
-        // analyzer.
+        // The destructive analyzer's `base_item_interaction`, the master server's hatch and the
+        // R&D multitool links, before the tools and wires.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 282, |w, c| {
+            crate::science::server::held_on_target(w, c)
+        });
+        // tg `item_interaction` of R&D machines: stacks into lathes, disks into the console,
+        // items into the E.X.P.E.R.I-MENTOR.
         app.add_click_handler(ClickPhase::HeldOnTarget, 3100, |w, c| {
             c.held
                 .is_some_and(|h| crate::science::item_interaction(w, c.client, c.mob, h, c.target))
@@ -121,7 +129,6 @@ pub fn item_interaction(
     target: bevy::prelude::Entity,
 ) -> bool {
     lathe::item_interaction(world, client, mob, held, target)
-        || analyzer::item_interaction(world, client, mob, held, target)
         || autolathe::item_interaction(world, client, mob, held, target)
         || console::item_interaction(world, client, mob, held, target)
         || experimentor::item_interaction(world, client, mob, held, target)

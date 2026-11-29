@@ -3,8 +3,9 @@
 //! `mecha.dm`, `mod.dm`, `radio.dm`), on top of [`crate::machine_wires`]: the same
 //! [`WireHolder::Machine`] holder, these kinds' sets, panels and effects.
 //!
-//! - Panels: a fax and a holopad take a screwdriver (`crate::machine_wires`); a microwave and an
-//!   R&D lathe keep their frame's panel; a cyborg's wires are exposed by a screwdriver with its
+//! - Panels: a fax and a holopad take a screwdriver (`crate::machine_wires`); a microwave and the
+//!   R&D machines (lathes, destructive analyzer, E.X.P.E.R.I-MENTOR, servers) keep their frame's
+//!   panel; a cyborg's wires are exposed by a screwdriver with its
 //!   cover open and no cell (`wiresexposed`); a mech's panel (`PANEL_OPEN`) by a screwdriver
 //!   while empty; a MOD's wires are reachable while its cover is open (`crate::modsuit`); a
 //!   radio is unscrewed by a right-click or combat-mode screwdriver (`screwdriver_act_secondary`)
@@ -164,6 +165,9 @@ type NewDevices = (
         Added<Holopad>,
         Added<Fax>,
         Added<Lathe>,
+        Added<crate::science::analyzer::Analyzer>,
+        Added<crate::science::experimentor::Experimentor>,
+        Added<crate::science::points::ResearchServer>,
         Added<Cyborg>,
         Added<Mech>,
         Added<ModSuit>,
@@ -180,7 +184,11 @@ fn new_kind(world: &World, e: Entity) -> Option<MachineWires> {
         MachineWires::Holopad
     } else if entity.contains::<Fax>() {
         MachineWires::Fax
-    } else if entity.contains::<Lathe>() {
+    } else if entity.contains::<Lathe>()
+        || entity.contains::<crate::science::analyzer::Analyzer>()
+        || entity.contains::<crate::science::experimentor::Experimentor>()
+        || entity.contains::<crate::science::points::ResearchServer>()
+    {
         MachineWires::Rnd
     } else if entity.contains::<Cyborg>() {
         MachineWires::Robot
