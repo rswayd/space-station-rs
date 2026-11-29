@@ -213,8 +213,26 @@ pub fn allergic_reagents(world: &mut World, mob: Entity, secs: f32) {
 /// the mob is allergic to it (the other food reactions are skipped).
 // The reagent exposures (sugar, alcohol, bugs) that also check it are chemistry's.
 pub fn food_allergy_reaction(world: &mut World, mob: Entity, foodtypes: u32) -> bool {
+    check_allergic_reaction(world, mob, foodtypes, 100.0, 10.0)
+}
+
+/// tg `/mob/living/proc/check_allergic_reaction(to_foodtype, chance, histamine_add)`.
+pub fn check_allergic_reaction(
+    world: &mut World,
+    mob: Entity,
+    foodtypes: u32,
+    chance: f32,
+    histamine_add: f32,
+) -> bool {
     let allergic = world.get::<Allergies>(mob).map_or(0, |a| a.foods);
     if allergic & foodtypes == 0 {
+        return false;
+    }
+    if chance < 100.0
+        && !world
+            .resource_mut::<crate::combat::CombatRng>()
+            .chance(chance)
+    {
         return false;
     }
     use crate::medical::diseases::{Disease, Kind, force_contract};
@@ -225,8 +243,8 @@ pub fn food_allergy_reaction(world: &mut World, mob: Entity, foodtypes: u32) -> 
             (Span::Warning, "Вы чувствуете начинающийся зуд в горле."),
         );
         mood::add_event(world, mob, "allergic_food", &ALLERGIC_FOOD_EVENT);
-    } else {
-        add_histamine(world, mob, 10.0);
+    } else if histamine_add > 0.0 {
+        add_histamine(world, mob, histamine_add);
     }
     true
 }

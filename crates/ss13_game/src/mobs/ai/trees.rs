@@ -39,6 +39,7 @@ const MOUSE: &str = "/datum/ai_controller/basic_controller/mouse";
 const MOUSE_RAT: &str = "/datum/ai_controller/basic_controller/mouse/rat";
 const COCKROACH: &str = "/datum/ai_controller/basic_controller/cockroach";
 const FOX: &str = "/datum/ai_controller/basic_controller/fox";
+const FOX_DOCILE: &str = "/datum/ai_controller/basic_controller/fox/docile";
 const BASIC: &str = "/datum/ai_controller/basic_controller";
 
 /// A `/datum/bt_node/ai_behavior/random_speech` subtype.
@@ -105,6 +106,9 @@ pub fn build(path: &str, def: &MobDef) -> Option<Built> {
         built.traits = STOP_MOVING_WHEN_PULLED;
     } else if under(path, COCKROACH) {
         built.roots = vec![cockroach()];
+    } else if under(path, FOX_DOCILE) {
+        built.roots = vec![docile_fox()];
+        built.retaliates = true;
     } else if under(path, FOX) {
         built.roots = vec![fox()];
         built.retaliates = true;
@@ -225,6 +229,33 @@ fn generic(path: &str) -> Option<Built> {
             ],
             1.0,
         )
+    } else if is("cow/moonicorn") {
+        // `farm_animals/cow/cow_moonicorn.bt.json`; `escape_captivity` is left out as for the
+        // goose.
+        selector(vec![
+            tip_reaction(),
+            par(
+                vec![
+                    selector(vec![
+                        decorator(
+                            Cond::KeySet(Key::CurrentTarget),
+                            false,
+                            Abort::Both,
+                            melee_combat(Strategy::Moonicorn),
+                        ),
+                        move_to_and_eat(),
+                        random_walk(25.0),
+                    ]),
+                    leaf(Behavior::AcquireCombatTarget {
+                        key: Key::CurrentTarget,
+                        strategy: Strategy::Moonicorn,
+                    }),
+                    find_food(),
+                    speech_loop_of(None),
+                ],
+                FIND_TARGET_RATE,
+            ),
+        ])
     } else if is("cow/wisdom") {
         // `farm_animals/cow/cow_wisdom.bt.json`: no food, `GLOB.wisdoms` lines.
         selector(vec![
@@ -1174,6 +1205,23 @@ pub fn pet_command_root() -> Node {
                 ),
             ),
             command(
+                PetCommand::Move,
+                // `pet_command_move_to.bt.json`: nothing pointed out yet, nothing to do.
+                decorator(
+                    Cond::KeySet(Key::PetTarget),
+                    false,
+                    Abort::Both,
+                    sequence(vec![
+                        leaf(Behavior::MoveToTarget {
+                            key: Key::PetTarget,
+                            dist: 0,
+                            finish_on_arrival: true,
+                        }),
+                        leaf(Behavior::Fauna(FaunaLeaf::ClearPetCommand)),
+                    ]),
+                ),
+            ),
+            command(
                 PetCommand::PlayDead,
                 sequence(vec![
                     leaf(Behavior::Fauna(FaunaLeaf::PlayDead)),
@@ -1767,6 +1815,28 @@ fn cockroach() -> Node {
     )
 }
 
+/// `pets/fox_docile.bt.json`: it only runs from whoever hurt it.
+fn docile_fox() -> Node {
+    selector(vec![
+        decorator(
+            Cond::KeySet(Key::FleeTarget),
+            false,
+            Abort::Lower,
+            run_away(Key::FleeTarget),
+        ),
+        par(
+            vec![
+                par(vec![random_walk(25.0), speech_loop(&FOX_SPEECH)], 1.0),
+                leaf(Behavior::TargetFromRetaliateList {
+                    key: Key::FleeTarget,
+                    strategy: Strategy::IgnoreFaction,
+                }),
+            ],
+            FIND_TARGET_RATE,
+        ),
+    ])
+}
+
 /// `pets/fox.bt.json`.
 // Left out: escape captivity.
 fn fox() -> Node {
@@ -1786,7 +1856,7 @@ fn fox() -> Node {
                                 Cond::KeySet(Key::CurrentTarget),
                                 false,
                                 Abort::Both,
-                                melee_combat(Strategy::Basic),
+                                melee_combat(Strategy::OursOrSmaller),
                             ),
                             random_walk(25.0),
                         ]),
@@ -1800,7 +1870,7 @@ fn fox() -> Node {
                     Abort::None,
                     leaf(Behavior::AcquireCombatTarget {
                         key: Key::CurrentTarget,
-                        strategy: Strategy::Basic,
+                        strategy: Strategy::OursOrSmaller,
                     }),
                 ),
                 leaf(Behavior::TargetFromRetaliateList {

@@ -527,6 +527,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/turf/open/floor/fakespace",
     "/turf/open/floor/glass",
     "/turf/open/floor/grass",
+    // The moonicorn's `movement_turf_changer` (`ss13_game::mobs::farm`).
+    "/turf/open/floor/grass/fairy",
     "/turf/open/floor/light",
     "/turf/open/floor/mineral/abductor",
     "/obj/item/crusher_trophy/legion_skull",

@@ -39,12 +39,20 @@ static COW: Eating = Eating {
     heal: 0.0,
     cooldown: EAT_FOOD_COOLDOWN,
 };
+/// The goat's `edibles`; without `basic_eating` nothing sets `BB_NEXT_FOOD_EAT`, so it forages
+/// on without a pause.
 static GOAT: Eating = Eating {
     foods: &[
         "/obj/structure/alien/resin/flower_bud",
         "/obj/structure/glowshroom",
         "/obj/structure/spacevine",
     ],
+    heal: 0.0,
+    cooldown: 0.0,
+};
+/// `/mob/living/basic/cow/moonicorn` `food_types`.
+static MOONICORN: Eating = Eating {
+    foods: &[super::farm::GALAXYTHISTLE],
     heal: 0.0,
     cooldown: EAT_FOOD_COOLDOWN,
 };
@@ -114,10 +122,11 @@ pub fn eating_of(path: &str) -> Option<&'static Eating> {
     if under(super::farm::WISDOM_COW) {
         return None;
     }
-    let table: [(&str, &'static Eating); 10] = [
+    let table: [(&str, &'static Eating); 11] = [
         ("/mob/living/basic/gorilla", &GORILLA),
         ("/mob/living/basic/lizard/big", &BIG_LIZARD),
         ("/mob/living/basic/lizard", &LIZARD),
+        ("/mob/living/basic/cow/moonicorn", &MOONICORN),
         ("/mob/living/basic/cow", &COW),
         ("/mob/living/basic/goat", &GOAT),
         ("/mob/living/basic/mothroach", &MOTHROACH),
@@ -153,8 +162,14 @@ pub fn is_food(world: &World, thing: Entity, eating: &Eating) -> bool {
             .iter()
             .any(|root| ss13_mapload::fidelity::is_under(p, root))
     });
+    // Vines are spawned without a prototype: the goat knows them by their component.
+    let vine = std::ptr::eq(eating, &GOAT)
+        && world
+            .get::<crate::events::space_vines::Vine>(thing)
+            .is_some();
     // The turtle's `pre_eat_food`: only seeds of plants that bear food.
-    listed && (!std::ptr::eq(eating, &TURTLE) || super::critters::turtle_accepts(world, thing))
+    vine || (listed
+        && (!std::ptr::eq(eating, &TURTLE) || super::critters::turtle_accepts(world, thing)))
 }
 
 /// tg `pickup_item` on a food target: on a turf (not carried), and never a player's mob (tg
@@ -178,6 +193,10 @@ pub fn eat(world: &mut World, eater: Entity, food: Entity) -> Option<f64> {
     let now = world.resource::<Time>().elapsed_secs_f64();
     if std::ptr::eq(eating, &TURTLE) {
         super::critters::turtle_ate(world, eater, food);
+    }
+    // The goat has no `basic_eating`: its `ai_interact` bites through `on_pre_attack`.
+    if std::ptr::eq(eating, &GOAT) {
+        return super::farm::goat_eat(world, eater, food).then_some(now + eating.cooldown);
     }
     if !bite(world, eater, food, eating.heal) {
         return None;

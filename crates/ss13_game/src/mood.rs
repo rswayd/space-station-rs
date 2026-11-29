@@ -187,6 +187,8 @@ pub mod events {
     /// `/datum/mood_event/conditional/see_death` (`mood_change` -8, 5 minutes); the description
     /// names the dead.
     pub const SEE_DEATH: MoodEvent = ev("see_death", "", -8.0, 300.0);
+    /// `/datum/mood_event/pet_animal` (5 minutes); its change and text depend on the petter.
+    pub const PET_ANIMAL: MoodEvent = ev("pet_animal", "", 1.0, 300.0);
     /// `/datum/mood_event/drunk`: its value and description follow the drunkenness.
     pub const DRUNK: MoodEvent = ev("drunk", "", 3.0, 0.0);
 }
@@ -755,7 +757,12 @@ use ss13_chat::capitalize;
 
 /// tg `send_death_moodlets`: every conscious, seeing human that sees `dead` die at `pos`.
 pub fn send_death_moodlets(world: &mut World, dead: Entity, pos: TilePos) {
-    let descriptor = death_descriptor(world, dead);
+    let pet = is_pet(world, dead);
+    let descriptor = if pet {
+        crate::security::name_of(world, dead)
+    } else {
+        death_descriptor(world, dead)
+    };
     let now = world.resource::<Time>().elapsed_secs_f64();
     let nearby: Vec<Entity> = world
         .resource::<SpatialIndex>()
@@ -781,6 +788,9 @@ pub fn send_death_moodlets(world: &mut World, dead: Entity, pos: TilePos) {
         // `mood_change * max(DESENSITIZED_MINIMUM, mind.desensitized_level)`, then the mind
         // grows used to it (`crate::mind`).
         let mut event = see_death_event(&descriptor);
+        if pet && let Some(mood) = world.get::<Mood>(viewer) {
+            pet_death(mood.personalities, &mut event, &descriptor);
+        }
         event.mood_change =
             (event.mood_change * crate::mind::desensitized_level(world, viewer)).ceil();
         if let Some(mut mood) = world.get_mut::<Mood>(viewer) {
@@ -791,6 +801,81 @@ pub fn send_death_moodlets(world: &mut World, dead: Entity, pos: TilePos) {
     }
     // tg `experienced_death` (not for gibs and dusts, which never reach here).
     crate::mind::experienced_death(world, dead);
+}
+
+/// `see_death/is_pet`: a `/mob/living/basic/pet` or a `TRAIT_LESSER_HUMANOID` (monkey).
+fn is_pet(world: &World, mob: Entity) -> bool {
+    world
+        .get::<crate::mobs::BasicMob>(mob)
+        .is_some_and(|b| ss13_mapload::fidelity::is_under(&b.def.path, "/mob/living/basic/pet"))
+        || crate::species::has_trait(world, mob, crate::species::Trait::LesserHumanoid)
+}
+
+/// `see_death/pet` (`update_effect`), or `see_death/dontcare` for the callous and the animal
+/// dislikers, which outranks it: the compassion and the desensitization come after.
+fn pet_death(personalities: u64, event: &mut ActiveMood, descriptor: &str) {
+    use crate::personality::Personality as P;
+    if personalities & (P::Callous.bit() | P::AnimalDisliker.bit()) != 0 {
+        crate::personality::see_death(P::Callous.bit(), event, descriptor);
+        return;
+    }
+    event.description = capitalize(&format!("{descriptor} просто умер!!"));
+    if personalities & P::AnimalFriend.bit() != 0 {
+        event.mood_change *= 1.5;
+        event.timeout *= 1.25;
+    } else if personalities & P::Compassionate.bit() == 0 {
+        event.mood_change *= 0.25;
+        event.timeout *= 0.5;
+    }
+}
+
+/// The type of animal `/datum/mood_event/pet_animal` was last worked out for (`animal_type`).
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct LastPetted(pub String);
+
+/// `petter.add_mood_event("petting_bonus", /datum/mood_event/pet_animal, animal)`: how the
+/// petter feels about animals and about dogs or cats; petting another type of animal works it
+/// out anew (`be_refreshed`), the same type only refreshes it.
+pub fn pet_animal(world: &mut World, petter: Entity, animal: Entity, path: &str) {
+    use crate::personality::Personality as P;
+    const CATEGORY: &str = "petting_bonus";
+    let Some(personalities) = world.get::<Mood>(petter).map(|m| m.personalities) else {
+        return;
+    };
+    let has = |p: P| personalities & p.bit() != 0;
+    let name = crate::security::name_of(world, animal);
+    let dog = ss13_mapload::fidelity::is_under(path, "/mob/living/basic/pet/dog");
+    let cat = ss13_mapload::fidelity::is_under(path, "/mob/living/basic/pet/cat");
+    let (mood_change, description) = if has(P::AnimalDisliker) {
+        (
+            -1.0,
+            format!("Беееее, {name} такой грязный! Не буду его трогать от греха подальше!"),
+        )
+    } else if (has(P::DogFan) && dog) || (has(P::CatFan) && cat) || has(P::AnimalFriend) {
+        (
+            3.0,
+            format!("Я очень люблю {name}, такая милота! Не могу перестать гладить!"),
+        )
+    } else if has(P::DogFan) && cat {
+        (-1.0, format!("Я не люблю {name}! Я люблю собак!"))
+    } else if has(P::CatFan) && dog {
+        (-1.0, format!("Я не люблю {name}! Я люблю котов!"))
+    } else {
+        (1.0, format!("{} - сама милота!", capitalize(&name)))
+    };
+    let same_type = world.get::<LastPetted>(petter).is_some_and(|l| l.0 == path);
+    world.entity_mut(petter).insert(LastPetted(path.to_owned()));
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Some(mut mood) = world.get_mut::<Mood>(petter) else {
+        return;
+    };
+    if !same_type {
+        mood.clear_event(CATEGORY);
+    }
+    let mut event = ActiveMood::new(CATEGORY, &events::PET_ANIMAL);
+    event.mood_change = mood_change;
+    event.description = description;
+    mood.add_instance(now, event);
 }
 
 /// tg `print_mood` for the owner's chat.
@@ -1199,6 +1284,44 @@ mod tests {
             mood.get("saw_death").unwrap().description,
             "Я видел, как кто-то умер. Как ужасно..."
         );
+    }
+
+    #[test]
+    fn petting_works_out_the_moodlet_per_animal_type() {
+        use crate::personality::Personality as P;
+        let mut w = World::new();
+        w.init_resource::<Time>();
+        let petter = w
+            .spawn(Mood {
+                personalities: P::DogFan.bit(),
+                ..default()
+            })
+            .id();
+        let ian = w.spawn(Name::new("Иан")).id();
+        let runtime = w.spawn(Name::new("Рантайм")).id();
+        let event = |w: &World| w.get::<Mood>(petter).unwrap().get("petting_bonus").cloned();
+        pet_animal(&mut w, petter, ian, "/mob/living/basic/pet/dog/corgi/ian");
+        assert_eq!(event(&w).unwrap().mood_change, 3.0);
+        pet_animal(&mut w, petter, runtime, "/mob/living/basic/pet/cat/runtime");
+        let e = event(&w).unwrap();
+        assert_eq!(
+            (e.mood_change, e.description.as_str()),
+            (-1.0, "Я не люблю Рантайм! Я люблю собак!")
+        );
+    }
+
+    #[test]
+    fn a_pet_death_hurts_by_how_one_feels_about_animals() {
+        use crate::personality::Personality as P;
+        let felt = |personalities: u64| {
+            let mut event = see_death_event("Иан");
+            pet_death(personalities, &mut event, "Иан");
+            (event.mood_change, event.timeout, event.description)
+        };
+        assert_eq!(felt(0), (-2.0, 150.0, "Иан просто умер!!".to_owned()));
+        assert_eq!(felt(P::AnimalFriend.bit()).0, -12.0);
+        assert_eq!(felt(P::Compassionate.bit()).0, -8.0);
+        assert_eq!(felt(P::AnimalDisliker.bit()).0, 0.0);
     }
 
     #[test]

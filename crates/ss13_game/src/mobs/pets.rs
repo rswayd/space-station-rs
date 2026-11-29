@@ -34,6 +34,8 @@ use crate::health::Stat;
 pub const MOB_SIZE_HUMAN: u8 = 2;
 /// The pet command's `sense_radius`.
 const SENSE_RADIUS: u32 = 7;
+/// `move/set_command_target`: `can_see(parent, target, 9)`.
+const MOVE_RANGE: u32 = 9;
 /// `FIND_PARTNER_COOLDOWN`, `find_partner` `range`, `max_nearby_pop`.
 const FIND_PARTNER_COOLDOWN: f64 = 60.0;
 const PARTNER_RANGE: u32 = 7;
@@ -54,6 +56,8 @@ pub enum PetCommand {
     Attack,
     /// `play_dead`.
     PlayDead,
+    /// `move`: walk onto what the commander points at, then back to its own behaviour.
+    Move,
     /// `good_boy` (hidden): a spin and back to its own behaviour.
     GoodBoy,
 }
@@ -86,6 +90,7 @@ impl PetCommand {
             ],
             Self::Attack => &["attack", "sic", "kill", "апорт", "фас", "бить", "атак"],
             Self::PlayDead => &["play dead", "притворись мертвым", "умри"],
+            Self::Move => &["move", "walk"],
             Self::GoodBoy => &["хорош"],
         }
     }
@@ -160,7 +165,7 @@ struct TameDef {
 }
 
 /// The `tameable` components of the ported mobs (their `Initialize`/`make_tameable`).
-static TAMES: [TameDef; 9] = [
+static TAMES: [TameDef; 10] = [
     TameDef {
         root: "/mob/living/basic/vatbeast",
         foods: &[
@@ -171,6 +176,13 @@ static TAMES: [TameDef; 9] = [
         ],
         chance: 30.0,
         bonus: 0.0,
+        unique: true,
+    },
+    TameDef {
+        root: "/mob/living/basic/cow/moonicorn",
+        foods: &[super::farm::GALAXYTHISTLE],
+        chance: 25.0,
+        bonus: 15.0,
         unique: true,
     },
     TameDef {
@@ -238,6 +250,7 @@ static TAMES: [TameDef; 9] = [
 const DOG_COMMANDS: &[PetCommand] = &[
     PetCommand::Stay,
     PetCommand::Free,
+    PetCommand::Move,
     PetCommand::GoodBoy,
     PetCommand::Follow,
     PetCommand::Attack,
@@ -245,6 +258,7 @@ const DOG_COMMANDS: &[PetCommand] = &[
 ];
 const FOX_COMMANDS: &[PetCommand] = &[
     PetCommand::Stay,
+    PetCommand::Move,
     PetCommand::Free,
     PetCommand::Follow,
     PetCommand::Attack,
@@ -488,6 +502,13 @@ fn tamed(world: &mut World, mob: Entity, tamer: Entity) {
     let tamer_name = super::defense::name_of(world, tamer);
     if under(super::oneoffs::VATBEAST) {
         super::oneoffs::vatbeast_tamed(world, mob);
+    } else if under("/mob/living/basic/cow/moonicorn") {
+        super::farm::moonicorn_tamed(world, mob, tamer);
+        super::defense::emote(
+            world,
+            mob,
+            &format!("с уважением кивает, похоже, привязавшись к {tamer_name}."),
+        );
     } else if under("/mob/living/basic/cow") {
         super::defense::emote(
             world,
@@ -606,7 +627,8 @@ fn hear_commands(world: &mut World, mut cursor: Local<MessageCursor<Spoke>>) {
 }
 
 /// A friend points at something (tg `point_on_target` of `requires_pointing` commands): the
-/// attack command takes it as its target, or refuses a friend.
+/// attack command takes it as its target, or refuses a friend; the move command takes anything
+/// the pet sees within 9 tiles (`move/set_command_target`).
 fn point_commands(world: &mut World, mut cursor: Local<MessageCursor<crate::click::PointClick>>) {
     if !world.contains_resource::<Messages<crate::click::PointClick>>() {
         return;
@@ -627,20 +649,36 @@ fn point_commands(world: &mut World, mut cursor: Local<MessageCursor<crate::clic
             if !is_friend(world, pet, click.mob) || !able_to_respond(world, pet) {
                 continue;
             }
-            let attacking = world.get::<AiController>(pet).is_some_and(|c| {
-                c.bb.get(Key::ActivePetCommand) == Some(&Value::Pet(PetCommand::Attack))
-                    && c.bb.entity(Key::PetTarget) != Some(click.target)
-            });
-            if !attacking {
+            let Some(command) = world.get::<AiController>(pet).and_then(|c| {
+                match c.bb.get(Key::ActivePetCommand) {
+                    Some(&Value::Pet(command @ (PetCommand::Attack | PetCommand::Move)))
+                        if c.bb.entity(Key::PetTarget) != Some(click.target) =>
+                    {
+                        Some(command)
+                    }
+                    _ => None,
+                }
+            }) else {
                 continue;
-            }
+            };
             let (Some(&at), Some(&to)) = (
                 world.get::<TilePos>(pet),
                 world.get::<TilePos>(click.target),
             ) else {
                 continue;
             };
-            if !super::ai::behaviors::can_see(world, at, to, SENSE_RADIUS) {
+            let radius = if command == PetCommand::Move {
+                MOVE_RANGE
+            } else {
+                SENSE_RADIUS
+            };
+            if !super::ai::behaviors::can_see(world, at, to, radius) {
+                continue;
+            }
+            if command == PetCommand::Move {
+                if let Some(mut c) = world.get_mut::<AiController>(pet) {
+                    c.bb.set(Key::PetTarget, Value::Entity(click.target));
+                }
                 continue;
             }
             // `attack/set_command_target`: the pet targeting strategy (`basic/not_friends`).
@@ -802,6 +840,10 @@ mod tests {
         assert!(PetCommand::Follow.heard_in("ко мне, мальчик", "Иан", Gender::Male));
         assert!(PetCommand::Attack.heard_in("Фас его!", "Иан", Gender::Male));
         assert!(!PetCommand::Attack.heard_in("привет", "Иан", Gender::Male));
+        assert!(PetCommand::Move.heard_in("Ренальт, MOVE", "Ренальт", Gender::Male));
+        assert!(
+            FOX_COMMANDS.contains(&PetCommand::Move) && DOG_COMMANDS.contains(&PetCommand::Move)
+        );
         assert!(PetCommand::GoodBoy.heard_in("Good Ian!", "Ian", Gender::Male));
         assert!(PetCommand::GoodBoy.heard_in("good boy", "Ian", Gender::Male));
         assert!(!PetCommand::GoodBoy.heard_in("good boy", "Lisa", Gender::Female));

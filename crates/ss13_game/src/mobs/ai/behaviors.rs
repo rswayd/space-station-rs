@@ -51,6 +51,12 @@ pub enum Strategy {
     Bee,
     /// `basic/cultist` (cult pets): anyone alive who is no cultist nor a cult mob.
     Cultist,
+    /// `basic/of_size/ours_or_smaller` with `BB_ALWAYS_IGNORE_FACTION` (foxes): a living mob
+    /// no bigger than the mob.
+    OursOrSmaller,
+    /// `basic/allow_items/moonicorn`: `basic`, never someone holding a galaxythistle (what tames
+    /// it).
+    Moonicorn,
 }
 
 impl Strategy {
@@ -92,6 +98,16 @@ impl Strategy {
                     && stat != Stat::Dead
             }
             Self::IgnoreFaction => stat != Stat::Dead,
+            Self::OursOrSmaller => {
+                stat != Stat::Dead
+                    && crate::mobs::pets::mob_size(world, target)
+                        <= crate::mobs::pets::mob_size(world, ctx.pawn)
+            }
+            Self::Moonicorn => {
+                (ignore_faction || !crate::mobs::same_faction(world, ctx.pawn, target))
+                    && stat != Stat::Dead
+                    && !crate::mobs::farm::holding_galaxythistle(world, target)
+            }
             Self::Cultist => {
                 stat != Stat::Dead && !crate::mobs::cult_pets::is_cultist_or_cult_mob(world, target)
             }

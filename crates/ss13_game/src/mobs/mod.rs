@@ -26,6 +26,7 @@
 
 pub mod ai;
 pub mod bees;
+pub mod collar;
 pub mod constructs;
 pub mod critters;
 pub mod cult_pets;
@@ -69,6 +70,8 @@ use crate::health::{DEFAULT_MESSAGE_RANGE, DamageType, Health, HealthSystems, St
 /// `DEL_ON_DEATH`, `FLIP_ON_DEATH`, `REMAIN_DENSE_WHILE_DEAD` (`basic_mob_flags`).
 pub const DEL_ON_DEATH: u32 = 1 << 0;
 pub const REMAIN_DENSE_WHILE_DEAD: u32 = 1 << 2;
+/// `SENDS_DEATH_MOODLETS` (pets and gondolas).
+pub const SENDS_DEATH_MOODLETS: u32 = 1 << 6;
 /// `BODYTEMP_NORMAL`, `BODYTEMP_DIVISOR`, `BODYTEMP_COOLING_MAX`, `BODYTEMP_HEATING_MAX`.
 const BODYTEMP_NORMAL: f64 = 310.15;
 const BODYTEMP_DIVISOR: f64 = 16.0;
@@ -173,6 +176,7 @@ impl Plugin for MobsServerPlugin {
         defense::build(app);
         ai::build(app);
         farm::build(app);
+        collar::build(app);
         pets::build(app);
         parrot::build(app);
         critters::build(app);
@@ -339,6 +343,7 @@ fn attach(world: &mut World, entity: Entity) {
     // Gender first: a goat's udder depends on it.
     pets::attach(world, entity, &def);
     farm::attach(world, entity, &def);
+    collar::attach(world, entity, &def);
     parrot::attach(world, entity, &def);
     critters::attach(world, entity, &def);
     ranged::attach(world, entity, &def);
@@ -359,7 +364,7 @@ fn attach(world: &mut World, entity: Entity) {
     set_look(world, entity, false);
 }
 
-/// `icon_living` or `icon_dead`, with the carp's mouth layer.
+/// `icon_living` or `icon_dead`, with the carp's mouth layer and a pet's collar.
 pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     let Some(basic) = world.get::<BasicMob>(entity).cloned() else {
         return;
@@ -370,14 +375,19 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
         &basic.icon_living
     };
     set_icon_state(world, entity, &basic.def.icon, state);
-    if !basic.mouth {
+    let collared = world.get::<collar::Collared>(entity).is_some();
+    if !basic.mouth && !collared {
         return;
     }
     let mouth = world
         .get_resource::<IconIndex>()
-        .and_then(|i| i.get(&basic.def.icon, &format!("{state}_mouth")));
+        .and_then(|i| i.get(&basic.def.icon, &format!("{state}_mouth")))
+        .filter(|_| basic.mouth);
+    let collar = collar::overlays(world, entity, dead);
     if let Some(mut appearance) = world.get_mut::<Appearance>(entity) {
         appearance.overlays = mouth
+            .into_iter()
+            .chain(collar)
             .map(|icon_state| ss13_shared::Overlay {
                 icon_state,
                 dir: None,
@@ -387,7 +397,6 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
                 only_dirs: 0,
                 rotation: 0,
             })
-            .into_iter()
             .collect();
     }
 }
@@ -594,6 +603,13 @@ fn death(world: &mut World, mob: Entity, basic: &BasicMob) {
             clients,
             message: ss13_chat::server::emote_message(&name, &text),
         });
+    }
+    // `/mob/living/basic/send_death_moodlets`.
+    if def.basic_mob_flags & SENDS_DEATH_MOODLETS != 0
+        && world.contains_resource::<ss13_world::SpatialIndex>()
+        && world.contains_resource::<Time>()
+    {
+        crate::mood::send_death_moodlets(world, mob, pos);
     }
     lavaland::on_death(world, mob, def, pos);
     megafauna::on_death(world, mob, pos);

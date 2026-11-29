@@ -58,7 +58,8 @@ mod tests;
 
 use afflictions::*;
 pub use afflictions::{
-    allergic_reagents, allergy_string, food_allergy_reaction, pick_medicine_allergies,
+    allergic_reagents, allergy_string, check_allergic_reaction, food_allergy_reaction,
+    pick_medicine_allergies,
 };
 pub use defs::{BLACKLIST, NEARSIGHTED_GLASSES, OPTIONS, QUIRKS};
 use effects::*;

@@ -883,6 +883,19 @@ fn thick_covered(world: &World, mob: Entity, parts: u32) -> bool {
     covered & parts == parts
 }
 
+/// `/obj/structure/spacevine/eat`: Toxicity's `on_eat` (20 toxin to an eater that is not
+/// vine-immune), then the vine is gone.
+pub fn eat(world: &mut World, e: Entity, eater: Entity) {
+    let Some(vine) = world.get::<Vine>(e).cloned() else {
+        return;
+    };
+    if vine.mutations.has(Mutation::Toxicity) && !crate::mobs::jungle::is_vine_immune(world, eater)
+    {
+        hurt(world, eater, DamageType::Tox, 20.0);
+    }
+    destroy_vine(world, e);
+}
+
 /// `on_cross` of a vine's mutations for a living mob stepping on it.
 pub fn on_cross(world: &mut World, e: Entity, mob: Entity) {
     let Some(vine) = world.get::<Vine>(e).cloned() else {

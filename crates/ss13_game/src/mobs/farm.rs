@@ -18,15 +18,24 @@
 //!   reagent (`get_random_reagent_id`); a hand out of combat mode on it while it is conscious
 //!   gives that hand's owner 500 experience of a random skill, and it vanishes in smoke
 //!   ([`wisdom_touch`]).
-// shortcut: the moonicorn's own milk is plain milk; the wisdom cow's skill is one of the ported
-// skills (`crate::skills::Skill::ALL`); no riding a tamed cow; eggs are not heated or incubated
-// (tg only needs a turf).
+//! - The moonicorn ([`Moonicorn`]) gives `mushroomhallucinogen`, eats and is tamed by
+//!   galaxythistle, attacks whoever does not hold one (`Strategy::Moonicorn`), injects 5 u of
+//!   pax with every landed hit (`venomous`, through any clothing), grows fairy grass on every
+//!   tile it steps on (`movement_turf_changer`) and, tamed, takes its tamer's factions.
+//! - Goats ([`Goat`]) eat the vines, glowshrooms and flower buds they walk onto or forage
+//!   (`eat_plant`: a vine with its `on_eat`, a bud 30-50 damage, a glowshroom gone, 10% "Nom"),
+//!   take a 20-brute chomp out of plant mobs instead of hitting them (a pod person loses a random
+//!   limb), and get an evil gleam in the eye when attacked (once per 20 s).
+// shortcut: the wisdom cow's skill is one of the ported skills (`crate::skills::Skill::ALL`);
+// eggs are not heated or incubated (tg only needs a turf).
 
 use bevy::prelude::*;
+use ss13_chat::capitalize;
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::mobs::MobDef;
 use ss13_shared::chat::Span;
 use ss13_shared::{Appearance, TilePos};
+use ss13_world::Moved;
 
 use super::BasicMob;
 use super::ai::{AiController, Key, Value};
@@ -55,6 +64,30 @@ pub const WISDOM_COW: &str = "/mob/living/basic/cow/wisdom";
 /// `granted_experience` default.
 const WISDOM_EXPERIENCE: f32 = 500.0;
 const GOAT: &str = "/mob/living/basic/goat";
+const MOONICORN: &str = "/mob/living/basic/cow/moonicorn";
+/// `/mob/living/basic/cow/moonicorn` `milked_reagent`.
+const MOONICORN_MILK: &str = "/datum/reagent/drug/mushroomhallucinogen";
+/// Its `food_types` (and what tames it, `crate::mobs::pets`).
+pub const GALAXYTHISTLE: &str = "/obj/item/food/grown/galaxythistle";
+/// Its `venomous` reagent and amount.
+const PAX: &str = "/datum/reagent/pax";
+const PAX_UNITS: f32 = 5.0;
+/// Its `movement_turf_changer` turf.
+const FAIRY_GRASS: &str = "/turf/open/floor/grass/fairy";
+/// `/mob/living/basic/goat` `edibles`.
+const GLOWSHROOM: &str = "/obj/structure/glowshroom";
+/// `gleam_delay`.
+const GLEAM_DELAY: f64 = 20.0;
+/// The `MOB_PLANT` basic mobs (`mob_biotypes` of their types).
+const PLANT_MOBS: [&str; 7] = [
+    "/mob/living/basic/tree",
+    "/mob/living/basic/mushroom",
+    "/mob/living/basic/killer_tomato",
+    "/mob/living/basic/turtle",
+    "/mob/living/basic/venus_human_trap",
+    "/mob/living/basic/seedling",
+    "/mob/living/basic/clown/banana",
+];
 const CHICKEN: &str = "/mob/living/basic/chicken";
 const CHICK: &str = "/mob/living/basic/chick";
 const ORGANIC_EGG: &str = "/obj/item/food/egg/organic";
@@ -112,6 +145,16 @@ pub struct Growth {
     pub into: &'static str,
 }
 
+/// `/mob/living/basic/cow/moonicorn`.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moonicorn;
+
+/// `/mob/living/basic/goat` with its `gleam_cooldown`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Goat {
+    pub gleam_ready_at: f64,
+}
+
 /// A timed farm action ([`crate::construction::Job::Fauna`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FarmJob {
@@ -129,8 +172,10 @@ struct FarmClock {
 
 pub(super) fn build(app: &mut App) {
     use crate::click_handlers::{AddClickHandler, ClickPhase};
-    app.init_resource::<FarmClock>()
-        .add_systems(Update, process.after(crate::health::HealthSystems));
+    app.init_resource::<FarmClock>().add_systems(
+        Update,
+        (process.after(crate::health::HealthSystems), on_moved),
+    );
     // A hen eats wheat from the hand (before `food::item_interaction` takes food on mobs).
     app.add_click_handler(ClickPhase::HeldOnTarget, 3260, feed_egg_layer);
     // A cup milks an udder; a turtle drinks nutrients (before `chem::item_interaction`).
@@ -146,12 +191,22 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
     if is_under(path, COW) || (is_under(path, GOAT) && female) {
         let reagent = if is_under(path, WISDOM_COW) {
             random_reagent(world).unwrap_or_else(|| MILK.to_owned())
+        } else if is_under(path, MOONICORN) {
+            MOONICORN_MILK.to_owned()
         } else {
             MILK.to_owned()
         };
         world.entity_mut(mob).insert(Udder {
             reagent,
             volume: UDDER_START,
+        });
+    }
+    if is_under(path, MOONICORN) {
+        world.entity_mut(mob).insert(Moonicorn);
+    }
+    if is_under(path, GOAT) {
+        world.entity_mut(mob).insert(Goat {
+            gleam_ready_at: 0.0,
         });
     }
     if is_under(path, WISDOM_COW) {
@@ -248,6 +303,185 @@ pub fn wisdom_touch(world: &mut World, user: Entity, cow: Entity) -> bool {
     }
     world.despawn(cow);
     true
+}
+
+/// `is_holding_item_of_type(/obj/item/food/grown/galaxythistle)`.
+pub fn holding_galaxythistle(world: &World, mob: Entity) -> bool {
+    world
+        .get::<crate::inventory::Inventory>(mob)
+        .is_some_and(|inv| {
+            inv.hands.iter().flatten().any(|&item| {
+                world
+                    .get::<ss13_mapload::DmItem>(item)
+                    .is_some_and(|i| is_under(&i.path, GALAXYTHISTLE))
+            })
+        })
+}
+
+/// The moonicorn's `venomous` pax after a landed hit (`INJECT_CHECK_PENETRATE_THICK`).
+pub fn after_melee(world: &mut World, attacker: Entity, target: Entity) {
+    if world.get::<Moonicorn>(attacker).is_none()
+        || world.get::<Stat>(target).is_none_or(|s| *s == Stat::Dead)
+    {
+        return;
+    }
+    crate::medical::cyberimps::add_blood_reagent(world, target, PAX, PAX_UNITS);
+}
+
+/// `moonicorn/tamed`: `APPLY_FACTION_AND_ALLIES_FROM(src, tamer)` (its allies are the friends
+/// list `tameable` already fills).
+pub fn moonicorn_tamed(world: &mut World, cow: Entity, tamer: Entity) {
+    let factions = world
+        .get::<super::Faction>(tamer)
+        .map_or_else(|| vec![super::Faction::NEUTRAL.to_owned()], |f| f.0.clone());
+    if let Some(mut own) = world.get_mut::<super::Faction>(cow) {
+        for f in factions {
+            if !own.0.contains(&f) {
+                own.0.push(f);
+            }
+        }
+    }
+}
+
+/// `goat/on_pre_attack` on a living target: a plant mob loses a big chomp (20 brute, a pod
+/// person a random limb) instead of being hit. True when it took the attack.
+pub fn goat_pre_melee(world: &mut World, goat: Entity, target: Entity) -> bool {
+    if world.get::<Goat>(goat).is_none() || !is_plant_mob(world, target) {
+        return false;
+    }
+    super::defense::hurt(world, target, crate::health::DamageType::Brute, 20.0, None);
+    let mut rng = CombatRng(world.resource::<CombatRng>().0);
+    let volume = rng.range(30, 50) as f32;
+    let zone = crate::zone::BodyZone::ALL[rng.range(0, 5) as usize];
+    world.resource_mut::<CombatRng>().0 = rng.0;
+    if let Some(&pos) = world.get::<TilePos>(goat) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, "sound/items/eatfood.ogg", volume, true),
+        );
+    }
+    let human = world.get::<crate::human::HumanLook>(target).is_some();
+    let part = if human {
+        crate::medical::bodyparts::dismember(world, target, zone, false);
+        zone.ru().0
+    } else {
+        "body"
+    };
+    let name = capitalize(&super::defense::name_of(world, goat));
+    let victim = super::defense::name_of(world, target);
+    crate::chem::visible(
+        world,
+        target,
+        &format!("{name} takes a big chomp out of your {part}!"),
+        &format!("{name} takes a big chomp out of {victim}!"),
+        Span::Warning,
+    );
+    true
+}
+
+/// `mob_biotypes & MOB_PLANT`: a pod person, or one of the plant basic mobs.
+pub(crate) fn is_plant_mob(world: &World, mob: Entity) -> bool {
+    if let Some(b) = world.get::<BasicMob>(mob) {
+        return PLANT_MOBS.iter().any(|root| is_under(&b.def.path, root));
+    }
+    world.get::<crate::human::HumanLook>(mob).is_some()
+        && crate::species::def_of(world, mob).biotypes & crate::species::biotype::PLANT != 0
+}
+
+/// `goat/eat_plant` on one of its `edibles`; false for anything else.
+pub fn goat_eat(world: &mut World, goat: Entity, plant: Entity) -> bool {
+    let path = crate::construction::path_of(world, plant).unwrap_or_default();
+    if world
+        .get::<crate::events::space_vines::Vine>(plant)
+        .is_some()
+    {
+        crate::events::space_vines::eat(world, plant, goat);
+    } else if is_under(&path, crate::events::space_vines::FLOWER_BUD) {
+        let damage = world.resource_mut::<CombatRng>().range(30, 50) as f32;
+        crate::obj_damage::take_damage(world, plant, damage, crate::health::DamageType::Brute);
+    } else if is_under(&path, GLOWSHROOM) {
+        world.despawn(plant);
+    } else {
+        return false;
+    }
+    let mut rng = CombatRng(world.resource::<CombatRng>().0);
+    let nom = rng.chance(10.0);
+    let volume = rng.range(30, 50) as f32;
+    world.resource_mut::<CombatRng>().0 = rng.0;
+    if nom {
+        super::megafauna::say(world, goat, "Nom");
+        if let Some(&pos) = world.get::<TilePos>(goat) {
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(pos, "sound/items/eatfood.ogg", volume, true),
+            );
+        }
+    }
+    true
+}
+
+/// `goat/on_attacked`: an evil gleam, once per `gleam_delay`.
+pub fn on_attacked(world: &mut World, victim: Entity) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Some(mut goat) = world.get_mut::<Goat>(victim) else {
+        return;
+    };
+    if now < goat.gleam_ready_at {
+        return;
+    }
+    goat.gleam_ready_at = now + GLEAM_DELAY;
+    let name = capitalize(&super::defense::name_of(world, victim));
+    let text = format!("{name} gets an evil-looking gleam in its eye.");
+    crate::chem::visible(world, victim, &text, &text, Span::Danger);
+}
+
+/// Steps of goats (`goat/on_move`: the edibles on the new tile) and moonicorns
+/// (`movement_turf_changer`: fairy grass under them).
+// Cost: per step, one component lookup; a goat's or moonicorn's step looks at its tile.
+fn on_moved(world: &mut World, mut cursor: Local<bevy::ecs::message::MessageCursor<Moved>>) {
+    if !world.contains_resource::<Messages<Moved>>() {
+        return;
+    }
+    let moved: Vec<Moved> = cursor
+        .read(world.resource::<Messages<Moved>>())
+        .copied()
+        .filter(|m| {
+            world.get::<Goat>(m.entity).is_some() || world.get::<Moonicorn>(m.entity).is_some()
+        })
+        .collect();
+    for m in moved {
+        if world.get::<Stat>(m.entity).is_none_or(|s| *s == Stat::Dead) {
+            continue;
+        }
+        if world.get::<Moonicorn>(m.entity).is_some() {
+            grow_fairy_grass(world, m.to);
+            continue;
+        }
+        let here: Vec<Entity> = world
+            .resource::<ss13_world::SpatialIndex>()
+            .on_tile(m.to)
+            .to_vec();
+        for plant in here {
+            if plant != m.entity && world.get_entity(plant).is_ok() {
+                goat_eat(world, m.entity, plant);
+            }
+        }
+    }
+}
+
+/// `movement_turf_changer/on_moved`: not over fairy grass already nor a groundless turf.
+fn grow_fairy_grass(world: &mut World, pos: TilePos) {
+    let Some(turf) = crate::construction::turf_at(world, pos) else {
+        return;
+    };
+    let groundless = world
+        .get::<ss13_mapload::undertile::DmTurf>(turf)
+        .is_some_and(|t| t.groundless);
+    let fairy =
+        crate::construction::path_of(world, turf).is_some_and(|p| is_under(&p, FAIRY_GRASS));
+    if !groundless && !fairy {
+        crate::construction::place_on_top(world, pos, FAIRY_GRASS, true);
+    }
 }
 
 /// Tipped over (tg `TRAIT_IMMOBILIZED` from `TIPPED_OVER`): no steps.
@@ -837,5 +1071,54 @@ mod tests {
         let hits = (0..10_000).filter(|_| spt_prob(&mut rng, 1.5, 2.0)).count();
         // 1 - 0.985^2 = 2.98%.
         assert!((250..350).contains(&hits), "{hits}");
+    }
+
+    #[test]
+    fn a_goat_eats_its_edibles_and_gleams_once_per_delay() {
+        let mut w = world();
+        let goat = w
+            .spawn((
+                Goat {
+                    gleam_ready_at: 0.0,
+                },
+                Stat::Conscious,
+            ))
+            .id();
+        let obj = |path: &str| ss13_mapload::DmObj {
+            path: path.to_owned(),
+            ..Default::default()
+        };
+        let shroom = w.spawn(obj(GLOWSHROOM)).id();
+        let table = w.spawn(obj("/obj/structure/table")).id();
+        assert!(goat_eat(&mut w, goat, shroom));
+        assert!(w.get_entity(shroom).is_err(), "the glowshroom is eaten");
+        assert!(!goat_eat(&mut w, goat, table));
+        assert!(w.get_entity(table).is_ok());
+        on_attacked(&mut w, goat);
+        assert_eq!(w.get::<Goat>(goat).unwrap().gleam_ready_at, GLEAM_DELAY);
+        w.get_mut::<Goat>(goat).unwrap().gleam_ready_at = 5.0;
+        on_attacked(&mut w, goat);
+        assert_eq!(
+            w.get::<Goat>(goat).unwrap().gleam_ready_at,
+            5.0,
+            "still cooling down"
+        );
+    }
+
+    #[test]
+    fn a_galaxythistle_in_hand_is_seen() {
+        let mut w = world();
+        let thistle = w
+            .spawn(ss13_mapload::DmItem {
+                path: GALAXYTHISTLE.to_owned(),
+                ..Default::default()
+            })
+            .id();
+        let mut inventory = crate::inventory::Inventory::default();
+        let holder = w.spawn_empty().id();
+        assert!(!holding_galaxythistle(&w, holder));
+        inventory.hands[1] = Some(thistle);
+        w.entity_mut(holder).insert(inventory);
+        assert!(holding_galaxythistle(&w, holder));
     }
 }

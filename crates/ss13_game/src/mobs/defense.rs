@@ -257,7 +257,7 @@ fn attacked_by_humans(
                         others: format!("{} {cont} {mob_name}.", capitalize(&user_name)),
                     },
                 );
-                pet_bonus(world, mob, &basic);
+                pet_bonus(world, user, mob, mob_stat, &basic);
                 super::parrot::on_pet(world, mob);
                 super::oneoffs::festivus_touch(world, mob);
             }
@@ -292,30 +292,73 @@ fn attacked_by_humans(
     }
 }
 
-/// tg `pet_bonus`: one time in three the pet does its emote (`/datum/emote/...` messages in
-/// BandaStation's `ru_emotes.toml` translation).
-fn pet_bonus(world: &mut World, mob: Entity, basic: &BasicMob) {
+/// The mobs that `AddElement(/datum/element/pet_bonus, emote)`, most specific first, with
+/// their emote's message (BandaStation's `ru_emotes.toml` translation; `None`: no emote).
+const PET_BONUS: [(&str, Option<&str>); 22] = [
+    ("/mob/living/basic/roro", Some("warbles happily!")),
+    ("/mob/living/basic/ant", Some("радостно щёлкает!")),
+    ("/mob/living/basic/carp/pet", Some("булькает!")),
+    ("/mob/living/basic/carp/passive", Some("булькает!")),
+    (
+        "/mob/living/basic/spider/giant/sgt_araneus",
+        Some("щёлкает жвалами."),
+    ),
+    ("/mob/living/basic/sloth", Some("медленно улыбается!")),
+    ("/mob/living/basic/pet/fox", Some("радостно тявкает!")),
+    ("/mob/living/basic/pet/gondola", Some("улыбается.")),
+    ("/mob/living/basic/pet/penguin", Some("радостно гудит!")),
+    ("/mob/living/basic/pet/cat", Some("purrs.")),
+    ("/mob/living/basic/parrot", None),
+    ("/mob/living/basic/pet/dog", Some("радостно гавкает!")),
+    ("/mob/living/basic/pony", Some("ржёт.")),
+    ("/mob/living/basic/pig", Some("хрюкает!")),
+    (
+        "/mob/living/basic/rabbit",
+        Some("радостно скачет на месте!"),
+    ),
+    ("/mob/living/basic/cow", Some("радостно мычит!")),
+    ("/mob/living/basic/chick", Some("чирикает!")),
+    ("/mob/living/basic/chicken", Some("радостно кудахтает!")),
+    (
+        "/mob/living/basic/mining/lobstrosity/juvenile",
+        Some("приятно щёлкает жвалами!"),
+    ),
+    (
+        "/mob/living/basic/lizard",
+        Some("удовлетворенно высовывает язык!"),
+    ),
+    ("/mob/living/basic/mouse/brown/tom", Some("пищит!")),
+    ("/mob/living/basic/mothroach", Some("пищит!")),
+];
+
+/// tg `pet_bonus/on_attack_hand`: a heart over a pet that is not unconscious, its emote one
+/// time in three, and the petter's `pet_animal` moodlet.
+fn pet_bonus(world: &mut World, user: Entity, mob: Entity, stat: Stat, basic: &BasicMob) {
     let path = basic.def.path.as_str();
     let under = |root: &str| ss13_mapload::fidelity::is_under(path, root);
-    let text = if under("/mob/living/basic/pet/dog") {
-        "радостно гавкает!"
-    } else if under("/mob/living/basic/pet/fox") {
-        "радостно тявкает!"
-    } else if under("/mob/living/basic/pet/cat") {
-        "purrs."
-    } else if under("/mob/living/basic/mouse") {
-        "пищит!"
-    } else if under("/mob/living/basic/carp") {
-        "булькает!"
-    } else {
+    let Some(text) = PET_BONUS.iter().find(|(root, _)| under(root)).map(|e| e.1) else {
         return;
     };
+    if stat == Stat::HardCrit {
+        return;
+    }
     let mut rng = CombatRng(world.resource::<CombatRng>().0);
     let roll = rng.chance(33.0);
+    let offset = [0, 0].map(|_: i16| rng.range(0, 8) as i16 - 4);
     world.resource_mut::<CombatRng>().0 = rng.0;
-    if roll {
+    if let Some(&pos) = world.get::<TilePos>(mob) {
+        let heart = crate::effects::temp_visual::Visual {
+            offset,
+            ..crate::effects::temp_visual::Visual::new("icons/mob/simple/animal.dmi", "heart", 2.5)
+        };
+        crate::effects::temp_visual::spawn(world, pos, heart);
+    }
+    if let Some(text) = text
+        && roll
+    {
         emote(world, mob, text);
     }
+    crate::mood::pet_animal(world, user, mob, path);
 }
 
 /// tg `manual_emote` / `emote`: `<b>Name</b> text` to everyone in view.
@@ -363,11 +406,12 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
         facing.set_if_neq(ss13_shared::Facing(dir));
     }
     // `COMSIG_HOSTILE_PRE_ATTACKINGTARGET`: constructs repair constructs, illusions replicate,
-    // shove or spare their original, suicide frogs blow up.
+    // shove or spare their original, suicide frogs blow up, goats chomp plant mobs.
     if super::constructs::healing_touch(world, attacker, target)
         || super::illusion::on_preattack(world, attacker, target)
         || super::oneoffs::pre_melee(world, attacker, target)
         || super::jungle::pre_melee(world, attacker, target)
+        || super::farm::goat_pre_melee(world, attacker, target)
     {
         // A suicide frog is gone with its blast.
         if let Ok(mut e) = world.get_entity_mut(attacker) {
@@ -434,6 +478,7 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
     super::gorilla::after_melee(world, attacker, target);
     super::bees::after_melee(world, attacker, target);
     super::jungle::after_melee(world, attacker, target);
+    super::farm::after_melee(world, attacker, target);
     true
 }
 
