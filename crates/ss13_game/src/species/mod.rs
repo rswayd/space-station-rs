@@ -1982,11 +1982,17 @@ mod tests {
         let human = world.spawn(Species(SpeciesId::Human)).id();
         assert!(crate::multiz::flies(&world, spirit));
         assert!(!crate::multiz::flies(&world, human));
+        // `/obj/item/organ/brain`'s own, then the felinid brain's.
+        let brain = [Trait::AdvancedToolUser, Trait::Literate, Trait::CanStrip];
+        assert_eq!(organ_traits("/obj/item/organ/brain"), brain);
         assert_eq!(
             organ_traits("/obj/item/organ/brain/felinid"),
-            [Trait::CatlikeInstinct, Trait::WaterHater]
+            [
+                brain.as_slice(),
+                &[Trait::CatlikeInstinct, Trait::WaterHater]
+            ]
+            .concat()
         );
-        assert!(organ_traits("/obj/item/organ/brain").is_empty());
     }
 
     #[test]

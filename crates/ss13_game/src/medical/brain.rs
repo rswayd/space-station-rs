@@ -435,7 +435,7 @@ pub(super) fn removed(world: &mut World, brain: Entity) {
 }
 
 /// `brain/abductor/handle_peanut_butter`: a grey brain loves peanut butter.
-pub(super) fn metabolized(
+pub(crate) fn metabolized(
     world: &mut World,
     chem: &ss13_reagents::Chemistry,
     mob: Entity,

@@ -466,7 +466,7 @@ fn contents_life(world: &mut World, mob: Entity, stomach: Entity, secs: f32) {
     let fired = world
         .get_resource::<crate::breath::MobsClock>()
         .map_or(0, |c| c.times_fired);
-    if fired % 3 != 0 || world.get::<CutOpen>(stomach).is_none() {
+    if !fired.is_multiple_of(3) || world.get::<CutOpen>(stomach).is_none() {
         return;
     }
     let items = contents(world, mob);
