@@ -5,7 +5,8 @@
 //! - Statues (and mannequins, which are statues): `unobserved_actor` with
 //!   `NO_OBSERVED_MOVEMENT | NO_OBSERVED_ATTACKS`: while a living player that is not blind and not
 //!   itself a statue (`TRAIT_UNOBSERVANT`) sees it within 7 tiles on a lit tile (static lumcount
-//!   0.1 or more), it can neither step nor attack ([`Observed`], kept up every tick). The AI
+//!   0.1 or more), it can neither step, turn nor attack ([`Observed`], kept up every tick);
+//!   its player's tries get "something can see you!" once a second. The AI
 //!   smashes lit lights in view and claws whoever it finds. Players get "Flicker Lights"
 //!   (every lit fixture within 14 flickers, 30 s) and "Blindness" (everyone else within 14 is
 //!   blind for 8 s, 1 min). Frosty leaves a geladikinesis injector.
@@ -22,7 +23,7 @@
 //!   of the gibbed host and, when the slug is dead, its player becomes it, a changeling.
 //! - Flesh spider: its bite injects 5 u of hunter spider toxin; 3 s after its last hurt it
 //!   regenerates 15 brute a second; it leaves bubblegum blood on 5% of its steps.
-// shortcut: no observed balloon alert or turning lock; no rat spit (licking food), cheese
+// shortcut: no rat spit (licking food), cheese
 // eating, door prying, poster tearing or ventcrawl toggles of the rat abilities; the headslug's
 // egg cannot be cut out (no `removal_time`) and gives no DNA profile or lesser form; the flesh
 // spider lays no webs (no web abilities are ported) and has no stamina or `web_walker` speed.
@@ -68,6 +69,8 @@ const OBSERVE_RANGE: u32 = 7;
 const DARK_LUMCOUNT: f32 = 0.1;
 /// `flicker_lights`, `blindness`: `aoe_radius`, `cooldown_time`; the blindness.
 const STATUE_SPELL_RADIUS: u32 = 14;
+/// `unobserved_actor` `message_cooldown`.
+const SEEN_ALERT_COOLDOWN: f64 = 1.0;
 const FLICKER_COOLDOWN: f64 = 30.0;
 const BLIND_COOLDOWN: f64 = 60.0;
 const BLIND_SECS: f32 = 8.0;
@@ -105,11 +108,13 @@ const RIOT_ID: &str = "regal_rat:riot";
 pub struct Statue {
     flicker_ready: f64,
     blind_ready: f64,
+    /// `message_cooldown` of the "something can see you!" balloon.
+    alert_ready: f64,
 }
 
-/// The statue is being seen: it can neither move nor attack.
+/// The statue is being seen: it can neither move, turn nor attack. Holds its facing then.
 #[derive(Component, Clone, Copy, Debug, Default)]
-pub struct Observed;
+pub struct Observed(Option<ss13_shared::Dir>);
 
 /// The regal rat's abilities and title.
 #[derive(Component, Clone, Debug, Default)]
@@ -152,9 +157,13 @@ pub(super) fn build(app: &mut App) {
         .add_systems(
             Update,
             (
-                update_observed,
+                (observed_steps, update_observed).chain(),
                 (fauna_tick, blood_walk, logins).after(crate::health::HealthSystems),
             ),
+        )
+        .add_systems(
+            PostUpdate,
+            hold_facing.before(ss13_net::server::NetServerSystems::Send),
         )
         .add_systems(Update, trigger_buttons.in_set(UiSystems::Handle))
         .add_systems(
@@ -174,6 +183,11 @@ fn fauna_clicks(world: &mut World, mut clicks: Local<MessageCursor<crate::click:
         .collect();
     for click in clicks {
         let (mob, target) = (click.mob, click.target);
+        // `on_tried_attack` of a seen statue.
+        if observed(world, mob) && !click.modifiers.right && mob != target {
+            seen_alert(world, mob);
+            continue;
+        }
         let ours = world.get_entity(mob).is_ok_and(|e| {
             e.contains::<Statue>()
                 || e.contains::<RegalRat>()
@@ -330,13 +344,61 @@ fn update_observed(world: &mut World) {
         let seen =
             world.get::<Stat>(statue) == Some(&Stat::Conscious) && can_be_seen(world, statue);
         if seen != was {
+            let facing = world.get::<ss13_shared::Facing>(statue).map(|f| f.0);
             let mut e = world.entity_mut(statue);
             if seen {
-                e.insert(Observed);
+                e.insert(Observed(facing));
             } else {
                 e.remove::<Observed>();
             }
         }
+    }
+}
+
+/// `check_if_seen`'s balloon, at most once a second.
+fn seen_alert(world: &mut World, statue: Entity) {
+    let t = now(world);
+    let Some(mut s) = world.get::<Statue>(statue).copied() else {
+        return;
+    };
+    if t < s.alert_ready {
+        return;
+    }
+    s.alert_ready = t + SEEN_ALERT_COOLDOWN;
+    world.entity_mut(statue).insert(s);
+    crate::balloon::balloon_alert(world, statue, statue, "something can see you!");
+}
+
+/// `on_tried_move` of a player's seen statue (its steps are dropped in `forward_moves`).
+fn observed_steps(
+    world: &mut World,
+    mut intents: Local<MessageCursor<ss13_net::server::IntentReceived>>,
+) {
+    let tried: Vec<Entity> = intents
+        .read(world.resource::<Messages<ss13_net::server::IntentReceived>>())
+        .filter(|i| matches!(i.intent, ss13_shared::protocol::ClientIntent::Move { .. }))
+        .filter_map(|i| world.resource::<crate::server::Players>().mob(i.client))
+        .filter(|&mob| observed(world, mob))
+        .collect();
+    for statue in tried {
+        seen_alert(world, statue);
+    }
+}
+
+/// `on_tried_turn` (`COMPONENT_ATOM_BLOCK_DIR_CHANGE`): a seen statue keeps the facing it had
+/// when it was first seen, whatever turned it this tick.
+// Cost: per tick, one pass over the seen statues (a handful at most).
+fn hold_facing(world: &mut World) {
+    let turned: Vec<(Entity, ss13_shared::Dir)> = world
+        .query::<(Entity, &Observed, &ss13_shared::Facing)>()
+        .iter(world)
+        .filter_map(|(e, o, f)| o.0.filter(|&held| held != f.0).map(|held| (e, held)))
+        .collect();
+    for (statue, held) in turned {
+        if let Some(mut f) = world.get_mut::<ss13_shared::Facing>(statue) {
+            f.0 = held;
+        }
+        seen_alert(world, statue);
     }
 }
 
@@ -1172,5 +1234,28 @@ mod tests {
         );
         assert_eq!(minion_path("/mob/living/basic/snail/angry"), None);
         assert_eq!(minion_path("/mob/living/basic/carp"), None);
+    }
+
+    /// `on_tried_turn`: a seen statue keeps its facing; an unseen one turns freely.
+    #[test]
+    fn a_seen_statue_does_not_turn() {
+        use ss13_shared::{Dir, Facing};
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let seen = world
+            .spawn((
+                Statue::default(),
+                Observed(Some(Dir::North)),
+                Facing(Dir::East),
+            ))
+            .id();
+        let free = world.spawn((Statue::default(), Facing(Dir::East))).id();
+        hold_facing(&mut world);
+        assert_eq!(world.get::<Facing>(seen), Some(&Facing(Dir::North)));
+        assert_eq!(world.get::<Facing>(free), Some(&Facing(Dir::East)));
+        assert!(
+            world.get::<Statue>(seen).unwrap().alert_ready > 0.0,
+            "it was told"
+        );
     }
 }

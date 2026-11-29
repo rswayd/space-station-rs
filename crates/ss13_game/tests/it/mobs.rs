@@ -641,3 +641,25 @@ fn a_tamed_cow_is_ridden() {
         s.get::<Vehicle>(cow).rider.is_none() && s.try_get::<AiPaused>(cow).is_none()
     });
 }
+
+/// tg `carp/tamed`: `AddElement(/datum/element/ridable, /datum/component/riding/creature/carp)`,
+/// a mount that flies in space.
+#[test]
+fn a_tamed_carp_becomes_a_space_mount() {
+    use ss13_game::mobs::riding::Ridable;
+    use ss13_game::vehicles::Vehicle;
+    let mut s = Station::start("carpmount", SWARM_MAP);
+    let carp = s.mob_of("/mob/living/basic/carp").expect("carp");
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    assert!(
+        s.try_get::<Ridable>(carp).is_none(),
+        "a wild carp is no mount"
+    );
+    ss13_game::mobs::pets::tame(s.0.server.world_mut(), carp, me);
+    s.run_for(0.2);
+    assert!(s.try_get::<Ridable>(carp).is_some());
+    let def = s.get::<Vehicle>(carp).def;
+    assert!(def.spacemove);
+    assert_eq!(def.rider_up, [13, 15, 12, 12]);
+}

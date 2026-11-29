@@ -116,8 +116,9 @@ pub enum Key {
     HeadbuttCooldown,
     FloraTarget,
     FloraCooldown,
-    /// `BB_HIVE_PARTNER`.
+    /// `BB_HIVE_PARTNER`, `BB_MACHINE_TARGET` (`crate::mobs::hivebots`).
     HivePartner,
+    MachineTarget,
     /// `ai_target_timer`'s `BB_BASIC_MOB_HAS_TARGET_TIME`: since when ([`Value::Time`]) the
     /// target in `TargetTimerOf` has been the current one (`crate::mobs::lavaland::ai`).
     TargetTimer,

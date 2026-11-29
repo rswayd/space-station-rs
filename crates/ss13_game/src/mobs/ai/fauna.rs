@@ -98,6 +98,14 @@ pub enum FaunaLeaf {
     Jungle(crate::mobs::jungle::ai::JungleLeaf),
     /// A cult pet leaf (`crate::mobs::cult_pets`).
     CultPet(crate::mobs::cult_pets::CultLeaf),
+    /// A hivebot leaf (`crate::mobs::hivebots`).
+    Hivebot(crate::mobs::hivebots::HiveLeaf),
+    /// `update_combat_targets` with its own `vision_range` (the suspicious mannequin's 14).
+    AcquireTargetWithin {
+        key: Key,
+        strategy: super::behaviors::Strategy,
+        vision: u32,
+    },
     /// `run_emote` / `perform_emote` of this emote key.
     Emote(&'static str),
     /// `face_target_or_face_initial` (mannequins).
@@ -155,6 +163,7 @@ impl FaunaLeaf {
             Self::Lavaland(leaf) => leaf.cooldown(),
             Self::Jungle(leaf) => leaf.cooldown(),
             Self::CultPet(leaf) => leaf.cooldown(),
+            Self::Hivebot(leaf) => leaf.cooldown(),
             _ => 0.0,
         }
     }
@@ -216,6 +225,9 @@ impl FaunaLeaf {
             return leaf.perform(ctx);
         }
         if let Self::CultPet(leaf) = self {
+            return leaf.perform(ctx);
+        }
+        if let Self::Hivebot(leaf) = self {
             return leaf.perform(ctx);
         }
         match *self {
@@ -318,7 +330,12 @@ impl FaunaLeaf {
             Self::HiveFlyback { key } => crate::mobs::bees::hive_flyback(ctx, key),
             Self::EnterHive { key } => crate::mobs::bees::enter_hive(ctx, key),
             // Performed above.
-            Self::Lavaland(_) | Self::Jungle(_) | Self::CultPet(_) => FAIL,
+            Self::AcquireTargetWithin {
+                key,
+                strategy,
+                vision,
+            } => super::behaviors::acquire_combat_target_within(ctx, key, strategy, vision),
+            Self::Lavaland(_) | Self::Jungle(_) | Self::CultPet(_) | Self::Hivebot(_) => FAIL,
         }
     }
 
@@ -332,6 +349,10 @@ impl FaunaLeaf {
             return;
         }
         if let Self::CultPet(leaf) = self {
+            leaf.finish(ctx);
+            return;
+        }
+        if let Self::Hivebot(leaf) = self {
             leaf.finish(ctx);
             return;
         }

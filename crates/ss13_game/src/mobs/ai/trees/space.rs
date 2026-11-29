@@ -153,9 +153,8 @@ fn stares_at_people() -> Node {
     )
 }
 
-/// `suspicious_mannequin.bt.json`: closes in and claws (while unseen: `crate::mobs::space_fauna`),
-/// screams now and then.
-// shortcut: targets within 9 tiles (tg looks 14 far).
+/// `suspicious_mannequin.bt.json`: closes in and claws (while unseen: `crate::mobs::space_fauna`)
+/// on whoever it finds within 14, screams now and then.
 fn suspicious_mannequin() -> Node {
     par(
         vec![
@@ -168,7 +167,11 @@ fn suspicious_mannequin() -> Node {
                 ),
                 fauna(FaunaLeaf::Wait),
             ]),
-            acquire(Strategy::Basic),
+            fauna(FaunaLeaf::AcquireTargetWithin {
+                key: Key::CurrentTarget,
+                strategy: Strategy::Basic,
+                vision: 14,
+            }),
             decorator(
                 Cond::KeySet(Key::CurrentTarget),
                 false,

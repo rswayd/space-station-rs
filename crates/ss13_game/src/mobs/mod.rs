@@ -35,6 +35,7 @@ pub mod eating;
 pub mod farm;
 pub mod gorilla;
 pub mod guardian;
+pub mod hivebots;
 pub mod illusion;
 pub mod jungle;
 pub mod lavaland;
@@ -45,6 +46,7 @@ pub mod parrot;
 pub mod pets;
 pub mod ranged;
 pub mod riding;
+pub mod snakes;
 pub mod space_fauna;
 pub mod spawn;
 pub mod swarming;
@@ -187,6 +189,8 @@ impl Plugin for MobsServerPlugin {
         jungle::build(app);
         megafauna::build(app);
         space_fauna::build(app);
+        snakes::build(app);
+        hivebots::build(app);
         bees::build(app);
         swarming::build(app);
         riding::build(app);
@@ -354,6 +358,8 @@ fn attach(world: &mut World, entity: Entity) {
     jungle::attach(world, entity, &def);
     megafauna::attach(world, entity, &def);
     space_fauna::attach(world, entity, &def);
+    snakes::attach(world, entity, &def);
+    hivebots::attach(world, entity, &def);
     gorilla::attach(world, entity, &def);
     bees::attach(world, entity, &def);
     swarming::attach(world, entity, &def);
@@ -364,7 +370,8 @@ fn attach(world: &mut World, entity: Entity) {
     set_look(world, entity, false);
 }
 
-/// `icon_living` or `icon_dead`, with the carp's mouth layer and a pet's collar.
+/// `icon_living` or `icon_dead`, with the carp's mouth layer, a pet's collar, a hivebot's
+/// aggro overlay and Rouge's beret.
 pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     let Some(basic) = world.get::<BasicMob>(entity).cloned() else {
         return;
@@ -376,7 +383,9 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     };
     set_icon_state(world, entity, &basic.def.icon, state);
     let collared = world.get::<collar::Collared>(entity).is_some();
-    if !basic.mouth && !collared {
+    let own = hivebots::overlays(world, entity, dead)
+        .or_else(|| snakes::overlays(world, &basic.def.path));
+    if !basic.mouth && !collared && own.is_none() {
         return;
     }
     let mouth = world
@@ -388,6 +397,7 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
         appearance.overlays = mouth
             .into_iter()
             .chain(collar)
+            .chain(own.into_iter().flatten())
             .map(|icon_state| ss13_shared::Overlay {
                 icon_state,
                 dir: None,
@@ -618,6 +628,7 @@ fn death(world: &mut World, mob: Entity, basic: &BasicMob) {
     trader::on_death(world, def, pos);
     oneoffs::on_death(world, def, pos);
     space_fauna::on_death(world, def, pos);
+    hivebots::on_death(world, mob, pos);
     bees::on_death(world, mob, pos);
     cult_pets::on_death(world, mob, pos);
     guardian::on_death(world, mob);

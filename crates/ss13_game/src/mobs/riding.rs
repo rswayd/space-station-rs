@@ -1,24 +1,26 @@
 //! Riding basic mobs (server), after tg `/datum/component/riding/creature` (`riding_mob.dm`) and
 //! `/datum/element/ridable` on mobs.
 //!
-//! - A tamed cow, pig, pony or vatbeast becomes ridable (their `tamed()` add the element):
-//!   [`Ridable`] and a [`Vehicle`] with the creature's riding numbers, so the seat, the steps,
-//!   the offsets and getting off are the ridden vehicles' (`crate::vehicles`).
+//! - A tamed cow, pig, pony, vatbeast or carp becomes ridable (their `tamed()` add the
+//!   element), a bear once a player takes it (`bear/Login`): [`Ridable`] and a [`Vehicle`] with
+//!   the creature's riding numbers, so the seat, the steps, the offsets and getting off are the
+//!   ridden vehicles' (`crate::vehicles`).
 //! - A mob drags itself onto a ridable mob next to it (`mouse_buckle_handling` ->
 //!   `user_buckle_mob` -> `is_buckle_possible`): not itself, neither buckled, the mount alive and
 //!   free, the rider not incapacitated, with a usable hand. A rider pulling its mount lets go, the
 //!   mount stops pulling.
 //! - While ridden the mount's AI is off (`RIDING_PAUSE_AI_PLANNING | RIDING_PAUSE_AI_MOVEMENT`)
 //!   and its own step delay gives way to the component's `vehicle_move_delay` (cow, pig,
-//!   vatbeast 2 ds, pony 1.5 ds); the vatbeast flies in space (`override_allow_spacemove`).
+//!   vatbeast, carp 2 ds, pony, bear 1.5 ds); the vatbeast and carp fly in space
+//!   (`override_allow_spacemove`).
 //! - The rider sits `y` pixels up per facing (`get_rider_offsets_and_layers`), the mount is drawn
 //!   above it facing south, below otherwise (`MOB_ABOVE/BELOW_PIGGYBACK_LAYER`).
 //! - `ride_check`: a mount that ends up lying throws its rider off (paralyzed 1 s, knocked down
 //!   4 s); a dead mount just drops it (`ridable/on_stat_change`).
 //!
 //! Cost: per tick, one pass over the ridable mobs (tamed ones only).
-// shortcut: no riding of wolves, spiders, goliaths (saddle and lasso), bears, carp, leapers or
-// raptors (their taming or player control is not ported), no syndicate ponies refusing anyone
+// shortcut: no riding of wolves, spiders, goliaths (saddle and lasso), leapers or raptors
+// (their taming or player control is not ported), no syndicate ponies refusing anyone
 // but their owner, no rider x offsets (the vehicles'
 // shortcut), no buckling someone else onto a mount (2 s `do_after`), no shared abilities
 // (`can_use_abilities`), no spin emote throwing the rider, no roughrider speed, no clown gallop;
@@ -36,6 +38,7 @@ use crate::health::{BodyPosition, Stat};
 use crate::medical::surgery::Buckled;
 use crate::medical::{name_of, visible};
 use crate::pull::carry::{MOB_ABOVE_PIGGYBACK_LAYER, MOB_BELOW_PIGGYBACK_LAYER};
+use crate::server::PlayerMob;
 use crate::status_effects::Incap;
 use crate::tools::Actor;
 use crate::vehicles::{Kind, RidingDef, Vehicle};
@@ -48,16 +51,25 @@ const PARENT: [(i16, i16, Option<f32>); 4] = [
     (0, 0, Some(MOB_BELOW_PIGGYBACK_LAYER)),
 ];
 
+const BEAR: &str = "/mob/living/basic/bear";
+
 /// The `/datum/component/riding/creature/*` of mob type `path`, `None` for mobs not ridden here.
 pub fn creature_def(path: &str) -> Option<RidingDef> {
     let under = |root: &str| is_under(path, root);
-    // (`vehicle_move_delay`, the rider's `y` offset, `override_allow_spacemove`).
+    // (`vehicle_move_delay`, the rider's `y` offset north, south, east, west,
+    // `override_allow_spacemove`).
     let (move_delay, up, spacemove) = if under("/mob/living/basic/pony") {
-        (1.5, 9, false)
+        (1.5, [9; 4], false)
     } else if under("/mob/living/basic/cow") || under("/mob/living/basic/pig") {
-        (2.0, 8, false)
+        (2.0, [8; 4], false)
     } else if under(super::oneoffs::VATBEAST) {
-        (2.0, 15, true)
+        (2.0, [15; 4], true)
+    } else if under("/mob/living/basic/carp/mega") {
+        (2.0, [8, 8, 6, 6], true)
+    } else if under("/mob/living/basic/carp") {
+        (2.0, [13, 15, 12, 12], true)
+    } else if under(BEAR) {
+        (1.5, [8, 8, 6, 6], false)
     } else {
         return None;
     };
@@ -67,7 +79,7 @@ pub fn creature_def(path: &str) -> Option<RidingDef> {
         key: None,
         flags: 0,
         spacemove,
-        rider_up: [up; 4],
+        rider_up: up,
         parent: PARENT,
         instability: 0.0,
         item: None,
@@ -84,8 +96,20 @@ pub struct Ridable {
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        ride_checks.after(ss13_world::WorldSystems::Movement),
+        (
+            ride_checks.after(ss13_world::WorldSystems::Movement),
+            bear_logins,
+        ),
     );
+}
+
+/// `bear/Login`: a bear with a player is ridable.
+fn bear_logins(new: Query<(Entity, &BasicMob), Added<PlayerMob>>, mut commands: Commands) {
+    for (mob, basic) in &new {
+        if is_under(&basic.def.path, BEAR) {
+            commands.queue(move |world: &mut World| make_ridable(world, mob));
+        }
+    }
 }
 
 /// `AddElement(/datum/element/ridable, ...)` of a tamed mob, when its riding is ported.
@@ -243,6 +267,13 @@ mod tests {
         assert!(vatbeast.spacemove);
         assert_eq!(vatbeast.rider_up, [15; 4]);
         assert_eq!(vatbeast.parent[1].2, Some(MOB_ABOVE_PIGGYBACK_LAYER));
-        assert!(creature_def("/mob/living/basic/carp").is_none());
+        let carp = creature_def("/mob/living/basic/carp/pet/lia").unwrap();
+        assert!(carp.spacemove);
+        assert_eq!((carp.move_delay, carp.rider_up), (2.0, [13, 15, 12, 12]));
+        let mega = creature_def("/mob/living/basic/carp/mega").unwrap();
+        assert_eq!(mega.rider_up, [8, 8, 6, 6]);
+        let bear = creature_def("/mob/living/basic/bear/snow/misha").unwrap();
+        assert_eq!((bear.move_delay, bear.spacemove), (1.5, false));
+        assert!(creature_def("/mob/living/basic/mouse").is_none());
     }
 }
