@@ -282,21 +282,25 @@ fn smooth_entities(
             if appearance.icon_state != id {
                 appearance.icon_state = id;
             }
-            match edge {
+            let newly_edged = match edge {
                 // Once edged, only the edge is replaced: what the game drew after it (a
                 // window's cracks, fire) stays.
                 Some(edge) if edged && !appearance.overlays.is_empty() => {
                     if appearance.overlays[0] != edge {
                         appearance.overlays[0] = edge;
                     }
+                    false
                 }
                 Some(_) => {
                     if appearance.overlays != overlays {
                         appearance.overlays = overlays;
                     }
-                    entity.insert(EdgeOverlay);
+                    !edged
                 }
-                None => {}
+                None => false,
+            };
+            if newly_edged {
+                entity.insert(EdgeOverlay);
             }
             continue;
         }
