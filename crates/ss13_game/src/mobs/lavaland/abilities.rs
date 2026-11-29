@@ -1162,7 +1162,7 @@ fn telegraph(world: &mut World, demon: Entity, on: bool) {
     if let Some(mut look) = world.get_mut::<Appearance>(demon) {
         look.overlays.retain(|o| o.icon_state != id);
         if on {
-            look.overlays.push(ss13_shared::Overlay {
+            let overlay = ss13_shared::Overlay {
                 icon_state: id,
                 dir: None,
                 color: Some([255; 4]),
@@ -1170,7 +1170,14 @@ fn telegraph(world: &mut World, demon: Entity, on: bool) {
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
-            });
+            };
+            // Its `emissive_appearance` at alpha 150.
+            let glow = ss13_shared::Overlay {
+                color: Some([255, 255, 255, 150]),
+                plane: Some(ss13_shared::EMISSIVE_PLANE),
+                ..overlay.clone()
+            };
+            look.overlays.extend([overlay, glow]);
         }
     }
 }

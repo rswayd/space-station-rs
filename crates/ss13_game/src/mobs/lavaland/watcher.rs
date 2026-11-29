@@ -15,6 +15,8 @@
 //!   0.8 s, flashes and closes for 0.8 s (`eldritch.dmi`): yellow for most, red for those it is
 //!   about to catch (an alternate appearance, kept up to date while it glows); a flashed viewer
 //!   gets the flash over them.
+//! - A player's watcher has the gaze as a button (`Disorienting Gaze`, `Searing Glare`,
+//!   `Cold Stare`); its shots are its clicks (`crate::mobs::ranged`).
 //! - A living watcher's eye glows (`watcher_emissive`, `watcher_emissive_bloom`).
 //! - Every second a living watcher pulls diamonds (ore, sheets) and survival pens within 5 tiles
 //!   one step closer; next to it they vanish into its body, and come out when it dies.
@@ -23,6 +25,7 @@
 // icewing checks are inverted (`!HAS_TRAIT(TRAIT_RESISTCOLD)` returns): here they spare the
 // cold-resistant.
 
+use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
 use ss13_mapload::DmItem;
 use ss13_mapload::fidelity::{IconIndex, is_under};
@@ -31,7 +34,11 @@ use ss13_shared::chat::Span;
 use ss13_shared::{ABOVE_LIGHTING_PLANE, Appearance, Dir, Facing, Layer, MouseOpacity, TilePos};
 use ss13_world::SpatialIndex;
 
+use ss13_tgui::server::{UiActed, UiSystems};
+
+use crate::actions::{ActionButton, ActionButtons, ActionButtonsUi, set_buttons};
 use crate::alt_appearance::{Seers, add_alt_appearance, remove_alt_appearance};
+use crate::server::PlayerMob;
 
 use super::abilities::{alive, capitalize, name, now, tell, visible};
 use crate::health::Stat;
@@ -74,6 +81,10 @@ const EYE_STAGE: f64 = 0.8;
 const EYE_LAYER: f32 = 4.7;
 const EYE_RISE: i16 = 28;
 const EYE_KEY: &str = "watcher_gaze";
+/// The gaze's button: `actions_animal.dmi` `gaze` on `bg_demon` with its border.
+const GAZE_ID: &str = "watcher_gaze";
+const ACTIONS_DMI: &str = "icons/mob/actions/actions_animal.dmi";
+const BACKGROUNDS_DMI: &str = "icons/mob/actions/backgrounds.dmi";
 /// The AI's `bb_key_at_least(BB_BASIC_MOB_HAS_TARGET_TIME, 5 SECONDS)`.
 pub const GAZE_AFTER: f64 = 5.0;
 /// `magnet`: `pull_range`, processed by `SSdcs` (1 s); the watcher's `wanted_objects`.
@@ -119,10 +130,83 @@ pub struct Watcher {
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        (gazes, magnets)
-            .run_if(any_with_component::<Watcher>)
-            .before(crate::health::HealthSystems),
+        (
+            (gazes, magnets)
+                .run_if(any_with_component::<Watcher>)
+                .before(crate::health::HealthSystems),
+            logins.after(crate::health::HealthSystems),
+            trigger_buttons.in_set(UiSystems::Handle),
+        ),
     );
+}
+
+/// A player's watcher gets its gaze button (`gaze.Grant(src)`).
+fn logins(new: Query<Entity, (Added<PlayerMob>, With<Watcher>)>, mut commands: Commands) {
+    for mob in &new {
+        commands.queue(move |world: &mut World| {
+            let Ok(mut e) = world.get_entity_mut(mob) else {
+                return;
+            };
+            // A fresh component opens the HUD for the new client.
+            e.remove::<ActionButtons>();
+            refresh_button(world, mob);
+        });
+    }
+}
+
+fn refresh_button(world: &mut World, mob: Entity) {
+    let Some((kind, ready_at, glowing)) = world
+        .get::<Watcher>(mob)
+        .map(|w| (w.gaze, w.ready_at, w.glowing.is_some()))
+    else {
+        return;
+    };
+    if world.get::<PlayerMob>(mob).is_none() {
+        return;
+    }
+    let icon = |dmi: &str, state: &str| {
+        world
+            .get_resource::<IconIndex>()
+            .and_then(|i| i.get(dmi, state))
+    };
+    let name = match kind {
+        GazeKind::Disorienting => "Disorienting Gaze",
+        GazeKind::Searing => "Searing Glare",
+        GazeKind::Cold => "Cold Stare",
+    };
+    let button = ActionButton {
+        id: GAZE_ID.to_owned(),
+        name: name.to_owned(),
+        icon: icon(ACTIONS_DMI, "gaze"),
+        background: icon(BACKGROUNDS_DMI, "bg_demon"),
+        border: icon(BACKGROUNDS_DMI, "bg_demon_border"),
+        available: alive(world, mob) && !glowing,
+        cooldown: 0.0,
+        active: false,
+        maptext: None,
+    };
+    // `StartCooldown(360 SECONDS)` while it glows.
+    let ready = if ready_at.is_finite() {
+        ready_at
+    } else {
+        now(world) + 360.0
+    };
+    set_buttons(world, mob, vec![(button, ready)]);
+}
+
+/// The button's `Trigger`: checked again at the moment of effect.
+fn trigger_buttons(world: &mut World, mut acts: Local<MessageCursor<UiActed<ActionButtonsUi>>>) {
+    let pending: Vec<(Entity, Entity, Entity)> = acts
+        .read(world.resource::<Messages<UiActed<ActionButtonsUi>>>())
+        .filter(|a| a.act == GAZE_ID)
+        .map(|a| (a.client, a.actor, a.source))
+        .collect();
+    for (client, actor, source) in pending {
+        if actor != source || world.get::<PlayerMob>(actor).map(|p| p.client) != Some(client) {
+            continue;
+        }
+        start_gaze(world, actor);
+    }
 }
 
 pub(super) fn attach(world: &mut World, mob: Entity, path: &str) {
@@ -242,6 +326,7 @@ pub fn start_gaze(world: &mut World, mob: Entity) -> bool {
         "eye_open",
         Some((now + EYE_STAGE, "eye_pulse")),
     );
+    refresh_button(world, mob);
     let who = capitalize(&name(world, mob));
     visible(
         world,
@@ -549,6 +634,7 @@ fn gazes(world: &mut World) {
                 w.tracked.clear();
             }
             clear_eye(world, mob, true);
+            refresh_button(world, mob);
         }
     }
     for (mob, state) in stages {
@@ -577,6 +663,7 @@ fn gazes(world: &mut World) {
             w.glowing = None;
             w.ready_at = now + GAZE_COOLDOWN;
         }
+        refresh_button(world, mob);
         let still = world.get::<TilePos>(mob) == Some(&pos)
             && alive(world, mob)
             && !crate::status_effects::incapacitation(world, mob).incapacitated;
