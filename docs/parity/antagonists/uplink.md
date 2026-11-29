@@ -11,7 +11,7 @@
 КПК — ввод кода как рингтона; радио — настройка частоты-кода; ручка — поворот на заданные углы; аплинк-имплант — активация действием.
 
 - **Код:** [`/datum/component/uplink/proc/new_ringtone()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L307), [`/datum/component/uplink/proc/new_frequency()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L328), [`/datum/component/uplink/proc/pen_rotation()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L358), [`/datum/component/uplink/proc/implant_activation()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L275), [`/datum/component/uplink/proc/new_message()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L341)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/uplink.rs`: КПК — код как рингтон мессенджера (`unlock_by_ringtone`); гарнитура — код, произнесённый на `:z` (`unlock_by_radio`, `new_message`; `new_frequency` в tg ни на какой сигнал не подписан); имплант — кнопкой действия (`implant_activation`); ручка — два последних угла поворота головки (`pen_rotation`, окно угла `rotate_pen`, сообщение о щелчке). Нет вызова поворота ручки: ctrl-клик по предмету в слоте инвентаря не доходит до сервера (нужен `ClientIntent::CtrlClickSlot` в `ss13_shared`)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs`: КПК — код как рингтон мессенджера (`unlock_by_ringtone`); гарнитура — код, произнесённый на `:z` (`unlock_by_radio`, `new_message`; `new_frequency` в tg ни на какой сигнал не подписан); имплант — кнопкой действия (`implant_activation`); ручка — два последних угла поворота головки (`pen_rotation`, сообщение о щелчке); окно угла `rotate_pen` открывает ctrl-клик по слоту с ручкой (`ClientIntent::CtrlClickSlot`, как tg `screen/inventory/Click` -> `item_ctrl_click`)
 
 ### Обработчик покупок и ТК
 `/datum/uplink_handler`: баланс ТК, проверки при покупке (население, роль, вид, флаги аплинка, блокировка магазина), выдача предмета в руки.
@@ -47,7 +47,7 @@ TGUI `Uplink`: категории, поиск, компактный режим, 
 Покупаемый код самоуничтожения: ввод его в аплинк взрывает устройство.
 
 - **Код:** [`/datum/component/uplink/proc/failsafe()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L413)
-- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (`buy_failsafe`, `failsafe`): код (не равный коду разблокировки) рингтоном КПК или на `:z` — взрыв 1/2/3 и удаление устройства; код в панели предателя («Запасной код»); у ручки — последние два угла поворота (`pen_rotation`; сам поворот ждёт ctrl-клика по слоту, см. «Способы разблокировки»); у импланта кода нет (покупка отказывает до списания ТК)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/uplink.rs` (`buy_failsafe`, `failsafe`): код (не равный коду разблокировки) рингтоном КПК или на `:z` — взрыв 1/2/3 и удаление устройства; код в панели предателя («Запасной код»); у ручки — последние два угла поворота (`pen_rotation`, поворот — ctrl-кликом по слоту); у импланта кода нет (покупка отказывает до списания ТК)
 
 ### Лог покупок
 Журнал покупок по владельцу (для отчёта конца раунда и админов).

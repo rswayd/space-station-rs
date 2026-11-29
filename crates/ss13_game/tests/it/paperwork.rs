@@ -6,7 +6,7 @@
 //! files and returns a paper, a biscuit card cracks open; the barcode scanner connects to the
 //! librarian's console and adds, sets for check-out and checks in a book; the console's window
 //! lends a book to a name, lists it overdue, checks it in, prints a bible and, emagged, the
-//! forbidden lore.
+//! forbidden lore; ctrl+click on a held pen asks for its head's angle.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +26,7 @@ use ss13_tgui::UiInterface;
 use ss13_tgui::interfaces::alert::AlertUi;
 use ss13_tgui::interfaces::color_picker::ColorPickerUi;
 use ss13_tgui::interfaces::list_input::ListInputUi;
+use ss13_tgui::interfaces::number_input::NumberInputUi;
 use ss13_tgui::interfaces::text_input::TextInputUi;
 use ss13_tgui::server::UiWindow;
 
@@ -410,6 +411,20 @@ fn a_pen_fills_a_field_and_a_paper_clips_and_folds() {
     s.send(0, ClientIntent::ClickSlot(slot));
     s.run_until("the paper is unfolded into the hand", |s| {
         s.active() == Some(sheet)
+    });
+}
+
+/// tg `/atom/movable/screen/inventory/Click` -> `CtrlClickOn` -> `/obj/item/pen/item_ctrl_click`:
+/// ctrl+click on the hand slot asks for the pen head's angle.
+#[test]
+fn ctrl_click_on_a_held_pen_asks_to_rotate_its_head() {
+    let mut s = Station::start("ctrl_click_on_a_held_pen_asks_to_rotate_its_head");
+    let pen = s.item(PEN);
+    s.put_in_hand(pen);
+    let slot = s.active_slot();
+    s.send(0, ClientIntent::CtrlClickSlot(slot));
+    s.run_until("the angle prompt opens", |s| {
+        s.window(NumberInputUi::NAME).is_some()
     });
 }
 

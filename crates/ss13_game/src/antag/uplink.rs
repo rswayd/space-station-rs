@@ -1115,9 +1115,7 @@ struct PenPrompt {
 }
 
 /// tg `/obj/item/pen/item_ctrl_click`: a pen held by `user` asks for its head's new angle.
-/// `false` for anything but a pen.
-// shortcut: nothing calls it yet; a ctrl-click on an inventory slot needs its own client intent
-// (no `ClientIntent::CtrlClickSlot`), wire it into `crate::inventory` with that.
+/// `false` for anything but a pen. Called from `ClientIntent::CtrlClickSlot`.
 pub fn rotate_pen(world: &mut World, client: Entity, user: Entity, pen: Entity) -> bool {
     if !is_pen(world, pen) {
         return false;

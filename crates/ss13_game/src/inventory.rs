@@ -17,7 +17,8 @@
 //!   up to 6 pixels off the tile's center);
 //! - `ClickSlot`: a hand slot selects that hand, an equipment slot equips the active hand's item
 //!   (tg `can_equip` rules) or takes the worn item into the empty hand (tg `attack_ui`);
-//!   `AltClickSlot` alt-clicks the item in a slot (a gas tank toggles internals).
+//!   `AltClickSlot` alt-clicks the item in a slot (a gas tank toggles internals), `CtrlClickSlot`
+//!   ctrl-clicks it (a pen's head rotates).
 //!
 //! Every module's part of the click chain (tg `attack_self`, `attack_hand`, `item_interaction`)
 //! is a handler it registers in [`crate::click_handlers`]; the core steps stay here.
@@ -566,6 +567,7 @@ enum Action {
     Drop,
     Slot(InventorySlot),
     AltSlot(InventorySlot),
+    CtrlSlot(InventorySlot),
     RightSlot(InventorySlot),
     QuickEquip,
     SmartEquip(InventorySlot),
@@ -588,6 +590,7 @@ pub(crate) fn inventory_intents(
                 ClientIntent::DropActive => Action::Drop,
                 ClientIntent::ClickSlot(slot) => Action::Slot(slot),
                 ClientIntent::AltClickSlot(slot) => Action::AltSlot(slot),
+                ClientIntent::CtrlClickSlot(slot) => Action::CtrlSlot(slot),
                 ClientIntent::RightClickSlot(slot) => Action::RightSlot(slot),
                 ClientIntent::QuickEquip => Action::QuickEquip,
                 ClientIntent::SmartEquip(slot) => Action::SmartEquip(slot),
@@ -748,6 +751,12 @@ fn apply(world: &mut World, client: Entity, action: Action) {
             } else if let Some(item) = inventory.slot(slot) {
                 // A jumpsuit's sensors (`attack_self_secondary`, `attack_hand_secondary`).
                 crate::clothing::right_click_slot(world, client, mob, item);
+            }
+        }
+        // tg `item_ctrl_click` of the item in the slot.
+        Action::CtrlSlot(slot) => {
+            if let Some(item) = inventory.slot(slot) {
+                crate::antag::uplink::rotate_pen(world, client, mob, item);
             }
         }
         Action::AltSlot(slot) => {
