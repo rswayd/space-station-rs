@@ -18,8 +18,8 @@
 //!   empty-hand click grinds for `6 s / servo tier` (every ingredient's reagents into the beaker, then it is gone), a right click
 //!   takes the beaker out, or ejects the contents without a beaker.
 // shortcut: the grinder's radial is fixed clicks (grind / right click beaker or eject), the
-// microwave's right click eject is the old fixed click; no juicing or mixing, no `grind_results()` procs, no
-// wires, anchoring, cleaning
+// microwave's right click eject is the old fixed click; no juicing or mixing,
+// `grind_results()` only of grown items (`crate::botany::produce`), no wires, anchoring, cleaning
 // a filthy microwave, repairing a broken one, PDA charging, cells, shocks of mobs inside, the
 // processor's mob gibbing, sounds or the ingredients drawn inside the microwave.
 
@@ -1026,8 +1026,11 @@ fn grinder_insert(
     let reagents = world
         .get::<Reagents>(held)
         .map_or(0.0, |r| r.0.total_volume);
-    if reagents <= 0.0 {
+    if reagents <= 0.0 && !crate::botany::produce::has_grind_results(world, held) {
         return false;
+    }
+    if !crate::botany::produce::blend_requirements(world, client, held) {
+        return true;
     }
     // `load_items`: the total `w_class` stays within `maximum_weight`.
     let weight: u32 = contents(world, e)
@@ -1117,6 +1120,13 @@ fn grind(world: &mut World, client: Entity, e: Entity) {
         if item == beaker || full(world) {
             continue;
         }
+        // `grind_atom` of grown items: their `grind_results()`.
+        let extra = crate::botany::produce::grind_prepare(world, item);
+        if !extra.is_empty()
+            && let Some(mut target) = world.get_mut::<Reagents>(beaker)
+        {
+            target.0.add_reagent_list(&chem, &extra, None, false);
+        }
         let source = world
             .get_mut::<Reagents>(item)
             .map(|mut r| std::mem::replace(&mut r.0, Holder::new(0.0, 0, Default::default())));
@@ -1133,7 +1143,7 @@ fn grind(world: &mut World, client: Entity, e: Entity) {
             }
             _ => 0.0,
         };
-        if moved <= 0.0 {
+        if moved <= 0.0 && extra.is_empty() {
             let item_name = name_of(world, item);
             tell(
                 world,

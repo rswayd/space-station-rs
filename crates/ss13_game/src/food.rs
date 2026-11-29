@@ -859,7 +859,12 @@ fn check_liked(world: &mut World, eater: Entity, food: Entity, dm: &DmFood) {
         return;
     }
     let handmade = world.get::<Handmade>(food).is_some();
-    let quality = perceived_quality(dm, handmade, palate_of(world, eater));
+    // `check_liked` callbacks (`FOOD_LIKED`) of produce.
+    let quality = if crate::botany::species::check_liked(world, eater, food) {
+        LIKED_CHANGE
+    } else {
+        perceived_quality(dm, handmade, palate_of(world, eater))
+    };
     // The moodlets of `checkLiked` (`crate::mood`).
     // shortcut: no disgust (`adjust_disgust`), breakfast or good food memories.
     use crate::mood::events::{DISGUSTING_FOOD, GROSS_FOOD};
@@ -1176,6 +1181,9 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
     }
     world.flush();
     crate::custom_food::on_processed(world, food, &results);
+    if let Some(original) = &original {
+        crate::botany::species::used_for_processing(world, food, pos, original);
+    }
     crate::food_storage::release(world, food);
     world.despawn(food);
     crate::construction::tile_changed(world, pos);

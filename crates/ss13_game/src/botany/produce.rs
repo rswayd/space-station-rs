@@ -945,6 +945,210 @@ pub fn log_interaction(
     true
 }
 
+/// `grind_results()` overrides of grown items, the most specific type first. Edible plants
+/// turn their nutriments into these (the amounts are unused); inedible ones add the amounts
+/// (`None`: `seed.potency * 0.2`).
+const GRIND_RESULTS: [(&str, &[(&str, Option<f32>)]); 23] = [
+    (
+        "/obj/item/food/grown/tea/astra",
+        &[
+            ("/datum/reagent/toxin/teapowder", Some(0.0)),
+            ("/datum/reagent/medicine/salglu_solution", Some(0.0)),
+        ],
+    ),
+    (
+        "/obj/item/food/grown/tea",
+        &[("/datum/reagent/toxin/teapowder", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/coffee/robusta",
+        &[
+            ("/datum/reagent/toxin/coffeepowder", Some(0.0)),
+            ("/datum/reagent/medicine/morphine", Some(0.0)),
+        ],
+    ),
+    (
+        "/obj/item/food/grown/coffee",
+        &[("/datum/reagent/toxin/coffeepowder", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/tomato/blood",
+        &[
+            ("/datum/reagent/consumable/ketchup", Some(0.0)),
+            ("/datum/reagent/blood", Some(0.0)),
+        ],
+    ),
+    (
+        "/obj/item/food/grown/tomato",
+        &[("/datum/reagent/consumable/ketchup", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/meatwheat",
+        &[
+            ("/datum/reagent/consumable/flour", Some(0.0)),
+            ("/datum/reagent/blood", Some(0.0)),
+        ],
+    ),
+    (
+        "/obj/item/food/grown/wheat",
+        &[("/datum/reagent/consumable/flour", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/oat",
+        &[("/datum/reagent/consumable/flour", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/rice",
+        &[("/datum/reagent/consumable/rice", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/corn",
+        &[
+            ("/datum/reagent/consumable/cornmeal", Some(0.0)),
+            (
+                "/datum/reagent/consumable/nutriment/fat/oil/corn",
+                Some(0.0),
+            ),
+        ],
+    ),
+    (
+        "/obj/item/food/grown/peppercorn",
+        &[("/datum/reagent/consumable/blackpepper", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/cherries",
+        &[("/datum/reagent/consumable/cherryjelly", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/bluecherries",
+        &[("/datum/reagent/consumable/bluecherryjelly", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/cherrybulbs",
+        &[("/datum/reagent/consumable/cherryjelly", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/peanut",
+        &[("/datum/reagent/consumable/peanut_butter", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/olive",
+        &[("/datum/reagent/consumable/olivepaste", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/korta_nut",
+        &[("/datum/reagent/consumable/korta_flour", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/herbs",
+        &[("/datum/reagent/consumable/nutriment", Some(0.0))],
+    ),
+    (
+        "/obj/item/food/grown/ash_flora/shavings",
+        &[("/datum/reagent/toxin/mushroom_powder", Some(5.0))],
+    ),
+    (
+        "/obj/item/grown/corncob",
+        &[("/datum/reagent/cellulose", Some(10.0))],
+    ),
+    (
+        "/obj/item/grown/bananapeel",
+        &[("/datum/reagent/medicine/coagulant/banana_peel", None)],
+    ),
+    (
+        "/obj/item/grown/novaflower",
+        &[
+            ("/datum/reagent/consumable/capsaicin", Some(0.0)),
+            ("/datum/reagent/consumable/condensedcapsaicin", Some(0.0)),
+        ],
+    ),
+];
+/// `dry_grind = TRUE`.
+const DRY_GRIND: [&str; 2] = ["/obj/item/food/grown/tea", "/obj/item/food/grown/coffee"];
+
+fn grind_results_of(path: &str) -> Option<&'static [(&'static str, Option<f32>)]> {
+    GRIND_RESULTS
+        .iter()
+        .find(|(root, _)| is_under(path, root))
+        .map(|(_, list)| *list)
+}
+
+/// Whether a grown item has `grind_results()` (the grinder takes it even without reagents).
+pub fn has_grind_results(world: &World, item: Entity) -> bool {
+    world
+        .get::<DmItem>(item)
+        .is_some_and(|i| is_grown(&i.path) && grind_results_of(&i.path).is_some())
+}
+
+/// `/obj/item/food/grown/blend_requirements`: tea and coffee are ground only dried.
+pub fn blend_requirements(world: &mut World, client: Entity, item: Entity) -> bool {
+    let dry_grind = world
+        .get::<DmItem>(item)
+        .is_some_and(|i| DRY_GRIND.iter().any(|r| is_under(&i.path, r)));
+    if !dry_grind || world.get::<crate::food::Dried>(item).is_some() {
+        return true;
+    }
+    let name = name_of(world, item);
+    tell(
+        world,
+        client,
+        Span::Warning,
+        format!("{name} needs to be dry before it can be ground up!"),
+    );
+    false
+}
+
+/// The `grind_atom` of a grown item before its reagents go into the grinder's beaker: edible
+/// plants turn their nutriments (and subtypes) into an equal share of each `grind_results()`
+/// reagent at their average purity; inedible ones return what goes straight into the beaker.
+pub fn grind_prepare(world: &mut World, item: Entity) -> Vec<(u16, f32)> {
+    let Some(path) = world.get::<DmItem>(item).map(|i| i.path.clone()) else {
+        return Vec::new();
+    };
+    let (Some(list), Some(chem)) = (
+        grind_results_of(&path).filter(|_| is_grown(&path)),
+        world.get_resource::<Chem>().map(|c| c.0.clone()),
+    ) else {
+        return Vec::new();
+    };
+    let ids: Vec<(u16, Option<f32>)> = list
+        .iter()
+        .filter_map(|(p, a)| chem.id(p).map(|id| (id, *a)))
+        .collect();
+    if is_under(&path, GROWN_INEDIBLE_ROOT) {
+        let potency = world.get::<Seed>(item).map_or(0.0, |s| s.potency);
+        return ids
+            .into_iter()
+            .map(|(id, a)| (id, a.unwrap_or(potency * 0.2)))
+            .filter(|(_, a)| *a > 0.0)
+            .collect();
+    }
+    let Some(mut reagents) = world.get_mut::<Reagents>(item) else {
+        return Vec::new();
+    };
+    let holder = &mut reagents.0;
+    let purity = holder.average_purity();
+    let nutriments: Vec<(u16, f32)> = holder
+        .reagents
+        .iter()
+        .filter(|r| is_under(&chem.def(r.id).path, NUTRIMENT))
+        .map(|r| (r.id, r.volume))
+        .collect();
+    let total: f32 = nutriments.iter().map(|(_, v)| v).sum();
+    // `round(total / count, CHEMICAL_QUANTISATION_LEVEL)`.
+    let single = if ids.len() > 1 {
+        (total / ids.len() as f32 * 10_000.0).round() / 10_000.0
+    } else {
+        total
+    };
+    for (id, volume) in nutriments {
+        holder.remove_reagent(id, volume);
+    }
+    let add: Vec<(u16, f32)> = ids.iter().map(|&(id, _)| (id, single)).collect();
+    holder.add_reagent_list(&chem, &add, Some(purity), false);
+    Vec::new()
+}
+
 /// `cell_charge/recharge_cells` on `COMSIG_FOOD_EATEN`: every cell the eater carries is
 /// charged up to `potency`% of its capacity.
 // shortcut: cells are the eater's carried power cells and energy guns (tg `get_all_cells`
@@ -1094,6 +1298,90 @@ mod tests {
         assert_eq!(teleport_radius(5.0), 1);
         assert_eq!(teleport_radius(39.0), 3);
         assert_eq!(teleport_radius(100.0), 10);
+    }
+
+    fn reagent(path: &str) -> ss13_reagents::ReagentDef {
+        ss13_reagents::ReagentDef {
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap_or_default().into(),
+            description: String::new(),
+            color: "#000000".into(),
+            taste_description: String::new(),
+            taste_mult: 1.0,
+            metabolization_rate: 0.2,
+            overdose_threshold: 0.0,
+            ph: 7.0,
+            specific_heat: 200.0,
+            chemical_flags: 0,
+            purity: 1.0,
+            creation_purity: 1.0,
+            inverse_chem: None,
+            inverse_chem_val: 0.0,
+            purge_multiplier: 1.0,
+            toxpwr: 0.0,
+            health_required: 0.0,
+            liver_tolerance_multiplier: 1.0,
+            boozepwr: 0.0,
+            brute_heal: 0.0,
+            nutriment_factor: 0.0,
+            penetrates_skin: 4,
+            default_container: String::new(),
+            addiction_types: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn grinding_turns_nutriments_into_grind_results() {
+        let chem = ss13_reagents::Chemistry::new(ss13_reagents::ChemData {
+            glass_styles: Vec::new(),
+            reagents: [
+                NUTRIMENT,
+                VITAMIN,
+                "/datum/reagent/consumable/ketchup",
+                "/datum/reagent/blood",
+                "/datum/reagent/cellulose",
+            ]
+            .into_iter()
+            .map(reagent)
+            .collect(),
+            reactions: vec![],
+        });
+        let (nutriment, vitamin) = (chem.id(NUTRIMENT).unwrap(), chem.id(VITAMIN).unwrap());
+        let (ketchup, blood) = (
+            chem.id("/datum/reagent/consumable/ketchup").unwrap(),
+            chem.id("/datum/reagent/blood").unwrap(),
+        );
+        let cellulose = chem.id("/datum/reagent/cellulose").unwrap();
+        let mut world = World::new();
+        let mut holder = Holder::new(100.0, 0, Default::default());
+        holder.add_reagent_list(&chem, &[(nutriment, 6.0), (vitamin, 2.0)], Some(0.5), false);
+        let item = |path: &str| DmItem {
+            path: path.into(),
+            ..Default::default()
+        };
+        let blood_tomato = world
+            .spawn((
+                item("/obj/item/food/grown/tomato/blood"),
+                Reagents(holder.clone()),
+            ))
+            .id();
+        let tomato = world
+            .spawn((item("/obj/item/food/grown/tomato"), Reagents(holder)))
+            .id();
+        let cob = world.spawn(item("/obj/item/grown/corncob")).id();
+        world.insert_resource(Chem(std::sync::Arc::new(chem)));
+        assert!(grind_prepare(&mut world, blood_tomato).is_empty());
+        let ground = &world.get::<Reagents>(blood_tomato).unwrap().0;
+        // 8 u of nutriments, vitamins included, split over the two results.
+        assert_eq!(ground.amount(nutriment), 0.0);
+        assert_eq!(ground.amount(vitamin), 0.0);
+        assert!((ground.amount(ketchup) - 4.0).abs() < 1e-4);
+        assert!((ground.amount(blood) - 4.0).abs() < 1e-4);
+        grind_prepare(&mut world, tomato);
+        let ground = &world.get::<Reagents>(tomato).unwrap().0;
+        assert!((ground.amount(ketchup) - 8.0).abs() < 1e-4);
+        assert_eq!(grind_prepare(&mut world, cob), vec![(cellulose, 10.0)]);
+        assert!(has_grind_results(&world, cob));
     }
 
     #[test]

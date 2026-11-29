@@ -20,6 +20,9 @@
 //!   harvest-time chemistry; invasive plants spread to the trays around; sharp things cut logs
 //!   into planks. Unique genes ([`unique`]) make weapons, backfire on bare hands, explode or
 //!   wake up as mobs.
+//! - Single species ([`species`]): beans and meatwheat squeezed, pumpkins carved, carrots
+//!   sharpened, melons hollowed, wormy apples, snapcorn, torches from logs, spore prints, kudzu
+//!   planted on the floor, seedlings harvested as mobs.
 //! - Gene shears cut a removable gene off a tray's plant, picked from a list ([`shears`]).
 //! - Fermenting barrels turn grown food into wine ([`barrel`]).
 //! - Apiaries, honey frames and honeycombs, the queen bee item and the bee smoker
@@ -42,6 +45,7 @@ pub mod produce;
 pub mod seeds;
 pub mod shears;
 pub mod soil;
+pub mod species;
 pub mod tray;
 pub mod unique;
 
@@ -171,6 +175,10 @@ pub enum BotanyJob {
     InsertSnail,
     /// A shrub planted into a hedge ([`crafts`]).
     PlantShrub,
+    /// The worm pulled out of an apple ([`species`]).
+    PullWorm,
+    /// Kudzu seeds thrown on the floor ([`species`]).
+    PlantKudzu,
 }
 
 pub struct BotanyServerPlugin;
@@ -216,6 +224,7 @@ impl Plugin for BotanyServerPlugin {
             .add_systems(Update, (ctrl_clicks, process_trays));
         produce::build(app);
         unique::build(app);
+        species::build(app);
         shears::build(app);
         barrel::build(app);
         beekeeping::build(app);
@@ -255,21 +264,29 @@ impl Plugin for BotanyServerPlugin {
 fn add_seed(
     add: On<Add<DmItem>>,
     items: Query<&DmItem>,
+    mut looks: Query<&mut Appearance>,
     botany: Option<Res<Botany>>,
-    rng: Option<ResMut<CombatRng>>,
+    mut rng: Option<ResMut<CombatRng>>,
     mut commands: Commands,
 ) {
     let (Ok(item), Some(botany)) = (items.get(add.entity), botany) else {
         return;
     };
+    // `offset_at_init`: `pixel_x/y = base_pixel_x/y + rand(-5, 5)`.
+    if (is_under(&item.path, GROWN_ROOT) || is_under(&item.path, GROWN_INEDIBLE_ROOT))
+        && let (Ok(mut look), Some(rng)) = (looks.get_mut(add.entity), rng.as_deref_mut())
+    {
+        let mut offset = || rng.range(0, 10) as i16 - 5;
+        look.pixel_offset = [offset(), offset()];
+    }
     let plants = &botany.0;
     let seed = if is_under(&item.path, SEED_ROOT) {
         plants.seed_def(&item.path).map(|d| {
             let mut seed = Seed::new(d, plants);
             if is_under(&item.path, seeds::STRANGE_SEED)
-                && let Some(mut rng) = rng
+                && let Some(rng) = rng.as_deref_mut()
             {
-                seed.randomize_strange(plants, &mut *rng);
+                seed.randomize_strange(plants, rng);
             }
             seed
         })
@@ -1036,7 +1053,8 @@ pub fn grown_interaction(
     beekeeping::smoker_refuel(world, mob, held, target)
         || (world.contains_resource::<Botany>()
             && (produce::battery_interaction(world, client, mob, held, target)
-                || produce::log_interaction(world, client, mob, held, target)))
+                || produce::log_interaction(world, client, mob, held, target)
+                || species::item_interaction(world, client, mob, held, target)))
 }
 
 /// `/obj/machinery/hydroponics/bullet_act` of a floral somatoray shot on a planted tray. True
@@ -1104,7 +1122,8 @@ pub fn interact(
 pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity) -> bool {
     beekeeping::smoker_attack_self(world, mob, item)
         || (world.contains_resource::<Botany>()
-            && (unique::attack_self(world, client, mob, item)
+            && (species::attack_self(world, client, mob, item)
+                || unique::attack_self(world, client, mob, item)
                 || produce::attack_self(world, client, mob, item)
                 || crafts::attack_self(world, client, mob, item)))
 }
@@ -1119,6 +1138,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &crate::tools::DoAfter, 
         BotanyJob::BagSoil => soil::complete_bag(world, mob, action),
         BotanyJob::InsertSnail => complete_snail(world, mob, action),
         BotanyJob::PlantShrub => crafts::complete_plant_shrub(world, mob, action),
+        BotanyJob::PullWorm | BotanyJob::PlantKudzu => species::complete(world, mob, action, job),
     }
 }
 

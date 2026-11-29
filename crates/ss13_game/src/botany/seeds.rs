@@ -100,6 +100,9 @@ pub struct Seed {
     pub mutatelist: Vec<String>,
     /// `grafts_taken`: cuttings taken off this plant (not copied).
     pub grafts_taken: u32,
+    /// Kudzu's `mutations`: the [`crate::events::space_vines::Mutations`] bits its vines
+    /// start with (copied).
+    pub vine_mutations: u32,
 }
 
 /// The `mutate()` ranges (`rand(-x, x)` each; `traitmut` is a chance).
@@ -182,6 +185,7 @@ impl Seed {
             genes,
             mutatelist: def.mutatelist.clone(),
             grafts_taken: 0,
+            vine_mutations: 0,
         }
     }
 
