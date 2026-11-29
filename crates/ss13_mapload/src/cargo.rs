@@ -36,6 +36,8 @@ pub const SHEET_MATERIAL_AMOUNT: f64 = 100.0;
 const VALUE_PROCS: [&str; 4] = ["get_base_cost", "get_amount", "applies_to", "sell_object"];
 /// The manifest paper every crate gets (`generateManifest`).
 pub const MANIFEST_PAPER: &str = "/obj/item/paper/fluff/jobs/cargo/manifest";
+/// The supply consoles' requisition form (`generateRequisition`).
+pub const REQUISITION_PAPER: &str = "/obj/item/paper/requisition";
 
 /// `ORDER_*` flags (`code/__DEFINES/cargo.dm`).
 pub mod order_flags {
@@ -286,7 +288,7 @@ pub const MATERIALS_MARKET_BOARD: &str = "/obj/item/circuitboard/machine/materia
 pub const STOCK_BLOCK: &str = "/obj/item/stock_block";
 /// Fixed types the game spawns for bounties, mail and goodies (the converter keeps the ones the
 /// dump has; [`CargoData::spawned_types`] are the data-driven ones).
-pub const RUNTIME_TYPES: [&str; 35] = [
+pub const RUNTIME_TYPES: [&str; 36] = [
     // The materials market's crate and the sheets it sells.
     "/obj/structure/closet/crate/cargo/mining",
     "/obj/item/stack/sheet/iron",
@@ -318,6 +320,7 @@ pub const RUNTIME_TYPES: [&str; 35] = [
     MAIL_ENVELOPE,
     MAIL_CRATE,
     PAPER,
+    REQUISITION_PAPER,
     JUNK_MAIL[0].0,
     JUNK_MAIL[1].0,
     JUNK_MAIL[2].0,

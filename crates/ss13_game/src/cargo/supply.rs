@@ -26,14 +26,14 @@
 //! - Leaving CentCom it also loads the waiting mail ([`super::mail::create_mail`]).
 //! - A shuttle loan ([`LoanOffer`], `crate::events::shuttle_loan`) calls it from CentCom
 //!   straight to the station dock, without transit.
-// shortcut: departmental order consoles, chef groceries, the materials market, requisition
-// papers and manifest errors are not ported. Packs with their own `fill()` are not offered.
+// shortcut: departmental order consoles and chef groceries are not ported. Packs with their own
+// `fill()` are not offered.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use ss13_mapload::cargo::{CargoData as PackData, MANIFEST_PAPER, SupplyPackDef, order_flags};
+use ss13_mapload::cargo::{CargoData as PackData, SupplyPackDef, order_flags};
 use ss13_mapload::dock::{map_shuttle, shuttle_template_path};
 use ss13_mapload::spawner::{DmSpawner, Rng, pick};
 use ss13_mapload::{
@@ -792,34 +792,31 @@ pub fn generate(world: &mut World, order: &SupplyOrder, pos: TilePos) -> Option<
     let pack_name = world.resource::<SupplyPacks>().packs[order.pack]
         .name
         .clone();
-    let (crate_entity, contents) = generate_pack(world, order.pack, pos)?;
+    let pack_cost = world.resource::<SupplyPacks>().packs[order.pack].cost;
+    let (crate_entity, _) = generate_pack(world, order.pack, pos)?;
     // `supply_pack/generate`: " - Purchased by <holder>" for a paying account.
-    let purchased = payer_holder(world, order)
-        .map(|holder| format!(" - Purchased by {holder}"))
-        .unwrap_or_default();
+    let holder = payer_holder(world, order);
     if let Some(mut n) = world.get_mut::<DmName>(crate_entity) {
-        n.name = format!("{}{purchased} - #{}", n.name, order.id);
+        let purchased = holder
+            .as_ref()
+            .map(|holder| format!(" - Purchased by {holder}"))
+            .unwrap_or_default();
+        n.name = format!("{}{purchased}", n.name);
     }
-    if let Some(paper) = spawn_template(world, MANIFEST_PAPER, None) {
-        let station = crate::round::station_name(world);
-        let mut text = format!(
-            "Центральное Командование Shipping Manifest\nOrder: {}\nDestination: {station}\n\
-             Item: {}\nContents:",
-            order.id, pack_name
-        );
-        for (name, n) in count_names(contents) {
-            text.push_str(&format!("\n- {n} {name}"));
-        }
-        text.push_str("\nStamp below to confirm receipt of goods:");
-        // shortcut: no paper text yet; the manifest's text is its description.
-        world.entity_mut(paper).insert((
-            Networked,
-            StoredIn(crate_entity),
-            DmName {
-                name: format!("shipping manifest - #{} ({})", order.id, pack_name),
-                desc: text,
-            },
-        ));
+    let owner = holder.unwrap_or_else(|| "Cargo".to_owned());
+    let id = order.id.to_string();
+    super::manifest::generate_manifest(
+        world,
+        crate_entity,
+        &owner,
+        &id,
+        Some(&pack_name),
+        pack_cost,
+        true,
+    );
+    // `buy()`: `crate.name += " - #[id]"`.
+    if let Some(mut n) = world.get_mut::<DmName>(crate_entity) {
+        n.name = format!("{} - #{}", n.name, order.id);
     }
     Some(crate_entity)
 }
@@ -987,7 +984,6 @@ fn pack_goodies(world: &mut World, buyer: u32, pos: TilePos, orders: &[SupplyOrd
     }
     let mut ids = String::new();
     let mut cost = 0.0;
-    let mut contents: Vec<String> = Vec::new();
     let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
     let mut rng = Rng::new(seed ^ container.to_bits());
     for order in orders {
@@ -1008,46 +1004,9 @@ fn pack_goodies(world: &mut World, buyer: u32, pos: TilePos, orders: &[SupplyOrd
                 .entity_mut(item)
                 .insert((Networked, StoredIn(container)));
             crate::storage::finish_item(world, item, 1);
-            contents.push(
-                world
-                    .get::<DmName>(item)
-                    .map(|n| n.name.clone())
-                    .unwrap_or_else(|| path.clone()),
-            );
         }
     }
-    if let Some(paper) = spawn_template(world, MANIFEST_PAPER, None) {
-        let station = crate::round::station_name(world);
-        let mut text = format!(
-            "Центральное Командование Shipping Manifest\nOrder: {ids}\nDestination: {station}\n\
-             Requested by: {holder}\nCost: {}\nContents:",
-            cost.round() as i64
-        );
-        for (name, n) in count_names(contents) {
-            text.push_str(&format!("\n- {n} {name}"));
-        }
-        text.push_str("\nStamp below to confirm receipt of goods:");
-        world.entity_mut(paper).insert((
-            Networked,
-            StoredIn(container),
-            DmName {
-                name: format!("shipping manifest - {ids}"),
-                desc: text,
-            },
-        ));
-    }
-}
-
-/// `"<n> <name>"` lines of a manifest: each name once, in first-seen order.
-fn count_names(names: Vec<String>) -> Vec<(String, u32)> {
-    let mut counted: Vec<(String, u32)> = Vec::new();
-    for name in names {
-        match counted.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, n)) => *n += 1,
-            None => counted.push((name, 1)),
-        }
-    }
-    counted
+    super::manifest::generate_manifest(world, container, &holder, &ids, None, cost, true);
 }
 
 pub(crate) fn spawn_template(
@@ -1246,15 +1205,6 @@ mod tests {
             false,
             false
         ));
-    }
-
-    #[test]
-    fn manifest_lines_count_names() {
-        let names = ["a", "b", "a"].map(str::to_owned).to_vec();
-        assert_eq!(
-            count_names(names),
-            [("a".to_owned(), 2), ("b".to_owned(), 1)]
-        );
     }
 
     #[test]

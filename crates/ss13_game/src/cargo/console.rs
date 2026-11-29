@@ -840,6 +840,9 @@ fn send(world: &mut World, console: Entity) {
     }
     let at_station = shuttle.at_station();
     let call = world.resource::<super::supply::SupplyConfig>().call_secs;
+    if !at_station && let Some(&pos) = world.get::<TilePos>(console) {
+        super::manifest::console_requisition(world, pos);
+    }
     if !request(world, !at_station) {
         return;
     }

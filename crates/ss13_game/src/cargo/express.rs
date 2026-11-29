@@ -12,7 +12,7 @@
 //! - `printBeacon` (500 from the cargo budget, every 10 s) prints a beacon linked to the console;
 //!   a beacon used on a console links to it (unlinking the old pair). A beacon is usable on a
 //!   tile or in someone's hands, not inside a bag.
-// shortcut: no bluespace pod disk, requisition papers, beacon overlays and sounds, alt-click
+// shortcut: no bluespace pod disk, beacon overlays and sounds, alt-click
 // unlinking, silicon access or `special_pod` packs; goodies are refused even when emagged.
 
 use std::sync::Arc;
@@ -541,6 +541,7 @@ fn add(world: &mut World, console: Entity, actor: Entity, id: &str) {
         if let Some(mut c) = world.get_mut::<ExpressConsole>(console) {
             c.next_order = t + EMAG_COOLDOWN_SECS;
         }
+        super::manifest::generate_requisition(world, &order, here);
         for _ in 0..MAX_EMAG_ROCKETS {
             if floors.is_empty() || !pay(world, cost) {
                 break;
