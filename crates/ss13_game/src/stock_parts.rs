@@ -257,6 +257,7 @@ pub fn refresh(world: &mut World, machine: Entity) {
     crate::power::smes::refresh_parts(world, machine);
     crate::eng_machines::flatpacker::refresh_parts(world, machine);
     crate::mecha::bay::refresh_parts(world, machine);
+    crate::mecha::fab::refresh_parts(world, machine);
 }
 
 /// Into `owner`'s parts from wherever it is (a hand, a storage, the floor).

@@ -7,17 +7,26 @@
 //!   needs an ID with a bank account to print or eject.
 //! - Designs: the researched `MECHFAB` designs (tg `cached_designs`), costs times
 //!   `component_coeff` (`1.15 - 0.15 * micro laser tiers`), times times `time_coeff`
-//!   (`1 - (servo tiers - 1) / 5`); tier 1 parts make both 1.
+//!   (`1 - (servo tiers - 1) / 5`); tier 1 parts make both 1. Better parts (an RPED, a rebuilt
+//!   fabricator) change them, the local storage size and the time left of the part being built
+//!   (`RefreshParts`); examining shows them and the drop direction.
 //! - The queue: `build` adds designs (any researched `MECHFAB` design); with `now` it also starts
 //!   processing it. While processing, each part takes its materials when it starts (`build_part`:
 //!   "Not enough resources. Processing stopped." otherwise) and comes out south of the machine
-//!   after its `construction_time`; a dense tile there keeps it inside until it clears ("Error!
-//!   The part outlet is obstructed."). `del_queue_part`, `clear_queue`, `build_queue`,
-//!   `stop_queue`, `remove_mat` as tg.
+//!   after its `construction_time` on the tile in its drop direction (south; dragging the
+//!   fabricator towards a tile sets it, not while building); a dense tile there keeps it inside
+//!   until it clears ("Error! The part outlet is obstructed."). `del_queue_part`, `clear_queue`,
+//!   `build_queue`, `stop_queue`, `remove_mat` as tg. While printing it shows `fab-active` and
+//!   draws its active power (`on_start_printing`/`on_finish_printing`).
+//! - A machine (`crate::machine_frame`, family `MechFab`): a screwdriver opens the panel
+//!   (`fab-o`), a crowbar takes it apart (its own sheets drop), neither while a part is being
+//!   built. A rebuilt fabricator keeps its own storage (`link_on_init` is for map load only).
+//! - A multitool is taken (`multitool_act` relinks the techweb: the station has one).
+//! - `desc` tells what is being built or stuck in the outlet; each inserted material shows
+//!   `fab-load-<material>` for a second (`AfterMaterialInsert`).
 //!
-//! Cost: one pass per tick over the fabricators that are processing.
-// shortcut: no drop direction (`mouse_drop_dragged`), multitool techweb links, active power use,
-// sounds, loading overlays, stock part upgrades or deconstruction.
+//! Cost: one pass per tick over the fabricators that are processing (and over those showing a
+//! load overlay).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -64,9 +73,21 @@ pub struct MechFab {
     /// A finished part waiting for the outlet (`stored_part`).
     pub stored_part: Option<usize>,
     pub top_job_id: u32,
+    /// `drop_direction`.
+    pub drop_direction: Dir,
     catalogue: Arc<ExoFabStatic>,
     design_ids: Arc<Vec<usize>>,
 }
+
+const FAB_ACTIVE: &str = "fab-active";
+/// `/obj/machinery/mecha_part_fabricator` `desc` (no subtype changes it).
+const IDLE_DESC: &str = "Nothing is being built.";
+/// `AfterMaterialInsert`: how long `fab-load-<material>` shows.
+const LOAD_OVERLAY_SECS: f64 = 1.0;
+
+/// `fab-load-<material>` overlays shown after an insertion, until their time.
+#[derive(Component, Clone, Debug, Default)]
+pub struct FabLoading(pub Vec<(ss13_shared::IconStateId, f64)>);
 
 /// Queue entries at most: tg has no limit, but every entry is in each UI update and a client
 /// can queue hundreds a minute.
@@ -96,6 +117,8 @@ impl Plugin for FabPlugin {
                         .after(ResolveClicks)
                         .before(UiSystems::Open),
                     fab_acts.in_set(UiSystems::Handle),
+                    fab_looks,
+                    clear_loading.run_if(any_with_component::<FabLoading>),
                     process.run_if(any_with_component::<FabProcessing>),
                     // `print_sound`: `build_next_in_queue` .. `on_finish_printing`.
                     crate::looping_sound::sync::<MechFab>(
@@ -109,11 +132,15 @@ impl Plugin for FabPlugin {
 
 /// tg `RefreshParts` with tier 1 parts: (local size, component coefficient, time coefficient).
 pub fn coefficients(def: &FabDef) -> (u32, f64, f64) {
-    let local =
-        100.0 * SHEET_MATERIAL_AMOUNT + f64::from(def.matter_bins) * 25.0 * SHEET_MATERIAL_AMOUNT;
+    coefficients_for(def.matter_bins, def.micro_lasers, def.servos)
+}
+
+/// tg `RefreshParts` with the sums of the matter bin, micro-laser and servo tiers.
+pub fn coefficients_for(bins: u32, lasers: u32, servos: u32) -> (u32, f64, f64) {
+    let local = 100.0 * SHEET_MATERIAL_AMOUNT + f64::from(bins) * 25.0 * SHEET_MATERIAL_AMOUNT;
     // Rounded: DM's single precision makes `1.15 - 0.15` exactly 1, f64 makes it 0.999...
-    let component = ((1.15 - 0.15 * f64::from(def.micro_lasers)) * 1e6).round() / 1e6;
-    let t = -1.0 + f64::from(def.servos);
+    let component = ((1.15 - 0.15 * f64::from(lasers)) * 1e6).round() / 1e6;
+    let t = -1.0 + f64::from(servos);
     let time = ((1.0 - t / 5.0) * 100.0).round() / 100.0;
     (local as u32, component, time)
 }
@@ -238,6 +265,7 @@ fn setup_fabs(world: &mut World) {
                 being_built: None,
                 stored_part: None,
                 top_job_id: 0,
+                drop_direction: Dir::South,
                 catalogue: Arc::new(catalogue),
                 design_ids: Arc::new(ids),
             },
@@ -258,6 +286,231 @@ fn setup_fabs(world: &mut World) {
         if let Some(store) = local {
             entity.insert(store);
         }
+    }
+}
+
+/// A fabricator built from a frame (`crate::machine_frame::setup_built`): `Initialize` without
+/// `mapload`, so its own storage; `RefreshParts` follows.
+pub fn setup_built(world: &mut World, e: Entity) {
+    let Some(path) = world.get::<DmObj>(e).map(|o| o.path.clone()) else {
+        return;
+    };
+    let name = world
+        .get::<ss13_mapload::DmName>(e)
+        .map_or_else(|| path.clone(), |n| plain(&n.name).to_owned());
+    let Some(db) = world.get_resource::<ResearchDb>() else {
+        return;
+    };
+    let (local_size, component_coeff, time_coeff) = coefficients_for(2, 1, 1);
+    let (catalogue, ids) = catalogue(
+        db,
+        world.get_resource::<ResearchIcons>(),
+        &name,
+        component_coeff,
+        time_coeff,
+    );
+    let store = MaterialStore::new(db.materials.len(), Some(local_size));
+    world.entity_mut(e).insert((
+        MechFab {
+            silo: None,
+            local_size,
+            component_coeff,
+            time_coeff,
+            queue: Vec::new(),
+            process_queue: false,
+            being_built: None,
+            stored_part: None,
+            top_job_id: 0,
+            drop_direction: Dir::South,
+            catalogue: Arc::new(catalogue),
+            design_ids: Arc::new(ids),
+        },
+        store,
+    ));
+}
+
+/// tg `mecha_part_fabricator/RefreshParts` (from [`crate::stock_parts::refresh`]): storage
+/// size, coefficients, the catalogue's costs and times, and the time left of the part being
+/// built.
+pub fn refresh_parts(world: &mut World, e: Entity) {
+    use crate::stock_parts::PartKind;
+    let Some(state) = world.get::<MechFab>(e).cloned() else {
+        return;
+    };
+    let r = crate::stock_parts::ratings(world, e);
+    let (local_size, component_coeff, time_coeff) = coefficients_for(
+        r.sum(PartKind::MatterBin),
+        r.sum(PartKind::MicroLaser),
+        r.sum(PartKind::Servo),
+    );
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Some(db) = world.get_resource::<ResearchDb>() else {
+        return;
+    };
+    let (catalogue, ids) = catalogue(
+        db,
+        world.get_resource::<ResearchIcons>(),
+        &state.catalogue.fab_name,
+        component_coeff,
+        time_coeff,
+    );
+    let being_built = state.being_built.map(|mut b| {
+        let last = b.finish - b.start;
+        let new = construction_time(db.designs[b.design].construction_time, time_coeff) / 10.0;
+        if last > 0.0 {
+            b.finish = now + new / last * (b.finish - now);
+        }
+        b
+    });
+    if let Some(mut f) = world.get_mut::<MechFab>(e) {
+        f.local_size = local_size;
+        f.component_coeff = component_coeff;
+        f.time_coeff = time_coeff;
+        f.being_built = being_built;
+        f.catalogue = Arc::new(catalogue);
+        f.design_ids = Arc::new(ids);
+    }
+    if state.silo.is_none()
+        && let Some(mut store) = world.get_mut::<MaterialStore>(e)
+    {
+        store.max = Some(local_size);
+    }
+    // `update_static_data_for_all_viewers`.
+    let mut q = world.query_filtered::<&mut ss13_tgui::server::UiWindow, With<ss13_tgui::server::UiKind<ExosuitFabricatorUi>>>();
+    for mut w in q.iter_mut(world) {
+        if w.source == e {
+            w.refresh_static();
+        }
+    }
+}
+
+/// A part is being built: the screwdriver and crowbar refuse ("is currently processing!") and
+/// fall through (`return NONE`).
+pub fn refuses_tools(world: &mut World, client: Entity, e: Entity) -> bool {
+    if world
+        .get::<MechFab>(e)
+        .is_none_or(|f| f.being_built.is_none())
+    {
+        return false;
+    }
+    let name = crate::examine::name_of(world, e);
+    crate::tools::tell(
+        world,
+        client,
+        ss13_shared::chat::Span::Warning,
+        format!(
+            "{} is currently processing! Please wait until completion.",
+            ss13_shared::capitalize(&name)
+        ),
+    );
+    true
+}
+
+/// tg `mecha_part_fabricator/mouse_drop_dragged` (`INTERACT_ATOM_MOUSEDROP_IGNORE_CHECKS`):
+/// the fabricator dropped towards a tile sets its drop direction. True when the drag was its.
+pub fn mouse_drop_dragged(
+    world: &mut World,
+    actor: crate::tools::Actor,
+    dragged: Entity,
+    over: Entity,
+) -> bool {
+    if world.get::<MechFab>(dragged).is_none() {
+        return false;
+    }
+    let user = actor.mob;
+    // `can_interact`: powered; silicons from afar, others adjacent.
+    if world.get::<crate::power::Unpowered>(dragged).is_some()
+        || (!crate::silicon::interact::has_silicon_access(world, user)
+            && !crate::storage::in_reach(world, user, dragged))
+    {
+        return true;
+    }
+    if world
+        .get::<MechFab>(dragged)
+        .is_some_and(|f| f.being_built.is_some())
+    {
+        crate::balloon::balloon_alert(world, user, dragged, "printing started!");
+        return true;
+    }
+    let (Some(&from), Some(&to)) = (world.get::<TilePos>(dragged), world.get::<TilePos>(over))
+    else {
+        return true;
+    };
+    let Some(dir) = super::core::dir_between(from, to) else {
+        return true;
+    };
+    world
+        .get_mut::<MechFab>(dragged)
+        .expect("checked")
+        .drop_direction = dir;
+    let text = format!("dropping {}", crate::mining::orm::dir_text(dir));
+    crate::balloon::balloon_alert(world, user, dragged, &text);
+    true
+}
+
+/// tg `mecha_part_fabricator/examine`.
+// shortcut: shown at any range (tg: adjacent or a ghost), as the other status displays here.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    let Some(f) = world.get::<MechFab>(target) else {
+        return;
+    };
+    let pct = |x: f64| (x * 1e4).round() / 100.0;
+    lines.push((
+        ss13_shared::chat::Span::Notice,
+        format!(
+            "The status display reads: Storing up to <b>{}</b> material units.<br>Material \
+             consumption at <b>{}%</b>.<br>Build time reduced by <b>{}%</b>.",
+            f.local_size,
+            pct(f.component_coeff),
+            pct(1.0 - f.time_coeff),
+        ),
+    ));
+    lines.push((
+        ss13_shared::chat::Span::Notice,
+        format!(
+            "Currently configured to drop printed objects <b>{}</b>.",
+            crate::mining::orm::dir_text(f.drop_direction)
+        ),
+    ));
+}
+
+/// `on_start_printing` / `on_finish_printing`: the `fab-active` overlay and the power use;
+/// finishing puts back `initial(desc)`.
+fn printing(world: &mut World, fab: Entity, on: bool) {
+    crate::power::update_use_power(world, fab, on);
+    if !on {
+        set_desc(world, fab, IDLE_DESC.to_owned());
+    }
+    let Some(icon) = world
+        .get::<ss13_mapload::DmAtom>(fab)
+        .map(|a| a.icon.clone())
+    else {
+        return;
+    };
+    let Some(id) = world
+        .get_resource::<ss13_mapload::IconIndex>()
+        .and_then(|i| i.get(&icon, FAB_ACTIVE))
+    else {
+        return;
+    };
+    if let Some(mut a) = world.get_mut::<ss13_shared::Appearance>(fab) {
+        a.overlays.retain(|o| o.icon_state != id);
+        if on {
+            a.overlays.push(ss13_shared::Overlay::new(id));
+        }
+    }
+}
+
+/// `update_icon_state`: `fab-o` with the panel open, else `fab-idle`.
+fn fab_looks(world: &mut World) {
+    let mut q = world.query_filtered::<(Entity, &crate::construction::PanelOpen), (
+        With<MechFab>,
+        Changed<crate::construction::PanelOpen>,
+    )>();
+    let fabs: Vec<(Entity, bool)> = q.iter(world).map(|(e, p)| (e, p.0)).collect();
+    for (fab, open) in fabs {
+        let state = if open { "fab-o" } else { "fab-idle" };
+        crate::obj_damage::set_icon_state(world, fab, state);
     }
 }
 
@@ -321,8 +574,85 @@ pub fn item_interaction(
         return false;
     };
     let (store, _) = store_of(world, target);
+    let amounts = |world: &World| {
+        store
+            .and_then(|s| world.get::<MaterialStore>(s))
+            .map(|s| s.amounts.clone())
+            .unwrap_or_default()
+    };
+    let before = amounts(&*world);
     crate::science::lathe::insert_stack(world, client, target, store, held, &path);
+    let gained: Vec<usize> = amounts(&*world)
+        .iter()
+        .zip(before.iter().chain(std::iter::repeat(&0)))
+        .enumerate()
+        .filter(|(_, (now, was))| now > was)
+        .map(|(i, _)| i)
+        .collect();
+    after_material_insert(world, target, &gained);
     true
+}
+
+/// tg `AfterMaterialInsert`: `fab-load-<material name>` for a second per material taken in.
+fn after_material_insert(world: &mut World, fab: Entity, materials: &[usize]) {
+    let Some(icon) = world
+        .get::<ss13_mapload::DmAtom>(fab)
+        .map(|a| a.icon.clone())
+    else {
+        return;
+    };
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let ids: Vec<ss13_shared::IconStateId> = {
+        let (Some(db), Some(icons)) = (
+            world.get_resource::<ResearchDb>(),
+            world.get_resource::<ss13_mapload::IconIndex>(),
+        ) else {
+            return;
+        };
+        materials
+            .iter()
+            .filter_map(|&m| db.materials.get(m))
+            .filter_map(|m| icons.get(&icon, &format!("fab-load-{}", m.name)))
+            .collect()
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let mut loading = world.get::<FabLoading>(fab).cloned().unwrap_or_default();
+    if let Some(mut a) = world.get_mut::<ss13_shared::Appearance>(fab) {
+        for &id in &ids {
+            a.overlays.push(ss13_shared::Overlay::new(id));
+            loading.0.push((id, now + LOAD_OVERLAY_SECS));
+        }
+    }
+    world.entity_mut(fab).insert(loading);
+}
+
+/// The `cut_overlay` timers of [`after_material_insert`].
+fn clear_loading(
+    mut fabs: Query<(Entity, &mut FabLoading, &mut ss13_shared::Appearance)>,
+    time: Res<Time>,
+    mut commands: Commands,
+) {
+    let now = time.elapsed_secs_f64();
+    for (e, mut loading, mut appearance) in &mut fabs {
+        let mut i = 0;
+        while i < loading.0.len() {
+            let (id, until) = loading.0[i];
+            if until <= now {
+                // `cut_overlay` takes one copy.
+                if let Some(at) = appearance.overlays.iter().position(|o| o.icon_state == id) {
+                    appearance.overlays.remove(at);
+                }
+                loading.0.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        if loading.0.is_empty() {
+            commands.entity(e).remove::<FabLoading>();
+        }
+    }
 }
 
 type FabParams = (
@@ -569,9 +899,11 @@ fn process_one(world: &mut World, fab: Entity, now: f64) {
                 .get_mut::<MechFab>(fab)
                 .expect("checked")
                 .process_queue = false;
+            printing(world, fab, false);
             world.entity_mut(fab).remove::<FabProcessing>();
+            return;
         }
-        return;
+        printing(world, fab, true);
     }
     if let Some(b) = state.being_built
         && b.finish < now
@@ -647,12 +979,26 @@ fn build_part(
         start: now,
         finish: now + time,
     });
+    let name = world.resource::<ResearchDb>().designs[design].name.clone();
+    set_desc(
+        world,
+        fab,
+        format!("It's building {}.", crate::dreams::with_article(&name)),
+    );
     true
 }
 
-/// `get_step(src, drop_direction)` with the default `SOUTH`.
+/// The fabricator's `desc`.
+fn set_desc(world: &mut World, fab: Entity, desc: String) {
+    if let Some(mut n) = world.get_mut::<ss13_mapload::DmName>(fab) {
+        n.desc = desc;
+    }
+}
+
+/// `get_step(src, drop_direction)`.
 fn exit_tile(world: &World, fab: Entity) -> Option<TilePos> {
-    world.get::<TilePos>(fab).map(|p| p.step(Dir::South))
+    let dir = world.get::<MechFab>(fab)?.drop_direction;
+    world.get::<TilePos>(fab).map(|p| p.step(dir))
 }
 
 /// `exit.density`: the turf or anything dense on it.
@@ -682,6 +1028,14 @@ fn dispense(world: &mut World, fab: Entity, design: usize) {
     };
     if blocked(world, exit) {
         machine_say(world, fab, "Error! The part outlet is obstructed.");
+        let name = world.resource::<ResearchDb>().designs[design].name.clone();
+        set_desc(
+            world,
+            fab,
+            format!(
+                "It's trying to dispense the fabricated {name}, but the part outlet is obstructed."
+            ),
+        );
         world.get_mut::<MechFab>(fab).expect("checked").stored_part = Some(design);
         return;
     }
@@ -716,5 +1070,14 @@ mod tests {
         let (_, _, time) = coefficients(&FabDef { servos: 2, ..def });
         assert!((time - 0.8).abs() < 1e-9);
         assert_eq!(construction_time(100.0, 0.8), 80.0);
+    }
+
+    #[test]
+    fn better_parts_grow_storage_and_cut_costs_and_times() {
+        // Two tier 2 matter bins, a tier 2 micro-laser, a tier 4 servo.
+        let (local, component, time) = coefficients_for(4, 2, 4);
+        assert_eq!(local, 20_000, "100 + 4 * 25 sheets");
+        assert!((component - 0.85).abs() < 1e-9);
+        assert!((time - 0.4).abs() < 1e-9, "round(1 - 3/5, 0.01)");
     }
 }

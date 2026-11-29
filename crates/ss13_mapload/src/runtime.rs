@@ -1416,6 +1416,9 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/machinery/computer/mech_bay_power_console",
     "/obj/item/circuitboard/machine/mech_recharger",
     "/obj/item/circuitboard/computer/mech_bay_power_console",
+    // The exosuit fabricator and its board (`ss13_game::mecha::fab`).
+    "/obj/machinery/mecha_part_fabricator",
+    "/obj/item/circuitboard/machine/mechfab",
     "/obj/projectile/bullet/dart/syringe",
     // The chemistry machines (`ss13_game::chem_machines`): the distillation apparatus' parts,
     // the debug beakers, the PANDEMIC's tubes.
