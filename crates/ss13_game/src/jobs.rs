@@ -466,6 +466,8 @@ fn build_outfit_templates(world: &mut World) {
             .map(str::to_owned)
             // The items quirks give at spawn (`crate::quirks`).
             .chain(crate::quirks::item_paths())
+            // `/datum/outfit/job/scientist/get_types_to_preload`.
+            .chain([HORRIBLE_TIE.to_owned()])
             .collect::<Vec<_>>()
     };
     let Some(assets) = world
@@ -523,7 +525,7 @@ pub fn character_name(world: &mut World, client: Entity) -> String {
 /// landmark, else a latejoin one (`get_roundstart_spawn_point`); dev spawns win over both.
 pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> Entity {
     let name = character_name(world, client);
-    let def = world.resource::<Jobs>().data.jobs[job].clone();
+    let mut def = world.resource::<Jobs>().data.jobs[job].clone();
     if let Some(mob) = crate::silicon::join(world, client, job, &def, &name, latejoin) {
         world.entity_mut(client).remove::<(NewPlayer, JobBoard)>();
         return mob;
@@ -550,6 +552,19 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
     let mob = crate::server::spawn_mob(world, client, pos, name.clone());
     world.resource_mut::<Jobs>().add_position(job);
     world.entity_mut(mob).insert(PlayerJob(job));
+    // `/datum/outfit/job/scientist/pre_equip`: `try_giving_horrible_tie`.
+    if def
+        .outfit
+        .as_ref()
+        .is_some_and(|o| o.path == SCIENTIST_OUTFIT)
+        && world.resource_mut::<Jobs>().rng.prob(HORRIBLE_TIE_PROB)
+        && let Some(outfit) = def.outfit.as_mut()
+    {
+        outfit.items.retain(|(slot, _)| *slot != OutfitSlot::Neck);
+        outfit
+            .items
+            .push((OutfitSlot::Neck, HORRIBLE_TIE.to_owned()));
+    }
     let mut inventory = equip(world, mob, &def, &name);
     // `pre_equip_species_outfit`: what the species needs to live (plasmamen), by job.
     crate::species::equip_job_species_outfit(world, mob, &def, &mut inventory);
@@ -587,6 +602,7 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
         None => def.assignment.clone(),
     };
     crate::modpc::pda::post_equip(world, mob, &name, &assignment);
+    after_spawn(world, client, mob, &def);
     // tg `equip_characters` / `AttemptLateSpawn`: `SSquirks.AssignQuirks` after the outfit.
     crate::quirks::assign(world, client, mob);
     // `/datum/preference/personality/apply_to_human`.
@@ -632,6 +648,63 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
 
 /// `/datum/job/clown`'s `outfit`.
 const CLOWN_OUTFIT: &str = "/datum/outfit/job/clown";
+/// `/datum/job/scientist`'s `outfit`.
+const SCIENTIST_OUTFIT: &str = "/datum/outfit/job/scientist";
+/// `try_giving_horrible_tie`: `prob(0.4)` for this neck.
+const HORRIBLE_TIE: &str = "/obj/item/clothing/neck/tie/horrible";
+const HORRIBLE_TIE_PROB: f32 = 0.4;
+
+/// On a liver: its traits (`/obj/item/organ/liver` `add_traits(liver_traits, JOB_TRAIT)`). They
+/// belong to the organ, so a transplanted liver keeps them.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct LiverTraits(pub Vec<String>);
+
+/// `HAS_TRAIT(liver, trait)` for `mob`'s liver.
+pub fn liver_has_trait(world: &World, mob: Entity, name: &str) -> bool {
+    crate::medical::organs::organ(world, mob, crate::medical::organs::Slot::Liver)
+        .and_then(|liver| world.get::<LiverTraits>(liver))
+        .is_some_and(|t| t.0.iter().any(|t| t == name))
+}
+
+/// `/datum/job/proc/after_spawn`'s own part: `mind_traits` on the mind, `desensitized_base`
+/// capping the mind's `desensitized_level`, `liver_traits` on the liver. The mind is made here
+/// when the body has none yet (tg moves it over from the new player before this).
+fn after_spawn(world: &mut World, client: Entity, mob: Entity, def: &Job) {
+    use crate::mind::{DESENSITIZED_MINIMUM, MindData};
+    if world.get::<MindData>(mob).is_none() {
+        let key = world
+            .get::<ss13_net::server::ClientToken>(client)
+            .map(|t| t.0.clone())
+            .unwrap_or_default();
+        let name = world
+            .get::<Name>(mob)
+            .map(|n| n.to_string())
+            .unwrap_or_default();
+        world.entity_mut(mob).insert(MindData::new(key, name));
+    }
+    if let Some(mut mind) = world.get_mut::<MindData>(mob) {
+        for t in &def.mind_traits {
+            if !mind.traits.contains(t) {
+                mind.traits.push(t.clone());
+            }
+        }
+        // BYOND `clamp(desensitized_base, DESENSITIZED_MINIMUM, desensitized_level)`.
+        let base = def.desensitized_base.unwrap_or(1.0);
+        mind.desensitized_level = base.max(DESENSITIZED_MINIMUM).min(mind.desensitized_level);
+    }
+    let liver = crate::medical::organs::organ(world, mob, crate::medical::organs::Slot::Liver);
+    if let Some(liver) = liver.filter(|_| !def.liver_traits.is_empty()) {
+        let mut entity = world.entity_mut(liver);
+        let mut traits = entity.take::<LiverTraits>().unwrap_or_default();
+        for t in &def.liver_traits {
+            if !traits.0.contains(t) {
+                traits.0.push(t.clone());
+            }
+        }
+        entity.insert(traits);
+    }
+}
+
 /// tg `JOB_CAPTAIN` (`is_captain_job`).
 const CAPTAIN: &str = "Captain";
 /// The jobs' `head_announce`: the channel announcing a new head of that department.
@@ -1113,6 +1186,52 @@ mod tests {
         // tg declines the hour by the minute count.
         assert_eq!(display_time_text(3600.0 + 11.0 * 60.0), "1 часов, 11 минут");
         assert_eq!(display_time_text(3600.0 + 60.0), "1 час, 1 минута");
+    }
+
+    #[test]
+    fn after_spawn_puts_job_traits_on_mind_and_liver() {
+        use crate::medical::organs::{Organ, OrganOf, Slot};
+        use crate::mind::{DESENSITIZED_THRESHOLD, MindData, has_mind_trait};
+        let mut world = World::new();
+        let client = world.spawn_empty().id();
+        let mob = world.spawn(Name::new("Коронер")).id();
+        let liver = world
+            .spawn((
+                Organ::new(Slot::Liver, "/obj/item/organ/liver"),
+                OrganOf(mob),
+            ))
+            .id();
+        // `/datum/job/coroner`.
+        let mut def = fallback_jobs().jobs[0].clone();
+        def.mind_traits = vec!["morbid".into()];
+        def.liver_traits = vec!["coroner_metabolism".into()];
+        def.desensitized_base = Some(DESENSITIZED_THRESHOLD);
+        after_spawn(&mut world, client, mob, &def);
+        assert!(has_mind_trait(&world, mob, "morbid"));
+        assert!(!has_mind_trait(&world, mob, "detect_storm"));
+        assert!(liver_has_trait(&world, mob, "coroner_metabolism"));
+        let level = |world: &World| world.get::<MindData>(mob).unwrap().desensitized_level;
+        assert_eq!(level(&world), DESENSITIZED_THRESHOLD);
+        // A mind already more desensitized keeps its level; traits are not added twice.
+        world.get_mut::<MindData>(mob).unwrap().desensitized_level = 0.2;
+        after_spawn(&mut world, client, mob, &def);
+        assert_eq!(level(&world), 0.2);
+        assert_eq!(world.get::<LiverTraits>(liver).unwrap().0.len(), 1);
+        assert_eq!(world.get::<MindData>(mob).unwrap().traits.len(), 1);
+        // A job without them leaves the mind at 1 and the liver bare.
+        let plain = world.spawn(Name::new("Ассистент")).id();
+        let bare = world
+            .spawn((
+                Organ::new(Slot::Liver, "/obj/item/organ/liver"),
+                OrganOf(plain),
+            ))
+            .id();
+        after_spawn(&mut world, client, plain, &fallback_jobs().jobs[0]);
+        assert_eq!(
+            world.get::<MindData>(plain).unwrap().desensitized_level,
+            1.0
+        );
+        assert!(world.get::<LiverTraits>(bare).is_none());
     }
 
     fn officer_data(total: i32) -> JobsData {

@@ -62,6 +62,8 @@ pub struct MindData {
     pub deaths_witnessed: u32,
     /// `last_death`: server seconds of the last death of the mind's mob (`set_death_time`).
     pub last_death: Option<f64>,
+    /// The mind's traits (`/datum/mind/add_traits`): the job's `mind_traits` (`crate::jobs`).
+    pub traits: Vec<String>,
 }
 
 impl MindData {
@@ -72,8 +74,16 @@ impl MindData {
             desensitized_level: 1.0,
             deaths_witnessed: 0,
             last_death: None,
+            traits: Vec::new(),
         }
     }
+}
+
+/// `HAS_MIND_TRAIT(mob, trait)`: the trait is on the mind of `mob`.
+pub fn has_mind_trait(world: &World, mob: Entity, name: &str) -> bool {
+    world
+        .get::<MindData>(mob)
+        .is_some_and(|m| m.traits.iter().any(|t| t == name))
 }
 
 /// On a ghost that may not re-enter its body (tg `can_reenter_corpse = FALSE`, DNR): the body
