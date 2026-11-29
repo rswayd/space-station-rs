@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use ss13_shared::TilePos;
 
-use super::{abilities, icemoon, minebot, mook};
+use super::{abilities, icemoon, minebot, mook, watcher};
 use crate::health::Stat;
 use crate::mobs::ai::behaviors::{
     DELAY_FAIL, DELAY_SUCCEED, FAIL, Perform, RUNNING, SUCCEED, Strategy,
@@ -113,6 +113,9 @@ pub enum LavaLeaf {
     MinebotCollect,
     /// `BB_MINEBOT_REPAIR_DRONE`: a hurt NODE drone it sees, walked to and repaired.
     MinebotRepair,
+    /// `use_mob_ability` with the watcher's gaze behind `bb_key_at_least`
+    /// (`BB_BASIC_MOB_HAS_TARGET_TIME`, 5 s).
+    WatcherGaze,
 }
 
 impl LavaLeaf {
@@ -354,6 +357,19 @@ impl LavaLeaf {
                 }
                 ctx.movement.start(Target::Entity(drone), 1);
                 RUNNING
+            }
+            Self::WatcherGaze => {
+                if held_for(ctx) < watcher::GAZE_AFTER
+                    || !watcher::gaze_ready(ctx.world, ctx.pawn, ctx.now)
+                {
+                    return FAIL;
+                }
+                if watcher::start_gaze(ctx.world, ctx.pawn) {
+                    ctx.movement.stop();
+                    DELAY_SUCCEED
+                } else {
+                    FAIL
+                }
             }
             Self::DemonClone => {
                 if icemoon::conjure_afterimages(ctx.world, ctx.pawn) {

@@ -12,7 +12,8 @@
 //!   kind with a trophy drops it on death by `prob(crusher damage / maxHealth × drop_mod)`.
 //! - Goliaths dig tentacles under their target (`goliath_tentacles`), legions launch skulls
 //!   that bite and turn downed humans into new legions (`skull_launcher`, `legion_brood`),
-//!   watchers and basilisks shoot freezing blasts (`ranged_attacks`), brimdemons line up and
+//!   watchers and basilisks shoot freezing blasts (`ranged_attacks`, their `on_hit` and the
+//!   watchers' gaze and diamond magnet in [`watcher`]), brimdemons line up and
 //!   fire a beam (`brimbeam`), lobstrosities rush (`basic_charge/lobster`), bileworms lob bile
 //!   (`bileworm_spew`), hivelords throw their brood (`hivelord_spawn`), goldgrubs run away and
 //!   drop the ore they carry.
@@ -35,6 +36,7 @@ pub mod minebot;
 pub mod mook;
 pub mod raptor;
 pub mod spawn;
+pub mod watcher;
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -173,6 +175,7 @@ pub(super) fn build(app: &mut App) {
     mook::build(app);
     minebot::build(app);
     raptor::build(app);
+    watcher::build(app);
     app.add_systems(
         PostStartup,
         spawn::populate.after(super::megafauna::placement::place),
@@ -214,6 +217,7 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
         world.entity_mut(mob).insert(Swallowed(loot));
     }
     abilities::attach(world, mob, path);
+    watcher::attach(world, mob, path);
     icemoon::attach(world, mob, path);
     mook::attach(world, mob, path);
 }
@@ -234,6 +238,7 @@ pub(super) fn on_death(world: &mut World, mob: Entity, def: &MobDef, pos: TilePo
         }
     }
     abilities::on_death(world, mob, path);
+    watcher::on_death(world, mob, pos);
     icemoon::on_death(world, path, pos);
     crate::mining::necropolis::on_death(world, mob, pos);
     minebot::on_death(world, mob, path, pos);
@@ -337,6 +342,7 @@ pub fn armoured(damage: f32, damage_type: &str, multiplier: f32) -> f32 {
 /// one.
 pub fn on_attacked(world: &mut World, victim: Entity, attacker: Entity) {
     mook::on_attacked(world, victim, attacker);
+    watcher::revenge(world, victim, attacker);
     if world.get::<MiningMob>(victim).is_none() {
         return;
     }
@@ -360,6 +366,7 @@ pub fn busy(world: &World, mob: Entity) -> bool {
         || icemoon::channeling(world, mob)
         || mook::channeling(world, mob)
         || minebot::channeling(world, mob)
+        || watcher::channeling(world, mob)
 }
 
 /// Applies `amount` of `kind` to a living mob on `zone` (a carbon's) through

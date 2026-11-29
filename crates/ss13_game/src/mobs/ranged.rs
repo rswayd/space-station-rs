@@ -98,9 +98,7 @@ pub fn c9mm_bullet() -> ProjectileData {
 }
 
 /// `/obj/projectile/temp/watcher` (and its wings) with the `/obj/projectile` defaults: burn,
-/// checked against energy armour.
-// shortcut: no body cooling (`temperature`), freezing blast slowdown, ignition (magmawing) or
-// freon (icewing) on hit; only the damage.
+/// checked against energy armour (their `on_hit`: `crate::mobs::lavaland::watcher`).
 pub fn watcher_blast(path: &str, damage: f32) -> ProjectileData {
     ProjectileData {
         path: path.to_owned(),

@@ -102,11 +102,11 @@ pub(super) fn build(path: &str) -> Option<Built> {
             acquire_then_retaliate(),
         )
     } else if is("watcher") {
-        // `watcher.bt.json` (skirmish 3-5); left out: the gaze (`use_mob_ability` after 5 s on
-        // a target), the overwatch check.
+        // `watcher.bt.json` (skirmish 3-5): the gaze once a target is held 5 s, else shots;
+        // the `TRAIT_OVERWATCHED` check always passes (no mob has the overwatch ability).
         combat_or_walk(
             fight(
-                ranged_attack(0.6, false),
+                selector(vec![lava(LavaLeaf::WatcherGaze), ranged_attack(0.6, false)]),
                 lava(LavaLeaf::MaintainDistance {
                     key: Key::CurrentTarget,
                     min: 3,

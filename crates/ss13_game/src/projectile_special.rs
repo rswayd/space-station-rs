@@ -107,6 +107,10 @@ pub fn on_hit(world: &mut World, p: &Projectile, target: Entity) {
         thermal_hit(world, is_under(path, INFERNO), target, at);
         return;
     }
+    // The watchers' and the ice demon's blasts (`crate::mobs::lavaland::watcher`).
+    if crate::mobs::lavaland::watcher::blast_hit(world, path, target) {
+        return;
+    }
     if let Some(temperature) = gun_beam_temperature(path) {
         if let Some(mut body) = world.get_mut::<crate::breath::Respiration>(target) {
             body.bodytemperature = (body.bodytemperature + 2.0 * temperature).max(0.0);
