@@ -380,7 +380,7 @@ pub fn goat_pre_melee(world: &mut World, goat: Entity, target: Entity) -> bool {
 }
 
 /// `mob_biotypes & MOB_PLANT`: a pod person, or one of the plant basic mobs.
-fn is_plant_mob(world: &World, mob: Entity) -> bool {
+pub(crate) fn is_plant_mob(world: &World, mob: Entity) -> bool {
     if let Some(b) = world.get::<BasicMob>(mob) {
         return PLANT_MOBS.iter().any(|root| is_under(&b.def.path, root));
     }

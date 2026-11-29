@@ -16,8 +16,10 @@
 //!   (`handle_habitation`); a bee with a home flies back into it 15%/s (the queen 85%/s), and
 //!   leaves it 35%/s (the queen 5%/s, `beekeeping`). A bee with a home stings only those within
 //!   2 tiles of its hive while it sees the hive.
-// shortcut: no hive pet commands or swarming; no allergenic histamine stings, no picking bees
-// up, no plant-mob (`MOB_PLANT`) friendliness.
+//! - Bees swarm (`crate::mobs::swarming`), can be picked up (`crate::mob_holder`) and a sting
+//!   may set off a bug allergy.
+// shortcut: no hive pet commands (the bee smoker that befriends them is beekeeping's); a held
+// bee's holder is neither edible nor destructible.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::{IconIndex, is_under};
@@ -203,9 +205,12 @@ fn generate_visuals(world: &mut World, bee: Entity) {
     }
 }
 
-/// `bee_friendly`: plants (not ported), drones, bots, butterflies, and whoever wears a thick
-/// suit and a thick hat.
+/// `bee_friendly` and the bee strategy's `MOB_PLANT` check: plant mobs, drones, bots,
+/// butterflies, and whoever wears a thick suit and a thick hat.
 pub fn bee_friendly(world: &World, mob: Entity) -> bool {
+    if super::farm::is_plant_mob(world, mob) {
+        return true;
+    }
     if let Some(b) = world.get::<BasicMob>(mob) {
         return [
             "/mob/living/basic/butterfly",
@@ -228,9 +233,23 @@ pub fn bee_friendly(world: &World, mob: Entity) -> bool {
     }
 }
 
-/// `venomous` after a landed sting: 1-5 u of the bee's reagent.
+/// After a landed sting: `basic_allergenic_attack` (a bug allergy flares up 33% of the time,
+/// else 5 u of histamine, unless thick clothing covers the chest), then `venomous`: 1-5 u of the
+/// bee's reagent.
 pub fn after_melee(world: &mut World, bee: Entity, target: Entity) {
-    let Some(path) = world.get::<Bee>(bee).and_then(|b| b.beegent.clone()) else {
+    let Some(beegent) = world.get::<Bee>(bee).map(|b| b.beegent.clone()) else {
+        return;
+    };
+    if crate::botany::produce::can_inject(world, target) {
+        crate::quirks::check_allergic_reaction(
+            world,
+            target,
+            crate::food::foodtype::BUGS,
+            33.0,
+            5.0,
+        );
+    }
+    let Some(path) = beegent else {
         return;
     };
     if world.get::<Stat>(target).is_none_or(|s| *s == Stat::Dead) {
