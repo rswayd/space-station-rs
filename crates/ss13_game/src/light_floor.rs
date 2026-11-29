@@ -11,9 +11,13 @@
 //! - A circuit floor ([`CircuitFloor`]) is lit (range 2, power 1.5, its `light_color`) while its
 //!   area has lighting power and it is not an `always_off` type, then it draws 120 W from the
 //!   area's static lighting; unpowered it shows `[base]off`.
+//! - A glass floor ([`GlassFloor`]) at the bottom of its level stack, off the mining level
+//!   (`ZTRAIT_NOPARALLAX`), glows with starlight (`setup_glow`: range 2, power 1, the space
+//!   turf's `light_color`, `LIGHTING_HEIGHT_SPACE`).
 // shortcut: map edits of `currentcolor`, `on`, `state` and `always_off` are not read (the type's
 // values are used); the red alert look of circuit floors under a nuke threat is the doomsday
-// device's (`crate::silicon::malf_doomsday`).
+// device's (`crate::silicon::malf_doomsday`); the glass floors' glow keeps its colour when the
+// starlight changes (`COMSIG_STARLIGHT_COLOR_CHANGED`, the aurora) and blocks no emissives.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -108,6 +112,17 @@ pub struct CircuitFloor {
     initial: Option<IconStateId>,
 }
 
+/// `/turf/open/floor/glass`: its starlight glow is set up once.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlassFloor;
+
+const GLASS_FLOOR: &str = "/turf/open/floor/glass";
+const SPACE: &str = "/turf/open/space";
+/// `COLOR_STARLIGHT`, the fallback of space's `light_color`.
+const COLOR_STARLIGHT: [u8; 3] = [0x85, 0x89, 0xFA];
+/// `LIGHTING_HEIGHT_SPACE`.
+const LIGHTING_HEIGHT_SPACE: f32 = -0.5;
+
 /// On a multitool's colour radial.
 #[derive(Component, Clone, Copy, Debug)]
 struct ColourAsk {
@@ -124,7 +139,7 @@ impl Plugin for LightFloorPlugin {
             .add_systems(
                 Update,
                 (
-                    (init_light_floors, init_circuits, circuit_power).chain(),
+                    (init_light_floors, init_circuits, circuit_power, init_glass).chain(),
                     emp.in_set(EmpSystems::Effects),
                     colour_answers
                         .in_set(UiSystems::Handle)
@@ -142,6 +157,8 @@ fn setup(add: On<Add<DmTurfBuild>>, turfs: Query<&DmTurfBuild>, mut commands: Co
         commands
             .entity(add.entity)
             .insert_if_new(LightFloor::default());
+    } else if is_under(&build.path, GLASS_FLOOR) {
+        commands.entity(add.entity).insert_if_new(GlassFloor);
     } else if is_under(&build.path, CIRCUIT) {
         commands.entity(add.entity).insert_if_new(CircuitFloor {
             on: None,
@@ -410,6 +427,35 @@ pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::exami
     }
     if f.state != LIGHTFLOOR_FINE {
         lines.push((Span::Danger, "Похоже, лампочка перегорела!".to_owned()));
+    }
+}
+
+/// `/turf/open/floor/glass/setup_glow`.
+fn init_glass(world: &mut World) {
+    let new: Vec<(Entity, TilePos)> = world
+        .query_filtered::<(Entity, &TilePos), Added<GlassFloor>>()
+        .iter(world)
+        .map(|(e, &p)| (e, p))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    let mining = ss13_mapload::mining_z(world);
+    let color = world
+        .get_resource::<ss13_proto::Prototypes>()
+        .and_then(|p| p.get(SPACE))
+        .and_then(|p| p.get::<DmLight>())
+        .and_then(|l| l.light_color)
+        .map_or(COLOR_STARLIGHT, |[r, g, b, _]| [r, g, b]);
+    for (turf, pos) in new {
+        let bottom = world
+            .get_resource::<crate::multiz::ZLevels>()
+            .is_none_or(|z| z.below(pos.z).is_none());
+        if bottom && mining != Some(pos.z) {
+            let mut light = glow(2.0, 1.0, color);
+            light.height = LIGHTING_HEIGHT_SPACE;
+            set_light(world, turf, Some(light));
+        }
     }
 }
 
