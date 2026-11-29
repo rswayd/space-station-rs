@@ -142,6 +142,7 @@
 //! | 3387 | `clothing::laces::attack_self` (shoes in hand tied or untied) |
 //! | 3389 | `antag::voidwalker::use_skull` (the cosmic skull stared into) |
 //! | 3396 | `language_manuals` (a language manual read in hand) |
+//! | 3397 | `mobs::collar::ask_tag` (the name on a pet collar's tag) |
 //! | 4993 | `id_show::show` (an ID card shown to everyone around; after the cards with their own use) |
 //!
 //! [`ClickPhase::OtherHand`] (the other hand's item clicked; `held` is the active hand's):
@@ -485,6 +486,7 @@
 //! | 1599 | `eng_machines::sheetifier::item_interaction` (meat in, wrench) |
 //! | 1600 | `machine_frame::item_interaction` |
 //! | 1605 | `genetics::cloner::multitool_act` (experimental cloner scanner and pod into the buffer, linked to the console) |
+//! | 1607 | `mobs::collar::attach_collar` (a pet collar onto a mob that wears one) |
 //! | 1615 | `genetics::infuser::item_interaction` (an item of creature DNA into the DNA infuser) |
 //! | 1650 | `radiation::geiger_interact` |
 //! | 1680 | `service::barber::item_interaction` (razor, lipstick, paper on lips, dye spray, mirror frames) |
