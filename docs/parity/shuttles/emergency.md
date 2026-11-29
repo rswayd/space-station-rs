@@ -18,7 +18,7 @@
 `CheckAutoEvac`: если живых членов экипажа слишком мало (порог из конфига), шаттл вызывается автоматически; `autoEvac` — вызов при отсутствии связи и командования.
 
 - **Код:** [`proc/CheckAutoEvac()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/controllers/subsystem/shuttle.dm#L253), [`proc/autoEvac()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/controllers/subsystem/shuttle.dm#L530)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/shuttle.rs` (`SS13_SHUTTLE_AUTOCALL_THRESHOLD`): автовызов по доле потерь; нет вызова из-за отсутствия консолей связи
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/shuttle.rs` (`SS13_SHUTTLE_AUTOCALL_THRESHOLD`): автовызов по доле потерь; нет вызова из-за отсутствия консолей связи (`autoEvac`: `GLOB.shuttle_caller_list` — консоли связи и ИИ в сознании с клиентом; вызывается и смертью ИИ, перенесено из ../silicon/ai.md)
 
 ### Консоль аварийного шаттла (авторизация досрочного отлёта)
 Пульт на борту: три главы свайпают ID, чтобы шаттл улетел раньше (запуск двигателей через 10 с); можно отозвать авторизацию; tgui-окно с числом оставшихся подписей.

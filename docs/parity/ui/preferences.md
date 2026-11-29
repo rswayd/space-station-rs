@@ -25,7 +25,7 @@
 
 - **Код:** [`species.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/species.dm#L1), [`names.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/names.dm#L1), [`gender.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/gender.dm#L1), [`code/modules/client/preferences/species_features`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/species_features)
 - **BandaStation:** [`hair.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/customization/code/sprite_accessories/hair.dm#L1) — 124 дополнительные причёски; [`body_type.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/preferences/code/modules/client/preferences/body_type.dm#L1)
-- **Статус в ss13-rs:** ❌ нет — тело всегда мужское со случайным именем (`crates/ss13_game/src/jobs.rs`)
+- **Статус в ss13-rs:** ❌ нет — тело всегда мужское со случайным именем (`crates/ss13_game/src/jobs.rs`). Сюда же (из ../silicon/ai.md) — имя ИИ (`/datum/preference/name/ai`, `apply_pref_name`) и его пол (`set_gender`): ИИ берёт имя персонажа
 
 ### Квирки
 Положительные/нейтральные/отрицательные черты с балансом очков; квирки-предпочтения (фобия, протезы, аллергия, шрамы...).

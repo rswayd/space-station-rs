@@ -550,7 +550,11 @@ fn melee(
                 apply_damage_zone(&mut health, &mut new_stat, hit, kind, force);
                 // tg `attack_effects` and the attack's `add_fingerprint(user)`.
                 let brute = kind == DamageType::Brute;
+                let stamina = kind == DamageType::Stamina;
                 commands.queue(move |world: &mut World| {
+                    if !stamina {
+                        crate::silicon::ai_defense::attack_effects(world, target, force);
+                    }
                     crate::forensics::server::item_attack(
                         world,
                         attacker,

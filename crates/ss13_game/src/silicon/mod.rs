@@ -19,6 +19,7 @@
 //! - [`malf`] (server): the malfunctioning AI, its APC hacks and shunting; [`malf_modules`]
 //!   (server): its module picker and modules;
 //! - [`ai_core`] (server): the AI core structure, its construction around a brain processor;
+//!   [`ai_defense`] (server): tools, emags, blobs and blasts on the AI mob itself;
 //!   [`aicard`] (server): the intelliCard; [`ai_fixer`] (server): the AI integrity restorer; [`ai_slipper`] (server): the foam dispenser;
 //!   [`holopad`] (server): holopads, the AI's hologram;
 //! - [`interact`] (server): silicons opening machine windows (`attack_ai`), their window
@@ -36,13 +37,16 @@
 //! - [`pai`] (server): personal AIs, their cards, holochassis, software and door jack.
 //! - [`drones`] (server): maintenance drones, their shells, laws and drone chat;
 //!   [`drone_dispenser`] (server): the drone shell dispensers.
-// shortcut: a dead silicon stays where it died, inert, with the carbon deathgasp text; no
-// gibbing, debris or MMI ejection. EMPs: `crate::emp::mobs`.
+// shortcut: a dead cyborg stays where it died, inert; no gibbing, debris or MMI ejection (the
+// AI's: [`ai_defense`]), see docs/parity/silicon/cyborgs.md. The deathgasp (`message_AI`,
+// `message_robot`, `death_sound`): `crate::health`. EMPs: `crate::emp::mobs`.
 
 #[cfg(feature = "server")]
 pub mod ai;
 #[cfg(feature = "server")]
 pub mod ai_core;
+#[cfg(feature = "server")]
+pub mod ai_defense;
 #[cfg(feature = "server")]
 pub mod ai_fixer;
 #[cfg(feature = "server")]
@@ -165,6 +169,7 @@ mod server {
                 ))
                 .add_plugins((
                     super::ai_core::AiCorePlugin,
+                    super::ai_defense::AiDefensePlugin,
                     super::aicard::AiCardPlugin,
                     super::ai_fixer::AiFixerPlugin,
                     super::ai_upgrades::AiUpgradesPlugin,

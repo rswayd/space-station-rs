@@ -277,11 +277,17 @@ fn capture(world: &mut World, client: Entity, card: Entity, ai: Entity) {
     let Some(&pos) = world.get::<TilePos>(ai) else {
         return;
     };
+    // tg `new_core.circuit.battery = battery` before `ai_restore_power()`.
+    let battery = world.get::<super::ai_power::AiPower>(ai).map(|p| p.battery);
+    if let Some(core) = super::ai_core::spawn_empty_core(world, pos, ai)
+        && let Some(battery) = battery
+    {
+        super::ai_core::set_board_battery(world, core, battery);
+    }
     super::ai_power::restore_power(world, ai);
     set_wireless(world, ai, false);
     set_radio(world, ai, false);
     super::ai::house(world, ai, AiInside::Card(card));
-    super::ai_core::spawn_empty_core(world, pos);
     crate::construction::tile_changed(world, pos);
     if let Some(mut c) = world.get_mut::<IntelliCard>(card) {
         c.ai = Some(ai);
@@ -315,16 +321,16 @@ fn upload(world: &mut World, client: Entity, card: Entity, ai: Entity, core: Ent
     }
     match super::ai_core::upload_refusal(world, core) {
         None => {}
-        Some("") => return,
+        Some(why) if why.is_empty() => return,
         Some(why) => {
-            let name = name_of(world, core);
-            tell(world, client, Span::Warning, format!("{name} {why}"));
+            tell(world, client, Span::Warning, why);
             return;
         }
     }
     let Some(&pos) = world.get::<TilePos>(core) else {
         return;
     };
+    super::ai_core::take_upload(world, core, ai);
     super::ai_core::despawn_core(world, core);
     super::ai::unhouse(world, ai, pos);
     set_wireless(world, ai, true);

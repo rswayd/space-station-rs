@@ -587,7 +587,7 @@ fn live_cable_avail(world: &World, pos: TilePos) -> f64 {
 }
 
 /// The `siemens_coefficient` of the mob's gloves (1 without).
-fn gloves_siemens(world: &World, mob: Entity) -> f32 {
+pub(crate) fn gloves_siemens(world: &World, mob: Entity) -> f32 {
     world
         .get::<Inventory>(mob)
         .and_then(|i| i.gloves)

@@ -53,7 +53,7 @@ pub const CAMERA_RUNTIME_TYPES: [&str; 3] = [
 /// Spawned at runtime by the silicon jobs: the mobs and the borg's cell; by carding, shunting
 /// and AI core construction (`ss13_game::silicon::ai_core`): the core, its board and what it
 /// comes apart into.
-pub const SILICON_TYPES: [&str; 10] = [
+pub const SILICON_TYPES: [&str; 12] = [
     AI_TYPE,
     ROBOT_TYPE,
     AI_EYE_TYPE,
@@ -64,6 +64,9 @@ pub const SILICON_TYPES: [&str; 10] = [
     "/obj/item/circuitboard/aicore",
     "/obj/item/stack/sheet/rglass",
     "/obj/item/stack/sheet/plasteel",
+    // `ss13_game::silicon::ai_core::make_mmi`: the AI's processor copies.
+    "/obj/item/brain_processor/organic",
+    "/obj/item/brain_processor/positronic",
 ];
 
 /// `/obj/item/borg/upgrade`.

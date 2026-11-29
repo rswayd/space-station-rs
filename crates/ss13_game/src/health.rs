@@ -868,6 +868,9 @@ impl Plugin for HealthServerPlugin {
     }
 }
 
+/// `/mob/living/silicon` `death_sound`.
+const SILICON_DEATH_SOUND: &str = "sound/mobs/non-humanoids/cyborg/borg_deathsound.ogg";
+
 type BodyItem<'a> = (
     Entity,
     &'a Health,
@@ -939,6 +942,8 @@ fn body_state(
     mut rng: ResMut<CombatRng>,
     mut open: MessageWriter<OpenUi>,
     mut chat: MessageWriter<SendChat>,
+    silicons: Query<Has<crate::silicon::ai::AiCore>, With<crate::silicon::Silicon>>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut commands: Commands,
 ) {
     for (
@@ -1037,7 +1042,10 @@ fn body_state(
         if let Some(seat) = car_seat.filter(|s| s.driver()) {
             delay = seat.move_delay;
         }
-        let floored = health.floored(*stat) || traits.floored || traits.resting;
+        // `/mob/living/silicon/on_lying_down`: silicons always stand (no turn, layer or
+        // `TRAIT_UNDENSE`).
+        let floored =
+            !silicons.contains(mob) && (health.floored(*stat) || traits.floored || traits.resting);
         if floored != posture.lying() {
             if floored {
                 // tg `lying_angle_on_lying_down`: either side; facing east or west turns to a
@@ -1100,16 +1108,26 @@ fn body_state(
             let Some(&pos) = pos else {
                 continue;
             };
-            // tg `deathgasp` (carbons have `ALWAYS_DEATHGASP`), BandaStation translation.
+            // tg `deathgasp` (carbons have `ALWAYS_DEATHGASP`, silicons a `death_sound`),
+            // BandaStation translation: `message_AI`, `message_robot` for other silicons.
             let name = name.map_or("Кто-то", |n| n.as_str());
+            let text = match silicons.get(mob) {
+                Ok(true) => " скрипит, экран мерцает, пока системы медленно выключаются.",
+                Ok(false) => " на мгновение вздрагивает и замирает, глаза медленно темнеют.",
+                Err(_) => " цепенеет и расслабляется, взгляд становится пустым и безжизненным...",
+            };
+            // `/mob/living/silicon` `death_sound`; `should_play_sound`: not at 50 oxygen damage.
+            if silicons.contains(mob) && health.oxy < 50.0 {
+                sounds.write(
+                    crate::sound::PlaySound::new(pos, SILICON_DEATH_SOUND, 200.0, true)
+                        .ignore_walls(true),
+                );
+            }
             let message = ChatMessage {
                 channel: ChatChannel::Local,
                 segments: vec![
                     ChatSegment::new(Span::Name, name),
-                    ChatSegment::new(
-                        Span::Emote,
-                        " цепенеет и расслабляется, взгляд становится пустым и безжизненным...",
-                    ),
+                    ChatSegment::new(Span::Emote, text),
                 ],
             };
             let clients =
