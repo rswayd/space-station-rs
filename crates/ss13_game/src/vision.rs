@@ -422,14 +422,20 @@ pub fn cure_eye_blur(world: &mut World, mob: Entity) {
 }
 
 /// tg `get_eye_protection` of a carbon: infinite without eyes or when blind (not only knocked
-/// out), else the eyes' own (0 for the modelled ones) plus `worn`, the worn `flash_protect`.
+/// out), else the eyes' own `flash_protect` plus `worn`, the worn `flash_protect`.
 pub fn eye_protection(world: &World, mob: Entity, worn: i32) -> i32 {
     match sight(world, mob) {
         Some(s) if !s.eyes || s.blind_awake => EYE_PROTECTION_INFINITY,
         // The eyes' `flash_protect` a changeling's augmented eyesight sets; BandaStation's
         // shielded HUD implant adds 2 up to `FLASH_PROTECTION_WELDER`.
         _ => {
-            let eyes = crate::antag::changeling::server::ling_flash_protect(world, mob);
+            let ling = crate::antag::changeling::server::ling_flash_protect(world, mob);
+            let eyes = if ling != 0 {
+                ling
+            } else {
+                crate::medical::organs::state(world, mob, crate::medical::organs::Slot::Eyes)
+                    .map_or(0, |e| crate::medical::organs::eyes_flash_protect(&e.path))
+            };
             let eyes = if crate::medical::cyberimps::shielded_eyes(world, mob) {
                 (eyes + 2).min(2)
             } else {

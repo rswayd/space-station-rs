@@ -655,6 +655,14 @@ fn on_insert(world: &mut World, organ: Entity, mob: Entity, slot: Slot) {
         }
         Slot::Stomach => crate::chem::stomach_inserted(world, organ, mob),
         Slot::Eyes | Slot::Tail => refresh_look(world, mob),
+        Slot::Ears => {
+            let good = world
+                .get::<Organ>(organ)
+                .is_some_and(|o| good_hearing(&o.path));
+            if good {
+                world.entity_mut(mob).insert(ss13_chat::server::GoodHearing);
+            }
+        }
         Slot::Heart => crate::antag::abductor::server::gland_inserted(world, organ, mob),
         Slot::Zombie => crate::antag::zombie::infection_inserted(world, organ),
         Slot::Tongue => {
@@ -731,6 +739,11 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
         }
         Slot::Zombie => crate::antag::zombie::infection_removed(world, organ, mob),
         Slot::Eyes => refresh_look(world, mob),
+        Slot::Ears => {
+            world
+                .entity_mut(mob)
+                .remove::<ss13_chat::server::GoodHearing>();
+        }
         // `on_mob_remove`: `stop_wag`.
         Slot::Tail => {
             if let Some(mut tail) = world.get_mut::<Organ>(organ) {
@@ -766,6 +779,106 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
     if state.spec().vital && !special && world.get::<Stat>(mob) != Some(&Stat::Dead) {
         kill(world, mob);
     }
+}
+
+/// The ears type's `damage_multiplier`: of their damage from loud sounds and of their
+/// temporary deafness.
+pub fn ear_damage_multiplier(path: &str) -> f32 {
+    const TABLE: [(&str, f32); 14] = [
+        ("/obj/item/organ/ears/invincible", 0.0),
+        ("/obj/item/organ/ears/cat/cybernetic/volume", 1.0),
+        ("/obj/item/organ/ears/cat/cybernetic/whisper", 3.0),
+        ("/obj/item/organ/ears/cat/cybernetic/xray", 3.0),
+        ("/obj/item/organ/ears/cat/cybernetic/upgraded", 1.5),
+        ("/obj/item/organ/ears/cat/cybernetic", 2.4),
+        ("/obj/item/organ/ears/cat", 2.0),
+        ("/obj/item/organ/ears/cybernetic/upgraded", 0.75),
+        ("/obj/item/organ/ears/cybernetic/whisper", 2.0),
+        ("/obj/item/organ/ears/cybernetic/volume", 0.5),
+        ("/obj/item/organ/ears/cybernetic/xray", 2.0),
+        ("/obj/item/organ/ears/cybernetic", 1.2),
+        // BandaStation's big and sensitive ears.
+        ("/obj/item/organ/ears/tajaran", 2.0),
+        ("/obj/item/organ/ears/vulpkanin", 2.0),
+    ];
+    TABLE
+        .iter()
+        .find(|(root, _)| is_under(path, root))
+        .map_or(1.0, |&(_, m)| m)
+}
+
+/// The eyes type's `flash_protect` (`FLASH_PROTECTION_*`: -2 hyper-sensitive to 2 welder).
+pub fn eyes_flash_protect(path: &str) -> i32 {
+    const TABLE: [(&str, i32); 15] = [
+        ("/obj/item/organ/eyes/robotic/xray/moth", -2),
+        ("/obj/item/organ/eyes/robotic/thermals/moth", -2),
+        ("/obj/item/organ/eyes/robotic/basic/moth", -1),
+        ("/obj/item/organ/eyes/robotic/glow/moth", -1),
+        ("/obj/item/organ/eyes/robotic/moth", -1),
+        ("/obj/item/organ/eyes/robotic/basic", -1),
+        ("/obj/item/organ/eyes/robotic/xray", -1),
+        ("/obj/item/organ/eyes/robotic/thermals", -1),
+        ("/obj/item/organ/eyes/robotic/flashlight", 2),
+        ("/obj/item/organ/eyes/robotic/shield", 2),
+        ("/obj/item/organ/eyes/robotic/tacvisor", 2),
+        ("/obj/item/organ/eyes/night_vision/maintenance_adapted", -2),
+        ("/obj/item/organ/eyes/night_vision/rat", -2),
+        ("/obj/item/organ/eyes/fly", -2),
+        ("/obj/item/organ/eyes/moth", -1),
+    ];
+    if is_under(path, "/obj/item/organ/eyes/tajaran") {
+        // BandaStation: "sensitive to flashes".
+        return -1;
+    }
+    TABLE
+        .iter()
+        .find(|(root, _)| is_under(path, root))
+        .map_or(0, |&(_, p)| p)
+}
+
+/// `TRAIT_GOOD_HEARING` of the ears (`organ_traits`, BandaStation's `on_mob_insert`).
+fn good_hearing(path: &str) -> bool {
+    [
+        "/obj/item/organ/ears/cat/cybernetic/whisper",
+        "/obj/item/organ/ears/cybernetic/whisper",
+        "/obj/item/organ/ears/tajaran",
+        "/obj/item/organ/ears/vulpkanin",
+    ]
+    .iter()
+    .any(|root| is_under(path, root))
+}
+
+/// tg `sound_damage(damage, deafen)` / `adjustEarDamage` of `mob`'s ears: organ damage, then
+/// `adjust_temporary_deafness`, both times the ears' `damage_multiplier`.
+pub fn sound_damage(world: &mut World, mob: Entity, damage: f32, deafen: f32) {
+    let Some(ears) = organ(world, mob, Slot::Ears) else {
+        return;
+    };
+    let multiplier = world
+        .get::<Organ>(ears)
+        .map_or(1.0, |o| ear_damage_multiplier(&o.path));
+    if damage > 0.0 {
+        damage_organ(world, ears, damage * multiplier, f32::INFINITY);
+    }
+    if let Some(mut organ) = world.get_mut::<Organ>(ears) {
+        organ.deafness = (organ.deafness + deafen * multiplier).max(0.0);
+    }
+}
+
+/// `movement_type = PHASING` of the ghost organs: thrown, they fly through anything.
+pub fn phasing(world: &World, item: Entity) -> bool {
+    const GHOSTLY: [&str; 7] = [
+        "/obj/item/organ/brain/ghost",
+        "/obj/item/organ/eyes/ghost",
+        "/obj/item/organ/ears/ghost",
+        "/obj/item/organ/tongue/ghost",
+        "/obj/item/organ/stomach/ghost",
+        "/obj/item/organ/lungs/ghost",
+        "/obj/item/organ/liver/ghost",
+    ];
+    world
+        .get::<Organ>(item)
+        .is_some_and(|o| GHOSTLY.iter().any(|root| is_under(&o.path, root)))
 }
 
 /// tg `death()`.
@@ -1124,11 +1237,13 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
                 );
             }
             if !state.failing {
-                changed.deafness = (changed.deafness - secs).max(0.0);
+                // `adjust_temporary_deafness` scales by `damage_multiplier` both ways.
+                let multiplier = ear_damage_multiplier(&state.path);
+                changed.deafness = (changed.deafness - secs * multiplier).max(0.0);
                 if state.damage > low
                     && super::wounds::spt_prob(&mut rng, state.damage / 60.0, secs)
                 {
-                    changed.deafness += 4.0;
+                    changed.deafness += 4.0 * multiplier;
                 }
             }
             if changed != state {
@@ -1471,6 +1586,25 @@ mod tests {
         assert_eq!(Slot::of_path("/obj/item/organ/tail"), Some(Slot::Tail));
         assert_eq!(Slot::Eyes.bodypart(), BodyZone::Head);
         assert_eq!(Slot::Appendix.bodypart(), BodyZone::Chest);
+    }
+
+    #[test]
+    fn species_ears_and_eyes_have_their_numbers() {
+        assert_eq!(ear_damage_multiplier("/obj/item/organ/ears"), 1.0);
+        assert_eq!(ear_damage_multiplier("/obj/item/organ/ears/vulpkanin"), 2.0);
+        assert_eq!(
+            ear_damage_multiplier("/obj/item/organ/ears/cat/cybernetic/xray"),
+            3.0
+        );
+        assert!(good_hearing("/obj/item/organ/ears/tajaran"));
+        assert!(!good_hearing("/obj/item/organ/ears/skrell"));
+        assert_eq!(eyes_flash_protect("/obj/item/organ/eyes/tajaran"), -1);
+        assert_eq!(
+            eyes_flash_protect("/obj/item/organ/eyes/robotic/xray/moth"),
+            -2
+        );
+        assert_eq!(eyes_flash_protect("/obj/item/organ/eyes/robotic/shield"), 2);
+        assert_eq!(eyes_flash_protect("/obj/item/organ/eyes"), 0);
     }
 
     #[test]

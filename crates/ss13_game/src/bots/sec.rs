@@ -508,12 +508,7 @@ pub fn honk_post_stun(world: &mut World, mob: Entity, target: Entity) {
     if !crate::sound::can_hear(world, target) {
         return;
     }
-    use crate::medical::organs::{Organ, Slot, organ};
-    if let Some(ears) = organ(world, target, Slot::Ears)
-        && let Some(mut ears) = world.get_mut::<Organ>(ears)
-    {
-        ears.deafness = (ears.deafness + 10.0).max(0.0);
-    }
+    crate::medical::organs::sound_damage(world, target, 0.0, 10.0);
 }
 
 /// The honkbot's `post_arrest`: a honk (any of the `honkbot_e` sounds once emagged) and the

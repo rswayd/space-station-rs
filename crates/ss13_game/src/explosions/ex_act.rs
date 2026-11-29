@@ -672,17 +672,14 @@ pub fn soundbang_act(
         );
         crate::status_effects::knockdown(world, mob, stun * effect, 0.0);
     }
-    let Some(ears) = organs::organ(world, mob, Slot::Ears) else {
+    if organs::organ(world, mob, Slot::Ears).is_none() {
         return effect;
-    };
+    }
     if damage <= 0.0 && deafen <= 0.0 {
         return effect;
     }
     // `sound_damage`: organ damage, then `adjust_temporary_deafness`.
-    organs::damage_organ(world, ears, damage * effect, f32::INFINITY);
-    if let Some(mut organ) = world.get_mut::<organs::Organ>(ears) {
-        organ.deafness = (organ.deafness + deafen * effect).max(0.0);
-    }
+    organs::sound_damage(world, mob, damage * effect, deafen * effect);
     let Some(state) = organs::state(world, mob, Slot::Ears).cloned() else {
         return effect;
     };
