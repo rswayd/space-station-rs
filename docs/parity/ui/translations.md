@@ -6,7 +6,7 @@
 
 - **Код:** [`/datum/proc/declent_ru()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/translations/code/ru_names/ru_name_base.dm#L69), [`ru_names_list()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/translations/code/ru_names/ru_name_base.dm#L9), [`modular_bandastation/translations/public/ru_names`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/translations/public/ru_names)
 - **BandaStation:** [`_translations.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/translations/_translations.dm#L1)
-- **Статус в ss13-rs:** ❌ нет — названия не склоняются (`// shortcut:` в `crates/ss13_game/src/internals.rs`)
+- **Статус в ss13-rs:** ❌ нет — названия не склоняются (`// shortcut:` в `crates/ss13_game/src/internals.rs`); сюда же перенесён перевод названий чертежей фабрикаторов (`ru_name_design.dm`: `name` по-русски, `original_name` для поиска в `DesignBrowser`) из `vehicles/mechs.md` («Фабрикатор экзокостюмов»)
 
 ### Русские глаголы
 Глаголы атаки, еды, речи, броска (`ru_verbs.toml`) во второй и третьей форме; русские глаголы речи «говорит/спрашивает».

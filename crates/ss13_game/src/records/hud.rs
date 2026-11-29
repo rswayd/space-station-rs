@@ -173,9 +173,11 @@ pub fn wearer_huds(world: &World, mob: Entity) -> (bool, bool) {
     let (visor_sec, visor_med) = crate::modsuit::modules::visor_huds(world, mob);
     // The ablative hood's `TRAIT_SECURITY_HUD` (`crate::clothing::ablative`).
     let hood_sec = crate::clothing::ablative::hood_hud(world, inventory.head);
+    // The Odysseus' pilot (`crate::mecha::core::pilot_medical_hud`).
+    let mech_med = crate::mecha::core::pilot_medical_hud(world, mob);
     (
         sec || implant_sec || visor_sec || hood_sec,
-        med || implant_med || visor_med,
+        med || implant_med || visor_med || mech_med,
     )
 }
 

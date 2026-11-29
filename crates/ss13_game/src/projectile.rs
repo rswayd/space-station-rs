@@ -638,6 +638,18 @@ fn impact(world: &mut World, p: &Projectile, name: &str, target: Entity) {
     if crate::botany::bullet_act(world, &p.data.path, target) {
         return;
     }
+    // `mecha/projectile_hit`: through the canopy into the pilot.
+    if let Some(pilot) = crate::mecha::core::projectile_pilot(
+        world,
+        target,
+        &p.data.armor_flag,
+        p.data.armour_penetration,
+        p.data.pass_flags,
+        matches!(p.zone, BodyZone::Head | BodyZone::Chest),
+    ) {
+        hit_living(world, p, name, pilot);
+        return;
+    }
     let from = world
         .get::<TilePos>(target)
         .and_then(|&t| crate::mecha::core::dir_between(t, p.start));

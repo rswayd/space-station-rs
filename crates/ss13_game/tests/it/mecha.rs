@@ -109,7 +109,8 @@ const TYPES: &str = r##"{
         "icon_state": "ccharger", "density": 0 } },
     "/obj/machinery/mech_bay_recharge_port": { "parent": "/obj/machinery", "declared_vars": {
         "name": "mech bay power port", "icon": { "resource": "mb.dmi" },
-        "icon_state": "recharge_port", "dir": 4 } },
+        "icon_state": "recharge_port", "dir": 4,
+        "circuit": { "path": "/obj/item/circuitboard/machine/mech_recharger" } } },
     "/obj/machinery/computer": { "parent": "/obj/machinery", "declared_vars": {
         "icon": { "resource": "icons/obj/machines/computer.dmi" }, "icon_state": "computer" } },
     "/obj/machinery/computer/mech_bay_power_console": { "parent": "/obj/machinery/computer",
@@ -137,6 +138,11 @@ const TYPES: &str = r##"{
             { "assoc": [ { "path": "/datum/stock_part/matter_bin" }, 2 ] },
             { "assoc": [ { "path": "/datum/stock_part/servo" }, 1 ] },
             { "assoc": [ { "path": "/datum/stock_part/micro_laser" }, 1 ] } ] } } },
+    "/obj/item/circuitboard/machine/mech_recharger": { "parent": "/obj/item/circuitboard/machine",
+        "declared_vars": { "name": "Mechbay Recharger",
+            "build_path": { "path": "/obj/machinery/mech_bay_recharge_port" },
+            "req_components": { "list": [
+                { "assoc": [ { "path": "/obj/item/stock_parts/capacitor" }, 5 ] } ] } } },
     "/obj/item/circuitboard/mecha": { "parent": "/obj/item/circuitboard" },
     "/obj/item/circuitboard/mecha/ripley": { "parent": "/obj/item/circuitboard/mecha" },
     "/obj/item/circuitboard/mecha/ripley/main": { "parent": "/obj/item/circuitboard/mecha/ripley",
@@ -367,6 +373,7 @@ fn fixture_assets_on(test: &str, map: &str) -> PathBuf {
         "/obj/machinery/mech_bay_recharge_port",
         "/obj/machinery/computer/mech_bay_power_console",
         "/obj/item/stock_parts/power_store/cell/high",
+        "/obj/item/circuitboard/machine/mech_recharger",
         "/obj/structure/closet/crate",
         "/obj/item/wrench",
         "/obj/item/crowbar",
@@ -1037,6 +1044,37 @@ fn cell_charger_and_mech_bay_charge() {
             .unwrap()
             .charging
     );
+
+    // `RefreshParts`: the board's five tier 1 capacitors.
+    assert_eq!(
+        s.server
+            .world()
+            .get::<MechBayPort>(port)
+            .unwrap()
+            .recharge_power,
+        RECHARGE_POWER
+    );
+    // Next to the port, a screwdriver opens its panel and a wrench turns it clockwise
+    // (west -> north), its charging tile following.
+    s.walk(Dir::East);
+    s.run_until("a step east", |s| s.pos(s.mob) == TilePos::new(4, 4, 1));
+    s.walk(Dir::East);
+    s.run_until("next to the port", |s| {
+        s.pos(s.mob) == TilePos::new(5, 4, 1)
+    });
+    s.give("/obj/item/screwdriver", 1);
+    s.click(port);
+    s.run_until("the panel opens", |s| {
+        s.server
+            .world()
+            .get::<ss13_game::construction::PanelOpen>(port)
+            .is_some_and(|p| p.0)
+    });
+    s.give("/obj/item/wrench", 1);
+    s.click(port);
+    s.run_until("the port turns", |s| {
+        s.server.world().get::<MechBayPort>(port).unwrap().turf == TilePos::new(6, 4, 1)
+    });
 }
 
 #[test]

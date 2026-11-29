@@ -279,6 +279,13 @@ fn drag(world: &mut World, client: Entity, from: DragEnd, to: DragEnd) {
     {
         return;
     }
+    // `mecha_part_fabricator/mouse_drop_dragged` (`INTERACT_ATOM_MOUSEDROP_IGNORE_CHECKS`: its
+    // own reach checks): the drop direction towards the target.
+    if let (End::World(over), End::World(_)) = (to, from)
+        && crate::mecha::fab::mouse_drop_dragged(world, actor, dragged, over)
+    {
+        return;
+    }
     // 3. Both ends in reach, then `mouse_drop_dragged` and `mouse_drop_receive`.
     if !in_reach(from, |e| adjacent(world, e)) || !in_reach(to, |e| adjacent(world, e)) {
         return;

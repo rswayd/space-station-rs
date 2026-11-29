@@ -1416,6 +1416,26 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // gun's dart.
     "/obj/item/mecha_diagnostic",
     "/obj/item/bot_assembly/vim",
+    // The mech bay's machines and boards, built and taken apart (`ss13_game::mecha::bay`).
+    "/obj/machinery/mech_bay_recharge_port",
+    "/obj/machinery/computer/mech_bay_power_console",
+    "/obj/item/circuitboard/machine/mech_recharger",
+    "/obj/item/circuitboard/computer/mech_bay_power_console",
+    // What exosuit construction steps take and give back on undo
+    // (`ss13_game::mecha::construction`).
+    "/obj/item/mecha_parts/core",
+    "/obj/item/stack/conveyor",
+    "/obj/item/stack/ore/bluespace_crystal",
+    "/obj/item/assembly/signaler/anomaly/ectoplasm",
+    "/obj/item/bikehorn",
+    "/obj/item/circuitboard/mecha/honker/main",
+    "/obj/item/circuitboard/mecha/honker/peripherals",
+    "/obj/item/circuitboard/mecha/honker/targeting",
+    "/obj/item/clothing/mask/gas/clown_hat",
+    "/obj/item/clothing/shoes/clown_shoes",
+    // The exosuit fabricator and its board (`ss13_game::mecha::fab`).
+    "/obj/machinery/mecha_part_fabricator",
+    "/obj/item/circuitboard/machine/mechfab",
     "/obj/projectile/bullet/dart/syringe",
     // The chemistry machines (`ss13_game::chem_machines`): the distillation apparatus' parts,
     // the debug beakers, the PANDEMIC's tubes.

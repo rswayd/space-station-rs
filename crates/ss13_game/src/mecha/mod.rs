@@ -351,6 +351,11 @@ pub fn item_interaction(
             crate::tools::tell(world, client, Span::Notice, text);
             return true;
         }
+        if crate::tools::tool_of(world, held).is_some_and(|t| t.0 == crate::tools::ToolKind::Welder)
+            && core::welder_act(world, actor, target)
+        {
+            return true;
+        }
         return core::attacked_by(world, actor, target);
     }
     if construction::attackby(world, actor, target) {

@@ -148,9 +148,13 @@ pub enum Family {
     Experimentor,
     /// R&D servers (`crate::science::points`; the master server has no board).
     RdServer,
+    /// Mech bay recharge ports and power consoles (`crate::mecha::bay`).
+    MechBay,
+    /// Exosuit fabricators (`crate::mecha::fab`).
+    MechFab,
 }
 
-const FAMILIES: [(&str, Family); 57] = [
+const FAMILIES: [(&str, Family); 60] = [
     (CELL_CHARGER, Family::Charger),
     (RECHARGER, Family::Charger),
     (crate::kitchen::MICROWAVE_ROOT, Family::Kitchen),
@@ -253,6 +257,9 @@ const FAMILIES: [(&str, Family); 57] = [
         Family::Experimentor,
     ),
     (crate::science::points::SERVER_ROOT, Family::RdServer),
+    (crate::mecha::bay::PORT, Family::MechBay),
+    (crate::mecha::bay::CONSOLE, Family::MechBay),
+    (ss13_mapload::mecha::FAB_ROOT, Family::MechFab),
 ];
 
 /// The covered family of a machine type (`None`: not built or taken apart here).
@@ -540,6 +547,15 @@ fn machine_tool(
             .get::<crate::science::autolathe::Autolathe>(machine)
             .is_some_and(|a| a.busy);
     match kind {
+        // `mecha_part_fabricator/screwdriver_act`, `crowbar_act`: not while building.
+        ToolKind::Screwdriver | ToolKind::Crowbar
+            if fam == Family::MechFab
+                && crate::mecha::fab::refuses_tools(world, client, machine) =>
+        {
+            false
+        }
+        // `mecha_part_fabricator/multitool_act`: relinks the techweb (the station has one).
+        ToolKind::Multitool if fam == Family::MechFab => true,
         ToolKind::Screwdriver if computer => {
             if use_tool(
                 world,
@@ -620,6 +636,9 @@ fn machine_tool(
             true
         }
         ToolKind::Crowbar if computer => false,
+        ToolKind::Wrench if fam == Family::MechBay => {
+            crate::mecha::bay::wrench_act(world, client, machine)
+        }
         ToolKind::Crowbar
             if fam == Family::Vending
                 && crate::vending::custom::asks_before_crowbar(world, actor, machine) =>
@@ -1243,6 +1262,8 @@ pub fn setup_built(world: &mut World, machine: Entity) {
         Family::Bouldertech => crate::mining::boulders::setup(world, machine),
         Family::Experimentor => crate::science::experimentor::setup(world, machine),
         Family::RdServer => crate::science::points::setup_server(world, machine),
+        Family::MechBay => crate::mecha::bay::setup_built(world, machine),
+        Family::MechFab => crate::mecha::fab::setup_built(world, machine),
     }
 }
 
