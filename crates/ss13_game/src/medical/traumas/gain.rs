@@ -353,10 +353,16 @@ pub fn remove_kind(world: &mut World, brain: Entity, kind: Kind) {
     }
 }
 
-/// tg `TRAIT_ILLITERATE`: the Illiterate quirk or dyslexia.
+/// tg `!is_literate()`: `TRAIT_ILLITERATE` (the Illiterate quirk or dyslexia), or a carbon
+/// without `TRAIT_LITERATE` (its brain's: a monkey's has none).
 pub fn illiterate(world: &World, mob: Entity) -> bool {
+    use crate::species::{Trait, has_trait};
     crate::quirks::has(world, mob, crate::quirks::Quirk::Illiterate)
         || has(world, mob, Kind::Dyslexia)
+        || (world
+            .get::<crate::medical::organs::OrganHost>(mob)
+            .is_some()
+            && !has_trait(world, mob, Trait::Literate))
 }
 
 /// tg `cure_trauma_type(resilience)`: one random trauma of at most `resilience`.

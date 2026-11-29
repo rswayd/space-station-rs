@@ -81,7 +81,7 @@ pub use barcode::{BarcodeScanner, Ledger, Loan, ScanMode};
 #[cfg(feature = "server")]
 pub use burden::{Burdened, Psyker};
 #[cfg(feature = "server")]
-pub use clown::{MimeVow, is_balloon_mallet, laughter, mallet_effects, mallet_hit};
+pub use clown::{MimeVow, Squeak, is_balloon_mallet, laughter, mallet_effects, mallet_hit};
 #[cfg(feature = "server")]
 pub use dream_sect::{DreamProtection, SlumberParty, dream_pool, dream_started};
 #[cfg(feature = "server")]

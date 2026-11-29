@@ -31,9 +31,12 @@
 // shortcut: no `try_inject` check (thick clothing blocks treatment in tg), no sounds, balloon
 // alerts are chat notices.
 
+pub mod appendix;
 pub mod bioware;
 pub mod blood;
 pub mod bodyparts;
+pub mod brain;
+mod brain_strings;
 pub mod brainmob;
 pub mod cryo;
 pub mod cyberimps;
@@ -44,6 +47,7 @@ pub mod imaginary_friend;
 pub mod iv_drip;
 pub mod kiosk;
 pub mod limbgrower;
+pub mod liver;
 pub mod obsession;
 pub mod operating;
 pub mod organs;
@@ -53,6 +57,7 @@ pub mod sleeper;
 pub mod special_traumas;
 pub mod split_personality;
 pub mod stasis;
+pub mod stomach;
 pub mod strange_reagent;
 pub mod strong_limbs;
 pub mod surgery;
@@ -151,6 +156,10 @@ pub enum MedJob {
     Autosurgeon,
     /// A sharp tool excising a brain's skillchips (`crate::skillchips::finish_excision`).
     ExciseSkillchips,
+    /// Mannitol poured onto a brain lying around ([`brain::finish_repair`]).
+    PourMannitol,
+    /// A scalpel or a cautery on a stomach lying around ([`stomach::finish_tool`]).
+    Stomach(stomach::StomachJob),
     /// The CNS skillchip connector's fiddling (`crate::skillchips::finish_connector`).
     ChipConnector { implant: Entity },
     /// A tourniquet going on ([`tourniquet::complete`]).
@@ -186,6 +195,8 @@ pub fn complete_med(world: &mut World, mob: Entity, action: &DoAfter, job: MedJo
         MedJob::Defib { unit, stage } => defib::complete(world, mob, action, unit, stage),
         MedJob::Autosurgeon => cyberimps::finish_autosurgeon(world, actor, target),
         MedJob::ExciseSkillchips => crate::skillchips::finish_excision(world, target),
+        MedJob::PourMannitol => brain::finish_repair(world, actor, target),
+        MedJob::Stomach(job) => stomach::finish_tool(world, actor, target, job),
         MedJob::ChipConnector { implant } => {
             crate::skillchips::finish_connector(world, actor.client, mob, implant);
         }
@@ -280,6 +291,9 @@ impl Plugin for MedicalServerPlugin {
         operating::build(app);
         defib::build(app);
         organs::build(app);
+        liver::build(app);
+        brain::build(app);
+        stomach::build(app);
         brainmob::build(app);
         cyberimps::build(app);
         split_personality::build(app);

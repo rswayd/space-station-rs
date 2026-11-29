@@ -177,6 +177,8 @@ pub fn chem_data(types: &DmTypes) -> (ChemData, Skipped) {
             toxpwr: n("toxpwr"),
             health_required: n("health_required"),
             liver_tolerance_multiplier: n("liver_tolerance_multiplier"),
+            liver_damage_multiplier: n("liver_damage_multiplier"),
+            silent_toxin: n("silent_toxin") != 0.0,
             boozepwr: n("boozepwr"),
             brute_heal: n("brute_heal"),
             nutriment_factor: n("nutriment_factor"),

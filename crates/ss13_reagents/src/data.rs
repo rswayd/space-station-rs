@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 /// `<assets>/reagents.ron`.
 pub const CHEM_FILE: &str = "reagents.ron";
 
+fn one() -> f32 {
+    1.0
+}
+
 fn default_penetrates_skin() -> u32 {
     1 << 2
 }
@@ -45,6 +49,11 @@ pub struct ReagentDef {
     pub health_required: f32,
     #[serde(default)]
     pub liver_tolerance_multiplier: f32,
+    /// `/datum/reagent/toxin`: `liver_damage_multiplier`, `silent_toxin`.
+    #[serde(default = "one")]
+    pub liver_damage_multiplier: f32,
+    #[serde(default)]
+    pub silent_toxin: bool,
     /// `/datum/reagent/consumable/ethanol`: `boozepwr`.
     #[serde(default)]
     pub boozepwr: f32,

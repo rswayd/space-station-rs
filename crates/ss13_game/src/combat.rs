@@ -678,6 +678,9 @@ fn melee(
                             crate::medical::strong_limbs::on_punched(
                                 world, attacker, target, lying,
                             );
+                            crate::medical::stomach::on_punched(
+                                world, attacker, target, raw, armor, lying,
+                            );
                         });
                         let damage =
                             crate::armor::blocked_damage(damage as f32 * multiplier(hit), armor);

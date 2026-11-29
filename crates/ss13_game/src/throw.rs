@@ -566,6 +566,7 @@ fn fly_one(world: &mut World, item: Entity, now_ds: f64) {
         return;
     };
     if thrown.path.dist_travelled > 0
+        && !crate::medical::organs::phasing(world, item)
         && let Some(obstacle) = obstacle_here(world, &thrown, item, pos)
     {
         finish(world, item, &thrown, Some(obstacle));
@@ -627,8 +628,12 @@ fn move_item(
     dir: Dir,
     thrower: Option<Entity>,
 ) -> Result<(), Vec<Entity>> {
+    // A ghost organ phases through everything.
+    let phasing = crate::medical::organs::phasing(world, item);
     let step = |world: &mut World, d| {
-        step_passing(world, item, d, |w, e| Some(e) == thrower || over_it(w, e))
+        step_passing(world, item, d, |w, e| {
+            phasing || Some(e) == thrower || over_it(w, e)
+        })
     };
     let (dx, dy) = dir.offset();
     if dx == 0 || dy == 0 {
@@ -716,6 +721,10 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
             return;
         }
         hit_living(world, item, thrown, hit);
+        // `apple/throw_impact`, not caught.
+        if world.get_entity(item).is_ok() && world.get::<CarriedBy>(item).is_none() {
+            crate::medical::liver::apple_hit(world, item, hit, thrown.thrower);
+        }
         crate::holodeck::dodgeball_hit(world, item, hit);
         // `security/throw_impact` (not caught), a boomerang's rebound.
         if world.get_entity(item).is_ok() {

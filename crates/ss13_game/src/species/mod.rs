@@ -1429,13 +1429,34 @@ pub static SPECIES: [SpeciesDef; 33] = [
 ];
 
 /// Organ types that carry traits of their own (`organ_traits`).
-const ORGAN_TRAITS: [(&str, &[Trait]); 3] = [
+const ORGAN_TRAITS: [(&str, &[Trait]); 9] = [
     // "A fresh breakfast of plasma is a great start to any morning."
     ("/obj/item/organ/lungs/plasmaman", &[Trait::NoHunger]),
-    // `variant_traits_added`.
+    // The digestive crystal drops the mass of bones' trait (`organ_traits = null`).
+    ("/obj/item/organ/stomach/bone/plasmaman", &[]),
+    ("/obj/item/organ/stomach/bone", &[Trait::NoHunger]),
+    // The brain's `organ_traits` (`TRAIT_ADVANCEDTOOLUSER`, `TRAIT_LITERATE`, `TRAIT_CAN_STRIP`)
+    // and the variants' `variant_traits_removed`/`added`; "no literacy or advanced tool usage"
+    // for a monkey.
+    ("/obj/item/organ/brain/primate", &[Trait::CanStrip]),
+    ("/obj/item/organ/brain/alien", &[Trait::CanStrip]),
+    (
+        "/obj/item/organ/brain/primitive",
+        &[Trait::AdvancedToolUser, Trait::CanStrip],
+    ),
     (
         "/obj/item/organ/brain/felinid",
-        &[Trait::CatlikeInstinct, Trait::WaterHater],
+        &[
+            Trait::AdvancedToolUser,
+            Trait::Literate,
+            Trait::CanStrip,
+            Trait::CatlikeInstinct,
+            Trait::WaterHater,
+        ],
+    ),
+    (
+        "/obj/item/organ/brain",
+        &[Trait::AdvancedToolUser, Trait::Literate, Trait::CanStrip],
     ),
     (
         "/obj/item/organ/tongue/abductor",
@@ -1807,8 +1828,8 @@ const MILK_HEALING: f32 = 2.5;
 /// `/obj/item/organ/liver/bone/handle_chemical` of milk metabolized this tick: a working bone
 /// liver (skeletons; plasmamen without the burn healing) sheds milk above 50 units and heals
 /// `0.5 * 2.5` brute and burn a second.
-// shortcut: no bone hurting juice reaction and no wound `on_xadone` (the liver
-// `handle_chemical` of the organ group's livers is unported, and so are wound cryo effects).
+// Bone hurting juice is `crate::medical::liver::reagent_tick`'s.
+// shortcut: no wound `on_xadone` (wound cryo effects are unported).
 pub fn bone_liver(
     world: &mut World,
     chem: &ss13_reagents::Chemistry,
@@ -1941,6 +1962,8 @@ mod tests {
                 toxpwr: 0.0,
                 health_required: 0.0,
                 liver_tolerance_multiplier: 1.0,
+                liver_damage_multiplier: 1.0,
+                silent_toxin: false,
                 boozepwr: 0.0,
                 brute_heal: 0.0,
                 nutriment_factor: 0.0,

@@ -577,12 +577,14 @@ fn take_bite(world: &mut World, eater: Entity, feeder: Entity, food: Entity) {
     // `COMSIG_FOOD_EATEN`.
     crate::botany::produce::on_eaten(world, eater, food);
     crate::food_storage::on_eaten(world, eater, feeder, food);
-    let text = taste_message(&chem, &bite, &dm.tastes, TASTE_SENSITIVITY);
+    let text = taste_message(&chem, &bite, &dm.tastes, taste_sensitivity(world, eater));
     taste(world, eater, text);
     check_liked(world, eater, food, &dm);
     if left <= 0.0 {
         on_consume(world, eater, feeder, food, &dm);
     }
+    // The eater's stomach's `after_eat`.
+    crate::medical::stomach::after_eat(world, eater);
 }
 
 /// `foodtypes` bits (`code/__DEFINES/food.dm`).
@@ -860,7 +862,9 @@ fn check_liked(world: &mut World, eater: Entity, food: Entity, dm: &DmFood) {
     }
     let handmade = world.get::<Handmade>(food).is_some();
     // `check_liked` callbacks (`FOOD_LIKED`) of produce.
-    let quality = if crate::botany::species::check_liked(world, eater, food) {
+    let quality = if crate::botany::species::check_liked(world, eater, food)
+        || crate::medical::liver::check_liked(world, eater, food)
+    {
         LIKED_CHANGE
     } else {
         perceived_quality(dm, handmade, palate_of(world, eater))
@@ -931,6 +935,32 @@ fn types_list(items: &[&str]) -> String {
         [a, b] => format!("{a} and {b}"),
         [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     }
+}
+
+/// tg `get_taste_sensitivity` of a carbon: its tongue's `taste_sensitivity` (lower tastes
+/// fainter flavours), the default without one.
+pub fn taste_sensitivity(world: &World, mob: Entity) -> f32 {
+    const TONGUES: [(&str, f32); 9] = [
+        ("/obj/item/organ/tongue/lizard", 10.0),
+        ("/obj/item/organ/tongue/zombie", 32.0),
+        ("/obj/item/organ/tongue/alien", 10.0),
+        ("/obj/item/organ/tongue/robot", 25.0),
+        ("/obj/item/organ/tongue/ethereal", 10.0),
+        ("/obj/item/organ/tongue/fly", 25.0),
+        ("/obj/item/organ/tongue/stoat", 12.0),
+        // BandaStation's "can tell more tastes apart".
+        ("/obj/item/organ/tongue/tajaran", 10.0),
+        ("/obj/item/organ/tongue/vulpkanin", 10.0),
+    ];
+    crate::medical::organs::state(world, mob, crate::medical::organs::Slot::Tongue).map_or(
+        TASTE_SENSITIVITY,
+        |t| {
+            TONGUES
+                .iter()
+                .find(|(root, _)| crate::obj_damage::is_under(&t.path, root))
+                .map_or(TASTE_SENSITIVITY, |&(_, s)| s)
+        },
+    )
 }
 
 /// tg `/mob/living/check_tasting_blocks` and `send_taste_message`: at most one taste per 5 s,
@@ -1298,6 +1328,8 @@ mod tests {
             toxpwr: 0.0,
             health_required: 0.0,
             liver_tolerance_multiplier: 0.0,
+            liver_damage_multiplier: 1.0,
+            silent_toxin: false,
             boozepwr: 0.0,
             brute_heal: 0.0,
             nutriment_factor: 15.0,

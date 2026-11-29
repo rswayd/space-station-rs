@@ -306,6 +306,8 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::antag::heretic::server::examine_lines(world, examiner, target, &mut lines);
     crate::antag::uplink::examine_lines(world, examiner, target, &mut lines);
     crate::effects::mines::examine_lines(world, examiner, target, &mut lines);
+    crate::medical::liver::examine_lines(world, examiner, target, &mut lines);
+    crate::medical::brain::examine_lines(world, target, &mut lines);
     (name, lines)
 }
 
@@ -423,6 +425,8 @@ fn carbon_lines(world: &World, examiner: Entity, mob: Entity, lines: &mut Vec<Li
             ));
         }
     }
+    // `COMSIG_ATOM_EXAMINE` of the liver: a failing one yellows the eyes.
+    crate::medical::liver::owner_examine_lines(world, mob, lines);
 }
 
 /// The examine block as chat messages: the title line, then one message per entry.

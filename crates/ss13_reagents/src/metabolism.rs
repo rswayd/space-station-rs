@@ -7,9 +7,10 @@
 //! over one `SSmobs` tick, so the per-second effects below are multiplied by it and by
 //! `seconds_per_tick`.
 // shortcut: reagents without an effect here only metabolize (their volume goes down at their
-// rate); no organ damage (liver, eyes, lungs), no blood, stamina, traits, mood or
+// rate); no organ damage beyond the liver's (eyes, lungs), no blood, stamina, traits, mood or
 // inverse-reagent effects. Add per reagent with the systems they need. What needs the game's
-// systems (addiction points, drugs, pyrotechnics, stacked effects) reads [`Body::metabolized`].
+// systems (addiction points, drugs, pyrotechnics, stacked effects, the job livers) reads
+// [`Body::metabolized`]; the liver's `handle_chemical` is [`Body::reagent_tick`].
 
 use crate::{
     CHEMICAL_VOLUME_ROUNDING, Chemistry, Holder, REAGENTS_METABOLISM, Reagent, ReagentId, is_under,
@@ -93,7 +94,49 @@ pub trait Body {
     /// One reagent went through `metabolize_reagent` (tg `reagents_metabolized`): the game's
     /// own `on_mob_life` effects, addiction points and stacked effects read these.
     fn metabolized(&mut self, _reagent: Metabolized) {}
+    /// `HAS_TRAIT(liver, name)` of the body's liver (the job traits of `liver_traits`).
+    fn has_liver_trait(&self, _name: &str) -> bool {
+        false
+    }
+    /// The liver's `alcohol_tolerance` times `TRAIT_HEAVY_DRINKER`'s 0.5; 0 without a liver.
+    fn alcohol_liver_factor(&self) -> f32 {
+        0.0
+    }
+    /// `liver.apply_organ_damage(amount)` of a drink.
+    fn damage_liver(&mut self, _amount: f32) {}
+    /// `reagent_tick` (the liver's `handle_chemical`) of a reagent of `path` at `rate`:
+    /// `Some(units a second)` when the liver takes it over (`COMSIG_MOB_STOP_REAGENT_TICK`):
+    /// those units go and nothing else of `metabolize_reagent` happens.
+    fn reagent_tick(&mut self, _path: &str, _rate: f32, _overdosed: bool) -> Option<f32> {
+        None
+    }
+    /// The liver's `toxTolerance`: units of a toxin it filters out at full health.
+    fn liver_tox_tolerance(&self) -> f32 {
+        LIVER_DEFAULT_TOX_TOLERANCE
+    }
+    /// The liver's `liver_resistance`: toxin damage to it is divided by this.
+    fn liver_resistance(&self) -> f32 {
+        1.0
+    }
+    /// Toxins damage the liver: not a robotic one (toxins only affect `ORGAN_ORGANIC`), not a
+    /// body with `TRAIT_TOXINLOVER` or `TRAIT_TOXIMMUNE`.
+    fn toxins_hurt_liver(&self) -> bool {
+        true
+    }
+    /// Every toxin the liver suffered this tick was a `silent_toxin`: no pain message.
+    fn toxins_silent(&mut self) {}
+    /// Whether a consumable of `path` feeds this body (a golem's liver zeroes the
+    /// `nutriment_factor` of all but minerals).
+    fn digests(&self, _path: &str) -> bool {
+        true
+    }
 }
+
+/// `TRAIT_CORONER_METABOLISM`: formaldehyde heals instead of poisoning.
+pub const CORONER_METABOLISM: &str = "coroner_metabolism";
+/// `ALCOHOL_EXPONENT` of `alcohol_reagents.dm`.
+pub const ALCOHOL_EXPONENT: f32 = 1.6;
+const FORMALDEHYDE: &str = "/datum/reagent/toxin/formaldehyde";
 
 /// One reagent's `metabolize_reagent` this tick, as the effects outside this crate need it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,6 +240,17 @@ fn effect_of(path: &str) -> Option<Effect> {
 /// tg `/obj/item/organ/stomach/on_life`: every reagent that metabolizes drips into the body,
 /// `round(efficiency × volume, 0.05) + max(rate, 0.25)` units per second, at most its volume.
 pub fn digest(chem: &Chemistry, stomach: &mut Holder, body: &mut Holder, seconds: f32) {
+    digest_with(chem, stomach, body, seconds, STOMACH_EFFICIENCY);
+}
+
+/// [`digest`] by a stomach of `metabolism_efficiency`.
+pub fn digest_with(
+    chem: &Chemistry,
+    stomach: &mut Holder,
+    body: &mut Holder,
+    seconds: f32,
+    efficiency: f32,
+) {
     let ids: Vec<(ReagentId, f32)> = stomach.reagents.iter().map(|r| (r.id, r.volume)).collect();
     for (id, volume) in ids {
         let rate = chem.def(id).metabolization_rate;
@@ -204,8 +258,7 @@ pub fn digest(chem: &Chemistry, stomach: &mut Holder, body: &mut Holder, seconds
             continue;
         }
         let rate_min = rate.max(STOMACH_METABOLISM_CONSTANT);
-        let amount =
-            ((round_to(STOMACH_EFFICIENCY * volume, 0.05) + rate_min) * seconds).min(volume);
+        let amount = ((round_to(efficiency * volume, 0.05) + rate_min) * seconds).min(volume);
         if amount <= 0.0 {
             continue;
         }
@@ -275,8 +328,6 @@ pub fn metabolize(
 /// [`metabolize`] with `liver`: its tolerance scales with its health, toxins damage it
 /// (`(amount / 15) * toxpwr` a second, at most [`MAX_TOXIN_LIVER_DAMAGE`]); without one only
 /// `self_consuming` reagents metabolize. Returns the liver damage of this tick.
-// shortcut: every toxin has `liver_damage_multiplier` 1 and is painful (`silent_toxin`), and
-// none skips a liver type (`affected_organ_flags`); the generated data lacks those vars.
 pub fn metabolize_with(
     chem: &Chemistry,
     holder: &mut Holder,
@@ -289,10 +340,12 @@ pub fn metabolize_with(
     holder.expose_temperature(chem, body_temperature, 0.25);
     let dead = body.dead();
     let (liverless, tolerance) = match liver {
-        Liver::Working { health } => (false, LIVER_DEFAULT_TOX_TOLERANCE * health),
+        Liver::Working { health } => (false, body.liver_tox_tolerance() * health),
         Liver::Liverless => (true, 0.0),
     };
     let mut liver_damage = 0.0;
+    // `provide_pain_message`: `Some(true)` while every toxin so far was silent.
+    let mut silent = None;
     // tg iterates the live list; reagents removed by an effect are skipped.
     let order: Vec<ReagentId> = holder.reagents.iter().map(|r| r.id).collect();
     for id in order {
@@ -315,10 +368,17 @@ pub fn metabolize_with(
             continue;
         }
         metabolize_reagent(chem, holder, i, body, body_temperature, seconds, dead);
-        if is_toxin && !liverless && !dead {
+        if is_toxin && !liverless && !dead && body.toxins_hurt_liver() {
             // "a 15u syringe is a nice baseline to scale lethality by".
-            liver_damage += (amount / 15.0) * def.toxpwr;
+            liver_damage += (amount / 15.0) * def.toxpwr * def.liver_damage_multiplier
+                / body.liver_resistance();
+            if silent != Some(false) {
+                silent = Some(def.silent_toxin);
+            }
         }
+    }
+    if silent == Some(true) {
+        body.toxins_silent();
     }
     (liver_damage * seconds).min(MAX_TOXIN_LIVER_DAMAGE * seconds)
 }
@@ -337,6 +397,11 @@ fn metabolize_reagent(
     let id = holder.reagents[i].id;
     let def = chem.def(id);
     if dead && def.chemical_flags & reagent_flags::REAGENT_DEAD_PROCESS == 0 {
+        return;
+    }
+    let r = &holder.reagents[i];
+    if let Some(units) = body.reagent_tick(&def.path, r.metabolization_rate, r.overdosed) {
+        holder.remove_reagent(id, units * seconds);
         return;
     }
     let efficiency = body.metabolism_efficiency();
@@ -436,7 +501,7 @@ fn on_mob_life(
     let def = chem.def(holder.reagents[i].id);
     // `/datum/reagent/consumable/on_mob_life` (every subtype calls `..()`).
     let factor = nutriment_factor(chem, &holder.reagents[i]);
-    if factor > 0.0 {
+    if factor > 0.0 && body.digests(&def.path) {
         body.adjust_nutrition(0.5 * factor * ratio * seconds);
     }
     let Some(effect) = effect else {
@@ -560,6 +625,11 @@ fn on_mob_life(
                 body.adjust(Damage::Tox, 1.25 * ratio * seconds);
             }
         }
+        // `formaldehyde/on_mob_life`: a coroner's liver skips the toxin's `..()`.
+        // shortcut: no histamine from formaldehyde in other livers.
+        Effect::Toxin if def.path == FORMALDEHYDE && body.has_liver_trait(CORONER_METABOLISM) => {
+            body.adjust(Damage::Tox, -ratio * seconds);
+        }
         Effect::Toxin => {
             if def.toxpwr != 0.0 && body.health() > def.health_required {
                 let amount =
@@ -567,8 +637,8 @@ fn on_mob_life(
                 body.adjust(Damage::Tox, amount);
             }
         }
-        // shortcut: no liver damage from drinking; the drunk stage's slurring, confusion,
-        // dizziness, blur, vomiting and blackouts are `ss13_game::status_effects::drunk_pulse`.
+        // The drunk stage's slurring, confusion, dizziness, blur, vomiting and blackouts are
+        // `ss13_game::status_effects::drunk_pulse`.
         Effect::Ethanol => {
             let volume = holder.reagents[i].volume;
             let drunk = *body.drunk();
@@ -588,6 +658,15 @@ fn on_mob_life(
                 }
                 let drunk = body.drunk();
                 *drunk = (*drunk + volume.sqrt() * power * ALCOHOL_RATE * ratio * seconds).max(0.0);
+                if def.boozepwr > 0.0 {
+                    let factor = body.alcohol_liver_factor();
+                    let damage =
+                        volume.sqrt() * def.boozepwr.powf(ALCOHOL_EXPONENT) * factor * seconds
+                            / 150.0;
+                    if damage > 0.0 {
+                        body.damage_liver(damage);
+                    }
+                }
             }
         }
     }

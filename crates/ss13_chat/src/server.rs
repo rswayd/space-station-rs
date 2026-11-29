@@ -103,14 +103,25 @@ pub struct MaskedSenses(pub MaskId);
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SixthSense;
 
+/// tg `TRAIT_GOOD_HEARING` on a listening body: distance does not cut its hearing (a whisper is
+/// heard in full anywhere in range).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GoodHearing;
+
 /// Whether a listening body perceives what happens on a tile ([`MaskedSenses`]).
 #[derive(SystemParam)]
 pub struct Senses<'w, 's> {
     masks: Option<Res<'w, ViewMasks>>,
     masked: Query<'w, 's, &'static MaskedSenses>,
+    good_hearing: Query<'w, 's, (), With<GoodHearing>>,
 }
 
 impl Senses<'_, '_> {
+    /// [`GoodHearing`].
+    pub fn good_hearing(&self, body: Entity) -> bool {
+        self.good_hearing.contains(body)
+    }
+
     pub fn perceives(&self, body: Entity, at: TilePos) -> bool {
         perceives(self.masks.as_deref(), self.masked.get(body).ok(), at)
     }
@@ -1439,7 +1450,12 @@ fn handle_say(
         let whisper_verb = if dying { LAST_WORDS_VERB } else { WHISPER_VERB };
         let (mut full, mut starred, mut far) = (Vec::new(), Vec::new(), Vec::new());
         for (hearer, distance, body) in hearers_within(HEARING_RANGE) {
-            match whisper_heard(distance) {
+            let heard = if senses.good_hearing(body) {
+                WhisperHeard::Full
+            } else {
+                whisper_heard(distance)
+            };
+            match heard {
                 WhisperHeard::Full => full.push((hearer, understand(body))),
                 WhisperHeard::Starred => starred.push((hearer, understand(body))),
                 WhisperHeard::TooFar => far.push(hearer),

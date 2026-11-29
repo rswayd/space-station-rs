@@ -23,7 +23,7 @@
 Клик по мобу выводит скан: состояние, урон по типам и частям тела, температуру, органы, кровь, раны, болезни, квирки; правый клик — химический скан; продвинутый и супер-анализатор показывают больше.
 
 - **Код:** [`/obj/item/healthanalyzer`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/devices/scanners/health_analyzer.dm#L6), [`/obj/item/healthanalyzer/advanced`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/devices/scanners/health_analyzer.dm#L622)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/health_scan.rs`, `crates/ss13_game/src/medical.rs`: состояние, урон по типам и частям с ранами, температура, кровь и группа, режим сканирования ран; нет таблицы органов, болезней, химического скана
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/health_scan.rs`, `crates/ss13_game/src/medical.rs`: состояние, урон по типам и частям с ранами, температура, кровь и группа, режим сканирования ран; нет таблицы органов, болезней, химического скана; перенесено из medical/organs.md: таблица органов со статусами органов (`get_status_text`: «Inflamed» аппендикса, `crate::medical::appendix::inflamed`)
 
 ### Анализатор ран
 Упрощённый сканер, описывающий раны и способы их лечения.

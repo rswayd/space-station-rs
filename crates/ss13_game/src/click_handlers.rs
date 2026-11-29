@@ -512,6 +512,7 @@
 //! | 1700 | `service::server::item_interaction` |
 //! | 1741 | `medical::bodyparts::hand_attach` (a limb into the empty socket of a skeleton, android, zombie or hooked body; makeshift limbs into anyone's) |
 //! | 1750 | `medical::bodyparts::item_interaction` |
+//! | 1755 | `medical::brain::push_into_head` (a brain aimed at the head of a carbon without one goes in) |
 //! | 1771 | `antag::minions::potion_interaction` (the intelligence potion offered to a creature) |
 //! | 1773 | `science::xenobio_console::item_interaction` (potions, monkey cubes into the slime console) |
 //! | 1777 | `science::xenobio::item_interaction` (slimes, extracts) |
@@ -534,8 +535,11 @@
 //! | 2600 | `chem_heater::item_interaction` |
 //! | 2610 | `medical::cryo::item_interaction` (a cup into the cell) |
 //! | 2630 | `medical::limbgrower::item_interaction` (limb design disks) |
+//! | 2625 | `medical::brain::start_repair` (a container with mannitol poured on a damaged brain lying around) |
 //! | 2631 | `skillchips` excision (a sharp-edged tool on a brain with chips on the floor) |
+//! | 2635 | `medical::brain::hit` (anything with force on a brain lying around fails it) |
 //! | 2641 | `skill_station::item_interaction` (a skillchip into the station) |
+//! | 2645 | `medical::stomach::tool_act` (a scalpel cuts a stomach lying around open, a cautery mends it) |
 //! | 2700 | `wallmount::item_interaction` |
 //! | 2703 | `airlock_controllers` (any item presses an access button or console) |
 //! | 2707 | `wallmount::frames::item_interaction` (wall frames on walls, their screwdriver and wrench) |
