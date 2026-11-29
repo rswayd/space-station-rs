@@ -10,11 +10,12 @@
 //! - A burst drills a mineral wall on its tile, does 20 brute (×3 at low pressure,
 //!   `lavaland_equipment_pressure_check`) to every living thing there, bursts the fields
 //!   around it and, unless it fails (`failure_prob`), spreads new fields into the mineral walls
-//!   around it, each more likely to fail by the resonator's `adding_failure`.
+//!   around it, each more likely to fail by the resonator's `adding_failure`. Whoever is hit
+//!   is slowed (`/datum/movespeed_modifier/resonance`, 0.75) for 10 s, refreshed by each hit.
+//! - Looks: an automatic field grows from 0.75 to 1.5 over its 2 s, a matrix is `shield2`, a
+//!   burst leaves the shrinking, fading `resonance_crush` visual.
 // tg's spread fields take the default `adding_failure` of 50 instead of the resonator's (30
 // for the upgraded one): the resonator's is used here, as the var intends.
-// shortcut: no `resonance` movespeed modifier on the hit (10 s slowdown), no crush visual and
-// no growing animation of the automatic field; upgrade with movespeed modifiers.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -24,7 +25,11 @@ use ss13_shared::TilePos;
 use ss13_shared::chat::Span;
 use ss13_world::{Moved, SpatialIndex};
 
-use crate::health::{DamageType, Health};
+use ss13_shared::Appearance;
+use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
+
+use crate::effects::temp_visual::{self, Visual};
+use crate::health::{DamageType, Health, MoveSpeedModifier};
 use crate::sound::{PlaySound, playsound};
 use crate::tools::tell;
 
@@ -38,6 +43,20 @@ pub const RESONANCE_DAMAGE: f32 = 20.0;
 /// `duration` of a manual field and a matrix; an automatic one's.
 const DURATION: f64 = 60.0;
 const AUTO_DURATION: f64 = 2.0;
+/// `/datum/movespeed_modifier/resonance` `multiplicative_slowdown`, deciseconds per tile.
+pub const RESONANCE_SLOWDOWN: f32 = 0.75;
+/// The modifier's removal timer.
+const SLOWDOWN_SECS: f64 = 10.0;
+const EFFECTS_DMI: &str = "icons/effects/effects.dmi";
+/// `ABOVE_ALL_MOB_LAYER`, `ABOVE_GAME_PLANE`.
+const ABOVE_ALL_MOB_LAYER: f32 = 4.7;
+const ABOVE_GAME_PLANE: i16 = -3;
+
+/// The `resonance` movespeed modifier on a mob, removed at `until`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ResonanceSlowed {
+    pub until: f64,
+}
 
 /// `RESONATOR_MODE_*`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,7 +99,7 @@ pub(super) struct ResonatorPlugin;
 
 impl Plugin for ResonatorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (matrix_steps, timed_bursts).chain());
+        app.add_systems(Update, (matrix_steps, timed_bursts, slowdown_ends).chain());
     }
 }
 
@@ -225,8 +244,93 @@ fn spawn_field(
     let e = crate::construction::spawn_obj(world, FIELD, pos)
         .unwrap_or_else(|| world.spawn_empty().id());
     world.entity_mut(e).insert(field);
+    match mode {
+        Mode::Matrix => {
+            crate::obj_damage::set_icon_state(world, e, "shield2");
+            world.entity_mut(e).insert(Name::new("resonance matrix"));
+        }
+        // `transform = matrix()*0.75`, `animate(transform = matrix()*1.5, time = duration)`.
+        Mode::Auto => {
+            if let Some(mut look) = world.get_mut::<Appearance>(e) {
+                look.scale = [0.75, 0.75];
+            }
+            crate::animation::play(
+                world,
+                e,
+                Animation::Transform(TransformAnimation {
+                    steps: vec![AnimationStep {
+                        scale: [2.0, 2.0],
+                        ..AnimationStep::rest(AUTO_DURATION as f32 * 10.0)
+                    }],
+                    loops: 1,
+                }),
+            );
+        }
+        Mode::Manual => {}
+    }
     playsound(world, PlaySound::new(pos, FIRE_SOUND, 50.0, true));
     e
+}
+
+/// `/obj/effect/temp_visual/resonance_crush`: 1.5 times the size, shrinking to 0.1 and fading
+/// to alpha 50 over its 0.4 s.
+fn crush_visual(world: &mut World, pos: TilePos) {
+    let Some(e) = temp_visual::spawn(
+        world,
+        pos,
+        Visual {
+            layer: ABOVE_ALL_MOB_LAYER,
+            plane: ABOVE_GAME_PLANE,
+            ..Visual::new(EFFECTS_DMI, "shield1", 0.4)
+        },
+    ) else {
+        return;
+    };
+    if let Some(mut look) = world.get_mut::<Appearance>(e) {
+        look.scale = [1.5, 1.5];
+    }
+    crate::animation::play(
+        world,
+        e,
+        Animation::Transform(TransformAnimation {
+            steps: vec![AnimationStep {
+                scale: [0.1 / 1.5, 0.1 / 1.5],
+                alpha: Some(50),
+                ..AnimationStep::rest(4.0)
+            }],
+            loops: 1,
+        }),
+    );
+}
+
+/// `add_movespeed_modifier(/datum/movespeed_modifier/resonance)` with its 10 s removal timer
+/// (`TIMER_UNIQUE | TIMER_OVERRIDE`: a new hit restarts it).
+pub fn slow(world: &mut World, mob: Entity) {
+    let until = now(world) + SLOWDOWN_SECS;
+    if world.get::<ResonanceSlowed>(mob).is_none() {
+        let current = world.get::<MoveSpeedModifier>(mob).map_or(0.0, |m| m.0);
+        world
+            .entity_mut(mob)
+            .insert(MoveSpeedModifier(current + RESONANCE_SLOWDOWN));
+    }
+    world.entity_mut(mob).insert(ResonanceSlowed { until });
+}
+
+fn slowdown_ends(
+    time: Res<Time>,
+    mut slowed: Query<(Entity, &ResonanceSlowed, Option<&mut MoveSpeedModifier>)>,
+    mut commands: Commands,
+) {
+    let t = time.elapsed_secs_f64();
+    for (mob, s, speed) in &mut slowed {
+        if s.until > t {
+            continue;
+        }
+        if let Some(mut speed) = speed {
+            speed.0 -= RESONANCE_SLOWDOWN;
+        }
+        commands.entity(mob).remove::<ResonanceSlowed>();
+    }
 }
 
 /// `COMSIG_ATOM_ENTERED` of a matrix: whatever steps in bursts it.
@@ -297,13 +401,18 @@ pub fn burst(world: &mut World, field: Entity) {
     };
     world.despawn(field);
     let pos = f.pos;
+    crush_visual(world, pos);
     if is_mineral(world, pos) {
         super::rocks::gets_drilled(world, pos, f.creator);
     }
-    let damage = burst_damage(
-        !super::rocks::pressure_over(world, pos),
-        f.damage_multiplier,
-    );
+    let low_pressure = !super::rocks::pressure_over(world, pos);
+    let damage = burst_damage(low_pressure, f.damage_multiplier);
+    // `check_pressure` renames the field before the hits.
+    let name = if low_pressure {
+        "strong resonance field"
+    } else {
+        "resonance field"
+    };
     playsound(world, PlaySound::new(pos, BLAST_SOUND, 50.0, true));
     let living: Vec<Entity> = world
         .resource::<SpatialIndex>()
@@ -318,10 +427,13 @@ pub fn burst(world: &mut World, field: Entity) {
                 world,
                 client,
                 Span::Danger,
-                "The resonance field ruptured with you in it!",
+                format!("The {name} ruptured with you in it!"),
             );
         }
         crate::mobs::lavaland::hurt(world, mob, DamageType::Brute, damage, None);
+        if world.get_entity(mob).is_ok() {
+            slow(world, mob);
+        }
     }
     for near in around(pos).collect::<Vec<_>>() {
         if let Some(other) = field_at(world, near) {
@@ -357,6 +469,8 @@ pub fn burst(world: &mut World, field: Entity) {
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
 
     #[test]
@@ -370,6 +484,22 @@ mod tests {
     fn upgraded_resonator_has_more_fields_and_spreads_further() {
         assert_eq!(stats(RESONATOR), (4, 0.8, 50.0));
         assert_eq!(stats(UPGRADED), (6, 1.0, 30.0));
+    }
+
+    #[test]
+    fn resonance_slowdown_does_not_stack_and_ends() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let mob = world.spawn(MoveSpeedModifier(1.0)).id();
+        slow(&mut world, mob);
+        slow(&mut world, mob);
+        assert_eq!(world.get::<MoveSpeedModifier>(mob).unwrap().0, 1.75);
+        world
+            .entity_mut(mob)
+            .insert(ResonanceSlowed { until: -1.0 });
+        world.run_system_once(slowdown_ends).unwrap();
+        assert_eq!(world.get::<MoveSpeedModifier>(mob).unwrap().0, 1.0);
+        assert!(world.get::<ResonanceSlowed>(mob).is_none());
     }
 
     #[test]

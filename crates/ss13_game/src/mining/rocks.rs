@@ -34,7 +34,7 @@
 //!   changed by cooldown modkits, `super::modkits`) after it runs low; a kinetic blast that
 //!   drills rock reloads it in `recharge_time` times the firer's mining speed if that is
 //!   sooner. Kinetic force does a quarter of its damage where the pressure is over 50 kPa.
-// shortcut: no ore veins (`spread_vein`), depth-based odds (`exposure_based`), scan overlays,
+// shortcut: no ore veins (`spread_vein`), depth-based odds (`exposure_based`),
 // Journeyman scan pulses of the mining skill (its speed and experience are `crate::skills`'),
 // hulk/alien digging, `drill_aoe`, ore breaking on throw or melting in fire, the gibtonite ore's
 // two-handed grip, throw knockdown or admin notices, or the `extra` recharge time for several
@@ -232,9 +232,17 @@ fn roll_random_ores(world: &mut World) {
         }
         // `change_ore(random = TRUE)`.
         let amount = rng.range(1, 5) as u32;
+        // `scan_state = initial(the_ore.scan_state)`.
+        let scan_state = world
+            .get_resource::<ss13_proto::Prototypes>()
+            .and_then(|p| p.get(ore))
+            .and_then(|p| p.get::<DmOre>())
+            .map(|o| o.scan_state.clone())
+            .unwrap_or_default();
         if let Some(mut m) = world.get_mut::<DmMineral>(rock) {
             m.mineral_type = ore.to_owned();
             m.mineral_amt = amount;
+            m.scan_state = scan_state;
         }
     }
     if rolled > 0 {

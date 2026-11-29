@@ -54,6 +54,8 @@ pub mod resonator;
 #[cfg(feature = "server")]
 pub mod rocks;
 #[cfg(feature = "server")]
+pub mod scanners;
+#[cfg(feature = "server")]
 pub mod stacking;
 #[cfg(feature = "server")]
 pub mod vents;
@@ -87,9 +89,18 @@ impl bevy::prelude::Plugin for MiningServerPlugin {
         app.add_click_handler(ClickPhase::AttackSelf, 3186, |w, c| {
             crate::mining::beacons::attack_self(w, c.client, c.mob, c.target)
         });
+        // Mining scanners pulse or switch on.
+        app.add_click_handler(ClickPhase::AttackSelf, 3199, |w, c| {
+            crate::mining::scanners::attack_self(w, c.mob, c.target)
+        });
         // Fulton packs link to a beacon, beacon kits unfold.
         app.add_click_handler(ClickPhase::AttackSelf, 3188, |w, c| {
             crate::mining::fulton::attack_self(w, c.client, c.mob, c.target)
+        });
+        // A light eater on a marker beacon, before the eater's own interaction.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 1409, |w, c| {
+            c.held
+                .is_some_and(|h| crate::mining::beacons::light_eater(w, h, c.target))
         });
         app.add_click_handler(ClickPhase::EmptyHand, 2900, |w, c| {
             crate::mining::interact(w, c.client, c.mob, c.target)
@@ -121,7 +132,11 @@ impl bevy::prelude::Plugin for MiningServerPlugin {
             necropolis::NecropolisPlugin,
             devices::DevicesPlugin,
         ))
-        .add_plugins((vents::VentsPlugin, boulders::BouldersPlugin));
+        .add_plugins((
+            vents::VentsPlugin,
+            boulders::BouldersPlugin,
+            scanners::ScannersPlugin,
+        ));
     }
 }
 

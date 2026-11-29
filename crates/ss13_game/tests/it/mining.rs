@@ -179,7 +179,7 @@ const TYPES: &str = r##"{
         "mineral_type": null, "mineral_amt": 3, "tool_mine_speed": 40,
         "hand_mine_speed": 150, "weak_turf": 0 } },
     "/turf/closed/mineral/iron": { "parent": "/turf/closed/mineral", "declared_vars": {
-        "mineral_type": { "path": "/obj/item/stack/ore/iron" } } },
+        "mineral_type": { "path": "/obj/item/stack/ore/iron" }, "scan_state": "rock_iron" } },
     "/turf/closed/mineral/gibtonite": { "parent": "/turf/closed/mineral", "declared_vars": {
         "mineral_amt": 1, "det_time": 8, "stage": 0 } },
     "/area": { "parent": "/atom" },
@@ -224,7 +224,8 @@ const COOK_CONSOLE: TilePos = TilePos::new(8, 4, 1);
 const BITRUNNING_CONSOLE: TilePos = TilePos::new(6, 2, 1);
 const IRON: &str = "/datum/material/iron";
 
-const STATES: [(&str, &str); 10] = [
+const STATES: [(&str, &str); 11] = [
+    ("icons/effects/ore_visuals.dmi", "rock_iron"),
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("t.dmi", "rock"),
@@ -408,6 +409,28 @@ fn dig_smelt_claim_buy_gibtonite_and_ore_box() {
     let gib = s.rock(GIBTONITE).expect("gibtonite rock");
     let det = s.server.world().get::<Gibtonite>(gib).unwrap().det_time;
     assert!((8..=10).contains(&det), "det_time {det}");
+
+    // The manual scanner flashes the iron rock's ore (not the plain gibtonite rock's), then
+    // waits out its 3.5 s cooldown.
+    let scanner = s.give("/obj/item/mining_scanner");
+    let mob = s.mob();
+    let scan = |s: &mut Station| {
+        ss13_game::mining::scanners::attack_self(s.server.world_mut(), mob, scanner);
+    };
+    scan(&mut s);
+    s.run_for(0.2);
+    let flashes = |s: &Station, pos| {
+        s.on(pos, |e| {
+            e.get::<Name>().is_some_and(|n| n.as_str() == "rock_iron")
+                && e.get::<ss13_shared::Appearance>().is_some_and(|a| a.plane == 32)
+        })
+    };
+    let flash = flashes(&s, IRON_ROCK).expect("iron rock flashed");
+    assert!(flashes(&s, GIBTONITE).is_none());
+    scan(&mut s);
+    s.run_for(0.2);
+    assert_eq!(flashes(&s, IRON_ROCK), Some(flash), "cooldown: no new pulse");
+    s.run_until("overlay faded", |s| flashes(&*s, IRON_ROCK).is_none());
 
     // A pickaxe digs the iron rock: 4 s, then floor; its 3 ore land on the ORM's input tile
     // and are smelted into the silo for 3 points.

@@ -70,6 +70,8 @@ pub struct DmMineral {
     pub mineral_chance: f32,
     /// A `/turf/closed/mineral/gibtonite`.
     pub gibtonite: bool,
+    /// `scan_state`: its `icons/effects/ore_visuals.dmi` state under a scan (empty: none).
+    pub scan_state: String,
 }
 
 /// `/obj/item/stack/ore` vars.
@@ -79,6 +81,8 @@ pub struct DmOre {
     pub points: f32,
     /// What it refines into (empty: the ORM does not take it).
     pub refined_type: String,
+    /// `scan_state`: what a rock that turns to this ore shows under a scan (`change_ore`).
+    pub scan_state: String,
 }
 
 /// `/obj/machinery/mineral/ore_redemption` vars.
@@ -187,6 +191,7 @@ pub fn mineral(types: &DmTypes, path: &str) -> Option<DmMineral> {
         weak_turf: truthy(types.resolved(path, "weak_turf")),
         mineral_chance: n("mineral_chance"),
         gibtonite: is_under(path, GIBTONITE_TURF),
+        scan_state: string(types.resolved(path, "scan_state")),
     })
 }
 
@@ -197,6 +202,7 @@ pub fn ore(types: &DmTypes, path: &str) -> Option<DmOre> {
     Some(DmOre {
         points: num(types.resolved(path, "points")).unwrap_or(0.0) as f32,
         refined_type: path_of(types, path, "refined_type"),
+        scan_state: string(types.resolved(path, "scan_state")),
     })
 }
 
@@ -469,6 +475,7 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             ext(c, "weak_turf", ron(&m.weak_turf)),
             ext(c, "mineral_chance", ron(&m.mineral_chance)),
             ext(c, "gibtonite", ron(&m.gibtonite)),
+            ext(c, "scan_state", ron(&m.scan_state)),
         ]);
     }
     if let Some(o) = ore(types, path) {
@@ -476,6 +483,7 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
         out.extend([
             ext(c, "points", ron(&o.points)),
             ext(c, "refined_type", ron(&o.refined_type)),
+            ext(c, "scan_state", ron(&o.scan_state)),
         ]);
     }
     if let Some(r) = redemption(types, path) {
@@ -581,7 +589,7 @@ mod tests {
             "mineral_type": null, "mineral_amt": 3, "tool_mine_speed": 40,
             "hand_mine_speed": 150, "weak_turf": 0 } },
         "/turf/closed/mineral/iron": { "parent": "/turf/closed/mineral", "declared_vars": {
-            "mineral_type": { "path": "/obj/item/stack/ore/iron" } } }
+            "mineral_type": { "path": "/obj/item/stack/ore/iron" }, "scan_state": "rock_iron" } }
     } }"##;
 
     #[test]
@@ -589,6 +597,7 @@ mod tests {
         let types = DmTypes::parse(TYPES.as_bytes()).unwrap();
         let rock = mineral(&types, "/turf/closed/mineral/iron").unwrap();
         assert_eq!(rock.mineral_type, "/obj/item/stack/ore/iron");
+        assert_eq!(rock.scan_state, "rock_iron");
         assert_eq!((rock.mineral_amt, rock.tool_mine_speed), (3, 40.0));
         assert!(!rock.gibtonite && rock.mineral_chance == 0.0);
         let iron = ore(&types, "/obj/item/stack/ore/iron").unwrap();
