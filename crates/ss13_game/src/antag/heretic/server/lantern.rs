@@ -306,7 +306,6 @@ fn try_effect_pulse(
                 Span::Notice,
                 format!("{what} emits a bright flash of light."),
             );
-            return;
         }
         WELDER => {
             chat_to(world, seer, Span::Danger, flinch);
