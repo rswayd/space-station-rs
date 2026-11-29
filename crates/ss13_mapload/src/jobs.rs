@@ -204,6 +204,15 @@ pub struct Job {
     /// gloves, mask, tank; `pre_equip_species_outfit`).
     #[serde(default)]
     pub plasmaman_outfit: Option<Outfit>,
+    /// `mind_traits`: traits the job's `after_spawn` puts on the mind (`JOB_TRAIT`).
+    #[serde(default)]
+    pub mind_traits: Vec<String>,
+    /// `liver_traits`: traits `after_spawn` puts on the liver (`JOB_TRAIT`).
+    #[serde(default)]
+    pub liver_traits: Vec<String>,
+    /// `desensitized_base`, when the type sets one (`/datum/job` default 1).
+    #[serde(default)]
+    pub desensitized_base: Option<f32>,
 }
 
 /// `STAFFING_PRIORITY_NEGLIGIBLE`, the `/datum/job` default.
@@ -564,6 +573,12 @@ pub fn resolve(types: &DmTypes) -> JobsData {
             plasmaman_outfit: path_value(types.resolved(path, "plasmaman_outfit"))
                 .filter(|o| types.types.contains_key(o))
                 .map(|o| self::outfit(types, &o)),
+            mind_traits: string_list(types, path, "mind_traits"),
+            liver_traits: string_list(types, path, "liver_traits"),
+            desensitized_base: types
+                .resolved(path, "desensitized_base")
+                .and_then(Value::as_f64)
+                .map(|v| v as f32),
         });
     }
 
@@ -657,6 +672,9 @@ mod tests {
             "title": "Security Officer", "job_flags": 16863, "total_positions": 5,
             "spawn_positions": 5, "display_order": 5,
             "outfit": { "path": "/datum/outfit/job/security" },
+            "mind_traits": { "list": ["fast_tying", "high_value_ransom"] },
+            "liver_traits": { "list": ["law_enforcement_metabolism"] },
+            "desensitized_base": 0.5,
             "plasmaman_outfit": { "path": "/datum/outfit/plasmaman/security" },
             "departments_list": { "list": [{ "path": "/datum/job_department/security" }] } } },
         "/datum/job/head_of_security": { "parent": "/datum/job", "declared_vars": {
@@ -758,6 +776,10 @@ mod tests {
         // `JOB_ANTAG_PROTECTED` in 16863; the assistant (479) has neither antag flag.
         assert!(officer.antag_protected && !officer.antag_blacklisted);
         assert!(!assistant.antag_protected && !assistant.antag_blacklisted);
+        assert_eq!(officer.mind_traits, ["fast_tying", "high_value_ransom"]);
+        assert_eq!(officer.liver_traits, ["law_enforcement_metabolism"]);
+        assert_eq!(officer.desensitized_base, Some(0.5));
+        assert!(assistant.mind_traits.is_empty() && assistant.desensitized_base.is_none());
         // Display order of departments; HoS (command) is listed in both of its departments.
         let listing: Vec<(&str, Vec<&str>)> = data
             .departments
