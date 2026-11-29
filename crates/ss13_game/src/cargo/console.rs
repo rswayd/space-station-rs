@@ -116,6 +116,90 @@ impl Plugin for ConsolePlugin {
         app.add_click_handler(ClickPhase::OtherHand, 493, |w, c| {
             board_multitool(w, c.client, c.held, c.target)
         });
+        // `computer/cargo/item_interaction` with a trade chip.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 2973, |w, c| {
+            c.held
+                .is_some_and(|h| trade_chip_interaction(w, c.client, h, c.target))
+        });
+    }
+}
+
+/// `trade_chip/try_to_unlock_contract` on any supply console: a special pack is enabled for
+/// every console.
+fn trade_chip_interaction(
+    world: &mut World,
+    client: Entity,
+    chip: Entity,
+    console: Entity,
+) -> bool {
+    let console_like = world.get::<CargoConsole>(console).is_some()
+        && world
+            .get::<crate::modpc::pda::ModularComputer>(console)
+            .is_none()
+        || world
+            .get::<super::express::ExpressConsole>(console)
+            .is_some();
+    let Some(pack_id) = world
+        .get::<crate::science::exodrone::server::TradeChip>(chip)
+        .map(|c| c.0)
+    else {
+        return false;
+    };
+    if !console_like {
+        return false;
+    }
+    let special = world
+        .get_resource_mut::<SupplyPacks>()
+        .and_then(|mut packs| {
+            let i = packs.by_id(pack_id)?;
+            let pack = &mut packs.packs[i];
+            pack.has(ss13_mapload::cargo::order_flags::SPECIAL)
+                .then(|| {
+                    pack.order_flags |= ss13_mapload::cargo::order_flags::SPECIAL_ENABLED;
+                })
+        });
+    if special.is_none() {
+        crate::tools::tell(
+            world,
+            client,
+            ss13_shared::chat::Span::Danger,
+            "This chip is invalid!",
+        );
+        return true;
+    }
+    crate::tools::tell(
+        world,
+        client,
+        ss13_shared::chat::Span::Notice,
+        "Contract accepted into nanotrasen supply database.",
+    );
+    world.despawn(chip);
+    rebuild_catalogues(world);
+    true
+}
+
+/// Every console's catalogue again, after the packs changed (`update_static_data`).
+fn rebuild_catalogues(world: &mut World) {
+    let mut q = world.query::<(Entity, &CargoConsole)>();
+    let consoles: Vec<(Entity, bool, bool)> = q
+        .iter(world)
+        .map(|(e, c)| (e, c.contraband, c.emagged))
+        .collect();
+    for (e, contraband, emagged) in consoles {
+        let st = world
+            .get_resource::<SupplyPacks>()
+            .map(|p| catalogue(p, contraband, emagged))
+            .unwrap_or_default();
+        if let Some(mut c) = world.get_mut::<CargoConsole>(e) {
+            c.catalogue = Arc::new(st);
+        }
+    }
+    super::express::rebuild_catalogues(world);
+    let mut windows = world.query::<&mut UiWindow>();
+    for mut window in windows.iter_mut(world) {
+        if window.interface == CargoUi::NAME || window.interface == super::CargoExpressUi::NAME {
+            window.refresh_static();
+        }
     }
 }
 

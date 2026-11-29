@@ -54,7 +54,7 @@ use crate::shuttle::{
     MobileDock, ShuttleTimer, StationaryDock, initiate_docking, ordered_turfs,
     setup_template_shuttle,
 };
-use crate::storage::StoredIn;
+use crate::storage::{Stored, StoredIn};
 
 /// tg `/obj/docking_port/mobile/supply` `callTime`.
 pub const CALL_SECS: f64 = 60.0;
@@ -506,18 +506,119 @@ fn on_tile(world: &World, pos: TilePos) -> Vec<Entity> {
     world.resource::<SpatialIndex>().on_tile(pos).to_vec()
 }
 
-/// tg `check_blacklist` for what exists here: no living mob and no mail (also inside
-/// containers) may ride the supply shuttle away from the station.
-// shortcut: of tg's blacklist only `/mob/living` and `/obj/item/mail` exist here.
-pub fn can_move(world: &World, shuttle: &SupplyShuttle) -> bool {
-    if !shuttle.at_station() {
-        return true;
+/// `GLOB.blacklisted_cargo_types` (`/mob/living` is any mob with health here;
+/// `/obj/docking_port` is never a passenger).
+const BLACKLIST: [&str; 33] = [
+    "/obj/effect/hierophant",
+    "/obj/effect/mob_spawn",
+    "/obj/effect/portal",
+    "/obj/effect/rune",
+    "/obj/item/beacon",
+    "/obj/item/disk/nuclear",
+    "/obj/item/gps",
+    "/obj/item/hilbertshotel",
+    "/obj/item/mail",
+    "/obj/item/shared_storage",
+    "/obj/item/swapper",
+    "/obj/item/warp_cube",
+    "/obj/machinery/autolathe",
+    "/obj/machinery/camera",
+    "/obj/machinery/disposal",
+    "/obj/machinery/exodrone_launcher",
+    "/obj/machinery/fax",
+    "/obj/machinery/launchpad",
+    "/obj/machinery/nuclearbomb",
+    "/obj/machinery/quantumpad",
+    "/obj/machinery/rnd/production",
+    "/obj/machinery/syndicatebomb",
+    "/obj/machinery/teleport/hub",
+    "/obj/machinery/teleport/station",
+    "/obj/narsie",
+    "/obj/projectile/beam/wormhole",
+    "/obj/structure/blob",
+    "/obj/structure/checkoutmachine",
+    "/obj/structure/disposalpipe",
+    "/obj/structure/disposaloutlet",
+    "/obj/structure/extraction_point",
+    "/obj/structure/guardian_beacon",
+    "/obj/tear_in_reality",
+];
+/// The CentCom message after `return_blacklisted_things_home`.
+const CONTRABAND_RETURNED: &str =
+    "Contraband found on Cargo Shuttle. This has been returned via drop pod.";
+
+/// `is_type_in_typecache(passenger, GLOB.blacklisted_cargo_types)`.
+// shortcut: no `TRAIT_BANNED_FROM_CARGO_SHUTTLE` (eigenstates, undelivered department crates:
+// neither is ported).
+fn blacklisted(world: &World, e: Entity) -> bool {
+    world.get::<crate::health::Health>(e).is_some()
+        || path_of(world, e).is_some_and(|p| BLACKLIST.iter().any(|t| is_under(&p, t)))
+}
+
+/// `get_all_contents()`: `thing` and everything inside it.
+fn all_contents(world: &World, thing: Entity) -> Vec<Entity> {
+    let mut all = vec![thing];
+    let mut i = 0;
+    while i < all.len() && all.len() < 4096 {
+        if let Some(stored) = world.get::<Stored>(all[i]) {
+            all.extend_from_slice(stored.items());
+        }
+        i += 1;
     }
-    !shuttle_tiles(world, shuttle.port).into_iter().any(|p| {
-        on_tile(world, p).into_iter().any(|e| {
-            world.get::<crate::health::Health>(e).is_some() || super::mail::holds_mail(world, e)
-        })
-    })
+    all
+}
+
+/// The blacklisted passengers of the shuttle, also inside containers (`check_blacklist`).
+fn blacklisted_aboard(world: &World, port: Entity) -> Vec<Entity> {
+    shuttle_tiles(world, port)
+        .into_iter()
+        .flat_map(|p| on_tile(world, p))
+        .filter(|&e| world.get::<Turf>(e).is_none())
+        .flat_map(|e| all_contents(world, e))
+        .filter(|&e| blacklisted(world, e))
+        .collect()
+}
+
+/// Out of the world into a pod (`podspawn`'s `forceMove` into the pod): off its tile, out of
+/// its container, its holder's hand or its closet.
+fn detach(world: &mut World, e: Entity) {
+    if let Some(holder) = world.get::<crate::inventory::CarriedBy>(e).map(|c| c.0)
+        && let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(holder)
+    {
+        for hand in inventory.hands.iter_mut() {
+            if *hand == Some(e) {
+                *hand = None;
+            }
+        }
+    }
+    crate::closets::let_out(world, e);
+    world
+        .entity_mut(e)
+        .remove::<(TilePos, StoredIn, crate::inventory::CarriedBy)>();
+}
+
+/// tg `canMove` -> `check_blacklist`: nothing of the blacklist may ride the supply shuttle
+/// away from the station.
+pub fn can_move(world: &World, shuttle: &SupplyShuttle) -> bool {
+    !shuttle.at_station() || blacklisted_aboard(world, shuttle.port).is_empty()
+}
+
+/// `check_dock` at CentCom -> `return_blacklisted_things_home`: what got aboard in transit goes
+/// back to the station dock in a teleporter pod (BandaStation), and CentCom says so.
+fn return_blacklisted_things_home(world: &mut World, port: Entity, home: Option<Entity>) {
+    let things = blacklisted_aboard(world, port);
+    let Some(pos) = home.and_then(|h| world.get::<TilePos>(h).copied()) else {
+        return;
+    };
+    if things.is_empty() {
+        return;
+    }
+    for &thing in &things {
+        warn!("cargo: blacklisted {thing} found on the in-transit supply shuttle");
+        detach(world, thing);
+    }
+    super::supplypod::launch(world, pos, super::supplypod::PodCargo::Things(things));
+    world.resource_mut::<SupplyOrders>().centcom_message = CONTRABAND_RETURNED.to_owned();
 }
 
 /// tg `moveShuttle(cargo, dock, timed = TRUE)` -> `request`: only from idle.
@@ -609,6 +710,8 @@ fn tick(world: &mut World) {
             };
             // Sell when we get home.
             if shuttle.at_centcom() {
+                let home = shuttle.home;
+                return_blacklisted_things_home(world, port, home);
                 sell(world);
             }
         }
@@ -817,6 +920,37 @@ pub fn generate(world: &mut World, order: &SupplyOrder, pos: TilePos) -> Option<
         n.name = format!("{} - #{}", n.name, order.id);
     }
     Some(crate_entity)
+}
+
+/// tg `supply_order/generateCombo(miscbox, orderer, contains, cost)`: the pack's items and a
+/// grouped manifest inside `container`.
+pub fn generate_combo(world: &mut World, order: &SupplyOrder, container: Entity) {
+    let pack = world.resource::<SupplyPacks>().packs[order.pack].clone();
+    let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
+    let mut rng = Rng::new(seed ^ container.to_bits());
+    for (path, amount) in &pack.contains {
+        for _ in 0..*amount {
+            for leaf in loot_of(world.resource::<SupplyPacks>(), path, &mut rng) {
+                let Some(item) = spawn_template(world, &leaf, None) else {
+                    continue;
+                };
+                world
+                    .entity_mut(item)
+                    .insert((Networked, StoredIn(container)));
+                crate::storage::finish_item(world, item, 1);
+            }
+        }
+    }
+    let id = order.id.to_string();
+    super::manifest::generate_manifest(
+        world,
+        container,
+        &order.orderer,
+        &id,
+        None,
+        pack.cost,
+        true,
+    );
 }
 
 /// tg `supply_pack/generate` without an order: the pack's crate on `pos` (named after

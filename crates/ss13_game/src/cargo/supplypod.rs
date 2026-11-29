@@ -66,6 +66,9 @@ pub enum PodCargo {
     Items(Vec<String>),
     /// A pack's crate without an order (no manifest), unlocked (`stray_cargo/get_contents`).
     Pack(usize),
+    /// Things taken out of the world (`podspawn`'s `spawn` list of atoms): the supply shuttle's
+    /// blacklisted passengers sent home.
+    Things(Vec<Entity>),
 }
 
 #[derive(Clone, Debug)]
@@ -226,7 +229,7 @@ fn tick(world: &mut World) {
             && let Some(cargo) = pod.cargo.take()
         {
             portal_sound(world, &pod, SFX_PORTAL_ENTER);
-            open(world, pod.pos, cargo);
+            open(world, pod.pos, pod.pod, cargo);
         }
         if since >= OPENING_SECS + LEAVING_SECS {
             portal_sound(world, &pod, SFX_PORTAL_CLOSE);
@@ -345,8 +348,27 @@ fn end_launch(world: &mut World, pod: Entity, portal: bool) {
 }
 
 /// `open_pod`: the cargo out onto the tile.
-fn open(world: &mut World, pos: TilePos, cargo: PodCargo) {
+fn open(world: &mut World, pos: TilePos, pod: Option<Entity>, cargo: PodCargo) {
     match cargo {
+        // `generateCombo(pod, ...)`: a goody order (an emagged express console's) comes loose in
+        // the pod with its manifest.
+        PodCargo::Order(order)
+            if world.resource::<super::supply::SupplyPacks>().packs[order.pack]
+                .crate_type
+                .is_none() =>
+        {
+            let Some(pod) = pod else {
+                return;
+            };
+            super::supply::generate_combo(world, &order, pod);
+            let inside: Vec<Entity> = world
+                .get::<crate::storage::Stored>(pod)
+                .map(|s| s.items().to_vec())
+                .unwrap_or_default();
+            for item in inside {
+                crate::storage::take_out(world, item, pos);
+            }
+        }
         PodCargo::Order(order) => {
             if super::supply::generate(world, &order, pos).is_none() {
                 warn!("cargo: express order #{} had no crate to deliver", order.id);
@@ -355,6 +377,13 @@ fn open(world: &mut World, pos: TilePos, cargo: PodCargo) {
         PodCargo::Items(paths) => {
             for path in paths {
                 crate::construction::spawn_obj(world, &path, pos);
+            }
+        }
+        PodCargo::Things(things) => {
+            for thing in things {
+                if world.get_entity(thing).is_ok() {
+                    crate::storage::take_out(world, thing, pos);
+                }
             }
         }
         PodCargo::Pack(pack) => {

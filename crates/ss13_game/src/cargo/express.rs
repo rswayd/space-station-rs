@@ -15,7 +15,8 @@
 //! - The beacon's lights (linked, ready, launch) and beeps follow `update_status`; alt-click
 //!   unlinks it. The bluespace pod disk goes inside; BandaStation's packs all fly the
 //!   teleporter (`special_pod`), so it changes no delivery.
-// shortcut: goodies are refused even when emagged (tg ships them in the pod without a crate).
+//! - Goodies are refused unless emagged; then they come loose in the pod with a grouped
+//!   manifest (`generateCombo`).
 
 use std::sync::Arc;
 
@@ -313,6 +314,24 @@ pub fn catalogue(packs: &SupplyPacks, contraband: bool, emagged: bool) -> CargoS
         }
     }
     st
+}
+
+/// Every express console's catalogue again (`crate::cargo::console`'s trade chips).
+pub(crate) fn rebuild_catalogues(world: &mut World) {
+    let mut q = world.query::<(Entity, &ExpressConsole)>();
+    let consoles: Vec<(Entity, bool, bool)> = q
+        .iter(world)
+        .map(|(e, c)| (e, c.contraband, c.emagged))
+        .collect();
+    for (e, contraband, emagged) in consoles {
+        let st = world
+            .get_resource::<SupplyPacks>()
+            .map(|p| catalogue(p, contraband, emagged))
+            .unwrap_or_default();
+        if let Some(mut c) = world.get_mut::<ExpressConsole>(e) {
+            c.catalogue = Arc::new(st);
+        }
+    }
 }
 
 /// Map load and a console built from its board (`crate::cargo::console::setup_console`).
@@ -705,7 +724,7 @@ fn add(world: &mut World, console: Entity, actor: Entity, id: &str) {
     if !super::supply::orderable_with(&def, state.contraband, state.emagged, true) {
         return;
     }
-    if def.has(order_flags::GOODY) {
+    if def.has(order_flags::GOODY) && !state.emagged {
         machine_say(
             world,
             console,
