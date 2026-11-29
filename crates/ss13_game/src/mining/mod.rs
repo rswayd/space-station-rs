@@ -95,6 +95,10 @@ impl bevy::prelude::Plugin for MiningServerPlugin {
         app.add_click_handler(ClickPhase::AttackSelf, 3199, |w, c| {
             crate::mining::scanners::attack_self(w, c.mob, c.target)
         });
+        // Vent pointers switch on and off.
+        app.add_click_handler(ClickPhase::AttackSelf, 3209, |w, c| {
+            crate::mining::devices::attack_self(w, c.mob, c.target)
+        });
         // Fulton packs link to a beacon, beacon kits unfold.
         app.add_click_handler(ClickPhase::AttackSelf, 3188, |w, c| {
             crate::mining::fulton::attack_self(w, c.client, c.mob, c.target)

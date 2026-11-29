@@ -113,6 +113,7 @@
 //! | 3194 | `closets::kinds::bodybag_attack_self` (a folded body bag unfolds) |
 //! | 3199 | `mining::scanners::attack_self` (the manual mining scanner pulses, the automatic ones switch) |
 //! | 3203 | `crayons::attack_self` (the stencil menu, a spray can's cap and colour) |
+//! | 3209 | `mining::devices::attack_self` (the vent pointer switches) |
 //! | 3213 | `gifts::open` |
 //! | 3221 | `weapons::two_handed::attack_self` (wield, let go) |
 //! | 3223 | `stacks::attack_self` (a tile's or wall filling's reskin and rotate radials) |

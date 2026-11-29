@@ -1,15 +1,18 @@
 //! Smaller mining devices (server), after tg `code/modules/mining/equipment/`: the lazarus
-//! injector (`lazarus_injector.dm`).
+//! injector (`lazarus_injector.dm`) and the vent pointer (`vent_pointer.dm`).
 //!
 //! - A loaded injector used on a dead basic mob of organic sentience (`SENTIENCE_ORGANIC`: not
 //!   megafauna, bots or humanoids) revives it fully (`revive(HEAL_ALL)`), adds the neutral
 //!   faction and befriends the user (`lazarus_revive`), then is spent (`lazarus_empty`). A
 //!   living or wrong creature is refused with a balloon.
-//! - An EMP makes it malfunction: the revived mob is not befriended and, when a player controls
-//!   it, is told the reviver is its master.
-// shortcut: no wormhole jaunter, grappling gun, kheiral cuffs, vent pointer or weather radio yet;
-// a malfunction does not enslave the revived mob's mind (`enslave_mind_to_creator`), and the
-// mouse and bee item overrides (`COMSIG_ATOM_ON_LAZARUS_INJECTOR`) are missing.
+//! - An EMP makes it malfunction: the revived mob is not befriended; one with a mind is
+//!   enslaved to the reviver (`enslave_mind_to_creator`, `crate::antag::minions`) and told the
+//!   reviver is its master.
+//! - The vent pointer used in hand switches on and off like any pinpointer; while on (every
+//!   0.2 s, `SSfastprocess`) it locks onto the nearest ore vent on its level that is neither
+//!   discovered nor tapped (keeping its last one when there is none) and points at it: "direct"
+//!   within 8 tiles, close up to 12, medium from 14 to 20, far beyond.
+// shortcut: no wormhole jaunter, grappling gun or kheiral cuffs yet.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -37,13 +40,31 @@ pub struct LazarusInjector {
     pub malfunctioning: bool,
 }
 
+const VENT_POINTER: &str = "/obj/item/pinpointer/vent";
+/// `SSfastprocess`.
+const POINTER_SECS: f64 = 0.2;
+/// The vent pointer's `minimum_range`, `close_range`, `medium_range`.
+const VENT_MINIMUM_RANGE: f64 = 8.0;
+const VENT_CLOSE_RANGE: i32 = 12;
+const VENT_MEDIUM_RANGE: i32 = 20;
+
+/// A vent pointer's `active` and `target`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VentPointer {
+    pub active: bool,
+    pub target: Option<Entity>,
+}
+
 pub(super) struct DevicesPlugin;
 
 impl Plugin for DevicesPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_item_added).add_systems(
             Update,
-            injector_emps.in_set(crate::emp::EmpSystems::Effects),
+            (
+                injector_emps.in_set(crate::emp::EmpSystems::Effects),
+                tick_vent_pointers.run_if(any_with_component::<VentPointer>),
+            ),
         );
     }
 }
@@ -57,6 +78,14 @@ fn on_item_added(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Comm
             loaded: true,
             malfunctioning: false,
         });
+    }
+    if items
+        .get(add.entity)
+        .is_ok_and(|i| is_under(&i.path, VENT_POINTER))
+    {
+        commands
+            .entity(add.entity)
+            .insert_if_new(VentPointer::default());
     }
 }
 
@@ -121,6 +150,9 @@ pub fn lazarus_revive(world: &mut World, mob: Entity, reviver: Entity, malfuncti
         crate::mobs::pets::befriend(world, mob, reviver);
     }
     if malfunctioning {
+        if world.get::<crate::mind::MindData>(mob).is_some() {
+            crate::antag::minions::enslave_to_creator(world, mob, reviver);
+        }
         let master = crate::medical::name_of(world, reviver);
         crate::tools::tell_mob(
             world,
@@ -140,6 +172,104 @@ pub fn lazarus_revive(world: &mut World, mob: Entity, reviver: Entity, malfuncti
     crate::tools::tell_mob(world, mob, Span::BoldNotice, policy);
 }
 
+/// `/obj/item/pinpointer/attack_self` of a vent pointer: on or off. True when handled.
+pub fn attack_self(world: &mut World, mob: Entity, item: Entity) -> bool {
+    let Some(mut p) = world.get_mut::<VentPointer>(item) else {
+        return false;
+    };
+    p.active = !p.active;
+    let active = p.active;
+    if !active {
+        p.target = None;
+    }
+    crate::devices::toggle_sound(world, item);
+    refresh_vent_pointer(world, item);
+    crate::devices::toggle_message(world, mob, active);
+    true
+}
+
+/// `vent/scan_for_target`: the nearest undiscovered, untapped vent on the pointer's level.
+fn scan_for_vent(world: &mut World, item: Entity) {
+    let Some(here) = crate::explosions::turf_of(world, item) else {
+        return;
+    };
+    let nearest = world
+        .query::<(Entity, &super::vents::OreVent, &ss13_shared::TilePos)>()
+        .iter(world)
+        .filter(|(_, v, p)| !v.discovered && !v.tapped && p.z == here.z)
+        .filter_map(|(e, _, p)| Some((p.chebyshev(here)?, e)))
+        .min()
+        .map(|(_, e)| e);
+    if let (Some(vent), Some(mut p)) = (nearest, world.get_mut::<VentPointer>(item)) {
+        p.target = Some(vent);
+    }
+}
+
+/// `update_overlays` with the vent pointer's ranges (`get_direction_icon`).
+fn refresh_vent_pointer(world: &mut World, item: Entity) {
+    let Some(p) = world.get::<VentPointer>(item).copied() else {
+        return;
+    };
+    if !p.active {
+        crate::antag::nukeop::server::set_pinpointer_overlay(world, item, None);
+        return;
+    }
+    let here = crate::explosions::turf_of(world, item);
+    let there = p
+        .target
+        .filter(|&t| world.get_entity(t).is_ok())
+        .and_then(|t| crate::explosions::turf_of(world, t));
+    let state = match (here, there) {
+        (Some(here), Some(there)) if here.z == there.z => vent_state(here, there),
+        _ => Some(("pinonnull".to_owned(), None)),
+    };
+    crate::antag::nukeop::server::set_pinpointer_overlay(world, item, state);
+}
+
+/// `get_direction_icon(here, there)` with the vent pointer's ranges; tg draws nothing at
+/// exactly `close_range + 1`.
+fn vent_state(
+    here: ss13_shared::TilePos,
+    there: ss13_shared::TilePos,
+) -> Option<(String, Option<ss13_shared::Dir>)> {
+    let (dx, dy) = (there.x - here.x, there.y - here.y);
+    if f64::from(dx).hypot(f64::from(dy)) <= VENT_MINIMUM_RANGE {
+        return Some(("pinondirect".to_owned(), None));
+    }
+    let dir = crate::antag::nukeop::server::pinpointer_state(here, Some(there), false).1;
+    let d = dx.abs().max(dy.abs());
+    let range = if d <= VENT_CLOSE_RANGE {
+        "close"
+    } else if d > VENT_CLOSE_RANGE + 1 && d <= VENT_MEDIUM_RANGE {
+        "medium"
+    } else if d > VENT_MEDIUM_RANGE {
+        "far"
+    } else {
+        return None;
+    };
+    Some((format!("pinon{range}"), dir))
+}
+
+/// `process` of the active vent pointers. Cost: every 0.2 s, one pass over the vents (a few
+/// dozen) per active pointer (a handful).
+fn tick_vent_pointers(world: &mut World, mut next: Local<f64>) {
+    let now = crate::tools::now(world);
+    if now < *next {
+        return;
+    }
+    *next = now + POINTER_SECS;
+    let active: Vec<Entity> = world
+        .query::<(Entity, &VentPointer)>()
+        .iter(world)
+        .filter(|(_, p)| p.active)
+        .map(|(e, _)| e)
+        .collect();
+    for item in active {
+        scan_for_vent(world, item);
+        refresh_vent_pointer(world, item);
+    }
+}
+
 /// `lazarus_injector/emp_act`.
 fn injector_emps(world: &mut World, mut cursor: Local<MessageCursor<crate::emp::EmpAct>>) {
     for ev in crate::emp::emp_acts(world, &mut cursor) {
@@ -152,8 +282,15 @@ fn injector_emps(world: &mut World, mut cursor: Local<MessageCursor<crate::emp::
     }
 }
 
-/// `lazarus_injector/examine`.
+/// `lazarus_injector/examine`; the vent pointer's `pinpointer/examine`.
 pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<Line>) {
+    if let Some(&VentPointer {
+        target: Some(vent), ..
+    }) = world.get::<VentPointer>(target)
+    {
+        let name = crate::examine::name_of(world, vent);
+        lines.push((Span::Plain, format!("It is currently tracking {name}.")));
+    }
     let Some(i) = world.get::<LazarusInjector>(target) else {
         return;
     };
@@ -166,5 +303,25 @@ pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<Line>) {
             Span::Info,
             format!("The display on {name} seems to be flickering."),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ss13_shared::{Dir, TilePos};
+
+    #[test]
+    fn vent_pointer_ranges() {
+        let here = TilePos::new(10, 10, 1);
+        let at = |dx, dy| vent_state(here, TilePos::new(10 + dx, 10 + dy, 1));
+        assert_eq!(at(5, 5), Some(("pinondirect".to_owned(), None)));
+        assert_eq!(at(12, 0), Some(("pinonclose".to_owned(), Some(Dir::East))));
+        assert_eq!(at(0, 13), None);
+        assert_eq!(
+            at(0, -20),
+            Some(("pinonmedium".to_owned(), Some(Dir::South)))
+        );
+        assert_eq!(at(21, 0).map(|s| s.0), Some("pinonfar".to_owned()));
     }
 }
