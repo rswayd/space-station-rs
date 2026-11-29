@@ -856,6 +856,77 @@ mod tests {
         );
     }
 
+    fn reagent(path: &str) -> ss13_reagents::ReagentDef {
+        ss13_reagents::ReagentDef {
+            path: path.into(),
+            name: String::new(),
+            description: String::new(),
+            color: "#FFFFFF".into(),
+            taste_description: String::new(),
+            taste_mult: 1.0,
+            metabolization_rate: 0.2,
+            overdose_threshold: 0.0,
+            ph: 7.0,
+            specific_heat: 200.0,
+            chemical_flags: 0,
+            purity: 1.0,
+            creation_purity: 1.0,
+            inverse_chem: None,
+            inverse_chem_val: 0.25,
+            purge_multiplier: 1.0,
+            toxpwr: 0.0,
+            health_required: 0.0,
+            liver_tolerance_multiplier: 1.0,
+            liver_damage_multiplier: 1.0,
+            silent_toxin: false,
+            boozepwr: 0.0,
+            brute_heal: 0.0,
+            nutriment_factor: 0.0,
+            penetrates_skin: 4,
+            default_container: String::new(),
+            addiction_types: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sprinkles_heal_only_an_officer() {
+        use crate::health::{Health, Stat};
+        let chem = Chemistry::new(ss13_reagents::ChemData {
+            reagents: vec![reagent(SPRINKLES)],
+            ..Default::default()
+        });
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<CombatRng>();
+        let bruised = |world: &mut World, traits: Vec<String>| {
+            let (mob, liver) = mob_with_liver(world, "/obj/item/organ/liver");
+            world
+                .entity_mut(mob)
+                .insert((Health::default(), Stat::Conscious));
+            world.entity_mut(liver).insert(LiverTraits(traits));
+            crate::mobs::defense::hurt(world, mob, DamageType::Brute, 10.0, None);
+            mob
+        };
+        let officer = bruised(&mut world, vec![LAW_ENFORCEMENT_METABOLISM.into()]);
+        let cook = bruised(&mut world, vec![CULINARY_METABOLISM.into()]);
+        let tick = Metabolized {
+            id: 0,
+            volume: 0.4,
+            ratio: 1.0,
+            overdosed: false,
+            overdose_started: false,
+            current_cycle: 2,
+            creation_purity: 1.0,
+            held: 5.0,
+        };
+        for mob in [officer, cook] {
+            metabolized(&mut world, &chem, mob, &[tick], 2.0);
+        }
+        // 0.5 × ratio 1 × 2 s brute (and burn) healed.
+        assert!((world.get::<Health>(officer).unwrap().brute - 9.0).abs() < 1e-4);
+        assert_eq!(world.get::<Health>(cook).unwrap().brute, 10.0);
+    }
+
     #[test]
     fn species_livers_take_their_reagents_over() {
         assert_eq!(
