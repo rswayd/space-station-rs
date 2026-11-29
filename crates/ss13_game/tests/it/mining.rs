@@ -253,6 +253,7 @@ fn fixture_assets() -> PathBuf {
         "/obj/item/shovel",
         "/obj/item/mining_scanner",
         "/obj/item/stack/ore/iron",
+        "/obj/item/stack/ore/glass",
         "/obj/structure/ore_box",
         "/obj/machinery/ore_silo",
         "/obj/machinery/mineral/ore_redemption",

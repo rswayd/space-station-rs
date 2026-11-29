@@ -461,8 +461,16 @@ pub fn mining_closure<'a>(
     let mut ores = Vec::new();
     for path in needed {
         if let Some(rock) = mineral(types, path) {
-            out.insert(path_of(types, path, "baseturfs"));
-            out.insert(path_of(types, path, "turf_type"));
+            for floor in ["baseturfs", "turf_type"].map(|v| path_of(types, path, v)) {
+                // What the floor a dug rock leaves digs into.
+                if let Some(d) = diggable(types, &floor) {
+                    out.insert(d.dig_result);
+                    if d.worm_chance > 0.0 {
+                        out.insert(WORM.to_owned());
+                    }
+                }
+                out.insert(floor);
+            }
             if !rock.mineral_type.is_empty() {
                 ores.push(rock.mineral_type);
             }

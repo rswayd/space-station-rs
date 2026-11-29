@@ -157,8 +157,8 @@ fn toggle_on(world: &mut World, item: Entity) {
         look.icon_state = id;
     }
     let holder = world.get::<crate::inventory::CarriedBy>(item).map(|c| c.0);
-    if let Some(mut inventory) =
-        holder.and_then(|m| world.get_mut::<crate::inventory::Inventory>(m))
+    if let Some(mob) = holder
+        && let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(mob)
     {
         inventory.set_changed();
     }
