@@ -12,22 +12,27 @@
 //!   hivelord brood die after 10 s. A skull's bite on a human out cold (`IS_UNCONSCIOUS`)
 //!   infests it: a new legion with the corpse inside (dead, its damage healed), named after it;
 //!   the corpse falls out when the legion dies or is gone.
-//! - Hivelord `hivelord_spawn` (2 s): a brood worm on a free tile next to it towards the target.
-//! - Brimdemon `brimbeam` (3 s): only along a cardinal line; 1 s charging, then a beam of up to
-//!   10 tiles (stopped by opaque tiles) burns everyone in it for 25 (laser armour) and stays 2 s;
-//!   the demon holds still throughout. A dead brimdemon bursts after 1.9 s: 20 burn within a tile
+//! - Hivelord `hivelord_spawn` (2 s): a brood worm on a free tile next to it towards the target;
+//!   a damaging hit throws one away from the attacker at it (once a second); a dead hivelord
+//!   releases three around; it shows `hivelord_alert` while it has a target.
+//! - Brimdemon `brimbeam` (3 s): only along a cardinal line; 1 s charging (the direction
+//!   telegraph over it), then a beam of up to 10 tiles (stopped by opaque tiles) burns everyone
+//!   in it for 25 (laser armour), stays 2 s burning whoever stands in it for 7 every 0.2 s, and
+//!   fades out over 0.5 s; the demon holds still throughout. A melee hit from anywhere but in
+//!   front of it aborts the charge or the beam. A dead brimdemon bursts after 1.9 s: 20 burn within a tile
 //!   (bomb armour).
 //! - Lobstrosity `basic_charge/lobster` (6 s): 1.5 s wind-up, then a rush of up to 8 tiles (one
 //!   per 0.05 s) at the target's tile and 2 past it; a living mob in the way is knocked down for
 //!   2.5 s and bitten at once, anything else stuns the lobster 0.6 s.
 //! - Bileworm `bileworm_spew` (3 s): five globs 0.15 s apart, the first at the target's tile,
-//!   the rest around it; each lands after its flight (up to 5 tiles a second) and burns
-//!   everyone there for 20 (melee armour, 40 penetration).
+//!   the rest around it (a NODE drone's own tile 30% of the time); each lands after its flight
+//!   (up to 5 tiles a second) and burns everyone there for 20 (melee armour, 40 penetration)
+//!   and the dense objects (acid armour). The vileworm's: 2.5 s, seven 27 burn globs 0.1 s
+//!   apart. Burrowing and devouring: [`super::bileworm`].
 // shortcut: no goliath `tentacle_burst`/`tentacle_grasp` revenge abilities, no legcuffs (a
 // grabbed victim is immobilized for the legcuff's 6 s `breakouttime`, the time a victim
-// resisting at once would be held), no skull healing friendly mobs or legion tumours, no beam
-// abort when the brimdemon is hit from the front, no damage to objects and walls from rushes,
-// beams or bile, no landing/despawn animations or ability sounds.
+// resisting at once would be held), no skull healing friendly mobs or legion tumours, no
+// rush damage to objects, no landing/despawn animations or ability sounds.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::{IconIndex, is_under};
@@ -73,12 +78,19 @@ const BROOD_LIFETIME: f64 = 10.0;
 /// `hivelord_spawn` `cooldown_time`, and the spawn animation's length.
 const HIVELORD_COOLDOWN: f64 = 2.0;
 const HIVELORD_FLIGHT: f64 = 0.3;
+/// `hivelord_spawn` `on_hit_delay`; the brood a dead hivelord releases.
+const HIVELORD_ON_HIT: f64 = 1.0;
+const HIVELORD_DEATH_BROOD: usize = 3;
 /// `brimbeam`: `cooldown_time`, `beam_range`, `beam_duration`, `charge_duration`; the hit.
 const BEAM_COOLDOWN: f64 = 3.0;
 const BEAM_RANGE: i32 = 10;
 const BEAM_DURATION: f64 = 2.0;
 const BEAM_CHARGE: f64 = 1.0;
 const BEAM_DAMAGE: f32 = 25.0;
+/// `/obj/effect/brimbeam/process`: 7 burn every `SSfastprocess` fire (0.2 s); `disperse`.
+const BEAM_LINGER_DAMAGE: f32 = 7.0;
+const FASTPROCESS_SECS: f64 = 0.2;
+const BEAM_DISPERSE: f64 = 0.5;
 /// `brim_burst`: `duration` minus a decisecond, damage.
 const BURST_DELAY: f64 = 1.8;
 const BURST_DAMAGE: f32 = 20.0;
@@ -100,6 +112,13 @@ const BILE_DAMAGE: f32 = 20.0;
 const BILE_SPEED: f64 = 5.0;
 const BILE_MAX_RANGE: f64 = 10.0;
 const BILE_PENETRATION: f32 = 40.0;
+/// `bileworm_spew/corrupt`: `cooldown_time`, `additional_shots`, `shot_delay`, the glob's damage.
+const CORRUPT_COOLDOWN: f64 = 2.5;
+const CORRUPT_EXTRA_SHOTS: u32 = 6;
+const CORRUPT_DELAY: f64 = 0.1;
+const CORRUPT_DAMAGE: f32 = 27.0;
+/// `attack_sequence`: a NODE drone gets 30% of the extra globs on its own tile.
+const DRONE_FOCUS: f32 = 30.0;
 
 /// A goliath's `goliath_tentacles`.
 #[derive(Component, Clone, Debug)]
@@ -138,11 +157,14 @@ enum TentacleStage {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Grabbed(pub Entity);
 
-/// A legion's `skull_launcher` or a hivelord's `hivelord_spawn`.
+/// A legion's `skull_launcher` or a hivelord's `hivelord_spawn` (with its `on_hit_cooldown`
+/// and `appearance_on_aggro` state).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct BroodLauncher {
     pub ready_at: f64,
     hivelord: bool,
+    on_hit_ready: f64,
+    aggro: bool,
 }
 
 /// A brood skull or worm flying to where it lands.
@@ -180,8 +202,16 @@ pub struct Brimbeam {
 #[derive(Clone, Debug, PartialEq)]
 enum BeamPhase {
     Idle,
-    Charging { until: f64, dir: Dir },
-    Firing { until: f64, beams: Vec<Entity> },
+    Charging {
+        until: f64,
+        dir: Dir,
+    },
+    /// `next`: the beam parts' next `SSfastprocess` burn.
+    Firing {
+        until: f64,
+        beams: Vec<Entity>,
+        next: f64,
+    },
 }
 
 /// A dead brimdemon about to burst (`brim_burst`).
@@ -208,6 +238,8 @@ enum RushPhase {
 #[derive(Component, Clone, Debug)]
 pub struct Spew {
     pub ready_at: f64,
+    /// The vileworm's `bileworm_spew/corrupt`.
+    corrupt: bool,
     target: Option<Entity>,
     next: f64,
     left: u32,
@@ -220,13 +252,24 @@ pub struct Spew {
 struct Glob {
     lands: f64,
     firer: Entity,
+    damage: f32,
 }
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
         (
-            goliaths, tentacles, landings, broods, beams, bursts, rushes, spews, globs, fleeting,
+            goliaths,
+            tentacles,
+            landings,
+            broods,
+            beams,
+            bursts,
+            rushes,
+            spews,
+            globs,
+            fleeting,
+            hivelord_looks,
         )
             .before(crate::health::HealthSystems),
     )
@@ -259,11 +302,15 @@ pub(super) fn attach(world: &mut World, mob: Entity, path: &str) {
         e.insert(BroodLauncher {
             ready_at: 0.0,
             hivelord: false,
+            on_hit_ready: 0.0,
+            aggro: false,
         });
     } else if under(super::HIVELORD) {
         e.insert(BroodLauncher {
             ready_at: 0.0,
             hivelord: true,
+            on_hit_ready: 0.0,
+            aggro: false,
         });
     } else if under(super::BRIMDEMON) {
         e.insert(Brimbeam {
@@ -276,8 +323,10 @@ pub(super) fn attach(world: &mut World, mob: Entity, path: &str) {
             phase: RushPhase::Idle,
         });
     } else if under(super::BILEWORM) {
+        // `StartCooldownSelf(INFINITY)`: it resurfaces before its first spew.
         e.insert(Spew {
-            ready_at: 0.0,
+            ready_at: f64::INFINITY,
+            corrupt: under(super::bileworm::VILEWORM),
             target: None,
             next: 0.0,
             left: 0,
@@ -292,6 +341,9 @@ pub(super) fn attach(world: &mut World, mob: Entity, path: &str) {
 }
 
 pub(super) fn on_death(world: &mut World, mob: Entity, path: &str) {
+    if is_under(path, super::HIVELORD) {
+        hivelord_death(world, mob);
+    }
     if is_under(path, super::BRIMDEMON) {
         extinguish(world, mob);
         let at = now(world) + BURST_DELAY;
@@ -739,18 +791,8 @@ pub fn launch_brood(world: &mut World, mob: Entity, target: Entity) -> bool {
     }
     let mut rng = CombatRng(world.resource::<CombatRng>().0);
     let land = if launcher.hivelord {
-        // Up to three tries a step towards the target turned by -45, 0 or 45 degrees.
         let dir = crate::pull::dir_between(from, at).unwrap_or(Dir::South);
-        let mut options = Vec::new();
-        for _ in 0..3 {
-            let turn = rng.range(0, 2) as i32 - 1;
-            let test = rotate(dir, turn).unwrap_or(dir);
-            let tile = from.step(test);
-            if !blocked(world, tile) {
-                options.push(tile);
-            }
-        }
-        (!options.is_empty()).then(|| options[rng.range(0, options.len() as u32 - 1) as usize])
+        hivelord_landing(world, &mut rng, from, dir)
     } else {
         let to = clamp_range(from, at, SKULL_RANGE);
         if blocked(world, to) {
@@ -792,6 +834,149 @@ pub fn launch_brood(world: &mut World, mob: Entity, target: Entity) -> bool {
         l.ready_at = now + cooldown;
     }
     true
+}
+
+/// `hivelord_spawn/spawn_brood`'s turf: of three tries a step `dir` turned by -45, 0 or 45
+/// degrees, a random one not blocked but by mobs (`is_blocked_turf(exclude_mobs = TRUE)`).
+fn hivelord_landing(
+    world: &World,
+    rng: &mut CombatRng,
+    from: TilePos,
+    dir: Dir,
+) -> Option<TilePos> {
+    let mut options = Vec::new();
+    for _ in 0..3 {
+        let turn = rng.range(0, 2) as i32 - 1;
+        let test = rotate(dir, turn).unwrap_or(dir);
+        let tile = from.step(test);
+        if !blocked_but_mobs(world, tile) {
+            options.push(tile);
+        }
+    }
+    (!options.is_empty()).then(|| options[rng.range(0, options.len() as u32 - 1) as usize])
+}
+
+/// `is_blocked_turf(exclude_mobs = TRUE)`.
+fn blocked_but_mobs(world: &World, pos: TilePos) -> bool {
+    let index = world.resource::<SpatialIndex>();
+    !index.in_bounds(pos)
+        || !open_ground(world, pos)
+        || index
+            .dense_on_tile(pos)
+            .iter()
+            .any(|&e| world.get::<Health>(e).is_none())
+}
+
+/// A brood worm flying from the hivelord to `land` (`hivebrood_spawn`, 0.3 s).
+fn throw_worm(world: &mut World, hivelord: Entity, land: TilePos, target: Option<Entity>) {
+    let now = now(world);
+    world.spawn((
+        land,
+        Landing {
+            at: now + HIVELORD_FLIGHT,
+            spawn: super::HIVELORD_BROOD,
+            creator: hivelord,
+            target,
+        },
+    ));
+}
+
+/// `hivelord_spawn/on_attacked`: a damaging hit throws a worm away from the attacker at it,
+/// at most once a second (the ability's cooldown starts over).
+pub fn hivelord_attacked(world: &mut World, hivelord: Entity, attacker: Entity) {
+    let now = now(world);
+    let Some(launcher) = world.get::<BroodLauncher>(hivelord).copied() else {
+        return;
+    };
+    if !launcher.hivelord || now < launcher.on_hit_ready || !alive(world, hivelord) {
+        return;
+    }
+    let (Some(&from), Some(&at)) = (
+        world.get::<TilePos>(hivelord),
+        world.get::<TilePos>(attacker),
+    ) else {
+        return;
+    };
+    // `get_step_away(owner, attacker)`.
+    let away = crate::pull::dir_between(at, from).unwrap_or(Dir::South);
+    let mut rng = CombatRng(world.resource::<CombatRng>().0);
+    let land = hivelord_landing(world, &mut rng, from, away);
+    world.resource_mut::<CombatRng>().0 = rng.0;
+    let target = world.get::<Health>(attacker).is_some().then_some(attacker);
+    let ready_at = match land {
+        Some(land) => {
+            throw_worm(world, hivelord, land, target);
+            now + HIVELORD_COOLDOWN
+        }
+        None => now + 0.5,
+    };
+    if let Some(mut l) = world.get_mut::<BroodLauncher>(hivelord) {
+        l.on_hit_ready = now + HIVELORD_ON_HIT;
+        l.ready_at = ready_at;
+    }
+}
+
+/// `hivelord/death`: up to three worms on the free tiles around, after its target.
+fn hivelord_death(world: &mut World, hivelord: Entity) {
+    let Some(&at) = world.get::<TilePos>(hivelord) else {
+        return;
+    };
+    let mut free: Vec<TilePos> = Dir::DMI_ORDER
+        .into_iter()
+        .map(|d| at.step(d))
+        .filter(|&p| !blocked_but_mobs(world, p))
+        .collect();
+    let target = world
+        .get::<crate::mobs::ai::AiController>(hivelord)
+        .and_then(|c| c.bb.entity(crate::mobs::ai::Key::CurrentTarget));
+    for _ in 0..HIVELORD_DEATH_BROOD {
+        if free.is_empty() {
+            return;
+        }
+        let i = world
+            .resource_mut::<CombatRng>()
+            .range(0, free.len() as u32 - 1) as usize;
+        let land = free.swap_remove(i);
+        throw_worm(world, hivelord, land, target);
+    }
+}
+
+/// `appearance_on_aggro`: a living hivelord with a target shows `hivelord_alert`.
+// Cost: per tick, per hivelord one blackboard lookup; the icon changes only on a change.
+fn hivelord_looks(world: &mut World) {
+    let lords: Vec<(Entity, bool, bool)> = world
+        .query::<(
+            Entity,
+            &BroodLauncher,
+            Option<&crate::mobs::ai::AiController>,
+            &Stat,
+        )>()
+        .iter(world)
+        .filter(|(_, l, _, s)| l.hivelord && **s != Stat::Dead)
+        .map(|(e, l, c, _)| {
+            let target = c.and_then(|c| c.bb.entity(crate::mobs::ai::Key::CurrentTarget));
+            (e, l.aggro, target.is_some())
+        })
+        .collect();
+    for (lord, was, aggro) in lords {
+        if aggro == was {
+            continue;
+        }
+        if let Some(mut l) = world.get_mut::<BroodLauncher>(lord) {
+            l.aggro = aggro;
+        }
+        let look = world
+            .get::<crate::mobs::BasicMob>(lord)
+            .map(|b| (b.def.icon.clone(), b.icon_living.clone()));
+        if let Some((icon, living)) = look {
+            let state = if aggro {
+                "hivelord_alert"
+            } else {
+                living.as_str()
+            };
+            crate::mobs::set_icon_state(world, lord, &icon, state);
+        }
+    }
 }
 
 /// BYOND `turn(dir, 45 * steps)` (positive counterclockwise).
@@ -962,7 +1147,32 @@ pub fn start_beam(world: &mut World, demon: Entity, dir: Dir) -> bool {
         };
     }
     crate::mobs::defense::emote(world, demon, "заряжается...");
+    telegraph(world, demon, true);
     true
+}
+
+/// `brimdemon_telegraph_dir` over the charging demon (facing its way).
+fn telegraph(world: &mut World, demon: Entity, on: bool) {
+    let Some(id) = world
+        .get_resource::<IconIndex>()
+        .and_then(|i| i.get(MONSTERS_DMI, "brimdemon_telegraph_dir"))
+    else {
+        return;
+    };
+    if let Some(mut look) = world.get_mut::<Appearance>(demon) {
+        look.overlays.retain(|o| o.icon_state != id);
+        if on {
+            look.overlays.push(ss13_shared::Overlay {
+                icon_state: id,
+                dir: None,
+                color: Some([255; 4]),
+                pixel_offset: [0, 0],
+                plane: None,
+                only_dirs: 0,
+                rotation: 0,
+            });
+        }
+    }
 }
 
 /// `fire_laser`'s tiles: the line in `dir`, up to `BEAM_RANGE`, until an opaque tile.
@@ -1004,6 +1214,14 @@ fn beams(world: &mut World) {
                     b.ready_at = now + BEAM_COOLDOWN;
                 }
             }
+            BeamPhase::Firing { beams, next, .. } if now >= next => {
+                linger(world, demon, &beams);
+                if let Some(mut b) = world.get_mut::<Brimbeam>(demon)
+                    && let BeamPhase::Firing { next, .. } = &mut b.phase
+                {
+                    *next = now + FASTPROCESS_SECS;
+                }
+            }
             _ => {}
         }
     }
@@ -1011,6 +1229,7 @@ fn beams(world: &mut World) {
 
 /// `fire_laser`: the beam parts, everyone in them burnt.
 fn fire_beam(world: &mut World, demon: Entity, dir: Dir, now: f64) {
+    telegraph(world, demon, false);
     let Some(&from) = world.get::<TilePos>(demon) else {
         return;
     };
@@ -1067,19 +1286,84 @@ fn fire_beam(world: &mut World, demon: Entity, dir: Dir, now: f64) {
         b.phase = BeamPhase::Firing {
             until: now + BEAM_DURATION,
             beams: parts,
+            next: now + FASTPROCESS_SECS,
         };
     }
 }
 
-/// `extinguish_laser`: the beam is gone, the demon looks itself again.
+/// `/obj/effect/brimbeam/process`: 7 burn to everyone in the beam but the demon (laser armour).
+fn linger(world: &mut World, demon: Entity, beams: &[Entity]) {
+    for &part in beams {
+        let Some(&tile) = world.get::<TilePos>(part) else {
+            continue;
+        };
+        for victim in living_on(world, tile, Some(demon)) {
+            armoured_hit(
+                world,
+                victim,
+                DamageType::Burn,
+                BEAM_LINGER_DAMAGE,
+                "laser",
+                0.0,
+            );
+        }
+    }
+}
+
+/// `brimbeam/on_owner_attacked`: a melee hit from anywhere but in front of the demon
+/// (`!(direction & owner.dir)`) aborts the charge or the beam.
+pub fn beam_attacked(world: &mut World, demon: Entity, attacker: Entity) {
+    let Some(beam) = world.get::<Brimbeam>(demon) else {
+        return;
+    };
+    if beam.phase == BeamPhase::Idle {
+        return;
+    }
+    let (Some(&from), Some(&at)) = (world.get::<TilePos>(demon), world.get::<TilePos>(attacker))
+    else {
+        return;
+    };
+    let facing = world.get::<Facing>(demon).map_or(Dir::South, |f| f.0);
+    let in_front = crate::mobs::ai::movement::dir_towards(from, at)
+        .is_some_and(|d| d as u8 & facing as u8 != 0);
+    if in_front {
+        return;
+    }
+    let now = now(world);
+    extinguish(world, demon);
+    if let Some(mut b) = world.get_mut::<Brimbeam>(demon) {
+        b.ready_at = now + BEAM_COOLDOWN;
+    }
+}
+
+/// `extinguish_laser`: the beam disperses (fades out over 0.5 s), the demon looks itself again.
 fn extinguish(world: &mut World, demon: Entity) {
     let Some(beam) = world.get::<Brimbeam>(demon).cloned() else {
         return;
     };
+    telegraph(world, demon, false);
     if let BeamPhase::Firing { beams, .. } = &beam.phase {
+        let until = now(world) + BEAM_DISPERSE;
+        let fade = ss13_shared::animation::AnimationStep {
+            alpha: Some(0),
+            ..ss13_shared::animation::AnimationStep::rest((BEAM_DISPERSE * 10.0) as f32)
+        };
         for &part in beams {
-            if let Ok(e) = world.get_entity_mut(part) {
-                e.despawn();
+            if world.get_entity(part).is_err() {
+                continue;
+            }
+            world.entity_mut(part).insert(Fleeting { until });
+            if world.get::<Appearance>(part).is_some() {
+                crate::animation::play(
+                    world,
+                    part,
+                    ss13_shared::animation::Animation::Transform(
+                        ss13_shared::animation::TransformAnimation {
+                            steps: vec![fade],
+                            loops: 1,
+                        },
+                    ),
+                );
             }
         }
     }
@@ -1268,13 +1552,19 @@ pub fn start_spew(world: &mut World, worm: Entity, target: Entity) -> bool {
     }
     lob_glob(world, worm, at);
     if let Some(mut s) = world.get_mut::<Spew>(worm) {
+        let (shots, delay, cooldown) = if s.corrupt {
+            (CORRUPT_EXTRA_SHOTS, CORRUPT_DELAY, CORRUPT_COOLDOWN)
+        } else {
+            (SPEW_EXTRA_SHOTS, SPEW_DELAY, SPEW_COOLDOWN)
+        };
         s.target = Some(target);
-        s.left = SPEW_EXTRA_SHOTS;
-        s.next = now + SPEW_DELAY;
+        s.left = shots;
+        s.next = now + delay;
         s.dirs = Dir::DMI_ORDER.into_iter().map(Some).collect();
         s.aimed_at = Some(at);
-        s.ready_at = now + SPEW_COOLDOWN;
+        s.ready_at = now + cooldown;
     }
+    super::bileworm::spewed(world, worm, now);
     true
 }
 
@@ -1309,16 +1599,29 @@ fn spews(world: &mut World) {
                 let i = rng.range(0, dirs.len() as u32 - 1) as usize;
                 dirs.swap_remove(i)
             };
-            let dir = pick(&mut spew.dirs);
-            let mut tile = dir.map_or(at, |d| at.step(d));
-            if Some(tile) == world.get::<TilePos>(worm).copied() && !spew.dirs.is_empty() {
+            let drone = spew
+                .target
+                .is_some_and(|t| world.get::<super::minebot::NodeDrone>(t).is_some());
+            let tile = if drone && rng.chance(DRONE_FOCUS) {
+                at
+            } else {
                 let dir = pick(&mut spew.dirs);
-                tile = dir.map_or(at, |d| at.step(d));
-            }
+                let mut tile = dir.map_or(at, |d| at.step(d));
+                if Some(tile) == world.get::<TilePos>(worm).copied() && !spew.dirs.is_empty() {
+                    let dir = pick(&mut spew.dirs);
+                    tile = dir.map_or(at, |d| at.step(d));
+                }
+                tile
+            };
             world.resource_mut::<CombatRng>().0 = rng.0;
             lob_glob(world, worm, tile);
             spew.left -= 1;
-            spew.next = now + SPEW_DELAY;
+            spew.next = now
+                + if spew.corrupt {
+                    CORRUPT_DELAY
+                } else {
+                    SPEW_DELAY
+                };
         }
         if let Some(mut s) = world.get_mut::<Spew>(worm) {
             *s = spew;
@@ -1342,17 +1645,27 @@ fn lob_glob(world: &mut World, worm: Entity, at: TilePos) {
     };
     let dist = f64::from((from.x - at.x).pow(2) + (from.y - at.y).pow(2)).sqrt();
     let lands = now(world) + glob_flight(dist);
+    let damage = if world.get::<Spew>(worm).is_some_and(|s| s.corrupt) {
+        CORRUPT_DAMAGE
+    } else {
+        BILE_DAMAGE
+    };
     spawn_visual(
         world,
         at,
         TELEGRAPH_DMI,
         "projectile_circle",
         BELOW_MOB_LAYER,
-        Glob { lands, firer: worm },
+        Glob {
+            lands,
+            firer: worm,
+            damage,
+        },
     );
 }
 
-/// `bileworm_acid/impact`: everyone on the tile burnt (melee armour, 40 penetration).
+/// `bileworm_acid/impact`: everyone on the tile burnt (melee armour, 40 penetration), every
+/// dense object with integrity there too (acid armour).
 fn globs(world: &mut World) {
     let now = now(world);
     let due: Vec<(Entity, Glob, TilePos)> = world
@@ -1369,7 +1682,7 @@ fn globs(world: &mut World) {
                 world,
                 victim,
                 DamageType::Burn,
-                BILE_DAMAGE,
+                glob.damage,
                 "melee",
                 BILE_PENETRATION,
             );
@@ -1379,6 +1692,22 @@ fn globs(world: &mut World) {
                 Span::BoldWarning,
                 "В вас попадает едкая желчь!".to_owned(),
             );
+            hit = true;
+        }
+        let things: Vec<(Entity, f32)> = world
+            .resource::<SpatialIndex>()
+            .on_tile(at)
+            .iter()
+            .filter(|&&e| world.get::<ss13_world::Density>(e).is_some())
+            .filter_map(|&e| {
+                world
+                    .get::<ss13_mapload::DmObj>(e)
+                    .filter(|o| o.max_integrity > 0.0)
+                    .map(|o| (e, o.armor_acid))
+            })
+            .collect();
+        for (thing, acid) in things {
+            crate::obj_damage::take_damage_armor(world, thing, glob.damage, DamageType::Burn, acid);
             hit = true;
         }
         if hit {

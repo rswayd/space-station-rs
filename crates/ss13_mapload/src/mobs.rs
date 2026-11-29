@@ -62,7 +62,8 @@ pub const MOB_RUNTIME_TYPES: [&str; 16] = [
 /// (tg `/datum/biome/lavaland/basalt` `fauna_types`), the legion's skulls and the legions they
 /// make of corpses, the hivelord's brood, the watchers' projectiles, the death drops and the
 /// crusher trophies of `crusher_loot`.
-pub const LAVALAND_RUNTIME_TYPES: [&str; 31] = [
+pub const LAVALAND_RUNTIME_TYPES: [&str; 32] = [
+    "/obj/projectile/basilisk_hot",
     "/mob/living/basic/mining/tendril",
     "/mob/living/basic/raptor/black",
     "/obj/item/crusher_trophy/wolf_ear",

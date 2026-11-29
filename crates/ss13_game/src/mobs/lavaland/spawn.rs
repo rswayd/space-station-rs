@@ -10,13 +10,16 @@
 //!   ash storm starts in its area and its mob is dead or gone, no living tendril (7 tiles) or
 //!   boss (10, `block_mining_mob_respawns`) and no player's living mob in sight within 3 are
 //!   near, 30% of the time a new one of the biome's kinds (no boss, tendril or raptor) comes
-//!   1-10 s later on a visible outdoor floor within 3 tiles.
+//!   1-10 s later on a visible outdoor floor within 3 tiles: a flyer swoops down from above
+//!   over 0.6 s (`fly_down`: fades in, falls 64 px, slides in 32 px), anything else digs up
+//!   over 2 s (`unburrow`: rises 32 px shaking, the turf shaking too) and is let out 0.5 s
+//!   later; until then it is not on the map.
 // shortcut: one biome (the caves of `ss13_mapload::cave` are all basalt, no shale or red rock);
 // the flora and feature rolls only keep their share (placing them is the cave generator's);
 // the `SPAWN_MEGAFAUNA` pick spawns nothing here: the bosses roll on their own
 // (`crate::mobs::megafauna::placement`), and this population keeps its distance from them; the
-// respawned mob just appears (no unburrow or fly-down animation); a player's mob stands for one
-// with a mind.
+// unburrow's alpha mask filter is a fade-in (no filters on the client); a player's mob stands for
+// one with a mind.
 
 use std::collections::HashSet;
 
@@ -26,6 +29,12 @@ use ss13_mapload::spawner::Rng;
 use ss13_mapload::{Areas, DmArea, DmPower, MapSeed};
 use ss13_shared::TilePos;
 use ss13_world::SpatialIndex;
+
+use ss13_net::server::Networked;
+use ss13_shared::animation::{
+    Animation, AnimationStep, EaseCurve, EaseMode, Easing, TransformAnimation,
+};
+use ss13_shared::{Appearance, Dir, Facing};
 
 use crate::combat::CombatRng;
 use crate::health::Stat;
@@ -51,6 +60,13 @@ const MEGAFAUNA_EXCLUSION_RADIUS: u32 = 7;
 const RESPAWN_RANGE: u32 = 3;
 const RESPAWN_CHANCE: f32 = 30.0;
 const RESPAWN_DELAY: (u32, u32) = (1, 10);
+/// `fly_down` `animate_time` and its fade-in; `unburrow` `animate_time` and its release delay;
+/// `Shake` interval.
+const FLY_DOWN_SECS: f64 = 0.6;
+const FLY_FADE_SECS: f64 = 0.4;
+const UNBURROW_SECS: f64 = 2.0;
+const UNBURROW_RELEASE: f64 = 0.5;
+const SHAKE_INTERVAL: f64 = 0.02;
 /// `block_mining_mob_respawns` ranges of the tendril and the megafauna.
 const TENDRIL_BLOCK: u32 = 7;
 const MEGAFAUNA_BLOCK: u32 = 10;
@@ -106,6 +122,15 @@ pub const BASALT_FAUNA: [(Fauna, u32); 9] = [
     (Fauna::Mob("/mob/living/basic/mining/goldgrub"), 15),
     (Fauna::Tendril, 7),
 ];
+
+/// A respawned mob coming out (`unburrow`, `fly_down`): off the map until `at`, a copy of it
+/// animating in its place.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Emerging {
+    pub at: f64,
+    pub pos: TilePos,
+    visual: Option<Entity>,
+}
 
 /// One `mining_mob_respawner`: its turf and its mob.
 #[derive(Clone, Copy, Debug)]
@@ -372,8 +397,132 @@ fn make_mob(world: &mut World, i: usize) {
     let path = respawn_pick(&mut rng);
     let pos = spots[rng.range(0, spots.len() as i64 - 1) as usize];
     let mob = crate::mobs::spawn::spawn_mob(world, path, pos);
+    if let Some(mob) = mob {
+        emerge(world, mob, pos);
+    }
     if let Some(r) = world.resource_mut::<Respawners>().list.get_mut(i) {
         r.mob = mob;
+    }
+}
+
+fn step(offset: [f32; 2], alpha: Option<u8>, secs: f64) -> AnimationStep {
+    AnimationStep {
+        offset,
+        alpha,
+        ..AnimationStep::rest((secs * 10.0) as f32)
+    }
+}
+
+/// `Shake(x, y, duration)`: a random offset every 0.02 s, then rest; `base` moves along.
+fn shake(
+    rng: &mut CombatRng,
+    amp: [f32; 2],
+    secs: f64,
+    base: impl Fn(f64) -> ([f32; 2], Option<u8>),
+) -> Vec<AnimationStep> {
+    let n = (secs / SHAKE_INTERVAL) as u32;
+    let mut steps: Vec<AnimationStep> = (1..n)
+        .map(|i| {
+            let t = f64::from(i) / f64::from(n);
+            let (at, alpha) = base(t);
+            let jitter = [rng.unit() * 2.0 - 1.0, rng.unit() * 2.0 - 1.0];
+            step(
+                [at[0] + jitter[0] * amp[0], at[1] + jitter[1] * amp[1]],
+                alpha,
+                SHAKE_INTERVAL,
+            )
+        })
+        .collect();
+    let (end, alpha) = base(1.0);
+    steps.push(step(end, alpha, SHAKE_INTERVAL));
+    steps
+}
+
+/// `play_spawn_animation`: off the map while a copy swoops down or digs up in its place.
+fn emerge(world: &mut World, mob: Entity, pos: TilePos) {
+    let flying = world
+        .get::<crate::mobs::BasicMob>(mob)
+        .is_some_and(|b| b.def.flying);
+    let look = world.get::<Appearance>(mob).cloned();
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let mut rng = CombatRng(world.resource::<CombatRng>().0);
+    let (steps, facing, until) = if flying {
+        // `fly_down`: `pick(1, -1)` sides; it faces the way it slides.
+        let side = if rng.chance(50.0) { 1.0 } else { -1.0 };
+        let x = 32.0 * side;
+        let fade = (FLY_FADE_SECS / FLY_DOWN_SECS) as f32;
+        let steps = vec![
+            step([x, 64.0], Some(0), 0.0),
+            AnimationStep {
+                easing: Easing::with(EaseCurve::Quad, EaseMode::In),
+                ..step(
+                    [x * (1.0 - fade * fade), 64.0 * (1.0 - fade)],
+                    Some(255),
+                    FLY_FADE_SECS,
+                )
+            },
+            step([0.0, 0.0], None, FLY_DOWN_SECS - FLY_FADE_SECS),
+        ];
+        let facing = if side < 0.0 { Dir::East } else { Dir::West };
+        (steps, facing, now + FLY_DOWN_SECS)
+    } else {
+        // `unburrow`: up 32 px over 2 s, `Shake(1, 0.5)`, a random cardinal facing.
+        let mut steps = vec![step([0.0, -32.0], Some(0), 0.0)];
+        steps.extend(shake(&mut rng, [1.0, 0.5], UNBURROW_SECS, |t| {
+            ([0.0, -32.0 * (1.0 - t as f32)], Some((255.0 * t) as u8))
+        }));
+        let facing = Dir::CARDINALS[rng.range(0, 3) as usize];
+        (steps, facing, now + UNBURROW_SECS + UNBURROW_RELEASE)
+    };
+    let turf_shake =
+        (!flying).then(|| shake(&mut rng, [0.5, 0.5], UNBURROW_SECS, |_| ([0.0; 2], None)));
+    world.resource_mut::<CombatRng>().0 = rng.0;
+    let visual = look.map(|look| {
+        let visual = world
+            .spawn((Name::new("emerging"), pos, look, Facing(facing), Networked))
+            .id();
+        crate::animation::play(
+            world,
+            visual,
+            Animation::Transform(TransformAnimation { steps, loops: 1 }),
+        );
+        visual
+    });
+    if let (Some(steps), Some(turf)) = (turf_shake, crate::construction::turf_at(world, pos)) {
+        crate::animation::play(
+            world,
+            turf,
+            Animation::Transform(TransformAnimation { steps, loops: 1 }),
+        );
+    }
+    world.entity_mut(mob).remove::<TilePos>().insert((
+        Facing(facing),
+        Emerging {
+            at: until,
+            pos,
+            visual,
+        },
+    ));
+}
+
+/// `release`: the mob steps out where its copy was.
+// Cost: per tick, the few mobs coming out.
+pub(super) fn emerged(world: &mut World) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let due: Vec<(Entity, Emerging)> = world
+        .query::<(Entity, &Emerging)>()
+        .iter(world)
+        .filter(|(_, e)| now >= e.at)
+        .map(|(e, em)| (e, *em))
+        .collect();
+    for (mob, em) in due {
+        if let Some(visual) = em.visual
+            && world.get_entity(visual).is_ok()
+        {
+            world.despawn(visual);
+        }
+        world.entity_mut(mob).remove::<Emerging>().insert(em.pos);
+        crate::construction::tile_changed(world, em.pos);
     }
 }
 

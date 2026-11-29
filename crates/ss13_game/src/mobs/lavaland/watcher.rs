@@ -15,6 +15,7 @@
 //!   0.8 s, flashes and closes for 0.8 s (`eldritch.dmi`): yellow for most, red for those it is
 //!   about to catch (an alternate appearance, kept up to date while it glows); a flashed viewer
 //!   gets the flash over them.
+//! - A living watcher's eye glows (`watcher_emissive`, `watcher_emissive_bloom`).
 //! - Every second a living watcher pulls diamonds (ore, sheets) and survival pens within 5 tiles
 //!   one step closer; next to it they vanish into its body, and come out when it dies.
 // shortcut: no parry (`parriable_projectile`, combat's); worn insulation does not
@@ -111,6 +112,8 @@ pub struct Watcher {
     flashes: Vec<Entity>,
     /// `tracked_mobs` that are under threat: they see the red eye.
     tracked: Vec<Entity>,
+    /// Its emissive eye is on.
+    glow: bool,
 }
 
 pub(super) fn build(app: &mut App) {
@@ -143,6 +146,7 @@ pub(super) fn attach(world: &mut World, mob: Entity, path: &str) {
         eye_next: None,
         flashes: Vec::new(),
         tracked: Vec::new(),
+        glow: false,
     });
 }
 
@@ -499,6 +503,24 @@ fn track(world: &mut World, mob: Entity, at: TilePos) {
 // tiles (1.6 s per 20 s at most).
 fn gazes(world: &mut World) {
     let now = now(world);
+    // `update_overlays`: the eye glows while it lives.
+    let glows: Vec<(Entity, bool, String)> = world
+        .query::<(Entity, &Watcher, &Stat, &crate::mobs::BasicMob)>()
+        .iter(world)
+        .filter(|(_, w, s, _)| w.glow != (**s != Stat::Dead))
+        .map(|(e, _, s, b)| (e, *s != Stat::Dead, b.def.icon.clone()))
+        .collect();
+    for (mob, on, icon) in glows {
+        let states: &[&str] = if on {
+            &["watcher_emissive", "watcher_emissive_bloom"]
+        } else {
+            &[]
+        };
+        super::set_emissive(world, mob, &icon, states);
+        if let Some(mut w) = world.get_mut::<Watcher>(mob) {
+            w.glow = on;
+        }
+    }
     let mut due = Vec::new();
     let mut glowing = Vec::new();
     let mut stages = Vec::new();

@@ -107,6 +107,8 @@ pub fn on_hit(world: &mut World, p: &Projectile, target: Entity) {
         thermal_hit(world, is_under(path, INFERNO), target, at);
         return;
     }
+    // A basilisk heats up or cools down (`crate::mobs::lavaland::basilisk`).
+    crate::mobs::lavaland::basilisk::shot(world, target, path, p.data.damage, &p.data.damage_type);
     // The watchers' and the ice demon's blasts (`crate::mobs::lavaland::watcher`).
     if crate::mobs::lavaland::watcher::blast_hit(world, path, target) {
         return;

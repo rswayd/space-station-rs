@@ -212,19 +212,35 @@ pub(super) fn build(path: &str) -> Option<Built> {
             FIND_TARGET_RATE,
         )
     } else if is("bileworm") {
-        // `bileworm.bt.json`: it never walks; spews at its target. Left out: burrowing and
-        // resurfacing next to the target, devouring the downed.
+        // `bileworm.bt.json`: it never walks; devours a downed victim, resurfaces near its
+        // target when scared or crowded, else spews at it.
         par(
             vec![
                 selector(vec![
+                    decorator(
+                        lava_cond(LavaCond::DevourReady),
+                        false,
+                        Abort::Lower,
+                        lava(LavaLeaf::Devour),
+                    ),
                     decorator(
                         Cond::KeySet(Key::CurrentTarget),
                         false,
                         Abort::Both,
                         subplan(
-                            lava(LavaLeaf::SpewBile {
-                                key: Key::CurrentTarget,
-                            }),
+                            selector(vec![
+                                decorator(
+                                    lava_cond(LavaCond::ShouldResurface(Key::CurrentTarget)),
+                                    false,
+                                    Abort::None,
+                                    lava(LavaLeaf::Resurface {
+                                        key: Key::CurrentTarget,
+                                    }),
+                                ),
+                                lava(LavaLeaf::SpewBile {
+                                    key: Key::CurrentTarget,
+                                }),
+                            ]),
                             true,
                             true,
                             0.0,

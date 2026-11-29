@@ -15,8 +15,9 @@
 //!   watchers and basilisks shoot freezing blasts (`ranged_attacks`, their `on_hit` and the
 //!   watchers' gaze and diamond magnet in [`watcher`]), brimdemons line up and
 //!   fire a beam (`brimbeam`), lobstrosities rush (`basic_charge/lobster`), bileworms lob bile
-//!   (`bileworm_spew`), hivelords throw their brood (`hivelord_spawn`), goldgrubs run away and
-//!   drop the ore they carry.
+//!   (`bileworm_spew`) and burrow ([`bileworm`]), hivelords throw their brood
+//!   (`hivelord_spawn`), basilisks overheat ([`basilisk`]), goldgrubs run away and drop the ore
+//!   they carry.
 //! - Death drops: the legion's and the hivelord's regenerative cores (`death_drops`), the
 //!   goldgrub's ore (`generate_loot` + `barf_contents`), the legion's corpse (`content_barfer`);
 //!   a dead brimdemon bursts (`brim_burst`).
@@ -31,6 +32,8 @@
 
 pub mod abilities;
 pub mod ai;
+pub mod basilisk;
+pub mod bileworm;
 pub mod icemoon;
 pub mod minebot;
 pub mod mook;
@@ -176,11 +179,19 @@ pub(super) fn build(app: &mut App) {
     minebot::build(app);
     raptor::build(app);
     watcher::build(app);
+    basilisk::build(app);
+    bileworm::build(app);
     app.add_systems(
         PostStartup,
         spawn::populate.after(super::megafauna::placement::place),
     )
-    .add_systems(Update, spawn::respawn);
+    .add_systems(
+        Update,
+        (
+            spawn::respawn,
+            spawn::emerged.run_if(any_with_component::<spawn::Emerging>),
+        ),
+    );
 }
 
 /// tg `/mob/living/basic/mining/Initialize` and the kinds' own: their components.
@@ -218,6 +229,8 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
     }
     abilities::attach(world, mob, path);
     watcher::attach(world, mob, path);
+    basilisk::attach(world, mob, path);
+    bileworm::attach(world, mob, path);
     icemoon::attach(world, mob, path);
     mook::attach(world, mob, path);
 }
@@ -239,6 +252,7 @@ pub(super) fn on_death(world: &mut World, mob: Entity, def: &MobDef, pos: TilePo
     }
     abilities::on_death(world, mob, path);
     watcher::on_death(world, mob, pos);
+    bileworm::on_death(world, mob);
     icemoon::on_death(world, path, pos);
     crate::mining::necropolis::on_death(world, mob, pos);
     minebot::on_death(world, mob, path, pos);
@@ -343,6 +357,9 @@ pub fn armoured(damage: f32, damage_type: &str, multiplier: f32) -> f32 {
 pub fn on_attacked(world: &mut World, victim: Entity, attacker: Entity) {
     mook::on_attacked(world, victim, attacker);
     watcher::revenge(world, victim, attacker);
+    abilities::beam_attacked(world, victim, attacker);
+    abilities::hivelord_attacked(world, victim, attacker);
+    bileworm::attacked(world, victim);
     if world.get::<MiningMob>(victim).is_none() {
         return;
     }
@@ -359,6 +376,34 @@ pub fn on_attacked(world: &mut World, victim: Entity, attacker: Entity) {
     }
 }
 
+/// `emissive_appearance` overlays: every emissive overlay of the mob goes, then `states` of
+/// `icon` glow over it (none: off).
+pub(crate) fn set_emissive(world: &mut World, mob: Entity, icon: &str, states: &[&str]) {
+    let ids: Vec<ss13_shared::IconStateId> = world
+        .get_resource::<ss13_mapload::fidelity::IconIndex>()
+        .map(|i| states.iter().filter_map(|s| i.get(icon, s)).collect())
+        .unwrap_or_default();
+    let Some(mut look) = world.get_mut::<ss13_shared::Appearance>(mob) else {
+        return;
+    };
+    let glows = |o: &ss13_shared::Overlay| o.plane == Some(ss13_shared::EMISSIVE_PLANE);
+    let current: Vec<_> = look
+        .overlays
+        .iter()
+        .filter(|o| glows(o))
+        .map(|o| o.icon_state)
+        .collect();
+    if current == ids {
+        return;
+    }
+    look.overlays.retain(|o| !glows(o));
+    look.overlays
+        .extend(ids.into_iter().map(|id| ss13_shared::Overlay {
+            plane: Some(ss13_shared::EMISSIVE_PLANE),
+            ..ss13_shared::Overlay::new(id)
+        }));
+}
+
 /// An ability holds the mob still (tg `do_after` on itself with `PAUSE_DURING_DO_AFTER`): its
 /// AI waits.
 pub fn busy(world: &World, mob: Entity) -> bool {
@@ -367,6 +412,7 @@ pub fn busy(world: &World, mob: Entity) -> bool {
         || mook::channeling(world, mob)
         || minebot::channeling(world, mob)
         || watcher::channeling(world, mob)
+        || bileworm::channeling(world, mob)
 }
 
 /// Applies `amount` of `kind` to a living mob on `zone` (a carbon's) through

@@ -468,6 +468,7 @@
 //! | 1549 | `eng_machines::manufactorio::item_interaction` (wrench, router, unloader, lathe and sorter multitool, sorter item filter, storage unit screwdriver) |
 //! | 1545 | `science::teleportation::hand_tele::item_interaction` (dispelling its portals, right click portal; items on a portal) |
 //! | 1511 | `mobs::lavaland::minebot` (a welder repairs a minebot) |
+//! | 1516 | `mobs::lavaland::basilisk::welded` (a welder heats a basilisk up; the click goes on) |
 //! | 1515 | `cargo::black_market::ltsrbt_item` (an item into the open LTSRBT, money restocking the market) |
 //! | 1519 | `events::meteors::attacked` (a mining tool breaks a meteor, a baseball bat sends it away) |
 //! | 1555 | `inducer::interact_with_atom` (charging a cell) |

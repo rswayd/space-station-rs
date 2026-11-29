@@ -218,6 +218,8 @@ pub struct DmObj {
     pub heat_resistance: f32,
     /// `armor_type`'s `bomb` rating, percent.
     pub armor_bomb: f32,
+    /// `armor_type`'s `acid` rating, percent (bileworm bile).
+    pub armor_acid: f32,
     /// `explosion_block` (`blocks_explosives`): how much it weakens a blast passing its tile.
     pub explosion_block: f32,
     /// False walls: `mineral`, `mineral_amount` (what taking it apart leaves) and `walltype`
@@ -345,7 +347,7 @@ const TURF_VARS: [(&str, &str, Kind); 8] = [
     ("explosive_resistance", "explosive_resistance", Kind::Num),
 ];
 
-const OBJ_VARS: [(&str, &str, Kind); 27] = [
+const OBJ_VARS: [(&str, &str, Kind); 28] = [
     ("anchored", "anchored", Kind::Bool),
     ("move_resist", "move_resist", Kind::Num),
     ("max_integrity", "max_integrity", Kind::Num),
@@ -368,6 +370,7 @@ const OBJ_VARS: [(&str, &str, Kind); 27] = [
     ("broken", "broken", Kind::Bool),
     ("armor_type", "armor_melee", Kind::Num),
     ("armor_type", "armor_bomb", Kind::Num),
+    ("armor_type", "armor_acid", Kind::Num),
     ("heat_resistance", "heat_resistance", Kind::Num),
     ("explosion_block", "explosion_block", Kind::Num),
     ("mineral", "mineral", Kind::Path),

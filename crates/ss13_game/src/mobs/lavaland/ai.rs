@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use ss13_shared::TilePos;
 
-use super::{abilities, icemoon, minebot, mook, watcher};
+use super::{abilities, bileworm, icemoon, minebot, mook, watcher};
 use crate::health::Stat;
 use crate::mobs::ai::behaviors::{
     DELAY_FAIL, DELAY_SUCCEED, FAIL, Perform, RUNNING, SUCCEED, Strategy,
@@ -25,6 +25,11 @@ pub enum LavaCond {
     TargetDown(Key),
     /// `is_at_distance` with `min_distance`: the key's target is at least this far.
     AtLeast(Key, u32),
+    /// `ability_available(BB_BILEWORM_RESURFACE)` + `bileworm_should_resurface`.
+    ShouldResurface(Key),
+    /// `ability_available(BB_BILEWORM_DEVOUR)` + `mob_stat_at_least(SOFT_CRIT)` on
+    /// `BB_BASIC_MOB_EXECUTION_TARGET`.
+    DevourReady,
 }
 
 impl LavaCond {
@@ -44,6 +49,11 @@ impl LavaCond {
                 .zip(ctx.target_pos(key))
                 .and_then(|(a, b)| a.chebyshev(b))
                 .is_some_and(|d| d >= min),
+            Self::ShouldResurface(key) => {
+                let target = ctx.bb.entity(key);
+                bileworm::should_resurface(ctx.world, ctx.pawn, target, ctx.now)
+            }
+            Self::DevourReady => bileworm::devour_ready(ctx.world, ctx.pawn, ctx.now).is_some(),
         }
     }
 }
@@ -85,6 +95,11 @@ pub enum LavaLeaf {
     Rush { key: Key },
     /// `targeted_mob_ability/and_plan_execute` with `bileworm_spew`.
     SpewBile { key: Key },
+    /// `targeted_mob_ability/and_plan_execute` with `resurface`.
+    Resurface { key: Key },
+    /// `targeted_mob_ability/and_clear_target` with `devour` on the execution target
+    /// (`maximum_distance` 16).
+    Devour,
     /// `basic_melee_attack` of a brood skull: a human out cold is infested.
     BroodBite { key: Key },
     /// `maintain_distance` with `BB_RANGED_SKIRMISH_MIN_DISTANCE`/`MAX_DISTANCE`.
@@ -226,6 +241,33 @@ impl LavaLeaf {
                 if abilities::start_spew(ctx.world, ctx.pawn, target) {
                     DELAY_SUCCEED
                 } else {
+                    FAIL
+                }
+            }
+            Self::Resurface { key } => {
+                let Some(target) = ctx.bb.entity(key) else {
+                    return FAIL;
+                };
+                if bileworm::start_resurface(ctx.world, ctx.pawn, target) {
+                    DELAY_SUCCEED
+                } else {
+                    FAIL
+                }
+            }
+            Self::Devour => {
+                let Some(meal) = bileworm::devour_ready(ctx.world, ctx.pawn, ctx.now) else {
+                    return FAIL;
+                };
+                let near = ctx
+                    .pawn_pos()
+                    .zip(ctx.world.get::<TilePos>(meal).copied())
+                    .and_then(|(a, b)| a.chebyshev(b))
+                    .is_some_and(|d| d <= bileworm::DEVOUR_RANGE);
+                if near && bileworm::start_devour(ctx.world, ctx.pawn, meal) {
+                    DELAY_SUCCEED
+                } else {
+                    // `and_clear_target`: the execution target is dropped either way.
+                    bileworm::plan_execute(ctx.world, ctx.pawn, None);
                     FAIL
                 }
             }
@@ -382,6 +424,11 @@ impl LavaLeaf {
     }
 
     pub fn finish(&mut self, ctx: &mut AiCtx, _succeeded: bool) {
+        // `and_plan_execute`.
+        if let Self::SpewBile { key } | Self::Resurface { key } = *self {
+            let target = ctx.bb.entity(key);
+            bileworm::plan_execute(ctx.world, ctx.pawn, target);
+        }
         if let Self::MaintainDistance { .. }
         | Self::MoveToCardinal { .. }
         | Self::MookHeal { .. }
