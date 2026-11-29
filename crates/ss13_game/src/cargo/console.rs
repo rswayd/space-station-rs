@@ -20,7 +20,9 @@
 //!
 //! "Loan" accepts an offered shuttle loan (`crate::events::shuttle_loan`) while the shuttle
 //! idles at CentCom; the request console has no button in tg and is refused here.
-// shortcut: no hacked boards (contraband).
+//!
+//! The board (`CargoBoard`) keeps what an emag or a multitool set (receiver spectrum "Broad":
+//! contraband; emagged: the emag-only packs too), and a console built from it gets it.
 
 use std::sync::Arc;
 
@@ -45,6 +47,7 @@ use super::supply::{
 };
 use super::*;
 use crate::click::{ClickResolved, ResolveClicks};
+use crate::click_handlers::{AddClickHandler, ClickPhase};
 use crate::inventory::{IdCard, Inventory};
 use crate::obj_damage::is_under;
 use crate::outfit::IdRegistration;
@@ -52,6 +55,8 @@ use crate::power::Unpowered;
 use crate::radio::MachineRadio;
 
 const CARGO_CONSOLE: &str = "/obj/machinery/computer/cargo";
+const CARGO_BOARD: &str = "/obj/item/circuitboard/computer/cargo";
+const EXPRESS_BOARD: &str = "/obj/item/circuitboard/computer/cargo/express";
 const REQUEST_CONSOLE: &str = "/obj/machinery/computer/cargo/request";
 /// Other `/obj/machinery/computer/cargo` subtypes with their own interfaces.
 const EXPRESS_CONSOLE: &str = "/obj/machinery/computer/cargo/express";
@@ -104,6 +109,146 @@ impl Plugin for ConsolePlugin {
                     unpowered_windows.in_set(UiSystems::StatusHook),
                 ),
             );
+        // `circuitboard/computer/cargo/multitool_act`: on the floor or in the other hand.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 2993, |w, c| {
+            board_multitool(w, c.client, c.held, c.target)
+        });
+        app.add_click_handler(ClickPhase::OtherHand, 493, |w, c| {
+            board_multitool(w, c.client, c.held, c.target)
+        });
+    }
+}
+
+/// `/obj/item/circuitboard/computer/cargo` vars (the express board is a subtype): `contraband`
+/// and `obj_flags & EMAGGED`, given to the console built from it (`configure_machine`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CargoBoard {
+    pub contraband: bool,
+    pub emagged: bool,
+}
+
+/// A supply console board item (any `/obj/item/circuitboard/computer/cargo`).
+pub fn is_cargo_board(world: &World, e: Entity) -> bool {
+    world
+        .get::<ss13_mapload::DmItem>(e)
+        .is_some_and(|i| is_under(&i.path, CARGO_BOARD))
+}
+
+fn is_express_board(world: &World, e: Entity) -> bool {
+    world
+        .get::<ss13_mapload::DmItem>(e)
+        .is_some_and(|i| is_under(&i.path, EXPRESS_BOARD))
+}
+
+/// The board inside `machine` (`circuit`), made for a mapped console first.
+pub(crate) fn board_of(world: &mut World, machine: Entity) -> Option<Entity> {
+    if !crate::stock_parts::ensure_parts(world, machine) {
+        return None;
+    }
+    world
+        .get::<crate::stock_parts::ComponentParts>(machine)?
+        .parts()
+        .iter()
+        .copied()
+        .find(|&p| is_cargo_board(world, p))
+}
+
+/// What the board inside a console built from it says (`configure_machine`).
+pub(crate) fn built_board(world: &World, machine: Entity) -> CargoBoard {
+    world
+        .get::<crate::stock_parts::ComponentParts>(machine)
+        .and_then(|parts| {
+            parts
+                .parts()
+                .iter()
+                .find_map(|&p| world.get::<CargoBoard>(p).copied())
+        })
+        .unwrap_or_default()
+}
+
+/// The console's emag "permanently sets this on the circuit board".
+pub(crate) fn emag_board(world: &mut World, machine: Entity) {
+    if let Some(board) = board_of(world, machine) {
+        world.entity_mut(board).insert(CargoBoard {
+            contraband: true,
+            emagged: true,
+        });
+    }
+}
+
+/// tg `circuitboard/computer/cargo/emag_act` (and the express board's), from `crate::emag`.
+pub fn board_emag_act(world: &mut World, client: Entity, board: Entity) -> bool {
+    if world.get::<CargoBoard>(board).is_some_and(|b| b.emagged) {
+        return false;
+    }
+    world.entity_mut(board).insert(CargoBoard {
+        contraband: true,
+        emagged: true,
+    });
+    let name = crate::chem::name_of(world, board);
+    let text = if is_express_board(world, board) {
+        "You change the routing protocols, allowing the Drop Pod to land anywhere on the station."
+            .to_owned()
+    } else {
+        format!(
+            "You adjust {name}'s routing and receiver spectrum, unlocking special supplies and \
+             contraband."
+        )
+    };
+    crate::tools::tell(world, client, ss13_shared::chat::Span::Notice, text);
+    true
+}
+
+/// tg `circuitboard/computer/cargo/multitool_act` and the express board's: the receiver
+/// spectrum toggles; an emagged board is unresponsive, an emagged express board resets.
+fn board_multitool(world: &mut World, client: Entity, held: Option<Entity>, board: Entity) -> bool {
+    let Some(tool) = held else {
+        return false;
+    };
+    if !is_cargo_board(world, board)
+        || crate::tools::tool_of(world, tool).map(|(k, _)| k)
+            != Some(crate::tools::ToolKind::Multitool)
+    {
+        return false;
+    }
+    let state = world.get::<CargoBoard>(board).copied().unwrap_or_default();
+    let (state, span, text) = multitool_state(state, is_express_board(world, board));
+    world.entity_mut(board).insert(state);
+    crate::tools::tell(world, client, span, text);
+    true
+}
+
+/// The board after a multitool, and what the user is told.
+fn multitool_state(
+    state: CargoBoard,
+    express: bool,
+) -> (CargoBoard, ss13_shared::chat::Span, String) {
+    use ss13_shared::chat::Span;
+    match (state.emagged, express) {
+        (false, _) => {
+            let contraband = !state.contraband;
+            let spectrum = if contraband { "Broad" } else { "Standard" };
+            (
+                CargoBoard {
+                    contraband,
+                    emagged: false,
+                },
+                Span::Notice,
+                format!("Receiver spectrum set to {spectrum}."),
+            )
+        }
+        (true, false) => (
+            state,
+            Span::Warning,
+            "The spectrum chip is unresponsive.".to_owned(),
+        ),
+        (true, true) => (
+            CargoBoard::default(),
+            Span::Notice,
+            "You reset the destination-routing protocols and receiver spectrum to factory \
+             defaults."
+                .to_owned(),
+        ),
     }
 }
 
@@ -215,20 +360,23 @@ pub(crate) fn setup_console(world: &mut World, e: Entity, shared: Option<Arc<Car
         return;
     }
     let request_only = is_under(&path, REQUEST_CONSOLE);
-    let catalogue = shared.unwrap_or_else(|| {
-        Arc::new(
+    // `on_construction` -> `circuit.configure_machine(src)`.
+    let board = built_board(world, e);
+    let catalogue = match shared {
+        Some(shared) if board == CargoBoard::default() => shared,
+        _ => Arc::new(
             world
                 .get_resource::<SupplyPacks>()
-                .map(|p| catalogue(p, false, false))
+                .map(|p| catalogue(p, board.contraband, board.emagged))
                 .unwrap_or_default(),
-        )
-    });
+        ),
+    };
     world.entity_mut(e).insert(CargoConsole {
         request_only,
         can_send: !request_only,
         can_approve_requests: !request_only,
-        contraband: false,
-        emagged: false,
+        contraband: board.contraband,
+        emagged: board.emagged,
         self_paid: false,
         catalogue,
         next_announcement: 0.0,
@@ -261,8 +409,8 @@ pub(crate) fn program_console(world: &mut World, pc: Entity, emagged: bool) {
 }
 
 /// tg `/obj/machinery/computer/cargo/emag_act` (from `crate::emag`): contraband and the
-/// emag-only packs for good, the open windows get the new catalogue. True when it took.
-// shortcut: the circuit board does not keep it (a rebuilt console is clean).
+/// emag-only packs for good, also on its circuit board; the open windows get the new
+/// catalogue. True when it took.
 pub fn emag_act(world: &mut World, mob: Entity, card: Entity, console: Entity) -> bool {
     if world.get::<CargoConsole>(console).is_none_or(|c| c.emagged) {
         return false;
@@ -278,6 +426,7 @@ pub fn emag_act(world: &mut World, mob: Entity, card: Entity, console: Entity) -
         state.contraband = true;
         state.catalogue = catalogue;
     }
+    emag_board(world, console);
     let w: &World = world;
     let name = |e: Entity| {
         w.get::<DmName>(e)
@@ -973,6 +1122,30 @@ mod tests {
     use ss13_mapload::cargo::SupplyPackDef;
 
     use super::*;
+
+    #[test]
+    fn board_multitool_toggles_the_spectrum_until_emagged() {
+        let (broad, _, text) = multitool_state(CargoBoard::default(), false);
+        assert_eq!(
+            broad,
+            CargoBoard {
+                contraband: true,
+                emagged: false
+            }
+        );
+        assert_eq!(text, "Receiver spectrum set to Broad.");
+        assert_eq!(multitool_state(broad, false).0, CargoBoard::default());
+        let emagged = CargoBoard {
+            contraband: true,
+            emagged: true,
+        };
+        assert_eq!(multitool_state(emagged, false).0, emagged, "unresponsive");
+        assert_eq!(
+            multitool_state(emagged, true).0,
+            CargoBoard::default(),
+            "express resets"
+        );
+    }
 
     fn pack(id: &str, group: &str, name: &str, cost: f64) -> SupplyPackDef {
         SupplyPackDef {

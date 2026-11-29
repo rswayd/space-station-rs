@@ -61,6 +61,8 @@ pub struct ExpressConsole {
     pub locked: bool,
     pub beacon: Option<Entity>,
     pub using_beacon: bool,
+    /// `contraband`: the emag or a board set to the broad spectrum.
+    pub contraband: bool,
     pub emagged: bool,
     next_order: f64,
     next_print: f64,
@@ -144,8 +146,8 @@ fn setup_mapped(world: &mut World) {
 }
 
 /// The express catalogue: what the console may order (pod-only packs too), at its discount.
-pub fn catalogue(packs: &SupplyPacks, emagged: bool) -> CargoStatic {
-    let mut st = super::console::catalogue_with(packs, emagged, emagged, true);
+pub fn catalogue(packs: &SupplyPacks, contraband: bool, emagged: bool) -> CargoStatic {
+    let mut st = super::console::catalogue_with(packs, contraband, emagged, true);
     if emagged {
         for pack in st.groups.iter_mut().flat_map(|g| g.packs.iter_mut()) {
             pack.cost = (f64::from(pack.cost) * EMAG_DISCOUNT).round() as u32;
@@ -156,17 +158,20 @@ pub fn catalogue(packs: &SupplyPacks, emagged: bool) -> CargoStatic {
 
 /// Map load and a console built from its board (`crate::cargo::console::setup_console`).
 pub fn setup(world: &mut World, e: Entity) {
+    // `on_construction` -> `circuit.configure_machine(src)`.
+    let board = super::console::built_board(world, e);
     let catalogue = Arc::new(
         world
             .get_resource::<SupplyPacks>()
-            .map(|p| catalogue(p, false))
+            .map(|p| catalogue(p, board.contraband, board.emagged))
             .unwrap_or_default(),
     );
     world.entity_mut(e).insert(ExpressConsole {
         locked: true,
         beacon: None,
         using_beacon: false,
-        emagged: false,
+        contraband: board.contraband,
+        emagged: board.emagged,
         next_order: 0.0,
         next_print: 0.0,
         catalogue,
@@ -405,13 +410,15 @@ pub fn emag_act(world: &mut World, mob: Entity, console: Entity) -> bool {
     let catalogue = Arc::new(
         world
             .get_resource::<SupplyPacks>()
-            .map(|p| catalogue(p, true))
+            .map(|p| catalogue(p, true, true))
             .unwrap_or_default(),
     );
     if let Some(mut c) = world.get_mut::<ExpressConsole>(console) {
         c.emagged = true;
+        c.contraband = true;
         c.catalogue = catalogue;
     }
+    super::console::emag_board(world, console);
     if let Some(client) = world.get::<crate::server::PlayerMob>(mob).map(|p| p.client) {
         tell(
             world,
@@ -499,7 +506,7 @@ fn add(world: &mut World, console: Entity, actor: Entity, id: &str) {
         return;
     };
     // The window only lists what the catalogue has; the server checks again.
-    if !super::supply::orderable_with(&def, state.emagged, state.emagged, true) {
+    if !super::supply::orderable_with(&def, state.contraband, state.emagged, true) {
         return;
     }
     if def.has(order_flags::GOODY) {
@@ -667,6 +674,7 @@ mod tests {
             locked: false,
             beacon: None,
             using_beacon: false,
+            contraband: false,
             emagged: false,
             next_order: 0.0,
             next_print: 0.0,
@@ -720,8 +728,11 @@ mod tests {
             order_flags: order_flags::POD_ONLY,
             ..default()
         }]);
-        assert_eq!(catalogue(&packs, false).groups[0].packs[0].cost, 1000);
-        assert_eq!(catalogue(&packs, true).groups[0].packs[0].cost, 720);
+        assert_eq!(
+            catalogue(&packs, false, false).groups[0].packs[0].cost,
+            1000
+        );
+        assert_eq!(catalogue(&packs, true, true).groups[0].packs[0].cost, 720);
         assert!(
             super::super::console::catalogue(&packs, false, false)
                 .groups

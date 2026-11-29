@@ -16,7 +16,8 @@
 //!   - a lockbox: its lock breaks open (`crate::lockbox`);
 //!   - an APC (panel shut): its interface unlocks and cannot be locked again;
 //!   - an air alarm: the flood and vent siphon modes are offered;
-//!   - a supply console: contraband is offered (`crate::cargo::console`);
+//!   - a supply console: contraband is offered (`crate::cargo::console`); its circuit board
+//!     too;
 //!   - a communications console, a vending machine, a chem dispenser, a sleeper, a lipid
 //!     extractor, an organ harvester (`crate::medical::pods`), a cyborg
 //!     (`crate::silicon::chassis`), a modular computer (`crate::modpc::pda`): their own
@@ -149,6 +150,7 @@ fn takes_emag(world: &World, target: Entity) -> bool {
         || e.contains::<AirAlarm>()
         || e.contains::<crate::cargo::console::CargoConsole>()
         || e.contains::<crate::cargo::express::ExpressConsole>()
+        || crate::cargo::console::is_cargo_board(world, target)
         || e.contains::<crate::comms_server::CommsConsole>()
         || e.contains::<crate::vending::Vendor>()
         || e.contains::<crate::chem_dispenser::ChemDispenser>()
@@ -290,6 +292,9 @@ pub fn emag_act(world: &mut World, actor: Actor, card: Entity, target: Entity) -
     }
     if world.get::<AirAlarm>(target).is_some() {
         return air_alarm(world, mob, target);
+    }
+    if crate::cargo::console::is_cargo_board(world, target) {
+        return crate::cargo::console::board_emag_act(world, client, target);
     }
     // A modular computer's shopping program is not a console: the computer takes the emag.
     if world
