@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use ss13_atmos::{Atmos, AtmosPlugin};
 use ss13_game::combat::NextMove;
-use ss13_game::construction::Baseturfs;
+use ss13_game::construction::{Baseturfs, spawn_stack};
 use ss13_game::inventory::Inventory;
 use ss13_game::obj_damage::{Anchored, Integrity};
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
 use ss13_game::tools::{DoAfter, Stack, Welder};
+use ss13_game::turf_damage::TurfDamaged;
 use ss13_mapload::{DmItem, DmObj, DmTurfBuild, Turf};
 use ss13_net::chat::client::ChatReceived;
 use ss13_shared::protocol::{ClickModifiers, ClientIntent, InventorySlot, NetId};
@@ -127,6 +128,8 @@ const TYPES: &str = r##"{
     "/turf/open/floor/plating": { "parent": "/turf/open/floor", "declared_vars": {
         "icon_state": "plating", "overfloor_placed": 0,
         "baseturfs": { "path": "/turf/baseturf_bottom" } } },
+    "/turf/open/floor/engine": { "parent": "/turf/open/floor", "declared_vars": {
+        "icon_state": "engine", "floor_tile": { "path": "/obj/item/stack/rods" } } },
     "/turf/open/space": { "parent": "/turf/open", "declared_vars": { "temperature": 2.7,
         "initial_gas_mix": "TEMP=2.7" } },
     "/turf/open/space/basic": { "parent": "/turf/open/space" },
@@ -173,7 +176,7 @@ const BUILD_AT: TilePos = TilePos::new(4, 3, 1);
 const WINDOW_AT: TilePos = TilePos::new(4, 2, 1);
 
 /// Manifest order = `IconStateId`.
-const STATES: [(&str, &str); 20] = [
+const STATES: [(&str, &str); 21] = [
     ("t.dmi", "floor"),
     ("t.dmi", "plating"),
     ("t.dmi", "wall"),
@@ -194,6 +197,7 @@ const STATES: [(&str, &str); 20] = [
     ("s.dmi", "window"),
     ("l.dmi", "card-id"),
     ("i.dmi", "rcd"),
+    ("t.dmi", "engine"),
 ];
 const FLOOR_ICON: IconStateId = IconStateId(0);
 const PLATING_ICON: IconStateId = IconStateId(1);
@@ -220,6 +224,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/structure/window/fulltile",
         "/turf/open/floor/iron",
         "/turf/open/floor/plating",
+        "/turf/open/floor/engine",
         "/turf/closed/wall",
         "/turf/open/space/basic",
         "/area/space",
@@ -454,6 +459,70 @@ fn pry_a_floor_tile_and_put_it_back() {
         copy.and_then(|c| s.players[0].app.world().get::<Appearance>(c))
             .is_some_and(|a| a.icon_state == FLOOR_ICON)
     });
+}
+
+/// Broken plating refuses rods until a lit welder smooths it; then two rods (3 s) lay an engine
+/// floor over it.
+#[test]
+fn weld_broken_plating_then_reinforce_it() {
+    let mut s = Station::start("weld_broken_plating_then_reinforce_it");
+    let crowbar = s.item_at(CROWBAR_AT, "/obj/item/crowbar").unwrap();
+    s.pick_up(crowbar);
+    let floor = s.turf(BUILD_AT);
+    s.click(floor);
+    s.run_until("the floor is plating", |s| {
+        s.turf_path(BUILD_AT) == "/turf/open/floor/plating"
+    });
+    let plating = s.turf(BUILD_AT);
+    let world = s.server.world_mut();
+    world.entity_mut(plating).insert(TurfDamaged {
+        broken: true,
+        burnt: false,
+    });
+    let rods = spawn_stack(world, "/obj/item/stack/rods", SPAWN, 2).unwrap();
+
+    s.swap_hands();
+    s.pick_up(rods);
+    s.click(plating);
+    s.run_until("refused on broken plating", |s| {
+        s.said("Сначала почините обшивку!")
+    });
+    assert_eq!(s.turf_path(BUILD_AT), "/turf/open/floor/plating");
+    assert_eq!(s.amount(rods), 2);
+
+    s.send(ClientIntent::DropActive);
+    s.run_until("rods dropped", |s| s.active().is_none());
+    let welder = s.item_at(WELDER_AT, "/obj/item/weldingtool").unwrap();
+    s.pick_up(welder);
+    let slot = if s.inventory().active == 0 {
+        InventorySlot::LeftHand
+    } else {
+        InventorySlot::RightHand
+    };
+    s.send(ClientIntent::ClickSlot(slot));
+    s.run_until("lit", |s| s.world().get::<Welder>(welder).unwrap().on);
+    s.click(plating);
+    s.run_until("welded smooth", |s| {
+        s.world().get::<TurfDamaged>(plating).is_none()
+    });
+    s.run_until("the repair message", |s| s.said("Вы заделываете вмятины"));
+    assert_eq!(s.turf(BUILD_AT), plating, "the same turf, repaired");
+
+    s.send(ClientIntent::DropActive);
+    s.run_until("welder dropped", |s| s.active().is_none());
+    s.pick_up(rods);
+    s.click(plating);
+    let started = s.now();
+    s.wait_do_after(5.0, "reinforcing");
+    assert!(s.now() - started >= 2.9, "3 s");
+    assert_eq!(s.turf_path(BUILD_AT), "/turf/open/floor/engine");
+    assert!(s.world().get_entity(rods).is_err(), "both rods are used");
+    let engine = s.turf(BUILD_AT);
+    assert_eq!(
+        s.world().get::<Baseturfs>(engine).unwrap().0,
+        ["/turf/baseturf_bottom", "/turf/open/floor/plating"]
+    );
+    s.run_until("the done message", |s| s.said("Вы укрепляете пол."));
 }
 
 #[test]
