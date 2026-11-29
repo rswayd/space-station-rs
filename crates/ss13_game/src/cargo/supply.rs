@@ -26,8 +26,8 @@
 //! - Leaving CentCom it also loads the waiting mail ([`super::mail::create_mail`]).
 //! - A shuttle loan ([`LoanOffer`], `crate::events::shuttle_loan`) calls it from CentCom
 //!   straight to the station dock, without transit.
-// shortcut: departmental order consoles and chef groceries are not ported. Packs with their own
-// `fill()` are not offered.
+// shortcut: departmental orders (`department_destination`, the NTOS department order program)
+// are not ported. Packs with their own `fill()` beyond the random picks are not offered.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
