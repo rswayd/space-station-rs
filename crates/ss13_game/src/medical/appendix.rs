@@ -113,8 +113,14 @@ pub fn cure(world: &mut World, mob: Entity) {
     }
 }
 
-/// `update_name` and `update_icon_state`.
+/// `update_name` and `update_icon_state` (a fly's appendix keeps its odd look).
 fn set_look(world: &mut World, appendix: Entity, inflamed: bool) {
+    if world
+        .get::<Organ>(appendix)
+        .is_some_and(|o| is_under(&o.path, "/obj/item/organ/appendix/fly"))
+    {
+        return;
+    }
     let name = if inflamed {
         "inflamed appendix"
     } else {

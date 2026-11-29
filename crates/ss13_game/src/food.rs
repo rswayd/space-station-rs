@@ -583,6 +583,8 @@ fn take_bite(world: &mut World, eater: Entity, feeder: Entity, food: Entity) {
     if left <= 0.0 {
         on_consume(world, eater, feeder, food, &dm);
     }
+    // The eater's stomach's `after_eat`.
+    crate::medical::stomach::after_eat(world, eater);
 }
 
 /// `foodtypes` bits (`code/__DEFINES/food.dm`).

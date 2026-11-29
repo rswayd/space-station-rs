@@ -2576,6 +2576,10 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     let dead = stat == Stat::Dead;
     use crate::medical::organs::{self, Slot};
     let has_stomach = !organs::lacks(world, mob, Slot::Stomach);
+    let stomach_efficiency = organs::state(world, mob, Slot::Stomach)
+        .map_or(metabolism::STOMACH_EFFICIENCY, |s| {
+            crate::medical::stomach::metabolism_efficiency(&s.path)
+        });
     let liver_organ = organs::organ(world, mob, Slot::Liver);
     let liver = match liver_organ.and_then(|o| world.get::<organs::Organ>(o)) {
         Some(l) if !l.failing => metabolism::Liver::Working {
@@ -2637,7 +2641,13 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
             silent_toxins: false,
         };
         if !dead && has_stomach {
-            metabolism::digest(chem, &mut reagents.stomach, &mut reagents.blood, seconds);
+            metabolism::digest_with(
+                chem,
+                &mut reagents.stomach,
+                &mut reagents.blood,
+                seconds,
+                stomach_efficiency,
+            );
         }
         let stomach = reagents.stomach.clone();
         liver_damage = metabolism::metabolize_with(

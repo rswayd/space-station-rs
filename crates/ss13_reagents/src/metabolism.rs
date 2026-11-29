@@ -240,6 +240,17 @@ fn effect_of(path: &str) -> Option<Effect> {
 /// tg `/obj/item/organ/stomach/on_life`: every reagent that metabolizes drips into the body,
 /// `round(efficiency × volume, 0.05) + max(rate, 0.25)` units per second, at most its volume.
 pub fn digest(chem: &Chemistry, stomach: &mut Holder, body: &mut Holder, seconds: f32) {
+    digest_with(chem, stomach, body, seconds, STOMACH_EFFICIENCY);
+}
+
+/// [`digest`] by a stomach of `metabolism_efficiency`.
+pub fn digest_with(
+    chem: &Chemistry,
+    stomach: &mut Holder,
+    body: &mut Holder,
+    seconds: f32,
+    efficiency: f32,
+) {
     let ids: Vec<(ReagentId, f32)> = stomach.reagents.iter().map(|r| (r.id, r.volume)).collect();
     for (id, volume) in ids {
         let rate = chem.def(id).metabolization_rate;
@@ -247,8 +258,7 @@ pub fn digest(chem: &Chemistry, stomach: &mut Holder, body: &mut Holder, seconds
             continue;
         }
         let rate_min = rate.max(STOMACH_METABOLISM_CONSTANT);
-        let amount =
-            ((round_to(STOMACH_EFFICIENCY * volume, 0.05) + rate_min) * seconds).min(volume);
+        let amount = ((round_to(efficiency * volume, 0.05) + rate_min) * seconds).min(volume);
         if amount <= 0.0 {
             continue;
         }

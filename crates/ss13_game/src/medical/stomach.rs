@@ -5,7 +5,8 @@
 //! `hunger_modifier` of the species' stomachs. Disgust lives on the carbon (tg `disgust`,
 //! `old_disgust`, `adjust_disgust`).
 // shortcut: no swallowed objects (`stomach_contents`, cutting the stomach open, punches making
-// it spill), no golem, ethereal or infused stomachs.
+// it spill); the fly's forced vomit dry-heaves on an empty stomach (`vomit` has no
+// `MOB_VOMIT_FORCE` or purge).
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -23,6 +24,7 @@ pub const DISGUST_LEVEL_VERYGROSS: f32 = 50.0;
 pub const DISGUST_LEVEL_DISGUSTED: f32 = 75.0;
 pub const DISGUST_LEVEL_MAXEDOUT: f32 = 150.0;
 const NUTRIMENT: &str = "/datum/reagent/consumable/nutriment";
+const FLY_STOMACH: &str = "/obj/item/organ/stomach/fly";
 /// The stomach's `food_reagents`: its own lining is not food to throw up.
 const STOMACH_LINING: &str = "/datum/reagent/consumable/nutriment/organ_tissue/stomach_lining";
 const STOMACH_LINING_UNITS: f32 = 5.0;
@@ -79,6 +81,49 @@ pub fn hunger_modifier(path: &str) -> f32 {
         .iter()
         .find(|(root, _)| is_under(path, root))
         .map_or(1.0, |&(_, modifier)| modifier)
+}
+
+/// The stomach type's `metabolism_efficiency`: how much of its contents drips into the blood.
+pub fn metabolism_efficiency(path: &str) -> f32 {
+    const TABLE: [(&str, f32); 7] = [
+        ("/obj/item/organ/stomach/bone/plasmaman", 0.06),
+        ("/obj/item/organ/stomach/bone", 0.025),
+        ("/obj/item/organ/stomach/cybernetic/tier2", 0.07),
+        ("/obj/item/organ/stomach/cybernetic/tier3", 0.1),
+        ("/obj/item/organ/stomach/cybernetic/surplus", 0.025),
+        ("/obj/item/organ/stomach/cybernetic", 0.035),
+        ("/obj/item/organ/stomach/evolved", 0.08),
+    ];
+    TABLE
+        .iter()
+        .find(|(root, _)| is_under(path, root))
+        .map_or(ss13_reagents::metabolism::STOMACH_EFFICIENCY, |&(_, e)| e)
+}
+
+/// The stomach's `after_eat` after every bite (`crate::food`): a fly's stomach throws the food
+/// right back up, without losing any nutrition.
+pub fn after_eat(world: &mut World, eater: Entity) {
+    let fly = super::organs::state(world, eater, super::organs::Slot::Stomach)
+        .is_some_and(|s| is_under(&s.path, FLY_STOMACH));
+    if !fly {
+        return;
+    }
+    // `MOB_VOMIT_MESSAGE | MOB_VOMIT_FORCE | MOB_VOMIT_HARM`, `distance = 2`.
+    super::diseases::vomit(world, eater, 0.0, false, false, 2);
+    if let Some(at) = crate::chem::map_pos(world, eater) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(at, "sound/effects/splat.ogg", 50.0, true),
+        );
+    }
+    let name = ss13_chat::capitalize(&super::name_of(world, eater));
+    super::visible(
+        world,
+        eater,
+        "You throw up on the floor!",
+        &format!("{name} vomits on the floor!"),
+        Span::Danger,
+    );
 }
 
 /// `disgust` of `mob` (0 for a mob that has none).

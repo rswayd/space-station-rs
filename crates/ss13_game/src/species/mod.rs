@@ -1429,9 +1429,12 @@ pub static SPECIES: [SpeciesDef; 33] = [
 ];
 
 /// Organ types that carry traits of their own (`organ_traits`).
-const ORGAN_TRAITS: [(&str, &[Trait]); 3] = [
+const ORGAN_TRAITS: [(&str, &[Trait]); 5] = [
     // "A fresh breakfast of plasma is a great start to any morning."
     ("/obj/item/organ/lungs/plasmaman", &[Trait::NoHunger]),
+    // The digestive crystal drops the mass of bones' trait (`organ_traits = null`).
+    ("/obj/item/organ/stomach/bone/plasmaman", &[]),
+    ("/obj/item/organ/stomach/bone", &[Trait::NoHunger]),
     // `variant_traits_added`.
     (
         "/obj/item/organ/brain/felinid",
