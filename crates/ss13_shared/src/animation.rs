@@ -104,6 +104,10 @@ pub struct AnimationStep {
     pub turn: f32,
     /// Around the icon's center (BYOND `transform.Scale`); `[1, 1]` = rest.
     pub scale: [f32; 2],
+    /// BYOND `alpha` the step fades to, as a multiplier of the appearance's (255 = as drawn);
+    /// `None` keeps the previous step's. Unlike the transform, the alpha a finished animation
+    /// ends on stays, as `animate` leaves it, until [`Animation::StopTransforms`].
+    pub alpha: Option<u8>,
     pub time_ds: f32,
     pub easing: Easing,
 }
@@ -115,6 +119,7 @@ impl AnimationStep {
             offset: [0.0, 0.0],
             turn: 0.0,
             scale: [1.0, 1.0],
+            alpha: None,
             time_ds,
             easing: Easing::LINEAR,
         }

@@ -146,6 +146,7 @@ pub fn attack_animation(dir: u8, flip: bool) -> TransformAnimation {
                 scale: [1.0, 1.0],
                 time_ds: 1.0,
                 easing: Easing::with(EaseCurve::Back, EaseMode::In),
+                alpha: None,
             },
             AnimationStep {
                 easing: Easing::of(EaseCurve::Sine),
@@ -350,6 +351,7 @@ pub fn item_sweep(sweep: AttackSweep, dir: u8, rolls: [f32; 3]) -> Vec<Transform
             scale: [scale, scale],
             time_ds,
             easing,
+            alpha: None,
         };
     let circ = |mode| Easing::with(EaseCurve::Circular, mode);
     match sweep {

@@ -13,8 +13,6 @@
 //!
 //! The other visuals belong to their mechanics and are spawned there with [`spawn`] (older
 //! ones keep their own copies: `crate::point`, `crate::emp`, `crate::mobs::megafauna`).
-// shortcut: the splatter slides its 16 px but does not fade (no alpha in `TransformAnimation`):
-// it vanishes when tg's fade ends.
 
 use bevy::prelude::*;
 use ss13_mapload::IconIndex;
@@ -229,6 +227,7 @@ pub fn blood_splatter(world: &mut World, mob: Entity, dir: Dir) {
     let (dx, dy) = dir.offset();
     let slide = ss13_shared::animation::AnimationStep {
         offset: [dx as f32 * 16.0, dy as f32 * 16.0],
+        alpha: Some(0),
         time_ds: (SPLATTER_SECS * 10.0) as f32,
         easing: ss13_shared::animation::Easing::with(
             ss13_shared::animation::EaseCurve::Cubic,

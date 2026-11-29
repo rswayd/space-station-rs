@@ -4,7 +4,9 @@
 //! ends. [`TransformAnims`] moves, turns and scales the whole entity (overlays are children):
 //! its pose is put on the `Transform` after everything else placed the sprite this frame
 //! (tile, glide, appearance turn, camera follow), and taken off again at the start of the next,
-//! so no other system ever sees it and the camera does not shake with its target.
+//! so no other system ever sees it and the camera does not shake with its target. Its alpha
+//! multiplies the sprite's and its overlays' colors the same way, and the alpha a finished
+//! animation ends on is held (BYOND `animate` leaves it) until [`TransformAnims::stop`].
 
 use bevy::prelude::*;
 use ss13_shared::animation::{
@@ -32,11 +34,26 @@ const MAX_TRACKS: usize = 8;
 const MAX_STEP_DS: f32 = 600.0;
 
 /// Running transform animations of an entity.
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug)]
 pub struct TransformAnims {
     tracks: Vec<Track>,
     /// The rest transform while a pose is on the entity's `Transform`.
     rest: Option<Transform>,
+    /// The alpha finished animations ended on, multiplied.
+    held_alpha: f32,
+    /// Sprites (the entity's, its overlays') and their alpha before the pose's was put on.
+    rest_alpha: Vec<(Entity, f32)>,
+}
+
+impl Default for TransformAnims {
+    fn default() -> Self {
+        Self {
+            tracks: Vec::new(),
+            rest: None,
+            held_alpha: 1.0,
+            rest_alpha: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -68,19 +85,31 @@ impl TransformAnims {
     /// BYOND `animate(atom)`: every animation ends, the entity is back at rest.
     pub fn stop(&mut self) {
         self.tracks.clear();
+        self.held_alpha = 1.0;
+    }
+
+    /// Nothing runs and nothing is held: the component can go.
+    fn idle(&self) -> bool {
+        self.tracks.is_empty() && self.held_alpha == 1.0
     }
 
     /// The summed pose of the running animations at `now`; finished ones are dropped.
     fn pose(&mut self, now: f64) -> Pose {
         let mut total = Pose::REST;
+        let mut held = self.held_alpha;
         self.tracks
             .retain(|t| match sample(&t.anim, (now - t.start) as f32) {
                 Some(p) => {
                     total = total.then(p);
                     true
                 }
-                None => false,
+                None => {
+                    held *= final_alpha(&t.anim);
+                    false
+                }
             });
+        self.held_alpha = held;
+        total.alpha *= held;
         total
     }
 }
@@ -92,6 +121,8 @@ pub struct Pose {
     /// Clockwise degrees.
     pub turn: f32,
     pub scale: Vec2,
+    /// Multiplies the sprite's alpha; 1 = as drawn.
+    pub alpha: f32,
 }
 
 impl Pose {
@@ -99,13 +130,16 @@ impl Pose {
         offset: Vec2::ZERO,
         turn: 0.0,
         scale: Vec2::ONE,
+        alpha: 1.0,
     };
 
-    fn of(step: &AnimationStep) -> Self {
+    /// The pose `step` reaches; `alpha` is the previous step's, kept when the step sets none.
+    fn of(step: &AnimationStep, alpha: f32) -> Self {
         Self {
             offset: Vec2::from(step.offset),
             turn: step.turn,
             scale: Vec2::from(step.scale),
+            alpha: step.alpha.map_or(alpha, |a| f32::from(a) / 255.0),
         }
     }
 
@@ -114,17 +148,28 @@ impl Pose {
             offset: self.offset.lerp(to.offset, t),
             turn: self.turn + (to.turn - self.turn) * t,
             scale: self.scale.lerp(to.scale, t),
+            alpha: self.alpha + (to.alpha - self.alpha) * t,
         }
     }
 
-    /// Parallel animations: offsets and turns add, scales multiply.
+    /// Parallel animations: offsets and turns add, scales and alphas multiply.
     fn then(self, other: Self) -> Self {
         Self {
             offset: self.offset + other.offset,
             turn: self.turn + other.turn,
             scale: self.scale * other.scale,
+            alpha: self.alpha * other.alpha,
         }
     }
+}
+
+/// The alpha `anim` ends on: its last step that sets one.
+fn final_alpha(anim: &TransformAnimation) -> f32 {
+    anim.steps
+        .iter()
+        .rev()
+        .find_map(|s| s.alpha)
+        .map_or(1.0, |a| f32::from(a) / 255.0)
 }
 
 /// The pose of `anim` `elapsed` seconds after it started; `None` once it is over.
@@ -137,7 +182,7 @@ pub fn sample(anim: &TransformAnimation, elapsed: f32) -> Option<Pose> {
     let mut t = elapsed % cycle;
     let mut from = Pose::REST;
     for step in &anim.steps {
-        let to = Pose::of(step);
+        let to = Pose::of(step, from.alpha);
         let secs = step.time_ds / 10.0;
         if t < secs {
             return Some(from.lerp(to, ease(step.easing, t / secs)));
@@ -229,10 +274,18 @@ pub fn posed(rest: &Transform, pose: Pose) -> Transform {
 }
 
 /// `First`: takes last frame's poses off, so this frame's systems see the rest transform.
-pub fn unpose(mut posed: Query<(&mut TransformAnims, &mut Transform)>) {
+pub fn unpose(
+    mut posed: Query<(&mut TransformAnims, &mut Transform)>,
+    mut sprites: Query<&mut Sprite>,
+) {
     for (mut anims, mut transform) in &mut posed {
         if let Some(rest) = anims.rest.take() {
             *transform = rest;
+        }
+        for (e, alpha) in anims.rest_alpha.drain(..) {
+            if let Ok(mut sprite) = sprites.get_mut(e) {
+                sprite.color.set_alpha(alpha);
+            }
         }
     }
 }
@@ -241,18 +294,34 @@ pub fn unpose(mut posed: Query<(&mut TransformAnims, &mut Transform)>) {
 /// once nothing runs.
 pub fn pose(
     time: Res<Time>,
-    mut anims: Query<(Entity, &mut TransformAnims, &mut Transform)>,
+    mut anims: Query<(
+        Entity,
+        &mut TransformAnims,
+        &mut Transform,
+        Option<&crate::sprites::Overlays>,
+    )>,
+    mut sprites: Query<&mut Sprite>,
     mut commands: Commands,
 ) {
     let now = time.elapsed_secs_f64();
-    for (entity, mut anim, mut transform) in &mut anims {
+    for (entity, mut anim, mut transform, overlays) in &mut anims {
         let pose = anim.pose(now);
-        if anim.tracks.is_empty() {
+        if anim.idle() {
             commands.entity(entity).try_remove::<TransformAnims>();
             continue;
         }
         anim.rest = Some(*transform);
         *transform = posed(&transform, pose);
+        if pose.alpha != 1.0 {
+            let children = overlays.map_or(&[][..], |o| &o.0);
+            for &e in std::iter::once(&entity).chain(children) {
+                if let Ok(mut sprite) = sprites.get_mut(e) {
+                    let alpha = sprite.color.alpha();
+                    anim.rest_alpha.push((e, alpha));
+                    sprite.color.set_alpha(alpha * pose.alpha.clamp(0.0, 1.0));
+                }
+            }
+        }
     }
 }
 
@@ -284,7 +353,40 @@ mod tests {
             scale: [1.0, 1.0],
             time_ds,
             easing: Easing::LINEAR,
+            alpha: None,
         }
+    }
+
+    #[test]
+    fn alpha_fades_holds_and_multiplies() {
+        let fade = |alpha, time_ds| AnimationStep {
+            alpha: Some(alpha),
+            ..AnimationStep::rest(time_ds)
+        };
+        // `animate(alpha = 0, time = 2)`, then a step that leaves the alpha as it is.
+        let anim = TransformAnimation {
+            steps: vec![fade(0, 2.0), step([1.0, 0.0], 0.0, 2.0)],
+            loops: 1,
+        };
+        let alpha = |secs: f32| sample(&anim, secs).map(|p| p.alpha);
+        assert!((alpha(0.1).unwrap() - 0.5).abs() < 1e-4);
+        assert!(alpha(0.3).unwrap().abs() < 1e-4, "kept by a step without alpha");
+        let mut anims = TransformAnims::default();
+        anims.play(anim, 0.0);
+        anims.play(
+            TransformAnimation {
+                steps: vec![fade(51, 10.0)],
+                loops: 0,
+            },
+            0.0,
+        );
+        // A tenth of the way down to 0.2 (0.92), times the first's 0.5.
+        assert!((anims.pose(0.1).alpha - 0.92 * 0.5).abs() < 1e-3);
+        // The first is over: its 0 is held, the component stays.
+        assert_eq!(anims.pose(0.5).alpha, 0.0);
+        assert!(!anims.idle());
+        anims.stop();
+        assert!(anims.idle());
     }
 
     #[test]
@@ -366,6 +468,7 @@ mod tests {
             offset: Vec2::new(3.0, -2.0),
             turn: 90.0,
             scale: Vec2::splat(2.0),
+            alpha: 1.0,
         };
         let t = posed(&rest, pose);
         // The tile center lands offset, nothing else moves it; z is kept.
@@ -391,6 +494,7 @@ mod tests {
                 offset: Vec2::new(1.0, 0.0),
                 turn: 15.0,
                 scale: Vec2::splat(1.5),
+                alpha: 1.0,
             },
         );
         let drawn = t.transform_point(local_center);
