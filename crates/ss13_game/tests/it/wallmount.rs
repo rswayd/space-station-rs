@@ -772,8 +772,9 @@ fn cabinet_glass_breaks_and_mends() {
     let axe_cabinet = s.find::<FireaxeCabinet>(MOUNTS, |_, _| true);
     let extinguisher = s.get::<ExtinguisherCabinet>(cabinet).stored.unwrap();
 
-    // 90 of 150 left: the glass cracks; 30 left (under a third): it breaks into two shards.
-    take_damage(s.server.world_mut(), axe_cabinet, 60.0, DamageType::Brute);
+    // 80 of 150 left: the glass cracks (90 would be a hair over 60% in floats, `glass1`); 20 left
+    // (under a third): it breaks into two shards.
+    take_damage(s.server.world_mut(), axe_cabinet, 70.0, DamageType::Brute);
     assert!(
         s.overlays(axe_cabinet)
             .contains(&state_id("wm.dmi", "glass2"))

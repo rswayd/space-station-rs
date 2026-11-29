@@ -23,7 +23,8 @@
 //!   the rack's links.
 // shortcut: the static is plain dark tiles, not tg's animated `cameravis.dmi` static.
 // shortcut: the console's camera view pane is the main map view (no `ByondUi` map in the window).
-// shortcut: the robotics console has no drones tab and its Lockdown button no confirmation.
+// shortcut: the robotics console has no drones tab (`drones.md`) and its Lockdown and Detonate
+// buttons no confirmation (`Button.Confirm`); upgrade with a confirm button in ss13_ui_kit.
 // shortcut: the law rack's link menus are inline button lists (tgui `Floating` popups), one
 // screw button per slot instead of two, no AI face display and no tooltips.
 

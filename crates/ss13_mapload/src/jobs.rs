@@ -563,7 +563,7 @@ pub fn resolve(types: &DmTypes) -> JobsData {
             quiet_arrival: job_flags & JOB_ANNOUNCE_ARRIVAL == 0,
             plasmaman_outfit: path_value(types.resolved(path, "plasmaman_outfit"))
                 .filter(|o| types.types.contains_key(o))
-                .map(|o| outfit(types, &o)),
+                .map(|o| self::outfit(types, &o)),
         });
     }
 

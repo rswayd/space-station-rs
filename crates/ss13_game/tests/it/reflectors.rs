@@ -177,6 +177,8 @@ impl Station {
         s.join("p0", |app| {
             app.init_resource::<Received>().add_systems(Update, record);
         });
+        // A good mood speeds tool use up (`crate::actionspeed`); the timings are tg's bare ones.
+        s.without_mood();
         Self(s)
     }
 
@@ -337,7 +339,7 @@ fn frame_finishes_turns_welds_and_comes_apart() {
     s.run_until_for(15.0, "dismantled", |s| {
         s.obj_on(FRAME, "/obj/structure/reflector/single").is_none()
     });
-    assert!(s.now() - started >= 7.9, "8 s");
+    assert!(s.now() - started >= 7.9, "8 s, got {}", s.now() - started);
     assert_eq!(s.stack_on(FRAME, "/obj/item/stack/sheet/iron"), 5);
     assert_eq!(s.stack_on(FRAME, "/obj/item/stack/sheet/glass"), 5);
 }

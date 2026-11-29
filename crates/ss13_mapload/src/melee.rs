@@ -72,7 +72,11 @@ pub fn demolition_fields(types: &DmTypes, path: &str) -> Vec<Field> {
         return Vec::new();
     }
     let vars = ["demolition_mod", "armour_penetration"];
-    let demolition = num(types.resolved(path, vars[0])).unwrap_or(1.0) as f32;
+    // `num` reads a missing var as 0; `/obj::demolition_mod` is 1.
+    let demolition = types
+        .resolved(path, vars[0])
+        .map_or(Some(1.0), |v| num(Some(v)))
+        .unwrap_or(1.0) as f32;
     let penetration = num(types.resolved(path, vars[1])).unwrap_or(0.0) as f32;
     let declares = vars.iter().any(|v| ty.declared_vars.contains_key(*v));
     if !declares && demolition == 1.0 && penetration == 0.0 {
