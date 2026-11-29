@@ -12,12 +12,16 @@
 //! Each step shows `<base_icon><n>`. After the last one the mech is built with the frame's
 //! contents (the parts and the cell; `spawn_result`).
 //!
+//! The types' own step procs: the Clarke's treads (4 conveyor belts) before the hydraulics; the
+//! Phazon's bluespace crystal (wired and engaged) among its stock parts and its ectoplasm
+//! anomaly core after the plating; BandaStation's mech power core
+//! (`/obj/item/mecha_parts/core`) last for the Gygax, Durand, Phazon and Savannah-Ivanov; the
+//! H.O.N.K.'s own list (a bike horn honk between each board, part, the clown mask and shoes;
+//! `mech_construct.dmi` `honker_chassis` throughout). A step may keep its own sprite or none
+//! (`skip_state`).
+//!
 //! Tool steps are tg's `use_tool(parent, user, 0)`: instant, a welder must be lit; stacks need
-//! the step's amount.
-// shortcut: only chassis whose construction keeps tg's default steps (or the Ripley's cockpit
-// override) are built; the Clarke, Gygax, Durand, Phazon, H.O.N.K. and Savannah-Ivanov frames
-// (their own step procs, BandaStation's cores) take their parts but go no further. The step
-// description is not added to the chassis' examine text.
+//! the step's amount. Examined, the frame tells its current step (`desc`).
 
 use bevy::prelude::*;
 use ss13_mapload::mecha::ConstructionDef;
@@ -40,6 +44,17 @@ const SERVO: &str = "/obj/item/stock_parts/servo";
 const CELL: &str = "/obj/item/stock_parts/power_store/cell";
 const SHEET: &str = "/obj/item/stack/sheet";
 const STACK: &str = "/obj/item/stack";
+/// BandaStation's mech power core.
+const CORE: &str = "/obj/item/mecha_parts/core";
+const CONVEYOR: &str = "/obj/item/stack/conveyor";
+const BLUESPACE_CRYSTAL: &str = "/obj/item/stack/ore/bluespace_crystal";
+/// The Phazon's `required_core`, and its `initial(name)`.
+const ECTOPLASM_CORE: &str = "/obj/item/assembly/signaler/anomaly/ectoplasm";
+const ECTOPLASM_CORE_NAME: &str = "ectoplasm anomaly core";
+const BIKEHORN: &str = "/obj/item/bikehorn";
+const BIKEHORN_SOUND: &str = "sound/items/bikehorn.ogg";
+/// The H.O.N.K.'s `update_parent(1)` sprite.
+const HONK_DMI: &str = "icons/mob/rideables/mech_construct.dmi";
 
 /// What a step takes: a tool behaviour or an item type (and its subtypes).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +74,8 @@ pub enum StepAction {
     MoveInside,
     /// A stack of this many.
     Stack(u32),
+    /// The H.O.N.K.'s bike horn (`honker/custom_action`): kept, honks, no step messages.
+    Honk,
 }
 
 /// One `steps` entry.
@@ -70,7 +87,11 @@ pub struct Step {
     pub desc: String,
     pub forward: String,
     pub backward: String,
+    /// Empty: the sprite stays (tg `if(step["icon_state"])`).
     pub icon_state: String,
+    pub dmi: &'static str,
+    /// `skip_state`: not numbered, no sprite of its own.
+    pub skip_state: bool,
 }
 
 fn step(
@@ -89,7 +110,15 @@ fn step(
         forward: forward.to_owned(),
         backward: backward.to_owned(),
         icon_state: String::new(),
+        dmi: FRAME_DMI,
+        skip_state: false,
     }
+}
+
+/// `step` with its own `icon_state`.
+fn drawn(mut s: Step, icon_state: &str) -> Step {
+    s.icon_state = icon_state.to_owned();
+    s
 }
 
 use Key::Tool as T;
@@ -110,12 +139,80 @@ fn plating_action(path: &str, amount: u32) -> StepAction {
 
 /// tg `get_steps` of a construction, `None` when its type has step procs not ported here.
 pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
-    let ripley = def.path.ends_with("/ripley");
-    let ported = def.procs.is_empty() || (ripley && def.procs == ["get_outer_plating_steps"]);
-    if !ported {
+    let kind = def.path.rsplit('/').next().unwrap_or_default();
+    let own: &[&str] = match kind {
+        "ripley" => &["get_outer_plating_steps"],
+        "clarke" => &["get_frame_steps"],
+        // `gygax/action` only drops tg's `ASYNC` wrapper.
+        "gygax" => &["action", "get_outer_plating_steps"],
+        "durand" | "savannah_ivanov" => &["get_outer_plating_steps"],
+        // `phazon/custom_action` refuses other anomaly cores, which the key never matches.
+        "phazon" => &[
+            "custom_action",
+            "get_stockpart_steps",
+            "get_outer_plating_steps",
+        ],
+        "honker" => &["get_steps", "update_parent", "custom_action"],
+        _ => &[],
+    };
+    if !def.procs.iter().all(|p| own.contains(&p.as_str())) {
         return None;
     }
-    let mut all = vec![
+    if kind == "honker" {
+        return Some(honker_steps());
+    }
+    let ripley = kind == "ripley";
+    let mut all = if kind == "clarke" {
+        clarke_frame_steps()
+    } else {
+        default_frame_steps()
+    };
+    all.extend(circuit_steps(def));
+    if kind == "phazon" {
+        all.extend(phazon_stockpart_steps());
+    } else {
+        all.extend(stockpart_steps(def));
+    }
+    let own_outer = matches!(kind, "gygax" | "durand" | "savannah_ivanov");
+    all.extend(plating_steps(def, ripley, !own_outer));
+    match kind {
+        "gygax" => all.extend(core_steps(def, "gygax23")),
+        "durand" => all.extend(core_steps(def, "durand24")),
+        "savannah_ivanov" => all.extend(core_steps(def, "savannah_ivanov24")),
+        "phazon" => {
+            let mut ecto = step(
+                item(ECTOPLASM_CORE),
+                Some(T(Welder)),
+                StepAction::Delete,
+                &format!(
+                    "The external armor is welded, and the <b>{ECTOPLASM_CORE_NAME}</b> socket is open."
+                ),
+                &format!("inserted {ECTOPLASM_CORE_NAME}"),
+                "cut off external armor",
+            );
+            ecto.skip_state = true;
+            all.push(ecto);
+            all.push(power_core_step("phazon25"));
+        }
+        _ => {}
+    }
+    // `get_steps`: own sprites stay, `skip_state` steps are not counted.
+    let mut state = 0;
+    for s in &mut all {
+        if s.skip_state {
+            continue;
+        }
+        if s.icon_state.is_empty() {
+            s.icon_state = format!("{}{state}", def.base_icon);
+        }
+        state += 1;
+    }
+    Some(all)
+}
+
+/// `get_frame_steps`.
+fn default_frame_steps() -> Vec<Step> {
+    vec![
         step(
             T(Wrench),
             None,
@@ -148,6 +245,58 @@ pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
             "adjusted wiring",
             "removed wiring",
         ),
+    ]
+}
+
+/// `clarke/get_frame_steps`: the treads first.
+fn clarke_frame_steps() -> Vec<Step> {
+    vec![
+        step(
+            item(CONVEYOR),
+            None,
+            StepAction::Stack(4),
+            "The treads can be added using 4 sheets of conveyor belts.",
+            "added tread systems",
+            "",
+        ),
+        step(
+            T(Wrench),
+            Some(T(Crowbar)),
+            StepAction::Use,
+            "The treads are installed, and the hydraulic systems can be connected with a <b>wrench</b>.",
+            "connected the hydraulic systems",
+            "removed tread systems",
+        ),
+        step(
+            T(Screwdriver),
+            Some(T(Wrench)),
+            StepAction::Use,
+            "The hydraulic systems are connected, and can be activated with a <b>screwdriver</b>.",
+            "activated hydraulic systems",
+            "disconnected hydraulic systems",
+        ),
+        step(
+            item(CABLE),
+            Some(T(Screwdriver)),
+            StepAction::Stack(5),
+            "The hydraulic systems are active, and the frame can be <b>wired</b>.",
+            "added wiring",
+            "deactivated hydraulic systems",
+        ),
+        step(
+            T(Wirecutters),
+            Some(T(Screwdriver)),
+            StepAction::Use,
+            "The wiring is added, and can be adjusted with <b>wirecutters</b>.",
+            "adjusted wiring",
+            "removed wiring",
+        ),
+    ]
+}
+
+/// `get_circuit_steps` + `get_circuit_weapon_steps`.
+fn circuit_steps(def: &ConstructionDef) -> Vec<Step> {
+    let mut all = vec![
         // `get_circuit_steps`.
         step(
             item(&def.circuit_control),
@@ -193,7 +342,11 @@ pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
             "removed weapon control module",
         ));
     }
-    // `get_stockpart_steps`.
+    all
+}
+
+/// `get_stockpart_steps`.
+fn stockpart_steps(def: &ConstructionDef) -> Vec<Step> {
     let (prev, back) = if def.circuit_weapon.is_some() {
         (
             "Weapon control module is secured",
@@ -206,7 +359,7 @@ pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
         )
     };
     let first = format!("{prev}, and the <b>scanning module</b> can be added.");
-    all.extend([
+    vec![
         step(
             item(SCANNING_MODULE),
             Some(T(Screwdriver)),
@@ -271,7 +424,13 @@ pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
             "secured power cell",
             "removed power cell",
         ),
-    ]);
+    ]
+}
+
+/// `get_inner_plating_steps`, then tg's `get_outer_plating_steps` (the Ripley's cockpit) when
+/// `outer`.
+fn plating_steps(def: &ConstructionDef, ripley: bool, outer: bool) -> Vec<Step> {
+    let mut all = Vec::new();
     // `get_inner_plating_steps`.
     let inner_desc = if is_under(&def.inner_plating, SHEET) {
         format!(
@@ -311,6 +470,9 @@ pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
         ),
     ]);
     // `get_outer_plating_steps`.
+    if !outer {
+        return all;
+    }
     let outer_action = plating_action(&def.outer_plating, def.outer_plating_amount);
     if ripley {
         all.extend([
@@ -370,10 +532,242 @@ pub fn steps(def: &ConstructionDef) -> Option<Vec<Step>> {
             ),
         ]);
     }
-    for (i, s) in all.iter_mut().enumerate() {
-        s.icon_state = format!("{}{i}", def.base_icon);
-    }
-    Some(all)
+    all
+}
+
+/// BandaStation's `get_outer_plating_steps` of the Gygax, Durand and Savannah-Ivanov: a
+/// single armor part, then the mech power core.
+fn core_steps(def: &ConstructionDef, core_state: &str) -> Vec<Step> {
+    vec![
+        step(
+            item(&def.outer_plating),
+            Some(T(Welder)),
+            StepAction::Delete,
+            &format!(
+                "Internal armor is welded, {} can be used as external armor.",
+                def.outer_plating_name
+            ),
+            "added external armor layer",
+            "cut off internal armor layer",
+        ),
+        step(
+            T(Wrench),
+            Some(T(Crowbar)),
+            StepAction::Use,
+            "External armor is installed, and can be <b>wrenched</b> into place.",
+            "secured external armor layer",
+            "pried off external armor",
+        ),
+        step(
+            T(Welder),
+            Some(T(Wrench)),
+            StepAction::Use,
+            "External armor is wrenched, and can be <b>welded</b>.",
+            "welded external armor",
+            "unfastened external armor layer",
+        ),
+        power_core_step(core_state),
+    ]
+}
+
+/// BandaStation's mech power core step.
+fn power_core_step(icon_state: &str) -> Step {
+    drawn(
+        step(
+            item(CORE),
+            Some(T(Welder)),
+            StepAction::Delete,
+            "The external armor is welded, and the <b>mech power core</b> socket is open.",
+            "inserted mech power core",
+            "cut off external armor",
+        ),
+        icon_state,
+    )
+}
+
+/// `phazon/get_stockpart_steps`: the bluespace crystal between the servo and the cell.
+fn phazon_stockpart_steps() -> Vec<Step> {
+    vec![
+        step(
+            item(SCANNING_MODULE),
+            Some(T(Screwdriver)),
+            StepAction::MoveInside,
+            "Weapon control module is secured, and the <b>scanning module</b> can be added.",
+            "added scanning module",
+            "unsecured weapon control module",
+        ),
+        step(
+            T(Screwdriver),
+            Some(T(Crowbar)),
+            StepAction::Use,
+            "Scanning module is installed, and can be <b>screwed</b> into place.",
+            "secured scanning module",
+            "removed scanning module",
+        ),
+        step(
+            item(CAPACITOR),
+            Some(T(Screwdriver)),
+            StepAction::MoveInside,
+            "Scanning module is secured, and the <b>capacitor</b> can be added.",
+            "added capacitor",
+            "unsecured scanning module",
+        ),
+        step(
+            T(Screwdriver),
+            Some(T(Crowbar)),
+            StepAction::Use,
+            "Capacitor is installed, and can be <b>screwed</b> into place.",
+            "secured capacitor",
+            "removed capacitor",
+        ),
+        step(
+            item(SERVO),
+            Some(T(Screwdriver)),
+            StepAction::MoveInside,
+            "Capacitor is secured, the <b>servo</b> can be added.",
+            "added servo",
+            "unsecured capacitor",
+        ),
+        step(
+            T(Screwdriver),
+            Some(T(Crowbar)),
+            StepAction::Use,
+            "Servo is installed, and can be <b>screwed</b> into place.",
+            "secured servo",
+            "removed servo",
+        ),
+        step(
+            item(BLUESPACE_CRYSTAL),
+            Some(T(Screwdriver)),
+            StepAction::Stack(1),
+            "Servo is secured, and the <b>bluespace crystal</b> can be added.",
+            "added bluespace crystal",
+            "unsecured servo",
+        ),
+        drawn(
+            step(
+                item(CABLE),
+                Some(T(Crowbar)),
+                StepAction::Stack(5),
+                "The bluespace crystal is installed, and can be <b>wired</b> to the mech systems.",
+                "connected bluespace crystal",
+                "removed bluespace crystal",
+            ),
+            "phazon19",
+        ),
+        drawn(
+            step(
+                T(Screwdriver),
+                Some(T(Wirecutters)),
+                StepAction::Use,
+                "The bluespace crystal is connected, and the system can be engaged with a <b>screwdriver</b>.",
+                "engaded bluespace crystal",
+                "disconnected bluespace crystal",
+            ),
+            "phazon20",
+        ),
+        drawn(
+            step(
+                item(CELL),
+                Some(T(Screwdriver)),
+                StepAction::MoveInside,
+                "The bluespace crystal is engaged, and the <b>power cell</b> can be added.",
+                "added power cell",
+                "disengaged bluespace crystal",
+            ),
+            "phazon21",
+        ),
+        drawn(
+            step(
+                T(Screwdriver),
+                Some(T(Crowbar)),
+                StepAction::Use,
+                "The power cell is installed, and can be <b>screwed</b> into place.",
+                "secured power cell",
+                "removed power cell",
+            ),
+            "phazon21",
+        ),
+    ]
+}
+
+/// `/datum/component/construction/mecha/honker` `steps` (its `get_steps` returns them as they
+/// are): no sprites of their own, the chassis shows `honker_chassis` from the first.
+fn honker_steps() -> Vec<Step> {
+    let horn = |desc: &str| step(item(BIKEHORN), None, StepAction::Honk, desc, "", "");
+    let part = |path: &str, action: StepAction, desc: &str, forward: &str| {
+        step(item(path), None, action, desc, forward, "")
+    };
+    let mut all = vec![
+        horn("HONK!"),
+        part(
+            "/obj/item/circuitboard/mecha/honker/main",
+            StepAction::Delete,
+            "Fun <b>central board</b> can be added!",
+            "added fun",
+        ),
+        horn("HONK!!"),
+        part(
+            "/obj/item/circuitboard/mecha/honker/peripherals",
+            StepAction::Delete,
+            "Joke <b>peripheral board</b> can be added!",
+            "added joke",
+        ),
+        horn("HONK!!!"),
+        part(
+            "/obj/item/circuitboard/mecha/honker/targeting",
+            StepAction::Delete,
+            "Prank <b>targeting board</b> can be added!",
+            "added prank",
+        ),
+        horn("HONK!!!!"),
+        part(
+            SCANNING_MODULE,
+            StepAction::MoveInside,
+            "Silly <b>scanning</b> module can be added!",
+            "added silly",
+        ),
+        horn("HONK!!!!!"),
+        part(
+            CAPACITOR,
+            StepAction::MoveInside,
+            "Humor <b>capacitor</b> can be added!",
+            "added humor",
+        ),
+        horn("HONK!!!!!!"),
+        part(
+            SERVO,
+            StepAction::MoveInside,
+            "Humor <b>servo</b> can be added!",
+            "added smile",
+        ),
+        horn("HONK!!!!!!"),
+        part(
+            CELL,
+            StepAction::MoveInside,
+            "Laughter <b>cell</b> can be added!",
+            "added laughter",
+        ),
+        horn("HONK!!!!!!!"),
+        part(
+            "/obj/item/clothing/mask/gas/clown_hat",
+            StepAction::Delete,
+            "Clown mask can be ceremoniously added!",
+            "added mask",
+        ),
+        horn("HONK!!!!!!!!"),
+        part(
+            "/obj/item/clothing/shoes/clown_shoes",
+            StepAction::Delete,
+            "Clown shoes can be reverently added!",
+            "added shoes",
+        ),
+        horn("Honk again, if you are brave enough."),
+    ];
+    // `honker/update_parent(1)`.
+    all[0].icon_state = "honker_chassis".to_owned();
+    all[0].dmi = HONK_DMI;
+    all
 }
 
 /// A chassis being built: the parts still missing, then the step index (tg `index`, from 0).
@@ -452,6 +846,29 @@ pub fn attackby(world: &mut World, actor: Actor, chassis: Entity) -> bool {
     }
 }
 
+/// tg `construction/examine`: the current step's `desc` (the unordered parts stage has none).
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    let Some(&Frame::Steps {
+        construction,
+        index,
+    }) = world.get::<Frame>(target)
+    else {
+        return;
+    };
+    let Some(def) = world
+        .get_resource::<MechaDb>()
+        .and_then(|db| db.data.constructions.get(construction))
+    else {
+        return;
+    };
+    let Some(desc) = steps(def).and_then(|s| s.get(index).map(|s| s.desc.clone())) else {
+        return;
+    };
+    if !desc.is_empty() {
+        lines.push((Span::Plain, desc));
+    }
+}
+
 /// The chassis' frame state; a fresh chassis starts with its parts missing.
 fn frame_of(world: &mut World, chassis: Entity) -> Option<Frame> {
     if let Some(f) = world.get::<Frame>(chassis) {
@@ -494,7 +911,7 @@ fn current_action_ok(world: &mut World, actor: Actor, item: Entity, step: &Step)
             );
             false
         }
-        StepAction::Delete | StepAction::MoveInside => true,
+        StepAction::Delete | StepAction::MoveInside | StepAction::Honk => true,
     }
 }
 
@@ -581,11 +998,14 @@ fn add_part(
     }
 }
 
-/// tg `update_parent`: the step's sprite.
+/// tg `update_parent`: the step's sprite, if it has one.
 fn show_step(world: &mut World, chassis: Entity, step: &Step) {
+    if step.icon_state.is_empty() {
+        return;
+    }
     if let Some(id) = world
         .get_resource::<IconIndex>()
-        .and_then(|i| i.get(FRAME_DMI, &step.icon_state))
+        .and_then(|i| i.get(step.dmi, &step.icon_state))
         && let Some(mut appearance) = world.get_mut::<Appearance>(chassis)
     {
         appearance.icon_state = id;
@@ -611,6 +1031,20 @@ fn do_step(
     if forward {
         match current.action {
             StepAction::Use => {}
+            StepAction::Honk => {
+                // `honker/custom_action`: the horn stays, no step messages.
+                crate::sound::playsound(
+                    world,
+                    crate::sound::PlaySound::new(pos, BIKEHORN_SOUND, 50.0, true),
+                );
+                for mob in
+                    crate::grenades::hearers(world, pos, crate::health::DEFAULT_MESSAGE_RANGE)
+                {
+                    crate::balloon::balloon_alert(world, mob, actor.mob, "*HONK*");
+                }
+                advance(world, chassis, def, steps, index + 1, pos);
+                return;
+            }
             StepAction::Delete => {
                 from_hands(world, actor.mob, item);
                 world.despawn(item);
@@ -674,6 +1108,18 @@ fn do_step(
         );
     }
     let next = if forward { index + 1 } else { index - 1 };
+    advance(world, chassis, def, steps, next, pos);
+}
+
+/// tg `update_index`: the next step's sprite, or the mech after the last.
+fn advance(
+    world: &mut World,
+    chassis: Entity,
+    def: &ConstructionDef,
+    steps: &[Step],
+    next: usize,
+    pos: TilePos,
+) {
     if next >= steps.len() {
         spawn_result(world, chassis, def, pos);
         return;
@@ -778,10 +1224,10 @@ mod tests {
 
     #[test]
     fn custom_step_procs_are_not_built() {
-        let mut gygax = ripley();
-        gygax.path = "/datum/component/construction/mecha/gygax".into();
-        gygax.procs = vec!["action".into(), "get_outer_plating_steps".into()];
-        assert!(steps(&gygax).is_none());
+        let mut unknown = ripley();
+        unknown.path = "/datum/component/construction/mecha/gygax".into();
+        unknown.procs = vec!["get_circuit_steps".into()];
+        assert!(steps(&unknown).is_none());
         let mut odysseus = ripley();
         odysseus.path = "/datum/component/construction/mecha/odysseus".into();
         odysseus.procs.clear();
@@ -793,5 +1239,114 @@ mod tests {
             "default outer plating: sheets, wrench, weld"
         );
         assert_eq!(steps[19].action, StepAction::Stack(10));
+    }
+
+    fn combat(kind: &str, procs: &[&str]) -> ConstructionDef {
+        ConstructionDef {
+            path: format!("/datum/component/construction/mecha/{kind}"),
+            base_icon: kind.into(),
+            circuit_control: format!("/obj/item/circuitboard/mecha/{kind}/main"),
+            circuit_periph: format!("/obj/item/circuitboard/mecha/{kind}/peripherals"),
+            circuit_weapon: Some(format!("/obj/item/circuitboard/mecha/{kind}/targeting")),
+            inner_plating: "/obj/item/stack/sheet/iron".into(),
+            inner_plating_amount: 5,
+            inner_plating_name: "iron".into(),
+            outer_plating: format!("/obj/item/mecha_parts/part/{kind}_armor"),
+            outer_plating_amount: 1,
+            outer_plating_name: format!("{kind} armor plates"),
+            procs: procs.iter().map(|p| (*p).to_owned()).collect(),
+            ..default()
+        }
+    }
+
+    #[test]
+    fn combat_mechs_end_with_bandastation_power_core() {
+        let steps = steps(&combat("gygax", &["action", "get_outer_plating_steps"])).unwrap();
+        // 4 frame + 6 circuit + 8 stock part + 3 inner + armor, wrench, weld, core.
+        assert_eq!(steps.len(), 25);
+        assert_eq!(
+            steps[21].key,
+            item("/obj/item/mecha_parts/part/gygax_armor")
+        );
+        assert_eq!(steps[21].action, StepAction::Delete);
+        assert_eq!(steps[24].key, item(CORE));
+        assert_eq!(steps[24].back_key, Some(Key::Tool(Welder)));
+        assert_eq!(steps[24].icon_state, "gygax23", "BandaStation's own sprite");
+        let durand = steps_of(&combat("durand", &["get_outer_plating_steps"]));
+        assert_eq!(durand[24].icon_state, "durand24");
+    }
+
+    fn steps_of(def: &ConstructionDef) -> Vec<Step> {
+        steps(def).unwrap()
+    }
+
+    #[test]
+    fn phazon_takes_a_bluespace_crystal_and_an_ectoplasm_core() {
+        let mut def = combat(
+            "phazon",
+            &[
+                "custom_action",
+                "get_stockpart_steps",
+                "get_outer_plating_steps",
+            ],
+        );
+        def.inner_plating = "/obj/item/stack/sheet/plasteel".into();
+        let steps = steps_of(&def);
+        // 4 frame + 6 circuit + 11 stock part + 3 inner + 3 outer + ectoplasm + core.
+        assert_eq!(steps.len(), 29);
+        assert_eq!(steps[16].key, item(BLUESPACE_CRYSTAL));
+        assert_eq!(steps[16].action, StepAction::Stack(1));
+        assert_eq!(steps[17].icon_state, "phazon19");
+        assert_eq!(steps[19].icon_state, "phazon21");
+        assert_eq!(steps[20].icon_state, "phazon21");
+        assert_eq!(
+            steps[22].icon_state, "phazon22",
+            "counting goes on after own sprites"
+        );
+        assert_eq!(steps[27].key, item(ECTOPLASM_CORE));
+        assert!(steps[27].icon_state.is_empty(), "`skip_state`");
+        assert_eq!(steps[28].icon_state, "phazon25");
+    }
+
+    #[test]
+    fn clarke_starts_with_treads() {
+        let mut def = ripley();
+        def.path = "/datum/component/construction/mecha/clarke".into();
+        def.base_icon = "clarke".into();
+        def.procs = vec!["get_frame_steps".into()];
+        def.outer_plating = "/obj/item/stack/sheet/plasteel".into();
+        def.outer_plating_amount = 5;
+        let steps = steps_of(&def);
+        assert_eq!(steps.len(), 23);
+        assert_eq!(steps[0].key, item(CONVEYOR));
+        assert_eq!(steps[0].action, StepAction::Stack(4));
+        assert_eq!(steps[0].back_key, None);
+        assert_eq!(steps[1].back_key, Some(Key::Tool(Crowbar)));
+        assert_eq!(steps[22].icon_state, "clarke22");
+    }
+
+    #[test]
+    fn honker_honks_between_parts() {
+        let def = ConstructionDef {
+            path: "/datum/component/construction/mecha/honker".into(),
+            procs: vec![
+                "get_steps".into(),
+                "update_parent".into(),
+                "custom_action".into(),
+            ],
+            ..default()
+        };
+        let steps = steps_of(&def);
+        assert_eq!(steps.len(), 19);
+        assert!(
+            steps
+                .iter()
+                .step_by(2)
+                .all(|s| s.action == StepAction::Honk)
+        );
+        assert_eq!(steps[0].icon_state, "honker_chassis");
+        assert_eq!(steps[0].dmi, HONK_DMI);
+        assert!(steps[1..].iter().all(|s| s.icon_state.is_empty()));
+        assert!(steps.iter().all(|s| s.back_key.is_none()));
     }
 }
