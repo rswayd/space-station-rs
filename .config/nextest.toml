@@ -14,3 +14,8 @@ retries = 1
 [[profile.default.overrides]]
 filter = "test(/^atmos_machinery::station_maps::/)"
 slow-timeout = { period = "60s", terminate-after = 8 }
+
+# About 10 minutes of game time on MetaStation: ~330 s alone on a balanced CPU power profile.
+[[profile.default.overrides]]
+filter = "test(=atmos_machinery::metastation)"
+slow-timeout = { period = "60s", terminate-after = 8 }

@@ -21,8 +21,10 @@ step tests cargo nextest run --workspace --all-features --no-fail-fast
 # caught regressions the fixture tests miss. They read SS13_SOURCE at build time; without it the
 # step is skipped. Benchmarks and the bot seed suite (its own step) are left out.
 if [[ -n ${SS13_SOURCE:-} ]]; then
+    # 8 at a time: each loads a whole station map, and all of them at once on a power-saving CPU
+    # profile push one past the 5-minute timeout.
     step real-assets env SS13_ASSETS="$assets" cargo nextest run --workspace --all-features \
-        --no-fail-fast --run-ignored only \
+        --no-fail-fast --run-ignored only --test-threads 8 \
         -E 'not binary(seed) and not binary(bench) and not binary(replication_load)'
 else
     echo "== real-assets: skipped (SS13_SOURCE is not set)"
