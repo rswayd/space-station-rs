@@ -9,6 +9,7 @@
 //! - Market exports (`/datum/export/material/market/*`) are worth the live
 //!   [`StockMarket`] price per sheet, and each sale moves the market.
 //! - [`export_value`] is the dry run the export scanner shows.
+//! - A stamped shipping manifest sells through `crate::cargo::manifest::sell`.
 //! - A bounty cube sells through `crate::cargo::bounty::sell_cube` (its pricetag pays the
 //!   holders first); a stock block through its material's market export
 //!   (`crate::cargo::materials_market::sell_block`).
@@ -115,8 +116,11 @@ fn bounty_export() -> ExportDef {
 
 impl Exports {
     pub fn new(mut defs: Vec<ExportDef>) -> Self {
-        defs.retain(|d| d.id != BOUNTY_EXPORT);
+        defs.retain(|d| {
+            d.id != BOUNTY_EXPORT && !super::manifest::EXPORTS.iter().any(|(id, _)| d.id == *id)
+        });
         defs.push(bounty_export());
+        defs.extend(super::manifest::export_defs());
         let elasticity = defs.iter().map(|d| (d.k_elasticity, 0.0)).collect();
         // The converter priced market exports at the material's starting price (`cost * price`);
         // the multiplier is what is left of that.
@@ -293,6 +297,12 @@ impl Exports {
         let Some(index) = self.defs.iter().position(|d| d.id == BOUNTY_EXPORT) else {
             return;
         };
+        self.report_line(index, value, name, report);
+    }
+
+    /// One unit of export `index` sold for `value` (may be negative: manifest fines), outside
+    /// [`Exports::find`].
+    pub fn report_line(&self, index: usize, value: i64, name: &str, report: &mut ExportReport) {
         let n = self.defs.len();
         report.total_value.resize(n, 0);
         report.total_amount.resize(n, 0.0);
@@ -406,6 +416,9 @@ pub fn export_item_and_contents(
             continue;
         };
         if super::bounty::sell_cube(world, exports, e, report) {
+            continue;
+        }
+        if super::manifest::sell(world, exports, e, report) {
             continue;
         }
         if super::materials_market::sell_block(world, exports, e, now, report) {
@@ -615,7 +628,13 @@ mod tests {
             unique.dedup();
             assert_eq!(unique.len(), boosted.len());
         }
-        let first = exports.boosted()[0];
+        // The manifest exports may be boosted too; take a boosted wrench.
+        let first = loop {
+            if let Some(&i) = exports.boosted().iter().find(|&&i| i < 6) {
+                break i;
+            }
+            exports.update_boosted(&mut rng);
+        };
         assert_eq!(exports.cost(first, "/obj/item/wrench", None, 0.0), 6);
         exports.clear_boosted();
         assert_eq!(exports.cost(first, "/obj/item/wrench", None, 0.0), 2);

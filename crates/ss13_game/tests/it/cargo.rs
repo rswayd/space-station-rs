@@ -16,6 +16,7 @@ use bevy::prelude::*;
 use ss13_game::cargo::console::CargoConsole;
 use ss13_game::cargo::economy::{ACCOUNT_CAR, ACCOUNT_CIV, BankAccountId, Economy, EconomyConfig};
 use ss13_game::cargo::export::{Exports, export_value};
+use ss13_game::cargo::manifest::Manifest as ManifestPaper;
 use ss13_game::cargo::supply::{
     LastSale, SupplyConfig, SupplyLocation, SupplyMode, SupplyOrders, SupplyShuttle,
 };
@@ -23,12 +24,14 @@ use ss13_game::cargo::{CargoData, CargoStatic, CargoUi};
 use ss13_game::closets::Closet;
 use ss13_game::health::Health;
 use ss13_game::inventory::{IdCard, Inventory};
+use ss13_game::service::Paper;
 use ss13_game::storage::Stored;
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
 use ss13_mapload::convert::DmTypes;
 use ss13_mapload::{DmItem, DmName, MapLoadPlugin};
 use ss13_net::chat::client::ChatReceived;
 use ss13_net::ui::client::UiMessageReceived;
+use ss13_shared::protocol::ClientIntent;
 use ss13_shared::ui::UiServerMessage;
 use ss13_shared::{Dir, TilePos};
 use ss13_tgui::{UiInterface, decode};
@@ -613,8 +616,46 @@ fn order_deliver_open_sell_and_payday() {
         s.data().location == "Test Cargo Bay" && !s.data().away
     });
 
-    // Without cargo access the crate stays locked; with it, it unlocks and opens.
+    let manifest = world.get::<Stored>(crate_entity).unwrap().items()[2];
+    assert_eq!(closet.manifest, Some(manifest), "attached to the crate");
+    let text = &world.get::<Paper>(manifest).unwrap().inputs[0].raw_text;
+    assert!(
+        text.contains("<li> 1 wrench</li><li> 5 iron sheets</li>"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("Order: {order_id}<br/>")), "{text}");
+    assert_eq!(
+        world.get::<ManifestPaper>(manifest).unwrap().order_cost,
+        300
+    );
+
+    // The first empty-hand click tears the manifest off into the hand.
     s.walk(Dir::South);
+    s.click(crate_entity);
+    s.run_until_for(10.0, "the manifest is in hand", |s| {
+        s.server
+            .world()
+            .get::<Inventory>(s.mob())
+            .is_some_and(|i| i.active_item() == Some(manifest))
+    });
+    assert!(
+        s.server
+            .world()
+            .get::<Closet>(crate_entity)
+            .unwrap()
+            .manifest
+            .is_none()
+    );
+    assert!(s.said("You tear the manifest off of"));
+    s.send(0, ClientIntent::DropActive);
+    s.run_until_for(10.0, "the manifest is dropped", |s| {
+        s.server
+            .world()
+            .get::<Inventory>(s.mob())
+            .is_some_and(|i| i.active_item().is_none())
+    });
+
+    // Without cargo access the crate stays locked; with it, it unlocks and opens.
     s.set_access(&["maint_tunnels"]);
     s.click(crate_entity);
     s.steps(20);

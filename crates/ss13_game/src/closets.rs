@@ -52,6 +52,9 @@ pub use kinds::ClosetKind;
 
 /// BYOND `OBJ_LAYER`.
 const OBJ_LAYER: f32 = 3.0;
+/// `crate/tear_manifest`'s sound.
+const MANIFEST_RIP_SOUND: &str = "sound/items/poster/poster_ripped.ogg";
+
 /// `BELOW_OBJ_LAYER` (`code/__DEFINES/layers.dm`).
 const BELOW_OBJ_LAYER: f32 = 2.9;
 
@@ -91,6 +94,8 @@ pub struct Closet {
     /// `open_sound` / `close_sound` (empty: silent) with their volumes.
     open_sound: (String, f32),
     close_sound: (String, f32),
+    /// A crate's `manifest`: the shipping manifest attached to it (`crate::cargo::supply`).
+    pub manifest: Option<Entity>,
 }
 
 impl Closet {
@@ -120,6 +125,7 @@ impl Closet {
             dense_when_closed: true,
             open_sound: (dm.open_sound.clone(), dm.open_sound_volume),
             close_sound: (dm.close_sound.clone(), dm.close_sound_volume),
+            manifest: None,
         }
     }
 
@@ -160,6 +166,7 @@ impl Closet {
         });
         let mut overlays = Vec::new();
         if s.is_crate {
+            overlays.push(s.manifest.filter(|_| self.manifest.is_some()));
             if !self.opened {
                 overlays.push(if self.broken {
                     s.crate_broken
@@ -197,7 +204,7 @@ impl Closet {
 
 /// Icon states of each look, resolved once per closet from its icon.
 // shortcut: no emissive lock lights (no emissive plane yet), no `broken` sparks (no damage),
-// no crate lids (`lid_icon_state`) or manifests, no door animation (`animate_door`).
+// no crate lids (`lid_icon_state`), no door animation (`animate_door`).
 #[derive(Debug, Clone, Default)]
 struct ClosetSprites {
     is_crate: bool,
@@ -210,6 +217,8 @@ struct ClosetSprites {
     unlocked: Option<IconStateId>,
     crate_locked: Option<IconStateId>,
     crate_unlocked: Option<IconStateId>,
+    /// A crate's attached manifest.
+    manifest: Option<IconStateId>,
     /// `icon_broken` ("sparking"), crates' `securecrateemag`.
     broken: Option<IconStateId>,
     crate_broken: Option<IconStateId>,
@@ -233,6 +242,7 @@ impl ClosetSprites {
                 crate_locked: get("securecrater"),
                 crate_unlocked: get("securecrateg"),
                 crate_broken: get("securecrateemag"),
+                manifest: get("manifest"),
                 ..default()
             };
         }
@@ -438,6 +448,7 @@ pub(crate) fn open_with(world: &mut World, closet: Entity, special_effects: bool
     };
     let dense_when_open = state.dense_when_open;
     let initialized = state.contents_initialized;
+    let had_manifest = state.manifest.is_some();
     if special_effects {
         let sound = state.open_sound.clone();
         door_sound(world, pos, sound);
@@ -448,6 +459,14 @@ pub(crate) fn open_with(world: &mut World, closet: Entity, special_effects: bool
         state.locked = false;
         state.opened = true;
         state.contents_initialized = true;
+        state.manifest = None;
+    }
+    // `crate/after_open` -> `tear_manifest()`: it falls out with the contents.
+    if had_manifest {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, MANIFEST_RIP_SOUND, 75.0, true),
+        );
     }
     if !dense_when_open {
         world.entity_mut(closet).remove::<Density>();
@@ -1094,6 +1113,7 @@ fn closet_clicks(world: &mut World, mut clicks: Local<MessageCursor<ClickResolve
                     toggle_lock(world, user, click.target, card);
                 }
             }
+            None if state.manifest.is_some() && tear_manifest(world, click.target, click.mob) => {}
             None => {
                 let toggled = if state.opened {
                     close(world, click.target)
@@ -1126,6 +1146,44 @@ fn closet_clicks(world: &mut World, mut clicks: Local<MessageCursor<ClickResolve
             }
         }
     }
+}
+
+/// tg `crate/attack_hand` -> `tear_manifest(user)`: the attached manifest into the user's hands.
+/// False when it is gone (the click opens the crate instead).
+fn tear_manifest(world: &mut World, crate_entity: Entity, mob: Entity) -> bool {
+    let Some(manifest) = world
+        .get_mut::<Closet>(crate_entity)
+        .and_then(|mut c| c.manifest.take())
+    else {
+        return false;
+    };
+    refresh_look(world, crate_entity);
+    if world
+        .get::<StoredIn>(manifest)
+        .is_none_or(|s| s.0 != crate_entity)
+    {
+        return false;
+    }
+    let name = crate::chem::name_of(world, crate_entity);
+    tell_mob(
+        world,
+        Some(mob),
+        Span::Notice,
+        format!("You tear the manifest off of {name}."),
+    );
+    if let Some(&pos) = world.get::<TilePos>(crate_entity) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, MANIFEST_RIP_SOUND, 75.0, true),
+        );
+        take_out(world, manifest, pos);
+    }
+    if world.get::<crate::human::HumanLook>(mob).is_some()
+        && let Some(inventory) = world.get::<Inventory>(mob).cloned()
+    {
+        crate::storage::put_in_hands(world, mob, &inventory, manifest);
+    }
+    true
 }
 
 /// tg `open(user)`: not welded or locked, and an [`AccountLock`] lets `user` through (and is

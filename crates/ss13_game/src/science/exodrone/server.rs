@@ -204,8 +204,8 @@ pub struct ScannerConsole {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Exoscanner;
 
-/// `/obj/item/trade_chip`'s `unlocked_pack_type`.
-// shortcut: using the chip on a cargo console (`try_to_unlock_contract`) is cargo's part.
+/// `/obj/item/trade_chip`'s `unlocked_pack_type`; used on a supply console it enables its pack
+/// (`crate::cargo::console`).
 #[derive(Component, Clone, Debug)]
 pub struct TradeChip(pub &'static str);
 

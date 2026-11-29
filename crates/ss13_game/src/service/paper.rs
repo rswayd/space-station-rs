@@ -65,8 +65,8 @@ const LABEL_SOUND: &str = "sound/items/handling/component_pickup.ogg";
 pub struct Paper {
     pub inputs: Vec<PaperInput>,
     pub stamps: Vec<String>,
-    /// `stamp_cache` length: the stamps drawn as overlays.
-    overlays: usize,
+    /// `stamp_cache`: the icon states of the stamps drawn as overlays (cargo manifests read it).
+    pub stamp_cache: Vec<String>,
 }
 
 impl Paper {
@@ -694,9 +694,9 @@ pub(super) fn stamp(
     let draw = match world.get_mut::<Paper>(paper) {
         Some(mut sheet) => {
             sheet.stamps.push(tool_name.clone());
-            let draw = sheet.overlays <= MAX_PAPER_STAMPS_OVERLAYS;
+            let draw = sheet.stamp_cache.len() <= MAX_PAPER_STAMPS_OVERLAYS;
             if draw {
-                sheet.overlays += 1;
+                sheet.stamp_cache.push(state.to_owned());
             }
             draw
         }

@@ -43,6 +43,8 @@ pub mod express_client;
 pub mod mail;
 #[cfg(feature = "server")]
 pub mod mail_sorter;
+#[cfg(feature = "server")]
+pub mod manifest;
 pub mod market_ui;
 #[cfg(feature = "server")]
 pub mod materials_market;

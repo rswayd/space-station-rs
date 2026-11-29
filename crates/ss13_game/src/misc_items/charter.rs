@@ -41,6 +41,10 @@ pub struct StationNameParts {
     pub names: Vec<String>,
     pub suffixes: Vec<String>,
     pub numerals: Vec<String>,
+    /// `GLOB.greek_letters`, `phonetic_alphabet`, `numbers_as_words` (for [`Self::new_name`]).
+    pub greek: Vec<String>,
+    pub phonetic: Vec<String>,
+    pub words: Vec<String>,
 }
 
 impl StationNameParts {
@@ -58,6 +62,37 @@ impl StationNameParts {
                             .any(|r| self.prefixed_name_suffix(r))
                 })
         })
+    }
+
+    /// tg `new_station_name()` without holidays: a rare prefix, a name, a suffix and one of the
+    /// five number styles (none for the 0.1% "ridiculously long" roll).
+    pub fn new_name(&self, rng: &mut ss13_mapload::spawner::Rng) -> String {
+        fn pick(rng: &mut ss13_mapload::spawner::Rng, list: &[String]) -> String {
+            if list.is_empty() {
+                return String::new();
+            }
+            list[rng.range(0, list.len() as i64 - 1) as usize].clone()
+        }
+        let mut random = rng.range(1, 5);
+        let mut name = String::new();
+        if rng.prob(10.0) {
+            name = format!("{} ", pick(rng, &self.prefixes));
+        }
+        if rng.prob(0.1) {
+            random = 0;
+        }
+        let (main, suffix) = (pick(rng, &self.names), pick(rng, &self.suffixes));
+        name.push_str(&format!("{main} {suffix} "));
+        let number = match random {
+            1 => rng.range(1, 99).to_string(),
+            2 => pick(rng, &self.greek),
+            3 => roman(rng.range(1, 99) as u32),
+            4 => pick(rng, &self.phonetic),
+            5 => pick(rng, &self.words),
+            _ => String::new(),
+        };
+        name.push_str(&number);
+        name.trim_end().to_owned()
     }
 
     /// `(([names]) ?)([suffixes])`.
@@ -134,9 +169,14 @@ fn load_parts(world: &mut World) {
             })
             .unwrap_or_default()
     };
-    let mut numerals = read("greek_letters.txt");
-    numerals.extend(read("phonetic_alphabet.txt"));
-    numerals.extend(read("numbers_as_words.txt"));
+    let (greek, phonetic, words) = (
+        read("greek_letters.txt"),
+        read("phonetic_alphabet.txt"),
+        read("numbers_as_words.txt"),
+    );
+    let mut numerals = greek.clone();
+    numerals.extend(phonetic.iter().cloned());
+    numerals.extend(words.iter().cloned());
     for i in 1..=99 {
         numerals.push(i.to_string());
         numerals.push(roman(i));
@@ -146,6 +186,9 @@ fn load_parts(world: &mut World) {
         names: read("station_names.txt"),
         suffixes: read("station_suffixes.txt"),
         numerals,
+        greek,
+        phonetic,
+        words,
     });
 }
 
@@ -418,6 +461,7 @@ mod tests {
             names: vec!["Aegis".into(), "Space".into()],
             suffixes: vec!["Station".into(), "Outpost".into()],
             numerals: vec!["13".into(), roman(13), "Alpha".into()],
+            ..default()
         }
     }
 

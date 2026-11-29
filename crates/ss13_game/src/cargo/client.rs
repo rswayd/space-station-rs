@@ -4,9 +4,13 @@
 //!
 //! Client-only state (`useSharedState`/`useState`): the tab, the catalogue group, the pack whose
 //! contents are shown and the pack a request is being written for ([`UiLocalState`] keys).
-// shortcut: no search bar and no amount input in the cart (the -/+ buttons stay); the request
-// reason is asked in a modal here instead of tg's server-side `tgui_input_text`, and the budget
-// (tg's `tgui_alert` "Cargo Budget" or the department) is the button that sends it.
+//!
+//! The search bar (`useSharedState('search_text')`) shows the first 25 packs whose name or
+//! description holds the text; a group tab clears it. The cart's amount field sends `modify` on
+//! Enter when it holds a whole number from 0 to the order limit (tgui `RestrictedInput`).
+// shortcut: the request reason is asked in a modal here instead of tg's server-side
+// `tgui_input_text`, and the budget (tg's `tgui_alert` "Cargo Budget" or the department) is the
+// button that sends it.
 
 use bevy::app::Propagate;
 use bevy::scene::EntityScene;
@@ -14,7 +18,7 @@ use bevy::ui_widgets::Activate;
 use ss13_net::client::SendIntent;
 use ss13_shared::protocol::ClientIntent;
 use ss13_tgui::client::{
-    AppTguiClientExt, ClientUi, ClientWindow, LocalOnInput, SetLocal, UiLocalState, UiSprite,
+    AppTguiClientExt, ClientUi, ClientWindow, LocalOnInput, SetLocal, UiLocalState, UiSprite, memo,
 };
 use ss13_tgui::interfaces::vending::ProductIcon;
 use ss13_ui_kit::prelude::*;
@@ -28,6 +32,15 @@ const GROUP: &str = "supply";
 const INFO: &str = "info";
 const REQUESTING: &str = "requesting";
 const INPUT: &str = "reason";
+const SEARCH: &str = "search_text";
+/// Bumped when a group tab clears the search, so the search field is built anew.
+const SEARCH_GEN: &str = "search_gen";
+/// The `supply` value of the search results (tgui `'search_results'`).
+const SEARCH_RESULTS: &str = "search_results";
+/// `searchForSupplies`: the first page.
+const SEARCH_PAGE: usize = 25;
+/// [`memo`] keys: the search field (with [`SEARCH_GEN`]), a cart amount field.
+const MEMO_SEARCH: u64 = 0xca12_5ea2_0000_0000;
 
 /// Characters of a reason: act params are capped at 256 bytes, two per Cyrillic letter.
 const REASON_MAX: usize = 120;
@@ -47,8 +60,134 @@ impl Plugin for CargoClientPlugin {
             .register_ui_view::<super::market_ui::BlackMarketUi>()
             .register_ui_view::<super::market_ui::LtsrbtUi>()
             .register_ui_view::<super::bank_ui::BankMachineUi>()
-            .add_observer(submit_request);
+            .add_observer(submit_request)
+            .add_observer(search_changed)
+            .add_observer(clear_search)
+            .add_observer(submit_amount);
     }
+}
+
+/// On the catalogue's search field.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct SearchField;
+
+/// On a group tab: activating it clears the search (`setSearchText('')`).
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct ClearsSearch;
+
+/// On a cart amount field: the order's name and the order limit.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct CartAmount {
+    pub name: String,
+    pub max: u32,
+}
+
+fn window_of(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    has: impl Fn(Entity) -> bool,
+) -> Option<Entity> {
+    parents.iter_ancestors(entity).find(|&e| has(e))
+}
+
+/// `SearchBar.onSearch`: results while there is text, back to the first group without.
+fn search_changed(
+    changed: On<InputChanged>,
+    fields: Query<(), With<SearchField>>,
+    parents: Query<&ChildOf>,
+    mut windows: Query<(&mut ClientWindow, &mut UiLocalState)>,
+) {
+    if !fields.contains(changed.entity) {
+        return;
+    }
+    let Some(root) = window_of(changed.entity, &parents, |e| windows.contains(e)) else {
+        return;
+    };
+    let Ok((mut window, mut local)) = windows.get_mut(root) else {
+        return;
+    };
+    if local.get(SEARCH) == changed.value {
+        return;
+    }
+    if !changed.value.is_empty() {
+        local.set(GROUP, SEARCH_RESULTS);
+    } else if local.get(GROUP) == SEARCH_RESULTS {
+        local.set(GROUP, "");
+    }
+    local.set(SEARCH, &changed.value);
+    window.mark_dirty();
+}
+
+fn clear_search(
+    activate: On<Activate>,
+    tabs: Query<(), With<ClearsSearch>>,
+    parents: Query<&ChildOf>,
+    mut windows: Query<(&mut ClientWindow, &mut UiLocalState)>,
+) {
+    if !tabs.contains(activate.entity) {
+        return;
+    }
+    let Some(root) = window_of(activate.entity, &parents, |e| windows.contains(e)) else {
+        return;
+    };
+    let Ok((mut window, mut local)) = windows.get_mut(root) else {
+        return;
+    };
+    if local.get(SEARCH).is_empty() {
+        return;
+    }
+    let generation = local.get(SEARCH_GEN).parse::<u64>().unwrap_or(0) + 1;
+    local.set(SEARCH, "");
+    local.set(SEARCH_GEN, &generation.to_string());
+    window.mark_dirty();
+}
+
+/// `RestrictedInput.onEnter` while valid: `act('modify', { order_name, amount })`.
+fn submit_amount(
+    submitted: On<InputSubmitted>,
+    fields: Query<&CartAmount>,
+    parents: Query<&ChildOf>,
+    windows: Query<&ClientWindow>,
+    mut intents: MessageWriter<SendIntent>,
+) {
+    let Ok(field) = fields.get(submitted.entity) else {
+        return;
+    };
+    let Some(amount) = valid_amount(&submitted.value, field.max) else {
+        return;
+    };
+    let Some(window) = window_of(submitted.entity, &parents, |e| windows.contains(e))
+        .and_then(|root| windows.get(root).ok())
+    else {
+        return;
+    };
+    intents.write(SendIntent(ClientIntent::UiAct {
+        window: window.id,
+        action: MODIFY.into(),
+        params: vec![
+            (ORDER_NAME.into(), field.name.clone()),
+            (AMOUNT.into(), amount.to_string()),
+        ],
+    }));
+}
+
+/// `RestrictedInput` with `minValue={0}`, `maxValue={max_order}`: a whole number in range.
+fn valid_amount(text: &str, max: u32) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|&n| n <= max)
+}
+
+/// `searchForSupplies`: packs whose name or description holds `search` (any case), the first
+/// page.
+fn search_packs<'a>(st: &'a CargoStatic, search: &str) -> Vec<&'a SupplyRecord> {
+    let lower = search.to_lowercase();
+    st.groups
+        .iter()
+        .flat_map(|g| &g.packs)
+        .filter(|p| {
+            p.name.to_lowercase().contains(&lower) || p.desc.to_lowercase().contains(&lower)
+        })
+        .take(SEARCH_PAGE)
+        .collect()
 }
 
 /// On the request modal's submit button: `act('add', { id, reason })`.
@@ -343,14 +482,38 @@ pub(super) fn catalog_view(
     local: &UiLocalState,
     express: bool,
 ) -> impl Scene + use<> {
-    let selected = match local.get(GROUP) {
-        "" => st
-            .groups
+    // The groups and their packs come sorted by name (`CargoStatic::groups`).
+    let first = || {
+        st.groups
             .first()
             .map(|g| g.name.clone())
-            .unwrap_or_default(),
+            .unwrap_or_default()
+    };
+    let search = local.get(SEARCH).to_owned();
+    let selected = match local.get(GROUP) {
+        "" => first(),
+        SEARCH_RESULTS if search.is_empty() => first(),
         g => g.to_owned(),
     };
+    let generation = local.get(SEARCH_GEN).parse::<u64>().unwrap_or(0);
+    let search_value = search.clone();
+    let search_bar = memo(MEMO_SEARCH ^ generation, move || {
+        bsn! {
+            Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center }
+            Children [
+                Node { margin: UiRect::right(px(4)) }
+                Children [ @Icon { @name: "search" } ]
+                --
+                Node { flex_grow: 1.0 }
+                Input {
+                    value: {search_value.clone()},
+                    placeholder: {"Search...".to_owned()},
+                    fluid: true,
+                }
+                SearchField
+            ]
+        }
+    });
     let groups: Vec<_> = st
         .groups
         .iter()
@@ -367,6 +530,7 @@ pub(super) fn catalog_view(
                 @TabsTab
                 TabsTab { selected: is_selected, color: color }
                 SetLocal { key: {GROUP.to_owned()}, value: {name.clone()}, rerender: true }
+                ClearsSearch
                 Children [
                     Node {
                         flex_direction: FlexDirection::Row,
@@ -400,12 +564,18 @@ pub(super) fn catalog_view(
         })
     });
     let grow: f32 = if express { 2.0 } else { 3.0 };
-    let packs: Vec<_> = st
-        .groups
-        .iter()
-        .find(|g| g.name == selected)
-        .map(|g| g.packs.iter().map(|p| pack_row(p, data, st)).collect())
-        .unwrap_or_default();
+    let shown: Vec<&SupplyRecord> = if selected == SEARCH_RESULTS {
+        let mut found = search_packs(st, &search);
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        found
+    } else {
+        st.groups
+            .iter()
+            .find(|g| g.name == selected)
+            .map(|g| g.packs.iter().collect())
+            .unwrap_or_default()
+    };
+    let packs: Vec<_> = shown.into_iter().map(|p| pack_row(p, data, st)).collect();
     bsn! {
         @Stack { @fill: true }
         Children [
@@ -416,6 +586,9 @@ pub(super) fn catalog_view(
                 Children [
                     @Stack { @vertical: true, @fill: true }
                     Children [
+                        @StackItem
+                        Children [ {search_bar} ]
+                        --
                         @StackItem { @grow: 1.0 }
                         Node { min_height: px(0), overflow: Overflow::scroll_y() }
                         Children [
@@ -726,6 +899,25 @@ fn cart_view(data: &CargoData, st: &CargoStatic) -> impl Scene + use<> {
             let amount = entry.amount.to_string();
             let controls: Box<dyn SceneList> = if data.can_send && entry.can_be_cancelled {
                 let name = vec![(ORDER_NAME.to_owned(), entry.object.clone())];
+                let field = CartAmount {
+                    name: entry.object.clone(),
+                    max: st.max_order,
+                };
+                let shown = amount.clone();
+                // Kept while the amount stays, so typing survives data updates.
+                let key = {
+                    use std::hash::{BuildHasher, Hash, Hasher};
+                    let mut h = bevy::platform::hash::FixedHasher.build_hasher();
+                    (&entry.object, entry.amount, st.max_order).hash(&mut h);
+                    h.finish()
+                };
+                let amount_field = memo(key, move || {
+                    bsn! {
+                        Node { width: px(40) }
+                        Input { value: {shown.clone()} }
+                        field
+                    }
+                });
                 Box::new(EntityScene(bsn! {
                     Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center }
                     Children [
@@ -733,8 +925,7 @@ fn cart_view(data: &CargoData, st: &CargoStatic) -> impl Scene + use<> {
                         Act({REMOVE.to_owned()})
                         ActParams({name.clone()})
                         --
-                        Node { width: px(40), justify_content: JustifyContent::Center }
-                        Children [ Text(amount) ]
+                        {amount_field}
                         --
                         @ss13_ui_kit::Button { @icon: "plus" }
                         ss13_ui_kit::Button { disabled: {entry.amount >= st.max_order} }
@@ -841,5 +1032,38 @@ mod tests {
         assert_eq!(format_money(4999), "4\u{2009}999");
         assert_eq!(format_money(-1234567), "-1\u{2009}234\u{2009}567");
         assert_eq!(title_case("active requests"), "Active Requests");
+    }
+
+    #[test]
+    fn amount_field_takes_whole_numbers_up_to_the_limit() {
+        assert_eq!(valid_amount(" 7 ", 50), Some(7));
+        assert_eq!(valid_amount("0", 50), Some(0));
+        assert_eq!(valid_amount("51", 50), None);
+        assert_eq!(valid_amount("-1", 50), None);
+        assert_eq!(valid_amount("2.5", 50), None);
+        assert_eq!(valid_amount("abc", 50), None);
+    }
+
+    #[test]
+    fn search_matches_name_or_description_up_to_a_page() {
+        let pack = |name: &str, desc: &str| SupplyRecord {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            desc: desc.to_owned(),
+            ..default()
+        };
+        let mut packs: Vec<SupplyRecord> = (0..30).map(|i| pack(&format!("Box {i}"), "")).collect();
+        packs.push(pack("Tool Crate", "A WRENCH and some iron."));
+        let st = CargoStatic {
+            groups: vec![SupplyGroup {
+                name: "Engineering".into(),
+                packs,
+            }],
+            ..default()
+        };
+        let found = search_packs(&st, "wrench");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Tool Crate");
+        assert_eq!(search_packs(&st, "box").len(), SEARCH_PAGE);
     }
 }

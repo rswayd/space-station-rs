@@ -26,14 +26,14 @@
 //! - Leaving CentCom it also loads the waiting mail ([`super::mail::create_mail`]).
 //! - A shuttle loan ([`LoanOffer`], `crate::events::shuttle_loan`) calls it from CentCom
 //!   straight to the station dock, without transit.
-// shortcut: departmental order consoles, chef groceries, the materials market, requisition
-// papers and manifest errors are not ported. Packs with their own `fill()` are not offered.
+// shortcut: departmental orders (`department_destination`, the NTOS department order program)
+// are not ported. Packs with their own `fill()` beyond the random picks are not offered.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use ss13_mapload::cargo::{CargoData as PackData, MANIFEST_PAPER, SupplyPackDef, order_flags};
+use ss13_mapload::cargo::{CargoData as PackData, SupplyPackDef, order_flags};
 use ss13_mapload::dock::{map_shuttle, shuttle_template_path};
 use ss13_mapload::spawner::{DmSpawner, Rng, pick};
 use ss13_mapload::{
@@ -54,7 +54,7 @@ use crate::shuttle::{
     MobileDock, ShuttleTimer, StationaryDock, initiate_docking, ordered_turfs,
     setup_template_shuttle,
 };
-use crate::storage::StoredIn;
+use crate::storage::{Stored, StoredIn};
 
 /// tg `/obj/docking_port/mobile/supply` `callTime`.
 pub const CALL_SECS: f64 = 60.0;
@@ -136,8 +136,8 @@ impl SupplyPacks {
 
 /// Whether a console may order `pack` (tg `add_item`'s flag checks and the catalogue filter):
 /// not invisible, emag-only on a console that is not emagged, a disabled special, contraband
-/// (no hacked boards yet) or pod-only. Packs needing what is not ported (their own `fill()`,
-/// live animals, nothing to spawn) are hidden too.
+/// on a standard spectrum or pod-only. Packs needing what is not ported (their own `fill()`
+/// or `generate()` beyond the random picks, nothing to spawn) are hidden too.
 pub fn orderable(pack: &SupplyPackDef, contraband: bool, emagged: bool) -> bool {
     orderable_with(pack, contraband, emagged, false)
 }
@@ -158,9 +158,7 @@ pub fn orderable_with(
         || pack.custom_fill
         // Goodies come in the buyer's goody case instead.
         || (pack.crate_type.is_none() && !pack.has(GOODY))
-        || pack.contains.is_empty()
-        // shortcut: no mobs inside containers yet (critter crates).
-        || pack.contains.iter().any(|(t, _)| is_under(t, "/mob")))
+        || pack.contains.is_empty())
 }
 
 /// tg `/datum/supply_order`.
@@ -508,18 +506,119 @@ fn on_tile(world: &World, pos: TilePos) -> Vec<Entity> {
     world.resource::<SpatialIndex>().on_tile(pos).to_vec()
 }
 
-/// tg `check_blacklist` for what exists here: no living mob and no mail (also inside
-/// containers) may ride the supply shuttle away from the station.
-// shortcut: of tg's blacklist only `/mob/living` and `/obj/item/mail` exist here.
-pub fn can_move(world: &World, shuttle: &SupplyShuttle) -> bool {
-    if !shuttle.at_station() {
-        return true;
+/// `GLOB.blacklisted_cargo_types` (`/mob/living` is any mob with health here;
+/// `/obj/docking_port` is never a passenger).
+const BLACKLIST: [&str; 33] = [
+    "/obj/effect/hierophant",
+    "/obj/effect/mob_spawn",
+    "/obj/effect/portal",
+    "/obj/effect/rune",
+    "/obj/item/beacon",
+    "/obj/item/disk/nuclear",
+    "/obj/item/gps",
+    "/obj/item/hilbertshotel",
+    "/obj/item/mail",
+    "/obj/item/shared_storage",
+    "/obj/item/swapper",
+    "/obj/item/warp_cube",
+    "/obj/machinery/autolathe",
+    "/obj/machinery/camera",
+    "/obj/machinery/disposal",
+    "/obj/machinery/exodrone_launcher",
+    "/obj/machinery/fax",
+    "/obj/machinery/launchpad",
+    "/obj/machinery/nuclearbomb",
+    "/obj/machinery/quantumpad",
+    "/obj/machinery/rnd/production",
+    "/obj/machinery/syndicatebomb",
+    "/obj/machinery/teleport/hub",
+    "/obj/machinery/teleport/station",
+    "/obj/narsie",
+    "/obj/projectile/beam/wormhole",
+    "/obj/structure/blob",
+    "/obj/structure/checkoutmachine",
+    "/obj/structure/disposalpipe",
+    "/obj/structure/disposaloutlet",
+    "/obj/structure/extraction_point",
+    "/obj/structure/guardian_beacon",
+    "/obj/tear_in_reality",
+];
+/// The CentCom message after `return_blacklisted_things_home`.
+const CONTRABAND_RETURNED: &str =
+    "Contraband found on Cargo Shuttle. This has been returned via drop pod.";
+
+/// `is_type_in_typecache(passenger, GLOB.blacklisted_cargo_types)`.
+// shortcut: no `TRAIT_BANNED_FROM_CARGO_SHUTTLE` (eigenstates, undelivered department crates:
+// neither is ported).
+fn blacklisted(world: &World, e: Entity) -> bool {
+    world.get::<crate::health::Health>(e).is_some()
+        || path_of(world, e).is_some_and(|p| BLACKLIST.iter().any(|t| is_under(&p, t)))
+}
+
+/// `get_all_contents()`: `thing` and everything inside it.
+fn all_contents(world: &World, thing: Entity) -> Vec<Entity> {
+    let mut all = vec![thing];
+    let mut i = 0;
+    while i < all.len() && all.len() < 4096 {
+        if let Some(stored) = world.get::<Stored>(all[i]) {
+            all.extend_from_slice(stored.items());
+        }
+        i += 1;
     }
-    !shuttle_tiles(world, shuttle.port).into_iter().any(|p| {
-        on_tile(world, p).into_iter().any(|e| {
-            world.get::<crate::health::Health>(e).is_some() || super::mail::holds_mail(world, e)
-        })
-    })
+    all
+}
+
+/// The blacklisted passengers of the shuttle, also inside containers (`check_blacklist`).
+fn blacklisted_aboard(world: &World, port: Entity) -> Vec<Entity> {
+    shuttle_tiles(world, port)
+        .into_iter()
+        .flat_map(|p| on_tile(world, p))
+        .filter(|&e| world.get::<Turf>(e).is_none())
+        .flat_map(|e| all_contents(world, e))
+        .filter(|&e| blacklisted(world, e))
+        .collect()
+}
+
+/// Out of the world into a pod (`podspawn`'s `forceMove` into the pod): off its tile, out of
+/// its container, its holder's hand or its closet.
+fn detach(world: &mut World, e: Entity) {
+    if let Some(holder) = world.get::<crate::inventory::CarriedBy>(e).map(|c| c.0)
+        && let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(holder)
+    {
+        for hand in inventory.hands.iter_mut() {
+            if *hand == Some(e) {
+                *hand = None;
+            }
+        }
+    }
+    crate::closets::let_out(world, e);
+    world
+        .entity_mut(e)
+        .remove::<(TilePos, StoredIn, crate::inventory::CarriedBy)>();
+}
+
+/// tg `canMove` -> `check_blacklist`: nothing of the blacklist may ride the supply shuttle
+/// away from the station.
+pub fn can_move(world: &World, shuttle: &SupplyShuttle) -> bool {
+    !shuttle.at_station() || blacklisted_aboard(world, shuttle.port).is_empty()
+}
+
+/// `check_dock` at CentCom -> `return_blacklisted_things_home`: what got aboard in transit goes
+/// back to the station dock in a teleporter pod (BandaStation), and CentCom says so.
+fn return_blacklisted_things_home(world: &mut World, port: Entity, home: Option<Entity>) {
+    let things = blacklisted_aboard(world, port);
+    let Some(pos) = home.and_then(|h| world.get::<TilePos>(h).copied()) else {
+        return;
+    };
+    if things.is_empty() {
+        return;
+    }
+    for &thing in &things {
+        warn!("cargo: blacklisted {thing} found on the in-transit supply shuttle");
+        detach(world, thing);
+    }
+    super::supplypod::launch(world, pos, super::supplypod::PodCargo::Things(things));
+    world.resource_mut::<SupplyOrders>().centcom_message = CONTRABAND_RETURNED.to_owned();
 }
 
 /// tg `moveShuttle(cargo, dock, timed = TRUE)` -> `request`: only from idle.
@@ -611,6 +710,8 @@ fn tick(world: &mut World) {
             };
             // Sell when we get home.
             if shuttle.at_centcom() {
+                let home = shuttle.home;
+                return_blacklisted_things_home(world, port, home);
                 sell(world);
             }
         }
@@ -792,36 +893,64 @@ pub fn generate(world: &mut World, order: &SupplyOrder, pos: TilePos) -> Option<
     let pack_name = world.resource::<SupplyPacks>().packs[order.pack]
         .name
         .clone();
-    let (crate_entity, contents) = generate_pack(world, order.pack, pos)?;
+    let pack_cost = world.resource::<SupplyPacks>().packs[order.pack].cost;
+    let (crate_entity, _) = generate_pack(world, order.pack, pos)?;
     // `supply_pack/generate`: " - Purchased by <holder>" for a paying account.
-    let purchased = payer_holder(world, order)
-        .map(|holder| format!(" - Purchased by {holder}"))
-        .unwrap_or_default();
+    let holder = payer_holder(world, order);
     if let Some(mut n) = world.get_mut::<DmName>(crate_entity) {
-        n.name = format!("{}{purchased} - #{}", n.name, order.id);
+        let purchased = holder
+            .as_ref()
+            .map(|holder| format!(" - Purchased by {holder}"))
+            .unwrap_or_default();
+        n.name = format!("{}{purchased}", n.name);
     }
-    if let Some(paper) = spawn_template(world, MANIFEST_PAPER, None) {
-        let station = crate::round::station_name(world);
-        let mut text = format!(
-            "Центральное Командование Shipping Manifest\nOrder: {}\nDestination: {station}\n\
-             Item: {}\nContents:",
-            order.id, pack_name
-        );
-        for (name, n) in count_names(contents) {
-            text.push_str(&format!("\n- {n} {name}"));
-        }
-        text.push_str("\nStamp below to confirm receipt of goods:");
-        // shortcut: no paper text yet; the manifest's text is its description.
-        world.entity_mut(paper).insert((
-            Networked,
-            StoredIn(crate_entity),
-            DmName {
-                name: format!("shipping manifest - #{} ({})", order.id, pack_name),
-                desc: text,
-            },
-        ));
+    let owner = holder.unwrap_or_else(|| "Cargo".to_owned());
+    let id = order.id.to_string();
+    super::manifest::generate_manifest(
+        world,
+        crate_entity,
+        &owner,
+        &id,
+        Some(&pack_name),
+        pack_cost,
+        true,
+    );
+    // `buy()`: `crate.name += " - #[id]"`.
+    if let Some(mut n) = world.get_mut::<DmName>(crate_entity) {
+        n.name = format!("{} - #{}", n.name, order.id);
     }
     Some(crate_entity)
+}
+
+/// tg `supply_order/generateCombo(miscbox, orderer, contains, cost)`: the pack's items and a
+/// grouped manifest inside `container`.
+pub fn generate_combo(world: &mut World, order: &SupplyOrder, container: Entity) {
+    let pack = world.resource::<SupplyPacks>().packs[order.pack].clone();
+    let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
+    let mut rng = Rng::new(seed ^ container.to_bits());
+    for (path, amount) in &pack.contains {
+        for _ in 0..*amount {
+            for leaf in loot_of(world.resource::<SupplyPacks>(), path, &mut rng) {
+                let Some(item) = spawn_template(world, &leaf, None) else {
+                    continue;
+                };
+                world
+                    .entity_mut(item)
+                    .insert((Networked, StoredIn(container)));
+                crate::storage::finish_item(world, item, 1);
+            }
+        }
+    }
+    let id = order.id.to_string();
+    super::manifest::generate_manifest(
+        world,
+        container,
+        &order.orderer,
+        &id,
+        None,
+        pack.cost,
+        true,
+    );
 }
 
 /// tg `supply_pack/generate` without an order: the pack's crate on `pos` (named after
@@ -873,7 +1002,7 @@ pub fn generate_pack(
     let sheets = pack.id == super::materials_market::MATERIALS_ORDER;
     let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
     let mut rng = Rng::new(seed ^ crate_entity.to_bits());
-    for (path, amount) in &pack.contains {
+    for (path, amount) in &fill_list(&pack, &mut rng) {
         let stacks: Vec<(String, Option<u32>)> = if sheets {
             super::materials_market::stack_sizes(*amount)
                 .into_iter()
@@ -886,6 +1015,17 @@ pub fn generate_pack(
                 .collect()
         };
         for (path, stack) in &stacks {
+            // Critters ride inside the crate as mobs do in a closet.
+            if is_under(path, "/mob") {
+                let Some(mob) = spawn_template(world, path, Some(pos)) else {
+                    continue;
+                };
+                world.entity_mut(mob).insert(Networked);
+                world.flush();
+                crate::closets::put_mob_inside(world, mob, crate_entity);
+                contents.push(crate::chem::name_of(world, mob));
+                continue;
+            }
             let Some(item) = spawn_template(world, path, None) else {
                 continue;
             };
@@ -906,6 +1046,28 @@ pub fn generate_pack(
         }
     }
     Some((crate_entity, contents))
+}
+
+/// What `fill()` puts in a pack's crate: `contains`, or a random fill's picks of its types
+/// (`pick` and `pick_n_take` choose among the listed types, whatever their amounts).
+fn fill_list(pack: &SupplyPackDef, rng: &mut Rng) -> Vec<(String, u32)> {
+    use ss13_mapload::cargo::RandomFill;
+    let mut types: Vec<&String> = pack.contains.iter().map(|(t, _)| t).collect();
+    let (n, take) = match pack.random_fill {
+        None => return pack.contains.clone(),
+        Some(RandomFill::Pick(n)) => (n, false),
+        Some(RandomFill::PickNTake(n)) => (n, true),
+    };
+    let mut out = Vec::new();
+    for _ in 0..n {
+        if types.is_empty() {
+            break;
+        }
+        let i = (rng.next_u64() % types.len() as u64) as usize;
+        let picked = if take { types.swap_remove(i) } else { types[i] };
+        out.push((picked.clone(), 1));
+    }
+    out
 }
 
 /// The holder of the account paying `order` (a person or a department), if not cargo's budget.
@@ -987,7 +1149,6 @@ fn pack_goodies(world: &mut World, buyer: u32, pos: TilePos, orders: &[SupplyOrd
     }
     let mut ids = String::new();
     let mut cost = 0.0;
-    let mut contents: Vec<String> = Vec::new();
     let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
     let mut rng = Rng::new(seed ^ container.to_bits());
     for order in orders {
@@ -1008,46 +1169,9 @@ fn pack_goodies(world: &mut World, buyer: u32, pos: TilePos, orders: &[SupplyOrd
                 .entity_mut(item)
                 .insert((Networked, StoredIn(container)));
             crate::storage::finish_item(world, item, 1);
-            contents.push(
-                world
-                    .get::<DmName>(item)
-                    .map(|n| n.name.clone())
-                    .unwrap_or_else(|| path.clone()),
-            );
         }
     }
-    if let Some(paper) = spawn_template(world, MANIFEST_PAPER, None) {
-        let station = crate::round::station_name(world);
-        let mut text = format!(
-            "Центральное Командование Shipping Manifest\nOrder: {ids}\nDestination: {station}\n\
-             Requested by: {holder}\nCost: {}\nContents:",
-            cost.round() as i64
-        );
-        for (name, n) in count_names(contents) {
-            text.push_str(&format!("\n- {n} {name}"));
-        }
-        text.push_str("\nStamp below to confirm receipt of goods:");
-        world.entity_mut(paper).insert((
-            Networked,
-            StoredIn(container),
-            DmName {
-                name: format!("shipping manifest - {ids}"),
-                desc: text,
-            },
-        ));
-    }
-}
-
-/// `"<n> <name>"` lines of a manifest: each name once, in first-seen order.
-fn count_names(names: Vec<String>) -> Vec<(String, u32)> {
-    let mut counted: Vec<(String, u32)> = Vec::new();
-    for name in names {
-        match counted.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, n)) => *n += 1,
-            None => counted.push((name, 1)),
-        }
-    }
-    counted
+    super::manifest::generate_manifest(world, container, &holder, &ids, None, cost, true);
 }
 
 pub(crate) fn spawn_template(
@@ -1249,12 +1373,34 @@ mod tests {
     }
 
     #[test]
-    fn manifest_lines_count_names() {
-        let names = ["a", "b", "a"].map(str::to_owned).to_vec();
+    fn random_fills_pick_from_the_listed_types() {
+        use ss13_mapload::cargo::RandomFill;
+        let mut def = SupplyPackDef {
+            contains: vec![
+                ("/obj/a".into(), 5),
+                ("/obj/b".into(), 1),
+                ("/obj/c".into(), 1),
+            ],
+            ..pack(1.0, 0)
+        };
+        let mut rng = Rng::new(3);
+        assert_eq!(fill_list(&def, &mut rng), def.contains, "the static fill");
+        def.random_fill = Some(RandomFill::Pick(15));
+        let picks = fill_list(&def, &mut rng);
+        assert_eq!(picks.len(), 15);
+        assert!(picks.iter().all(|(t, n)| *n == 1 && t.starts_with("/obj/")));
+        def.random_fill = Some(RandomFill::PickNTake(5));
+        let mut taken: Vec<String> = fill_list(&def, &mut rng)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        taken.sort();
         assert_eq!(
-            count_names(names),
-            [("a".to_owned(), 2), ("b".to_owned(), 1)]
+            taken,
+            ["/obj/a", "/obj/b", "/obj/c"],
+            "each type once, at most"
         );
+        assert!(orderable(&def, false, false), "a random fill is offered");
     }
 
     #[test]

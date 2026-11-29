@@ -188,6 +188,7 @@
 //! | 487 | `misc_items::documents::forge_seal` (a red or blue crayon on a photocopy) |
 //! | 489 | `smoking::item_on_item` (lighting smokables, packing pipes, rolling paper, striking matches, vape tools, dipping) |
 //! | 491 | `food_storage::try_insert` (right click on a food in the other hand) |
+//! | 493 | `cargo::console::board_multitool` (a multitool on the supply console board in the other hand) |
 //! | 497 | `talking_toys` emag on a toy nuke in the other hand |
 //! | 499 | `kitchen_ware::other_hand` (food onto plates, pizza boxes, tongs; empty hand: food off a plate, pizza or the top box) |
 //! | 500 | core: a storage opens or takes the held item |
@@ -565,11 +566,13 @@
 //! | 2961 | `wall_support::held_on_target` (rods on a wall; a screwdriver or right-click wirecutters on a wall support) |
 //! | 2969 | `wall_damage::item_interaction` (a welder on a dented wall, rust scraped or burnt off, tiles refused by rusty floors) |
 //! | 2970 | `cargo::mail_sorter::item_interaction` |
+//! | 2973 | `cargo::console::trade_chip_interaction` (an exodrone trade chip on a supply console) |
 //! | 2975 | `cargo::coupon::attack_atom` (supply consoles) |
 //! | 2977 | `cargo::money::item_interaction` (cash and ID cards, holochips) |
 //! | 2980 | `cargo::express::item_interaction` |
 //! | 2985 | `cargo::materials_market::item_interaction` |
 //! | 2991 | `cargo::bank_machine::deposit` (money into the vault's bank machine) |
+//! | 2993 | `cargo::console::board_multitool` (a multitool on a supply console board) |
 //! | 3000 | `mining::item_interaction` |
 //! | 3007 | `mobs::megafauna::elites::held_on` (a regenerative core boosts an elite tumor, a tumor shard revives a dead elite) |
 //! | 3100 | `science::item_interaction` |
