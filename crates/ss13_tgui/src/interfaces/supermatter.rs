@@ -67,6 +67,9 @@ pub fn log_scale(value: f32) -> f32 {
 }
 
 #[cfg(feature = "client")]
+pub use client_side::sm_content;
+
+#[cfg(feature = "client")]
 mod client_side {
     use bevy::scene::EntityScene;
     use ss13_ui_kit::prelude::*;
@@ -76,12 +79,12 @@ mod client_side {
     use crate::interfaces::solar_control::format_si_unit;
 
     /// A factor list under its entry (tg's chevron detail, always open here).
-    fn factors(
+    fn factors<F: Fn(f32) -> String>(
         list: &[SmFactor],
-        show: impl Fn(f32) -> String,
+        show: F,
         good_up: bool,
         delta: bool,
-    ) -> Vec<impl Scene> {
+    ) -> Vec<impl Scene + use<F>> {
         list.iter()
             .map(|f| {
                 let label = if delta {
@@ -110,7 +113,7 @@ mod client_side {
         max: f32,
         ranges: Vec<(UiColor, f32, f32)>,
         text: String,
-    ) -> impl Scene {
+    ) -> impl Scene + use<> {
         bsn! {
             @ProgressBar { @empty: true }
             ProgressBar { value: value, min_value: min, max_value: max, ranges: ranges }
@@ -124,6 +127,17 @@ mod client_side {
         const HEIGHT: f32 = 400.0;
 
         fn content(_: &(), d: &SmEntry) -> impl Scene {
+            let body = EntityScene(sm_content(d));
+            bsn! {
+                @WindowContent { @scrollable: true }
+                Children [ {body} ]
+            }
+        }
+    }
+
+    /// `SupermatterContent`: one crystal's sections, for this window and the NT CIMS program.
+    pub fn sm_content(d: &SmEntry) -> impl Scene + use<> {
+        {
             let title = format!("{}. {}", d.uid, d.area_name);
             let inf = f32::INFINITY;
             let ninf = f32::NEG_INFINITY;
@@ -243,7 +257,7 @@ mod client_side {
                 })
                 .collect();
             bsn! {
-                @WindowContent { @scrollable: true }
+                @Stack { @vertical: true }
                 Children [
                     @Section { @title: title }
                     Children [

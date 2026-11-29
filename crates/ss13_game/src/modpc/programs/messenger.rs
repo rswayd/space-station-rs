@@ -414,6 +414,19 @@ pub fn send_automated(
     let Some(pda) = pdas.first().copied() else {
         return false;
     };
+    deliver_automated(world, source, pda, fake_name, fake_job, text)
+}
+
+/// An automated message from `source` to the messenger on `pda` (`targets` of a
+/// `tablet_message` signal): through telecomms, then the holder's chat line and the ring.
+pub fn deliver_automated(
+    world: &mut World,
+    source: Entity,
+    pda: Entity,
+    fake_name: &str,
+    fake_job: &str,
+    text: &str,
+) -> bool {
     let from = turf_of(world, source);
     if crate::telecomms::deliver_message(world, from) == Some(false) {
         return false;

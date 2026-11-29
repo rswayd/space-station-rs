@@ -3,7 +3,8 @@
 //! runs while the hub is open (in front or in the background) at the good-signal NTNet speed
 //! and is stored on completion if it still fits.
 // shortcut: NTNet is always at good signal (no relays, no `TRAIT_MODPC_HALVED_DOWNLOAD_SPEED`),
-// and no network logs; the Syndicate catalog of an emagged computer is Revelation only.
+// and no network logs; the Syndicate catalog of an emagged computer is Revelation and the DoS
+// Traffic Generator (no other antagonist programs in the port).
 // tg's `begin_file_download` checks neither the ID's access nor the device's hardware (only the
 // UI greys them out); here the server refuses both.
 

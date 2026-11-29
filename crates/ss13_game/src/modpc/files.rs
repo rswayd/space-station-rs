@@ -67,6 +67,8 @@ pub struct ComputerDisk {
     // shortcut: data files are not listed in the file manager (no copy or delete there); the
     // printers and NT Frontier read them from the disk.
     pub data: Vec<OrdnanceFile>,
+    /// The Revelation copy's `filedesc` disguise and `armed` (its `clone()`).
+    pub revelation: (Option<String>, bool),
 }
 
 impl ComputerDisk {
@@ -106,6 +108,7 @@ impl ComputerDisk {
             max_capacity,
             files: Vec::new(),
             data: Vec::new(),
+            revelation: (None, false),
         };
         for p in programs {
             disk.add_file(p);
@@ -222,11 +225,15 @@ pub fn apply(
             if !computer.programs.contains(&program) {
                 return Err("no such file");
             }
+            let armed = armed(world, pc);
             let mut d = disk
                 .and_then(|d| world.get_mut::<ComputerDisk>(d))
                 .ok_or("no disk")?;
             if !d.add_file(program) {
                 return Err("disk full or file there");
+            }
+            if program == REVELATION {
+                d.revelation = (computer.revelation_name.clone(), armed);
             }
         }
         FileAct::CopyFromUsb(program) => {
@@ -239,9 +246,33 @@ pub fn apply(
             if !super::programs::downloader::install(world, pc, program) {
                 return Err("no room");
             }
+            if program == REVELATION {
+                let (name, armed) = disk
+                    .and_then(|d| world.get::<ComputerDisk>(d))
+                    .map(|d| d.revelation.clone())
+                    .unwrap_or_default();
+                if let Some(mut c) = world.get_mut::<ModularComputer>(pc) {
+                    c.revelation_name = name;
+                }
+                let mut apps = world
+                    .get::<super::programs::station::StationApps>(pc)
+                    .cloned()
+                    .unwrap_or_default();
+                apps.armed = armed;
+                world.entity_mut(pc).insert(apps);
+            }
         }
     }
     Ok(())
+}
+
+const REVELATION: ProgramKind = ProgramKind::Station(super::programs::StationProgram::Revelation);
+
+/// Revelation's `armed` on `pc`.
+fn armed(world: &World, pc: Entity) -> bool {
+    world
+        .get::<super::programs::station::StationApps>(pc)
+        .is_some_and(|a| a.armed)
 }
 
 fn tell(world: &mut World, client: Entity, text: String) {

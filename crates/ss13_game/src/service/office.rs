@@ -1397,6 +1397,8 @@ fn receive(world: &mut World, fax: Entity, item: Entity, sender: &str) {
         &format!("Received correspondence from {sender}."),
     );
     after(world, FAX_VEND_SECS, TimerJob::FaxVend { fax, item });
+    // `alert_listeners`: the FaxBond programs subscribed to this fax.
+    crate::modpc::programs::faxbond::fax_received(world, fax, sender);
 }
 
 /// `vend_item`: onto the fax's tile.
