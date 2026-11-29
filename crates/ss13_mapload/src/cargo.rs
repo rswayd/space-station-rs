@@ -79,7 +79,28 @@ pub struct SupplyPackDef {
     /// `discountable`: the coupon category (`SUPPLY_PACK_*_DISCOUNTABLE`), empty: none.
     #[serde(default)]
     pub discountable: String,
+    /// A `fill()` of [`RANDOM_FILLS`]: what it takes of `contains` (`custom_fill` is false).
+    #[serde(default)]
+    pub random_fill: Option<RandomFill>,
 }
+
+/// The `fill()` overrides that only pick from `contains`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RandomFill {
+    /// `for(var/i in 1 to n) new pick(contains)`.
+    Pick(u32),
+    /// `for(var/i in 1 to num_contained) new pick_n_take(contains.Copy())`.
+    PickNTake(u32),
+}
+
+/// The types whose `fill()` is a [`RandomFill`]; `None` count: the pack's `num_contained`.
+const RANDOM_FILLS: [(&str, Option<u32>); 5] = [
+    ("/datum/supply_pack/organic/randomized", Some(15)),
+    ("/datum/supply_pack/service/randomized/donkpockets", Some(3)),
+    ("/datum/supply_pack/service/randomized/ready_donk", Some(3)),
+    ("/datum/supply_pack/medical/supplies", Some(10)),
+    ("/datum/supply_pack/costumes_toys/randomised", None),
+];
 
 impl SupplyPackDef {
     pub fn has(&self, flag: u32) -> bool {
@@ -562,12 +583,31 @@ fn pack(types: &DmTypes, p: &str) -> Option<SupplyPackDef> {
             Some((item, if n >= 1.0 { n as u32 } else { 1 }))
         })
         .collect();
-    let custom_fill = types.chain(p).take_while(|t| *t != PACK_ROOT).any(|t| {
-        types.types[t]
-            .procs
+    // The nearest `fill()` decides; any `generate()` replaces it all.
+    let (mut custom_fill, mut random_fill, mut filled) = (false, None, false);
+    for t in types.chain(p).take_while(|t| *t != PACK_ROOT) {
+        let procs = &types.types[t].procs;
+        if procs
             .iter()
-            .any(|proc| matches!(proc.as_str(), "fill" | "generate" | "generate_supply_packs"))
-    });
+            .any(|proc| matches!(proc.as_str(), "generate" | "generate_supply_packs"))
+        {
+            custom_fill = true;
+        }
+        if !filled && procs.iter().any(|proc| proc == "fill") {
+            filled = true;
+            match RANDOM_FILLS.iter().find(|(path, _)| *path == t) {
+                Some((_, Some(n))) => random_fill = Some(RandomFill::Pick(*n)),
+                Some((_, None)) => {
+                    let n = num(types.resolved(p, "num_contained")).max(0.0) as u32;
+                    random_fill = Some(RandomFill::PickNTake(n));
+                }
+                None => custom_fill = true,
+            }
+        }
+    }
+    if custom_fill {
+        random_fill = None;
+    }
     let name = text(types.resolved(p, "name"));
     // `New()`: `if(!crate_name) crate_name = name`.
     let crate_name = match text(types.resolved(p, "crate_name")) {
@@ -599,6 +639,7 @@ fn pack(types: &DmTypes, p: &str) -> Option<SupplyPackDef> {
         order_flags: num(types.resolved(p, "order_flags")) as u32,
         custom_fill,
         discountable: text(types.resolved(p, "discountable")),
+        random_fill,
     })
 }
 
@@ -739,6 +780,13 @@ mod tests {
             "declared_vars": { "name": "Random", "order_flags": 8,
                 "contains": { "list": [ { "path": "/obj/item/wrench" } ] } },
             "procs": ["fill"] },
+        "/datum/supply_pack/medical/supplies": { "parent": "/datum/supply_pack",
+            "declared_vars": { "name": "Medical Supplies",
+                "contains": { "list": [ { "path": "/obj/item/wrench" } ] } },
+            "procs": ["fill"] },
+        "/datum/supply_pack/medical/supplies/blood": {
+            "parent": "/datum/supply_pack/medical/supplies",
+            "declared_vars": { "name": "Blood" } },
         "/datum/export": { "parent": "/datum", "declared_vars": {
             "abstract_type": { "path": "/datum/export" }, "cost": 1, "k_elasticity": 1,
             "k_hit_percentile": 0.05, "k_recovery_time": 6000, "amount_report_multiplier": 1,
@@ -793,7 +841,13 @@ mod tests {
     fn packs_and_exports_from_the_dump() {
         let types = DmTypes::parse(TYPES.as_bytes()).unwrap();
         let data = resolve(&types);
-        assert_eq!(data.packs.len(), 2, "the group root has no contents");
+        assert_eq!(data.packs.len(), 4, "the group root has no contents");
+        // A `fill()` that picks from `contains`, inherited.
+        for supplies in &data.packs[2..] {
+            assert!(!supplies.custom_fill, "{}", supplies.id);
+            assert_eq!(supplies.random_fill, Some(RandomFill::Pick(10)));
+        }
+        assert_eq!(data.packs[1].random_fill, None);
         let tools = &data.packs[1];
         assert_eq!(tools.id, "/datum/supply_pack/engineering/tools");
         assert_eq!(tools.group, "Engineering");

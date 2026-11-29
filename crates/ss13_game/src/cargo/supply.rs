@@ -136,8 +136,8 @@ impl SupplyPacks {
 
 /// Whether a console may order `pack` (tg `add_item`'s flag checks and the catalogue filter):
 /// not invisible, emag-only on a console that is not emagged, a disabled special, contraband
-/// (no hacked boards yet) or pod-only. Packs needing what is not ported (their own `fill()`,
-/// live animals, nothing to spawn) are hidden too.
+/// on a standard spectrum or pod-only. Packs needing what is not ported (their own `fill()`
+/// or `generate()` beyond the random picks, nothing to spawn) are hidden too.
 pub fn orderable(pack: &SupplyPackDef, contraband: bool, emagged: bool) -> bool {
     orderable_with(pack, contraband, emagged, false)
 }
@@ -158,9 +158,7 @@ pub fn orderable_with(
         || pack.custom_fill
         // Goodies come in the buyer's goody case instead.
         || (pack.crate_type.is_none() && !pack.has(GOODY))
-        || pack.contains.is_empty()
-        // shortcut: no mobs inside containers yet (critter crates).
-        || pack.contains.iter().any(|(t, _)| is_under(t, "/mob")))
+        || pack.contains.is_empty())
 }
 
 /// tg `/datum/supply_order`.
@@ -870,7 +868,7 @@ pub fn generate_pack(
     let sheets = pack.id == super::materials_market::MATERIALS_ORDER;
     let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
     let mut rng = Rng::new(seed ^ crate_entity.to_bits());
-    for (path, amount) in &pack.contains {
+    for (path, amount) in &fill_list(&pack, &mut rng) {
         let stacks: Vec<(String, Option<u32>)> = if sheets {
             super::materials_market::stack_sizes(*amount)
                 .into_iter()
@@ -883,6 +881,17 @@ pub fn generate_pack(
                 .collect()
         };
         for (path, stack) in &stacks {
+            // Critters ride inside the crate as mobs do in a closet.
+            if is_under(path, "/mob") {
+                let Some(mob) = spawn_template(world, path, Some(pos)) else {
+                    continue;
+                };
+                world.entity_mut(mob).insert(Networked);
+                world.flush();
+                crate::closets::put_mob_inside(world, mob, crate_entity);
+                contents.push(crate::chem::name_of(world, mob));
+                continue;
+            }
             let Some(item) = spawn_template(world, path, None) else {
                 continue;
             };
@@ -903,6 +912,28 @@ pub fn generate_pack(
         }
     }
     Some((crate_entity, contents))
+}
+
+/// What `fill()` puts in a pack's crate: `contains`, or a random fill's picks of its types
+/// (`pick` and `pick_n_take` choose among the listed types, whatever their amounts).
+fn fill_list(pack: &SupplyPackDef, rng: &mut Rng) -> Vec<(String, u32)> {
+    use ss13_mapload::cargo::RandomFill;
+    let mut types: Vec<&String> = pack.contains.iter().map(|(t, _)| t).collect();
+    let (n, take) = match pack.random_fill {
+        None => return pack.contains.clone(),
+        Some(RandomFill::Pick(n)) => (n, false),
+        Some(RandomFill::PickNTake(n)) => (n, true),
+    };
+    let mut out = Vec::new();
+    for _ in 0..n {
+        if types.is_empty() {
+            break;
+        }
+        let i = (rng.next_u64() % types.len() as u64) as usize;
+        let picked = if take { types.swap_remove(i) } else { types[i] };
+        out.push((picked.clone(), 1));
+    }
+    out
 }
 
 /// The holder of the account paying `order` (a person or a department), if not cargo's budget.
@@ -1205,6 +1236,37 @@ mod tests {
             false,
             false
         ));
+    }
+
+    #[test]
+    fn random_fills_pick_from_the_listed_types() {
+        use ss13_mapload::cargo::RandomFill;
+        let mut def = SupplyPackDef {
+            contains: vec![
+                ("/obj/a".into(), 5),
+                ("/obj/b".into(), 1),
+                ("/obj/c".into(), 1),
+            ],
+            ..pack(1.0, 0)
+        };
+        let mut rng = Rng::new(3);
+        assert_eq!(fill_list(&def, &mut rng), def.contains, "the static fill");
+        def.random_fill = Some(RandomFill::Pick(15));
+        let picks = fill_list(&def, &mut rng);
+        assert_eq!(picks.len(), 15);
+        assert!(picks.iter().all(|(t, n)| *n == 1 && t.starts_with("/obj/")));
+        def.random_fill = Some(RandomFill::PickNTake(5));
+        let mut taken: Vec<String> = fill_list(&def, &mut rng)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        taken.sort();
+        assert_eq!(
+            taken,
+            ["/obj/a", "/obj/b", "/obj/c"],
+            "each type once, at most"
+        );
+        assert!(orderable(&def, false, false), "a random fill is offered");
     }
 
     #[test]

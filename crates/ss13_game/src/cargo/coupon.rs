@@ -8,8 +8,9 @@
 //!   omen coupon reads "fuck you" and is refused by consoles.
 //! - Used on a supply console it goes inside (`loaded_coupons`); the next order of its pack takes
 //!   it ([`take_for`], `crate::cargo::console`), shipping uses it up, cancelling refunds it.
-// shortcut: the omen coupon does not curse (no `/datum/component/omen` heart attack yet), no NTOS
-// Coupon Master codes.
+// shortcut: the omen coupon does not curse its finder: `/datum/component/omen` (and the heart
+// attack of a second omen) is not ported, docs/parity/effects/misc-effects.md; codes come from the
+// NTOS Coupon Master, docs/parity/comms/ntos-apps.md.
 
 use bevy::prelude::*;
 use ss13_mapload::cargo::COUPON;
