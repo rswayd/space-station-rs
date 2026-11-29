@@ -576,7 +576,10 @@ fn pet_commands_take_over_the_tree() {
     let spot = w.spawn(TilePos::new(7, 7, 1)).id();
     bb.set(Key::ActivePetCommand, Value::Pet(PetCommand::Move));
     bb.set(Key::PetTarget, Value::Entity(spot));
-    tick(&mut w, &mut bb, &mut movement, 400);
+    // The lower root ran last: the observer abort takes a tick, the subtree the next one.
+    for i in 400..403 {
+        tick(&mut w, &mut bb, &mut movement, i);
+    }
     let order = movement.order.as_ref().expect("walks");
     assert_eq!(
         (order.target, order.min_dist),

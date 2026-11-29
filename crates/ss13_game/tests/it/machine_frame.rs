@@ -739,6 +739,11 @@ fn metastation_families() {
             Family::Ltsrbt => e.contains::<ss13_game::cargo::black_market::Ltsrbt>(),
             Family::Experimentor => e.contains::<ss13_game::science::experimentor::Experimentor>(),
             Family::RdServer => e.contains::<ss13_game::science::points::ResearchServer>(),
+            Family::MechBay => {
+                e.contains::<ss13_game::mecha::bay::MechBayPort>()
+                    || e.contains::<ss13_game::mecha::bay::MechBayConsole>()
+            }
+            Family::MechFab => e.contains::<ss13_game::mecha::fab::MechFab>(),
         };
         assert!(live, "{fam:?}: {} has its live state", def.build_path);
         println!("{fam:?}: {path} -> {board} -> {}", def.build_path);

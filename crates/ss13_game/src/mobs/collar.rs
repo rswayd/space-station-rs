@@ -18,7 +18,6 @@ use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::mobs::MobDef;
 use ss13_mapload::{DmItem, DmName};
-use ss13_shared::chat::Span;
 use ss13_tgui::prompt::{Ask, PromptAnswer, PromptAnswered, PromptKind, ask_world};
 
 use super::BasicMob;
