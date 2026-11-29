@@ -106,7 +106,7 @@
 Горючий предмет или структура от огня получает компонент горения: горит, получает урон, может сгореть в пепел; на горящем человеке одежда повреждается и сгорает (`burn_clothing`). Перенесено из ../atmos/fire.md.
 
 - **Код:** [`/datum/component/burning`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/burning.dm#L8), [`proc/burn_clothing()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/living/carbon/human/human_defense.dm#L674)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/fire.rs` (`Burning`): горят только структуры и машины; предметы и одежда не горят (предметы в духовке и на сковороде только получают урон `fire_act` до пепла, `crate::cooking::scorch`)
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/fire.rs` (`Burning`): горят только структуры и машины; предметы и одежда не горят (предметы в духовке и на сковороде только получают урон `fire_act` до пепла, `crate::cooking::scorch`); перенесено из ../service/religion.md: поджигание горючих предметов горячим предметом (`burn_on_item_ignition`) и проклятие сжёгшего библию (`curse_heathen`: `/datum/component/omen/bible`, при повторном — гиб) — омены (`/datum/component/omen`) не портированы
 
 ### Заморозка предметов
 Конденсация пара при очень низкой температуре (`freeze_turf`) замораживает предметы на тайле: элемент `frozen` (синий оттенок, ломкость). Перенесено из ../atmos/reactions.md.

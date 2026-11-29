@@ -558,6 +558,12 @@ fn hit(world: &mut World, e: Entity, p: &Projectile, name: &str, target: Entity)
     if crate::devices::hand_items::harmless_kiss(world, e, p, target) {
         return;
     }
+    // A bible in suit storage takes the bullet (`bullet_intercepting`, `COMSIG_PROJECTILE_PREHIT`).
+    if world.get::<Health>(target).is_some()
+        && crate::service::bible_intercepts(world, target, &p.data.armor_flag, name)
+    {
+        return;
+    }
     let bolt = world.get::<crate::spells::MagicBolt>(e).copied();
     if let Some(bolt) = &bolt
         && crate::spells::effects::bolt_blocked(world, bolt, e, target)

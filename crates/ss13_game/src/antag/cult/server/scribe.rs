@@ -410,7 +410,7 @@ pub(super) fn finish_erase(world: &mut World, mob: Entity, action: &DoAfter) {
     delete_rune(world, rune);
 }
 
-pub(super) fn delete_rune(world: &mut World, rune: Entity) {
+pub fn delete_rune(world: &mut World, rune: Entity) {
     if let Some(barrier) = world.get::<Rune>(rune).and_then(|r| r.barrier)
         && world.get_entity(barrier).is_ok()
     {

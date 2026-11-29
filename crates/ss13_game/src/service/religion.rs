@@ -16,24 +16,29 @@
 //!   weapon. Antimagic of the rods is `crate::spells::item_antimagic`.
 //! - The armaments beacon gives a holy role one of [`HOLY_ARMOR_KITS`] (the station's choice
 //!   once made) on its tile and is used up.
-//! - The bible: the high priest picks its skin once; on a chapel floor with no altar of the gods
-//!   anywhere it unpacks into one in 15 s; it copies itself onto another bible.
+//! - The bible: the high priest picks its skin once (the clown bibles make them clumsy with a
+//!   clown mask, Insulationism gives fake insuls); on a chapel floor with no altar of the gods
+//!   anywhere it unpacks into one in 15 s; it copies itself onto another bible. Worn in suit
+//!   storage it takes one bullet in two percent of hits ([`bible_intercepts`]). The syndicate
+//!   tome makes its first reader a priest (and bites), is a plain weapon in combat mode and,
+//!   like the null rods, clears cult and heretic runes.
 //! - The altar of the gods with a bible: without a sect the high priest picks one ([`Sect`]);
 //!   with one the favor is shown and a priest invokes a rite ([`Rite`]): the invocations are
 //!   said over `ritual_length`, then the effect, then the favor is paid. Other items on the altar
 //!   are sacrifices the sect may want (the machine god's charged cells, the pyre god's lit
-//!   candles). The sect recolors every altar.
-//! - Sects change the bible's blessing: the machine god charges cyborgs and refuses flesh, the
-//!   greedy god heals 30 for 50 credits from the priest's account.
-//! - The punished ([`super::burden`]), festival ([`super::festival`]), dream
-//!   ([`super::dream_sect`]) and sparring ([`super::sparring`]) gods live in their own modules;
-//!   this one dispatches to them.
+//!   candles, the maintenance god's organic slurry). The sect recolors every altar.
+//! - Sects change the bible's blessing: the machine god charges cyborgs and ethereals and
+//!   repairs the robotic bodypart aimed at, refusing flesh; the greedy god heals 30 for 50
+//!   credits from the priest's account; the other gods (and none) refuse robotic bodies.
+//! - The punished ([`super::burden`]), maintenance ([`super::maint_sect`]), festival
+//!   ([`super::festival`]), dream ([`super::dream_sect`]) and sparring ([`super::sparring`])
+//!   gods live in their own modules; this one dispatches to them.
 //!
 //! The windows are list prompts, not tgui's `ReligiousTool`.
-// shortcut: no maintenance sect (BandaStation already hides the honorbound one). No blazing star (no holy
-// arrows), no candle lighting (only immortal candles count as lit), no robotic limbs or
-// ethereal stomachs for the machine god, no holy faction, no supply pod for the beacon, no
-// examine lines, no admin sect reset.
+// shortcut: no holy faction, no supply pod for the beacon, no examine lines, no admin sect
+// reset. Burning a bible curses nobody (no omens, no `burn_on_item_ignition`), candles cannot
+// be lit (only immortal candles count as lit), the null rod forms and their bane against
+// spirits are partial (see `docs/parity/service/religion.md`).
 
 use bevy::prelude::*;
 use ss13_chat::server::say_message;
@@ -68,6 +73,9 @@ const ALTAR_OF_GODS: &str = "/obj/structure/altar/of_gods";
 const HOLY_BEACON: &str = "/obj/item/choice_beacon/holy";
 const CANDLE: &str = "/obj/item/flashlight/flare/candle";
 const INFINITE_CANDLE: &str = "/obj/item/flashlight/flare/candle/infinite";
+const DIVINE_BOW: &str = "/obj/item/gun/ballistic/bow/divine";
+const HOLY_ARROW: &str = "/obj/item/ammo_casing/arrow/holy";
+const BLAZING_ARROW: &str = "/obj/item/ammo_casing/arrow/holy/blazing";
 const GREED_VENDOR: &str = "/obj/machinery/vending/custom/greed";
 const CELL: &str = "/obj/item/stock_parts/power_store";
 const CHAPEL: &str = "/area/station/service/chapel";
@@ -91,6 +99,16 @@ const SUPERMATTER: &str = "sound/effects/supermatter.ogg";
 const CASH_REGISTER: &str = "sound/effects/cashregister.ogg";
 const BUZZ: &str = "sound/machines/buzz/buzz-sigh.ogg";
 const BANG: &str = "sound/effects/bang.ogg";
+const SNAP: &str = "sound/effects/snap.ogg";
+const SYNTH_YES: &str = "sound/machines/synth/synth_yes.ogg";
+/// The bible's `bullet_intercepting` `block_chance` (the default), percent.
+const BIBLE_BLOCK_CHANCE: f32 = 2.0;
+const MAGIC_BLOCK_HOLY: &str = "sound/effects/magic/magic_block_holy.ogg";
+const PAPER_STACK: &str = "/obj/structure/fluff/paper/stack";
+const CLOWN_MASK: &str = "/obj/item/clothing/mask/gas/clown_hat";
+const FAKE_INSULS: &str = "/obj/item/clothing/gloves/color/fyellow";
+/// `GLOB.bible_icon_state = "shot"`: [`Religion::bible_skin`] past [`BIBLE_SKINS`].
+pub const SHOT_SKIN: usize = BIBLE_SKINS.len();
 /// `DEFAULT_SMACK_CHANCE`, percent.
 const DEFAULT_SMACK_CHANCE: f32 = 60.0;
 
@@ -137,6 +155,7 @@ pub enum Sect {
     Pyre,
     Greed,
     Burden,
+    Maintenance,
     Spar,
     Music,
     Dreams,
@@ -155,12 +174,13 @@ pub struct SectDef {
 }
 
 impl Sect {
-    pub const ALL: [Sect; 8] = [
+    pub const ALL: [Sect; 9] = [
         Sect::Puritanism,
         Sect::Mechanical,
         Sect::Pyre,
         Sect::Greed,
         Sect::Burden,
+        Sect::Maintenance,
         Sect::Spar,
         Sect::Music,
         Sect::Dreams,
@@ -222,6 +242,21 @@ impl Sect {
                 altar_icon_state: Some("convertaltar-burden"),
                 smack_chance: 0.0,
                 rites: &[Rite::NullrodTransformation],
+            },
+            Sect::Maintenance => &SectDef {
+                name: "Maintenance God",
+                quote: "Your kingdom in the darkness.",
+                desc: "Sacrifice the organic slurry created from rats dipped in welding fuel to \
+                       gain favor. Exchange favor to adapt to the maintenance shafts.",
+                max_favor: 1000.0,
+                altar_icon_state: Some("convertaltar-maint"),
+                smack_chance: DEFAULT_SMACK_CHANCE,
+                rites: &[
+                    Rite::MaintAdaptation,
+                    Rite::AdaptedEyes,
+                    Rite::AdaptedFood,
+                    Rite::RitualTotem,
+                ],
             },
             // shortcut: no "Become Tenacious" (no movespeed modifiers for crawling yet).
             Sect::Spar => &SectDef {
@@ -287,6 +322,8 @@ pub enum Rite {
     Fireproof,
     BurningSacrifice,
     InfiniteCandle,
+    /// The pyre god's bonus rite for the divine bow (`sect_nullrod_bonus`).
+    BlazingStar,
     CustomVending,
     NullrodTransformation,
     SparringContract,
@@ -300,6 +337,10 @@ pub enum Rite {
     DreamPortent,
     DreamProtection,
     SlumberParty,
+    MaintAdaptation,
+    AdaptedEyes,
+    AdaptedFood,
+    RitualTotem,
 }
 
 /// `/datum/religion_rites` defaults: 10 s, no invocations, free, reusable.
@@ -440,6 +481,23 @@ impl Rite {
                 money_cost: 0,
                 one_time: false,
             },
+            Rite::BlazingStar => rite_def! {
+                name: "Blazing Star",
+                desc: "Enchants a holy arrow to set someone on fire on hit, or if the victim is \
+                       already on fire... note, this consumes the arrow.",
+                length: 15.0,
+                invocations: &[
+                    "Чтобы защитить Вечно-Горящую свечу ...",
+                    "... даруй этому слабому болту своё благословение ...",
+                    "... пусть горит он ярко ...",
+                ],
+                invoke_msg: Some("... зажгись, пылающая звезда!"),
+                favor_cost: 1500.0,
+                ..BASE_RITE
+            },
+            Rite::MaintAdaptation | Rite::AdaptedEyes | Rite::AdaptedFood | Rite::RitualTotem => {
+                super::maint_sect::rite_def(self)
+            }
             Rite::CustomVending => &RiteDef {
                 name: "Purchase Personal Vending Machine",
                 desc: "Summons a custom vending machine. You can use it to sell MANY items!",
@@ -616,9 +674,13 @@ impl Religion {
         };
         let own = sect.def().rites;
         let deaconize = (!own.contains(&Rite::DeaconizeDreamers)).then_some(Rite::Deaconize);
+        // `sect_nullrod_bonus`: the pyre god with the divine bow as the holy weapon.
+        let bonus = (sect == Sect::Pyre && self.holy_weapon.as_deref() == Some(DIVINE_BOW))
+            .then_some(Rite::BlazingStar);
         own.iter()
             .copied()
             .chain(deaconize)
+            .chain(bonus)
             .filter(|r| !self.used_rites.contains(r))
             .collect()
     }
@@ -726,6 +788,12 @@ pub(super) fn religion_mut(world: &mut World) -> Mut<'_, Religion> {
 pub fn deity(world: &World, bible: Option<Entity>) -> String {
     if let Some(d) = bible.and_then(|b| world.get::<BibleDeity>(b)) {
         return d.0.clone();
+    }
+    // `/obj/item/book/bible/syndicate`'s own `deity_name`.
+    if let Some(b) = bible
+        && is_under(&item_path(world, b), SYNDICATE_BIBLE)
+    {
+        return "The Syndicate".to_owned();
     }
     let station = religion(world).deity;
     if station.is_empty() {
@@ -1117,9 +1185,109 @@ fn on_conversion(world: &mut World, mob: Entity, sect: Sect) {
 // ---------------------------------------------------------------------------------------------
 // Items: the null rod, the armaments beacon, the bible's skin
 
+/// The syndicate tome's one `uses` is spent.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TomeRead;
+
+/// `/obj/item/book/bible/syndicate/attack_self`: once, a human reading it becomes a priest and
+/// is bitten (5 brute on the active hand).
+fn read_tome(world: &mut World, client: Entity, mob: Entity, tome: Entity) -> bool {
+    if world.get::<TomeRead>(tome).is_some() || !is_human(world, mob) {
+        return false;
+    }
+    world.entity_mut(mob).insert(HolyRole::Priest);
+    world.entity_mut(tome).insert(TomeRead);
+    tell(
+        world,
+        client,
+        Span::BoldWarning,
+        "You try to open the book AND IT BITES YOU!",
+    );
+    sound_at(world, tome, SNAP, 50.0, true);
+    let hand = world.get::<Inventory>(mob).map_or(0, |i| i.active);
+    let zone = if hand == 0 {
+        BodyZone::LArm
+    } else {
+        BodyZone::RArm
+    };
+    if let (Some(mut health), Some(&stat)) =
+        (world.get::<Health>(mob).cloned(), world.get::<Stat>(mob))
+    {
+        let mut new_stat = stat;
+        crate::health::apply_damage_zone(
+            &mut health,
+            &mut new_stat,
+            zone,
+            crate::health::DamageType::Brute,
+            5.0,
+        );
+        world.entity_mut(mob).insert(health);
+        if new_stat != stat {
+            world.entity_mut(mob).insert(new_stat);
+        }
+    }
+    tell(
+        world,
+        client,
+        Span::Notice,
+        "Your name appears on the inside cover, in blood.",
+    );
+    true
+}
+
+/// The `effect_remover` of the null rods (`nullrod_core`) and the syndicate tome: a cult or
+/// heretic rune hit with one is gone, the item's line forcesaid. True when it was such a rune.
+fn clear_rune(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    target: Entity,
+) -> bool {
+    let path = item_path(world, held);
+    let line = if is_under(&path, NULLROD) {
+        "BEGONE FOUL MAGIKS!!"
+    } else if is_under(&path, SYNDICATE_BIBLE) {
+        "ПРОЧЬ ЗЛАЯ СКВЕРНА!!"
+    } else {
+        return false;
+    };
+    let cult = world
+        .get::<crate::antag::cult::server::Rune>(target)
+        .is_some();
+    if !cult
+        && world
+            .get::<crate::antag::heretic::server::TransmutationRune>(target)
+            .is_none()
+    {
+        return false;
+    }
+    say(world, mob, line);
+    let (rune, item) = (name_of(world, target), name_of(world, held));
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("You disrupt the magic of the {rune} with the {item}."),
+    );
+    if cult {
+        crate::antag::cult::server::delete_rune(world, target);
+    } else {
+        let pos = world.get::<TilePos>(target).copied();
+        world.despawn(target);
+        if let Some(pos) = pos {
+            crate::construction::tile_changed(world, pos);
+        }
+    }
+    true
+}
+
 /// `attack_self` of the null rod's picker, the armaments beacon and the bible's skin menu.
 pub(super) fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity) -> bool {
     let path = item_path(world, item);
+    if is_under(&path, SYNDICATE_BIBLE) {
+        return read_tome(world, client, mob, item);
+    }
     if path == NULLROD && religion(world).holy_weapon.is_none() {
         let mut variants: Vec<(String, &'static str)> = NULLROD_VARIANTS
             .into_iter()
@@ -1241,11 +1409,126 @@ fn consume_beacon(world: &mut World, mob: Entity, beacon: Entity, kit: &str) {
     world.despawn(beacon);
 }
 
+/// `bible/attack_self`'s gifts of a skin: the clown bibles make the picker clumsy and give a clown
+/// mask (when the mask slot is free), Insulationism a pair of "insuls" that barely insulate.
+fn skin_boons(world: &mut World, mob: Entity, state: &str) {
+    use ss13_shared::protocol::InventorySlot;
+    let (path, slot) = match state {
+        "honk1" | "honk2" => {
+            crate::genetics::make_clown_clumsy(world, mob);
+            (CLOWN_MASK, InventorySlot::Mask)
+        }
+        "insuls" => (FAKE_INSULS, InventorySlot::Gloves),
+        _ => return,
+    };
+    let Some(inventory) = world.get::<Inventory>(mob).cloned() else {
+        return;
+    };
+    let Some(item) = crate::construction::spawn_detached(world, path) else {
+        warn!("religion: no {path} prototype (rerun `ss13-mapload convert`)");
+        return;
+    };
+    if state == "insuls" {
+        rename(world, item, "insuls");
+        if let Some(mut dm) = world.get_mut::<DmName>(item) {
+            "A mere copy of the true insuls.".clone_into(&mut dm.desc);
+        }
+        if let Some(mut clothing) = world.get_mut::<DmClothing>(item) {
+            clothing.siemens_coefficient = 0.99999;
+        }
+    }
+    world.entity_mut(item).insert(Networked);
+    if inventory.slot(slot).is_some() {
+        // `equip_to_slot_or_del` drops the mask; the gloves (`equip_to_slot`) land at the feet
+        // instead of replacing worn ones.
+        if slot == InventorySlot::Mask {
+            world.despawn(item);
+        } else if let Some(&pos) = world.get::<TilePos>(mob) {
+            crate::inventory::put_down(world, item, pos);
+        }
+        return;
+    }
+    world.entity_mut(item).insert(CarriedBy(mob));
+    if let Some(mut inventory) = world.get_mut::<Inventory>(mob) {
+        *inventory.slot_mut(slot) = Some(item);
+    }
+    crate::inventory::refresh_look(world, mob);
+}
+
+/// Marks a bible that already took its bullet (`bullet_intercepting`'s one `block_charges`).
+#[derive(Component)]
+pub struct PuncturedBible;
+
+/// The `bullet_intercepting` of a bible worn in suit storage (2%, `BULLET` only, one charge) and
+/// `on_intercepted_bullet`: the bible takes the bullet, the wearer is blessed, pages fly and the
+/// bible is punctured (its storage spilled); the first such bible is the religion's symbol when
+/// no skin was picked. True when the hit is stopped (`PROJECTILE_INTERRUPT_HIT`).
+pub fn bible_intercepts(world: &mut World, victim: Entity, armor_flag: &str, bullet: &str) -> bool {
+    if armor_flag != "bullet" || world.get::<Stat>(victim).is_none_or(|s| *s == Stat::Dead) {
+        return false;
+    }
+    let Some(bible) = world.get::<Inventory>(victim).and_then(|i| i.suit_storage) else {
+        return false;
+    };
+    if !is_under(&item_path(world, bible), BIBLE) || world.get::<PuncturedBible>(bible).is_some() {
+        return false;
+    }
+    if !world
+        .resource_mut::<crate::combat::CombatRng>()
+        .chance(BIBLE_BLOCK_CHANCE)
+    {
+        return false;
+    }
+    world.entity_mut(bible).insert(PuncturedBible);
+    crate::mood::add_event(world, victim, "blessing", &super::library::BLESSING);
+    sound_at(world, victim, MAGIC_BLOCK_HOLY, 50.0, true);
+    let (bible_name, victim_name) = (name_of(world, bible), name_of(world, victim));
+    say_around(
+        world,
+        victim,
+        Span::Warning,
+        format!(
+            "{} takes {bullet} in {victim_name}'s place!",
+            ss13_shared::capitalize(&bible_name)
+        ),
+        &[],
+    );
+    let pos = world.get::<TilePos>(victim).copied();
+    if let Some(pos) = pos
+        && let Some(pages) = crate::construction::spawn_obj(world, PAPER_STACK, pos)
+    {
+        let dir = ss13_shared::Dir::DMI_ORDER
+            [world.resource_mut::<crate::combat::CombatRng>().range(0, 7) as usize];
+        world.entity_mut(pages).insert(ss13_shared::Facing(dir));
+    }
+    rename(world, bible, "punctured bible");
+    if let Some(mut dm) = world.get_mut::<DmName>(bible) {
+        "A memento of good luck, or perhaps divine intervention?".clone_into(&mut dm.desc);
+    }
+    if let Some(icon) = world.get::<DmAtom>(bible).map(|a| a.icon.clone()) {
+        set_icon_state(world, bible, &icon, "shot");
+    }
+    if let Some(mut inventory) = world.get_mut::<Inventory>(victim) {
+        inventory.set_changed();
+    }
+    if religion(world).bible_skin.is_none() {
+        religion_mut(world).bible_skin = Some(SHOT_SKIN);
+    }
+    if let Some(pos) = pos
+        && world.get::<crate::storage::Storage>(bible).is_some()
+    {
+        crate::storage::remove_all(world, bible, pos);
+        world.entity_mut(bible).remove::<crate::storage::Storage>();
+    }
+    true
+}
+
 /// `bookmanagement/print_bible`: a printed bible takes the station's skin, name and deity once
 /// the chaplain chose a skin (`GLOB.bible_icon_state`).
 pub(super) fn dress_printed_bible(world: &mut World, bible: Entity) {
     let station = religion(world);
-    let Some(skin) = station.bible_skin else {
+    // A shot bible sets no `GLOB.bible_inhand_icon_state`: printing needs both.
+    let Some(skin) = station.bible_skin.filter(|&s| s != SHOT_SKIN) else {
         return;
     };
     set_bible_skin(world, bible, skin);
@@ -1254,13 +1537,19 @@ pub(super) fn dress_printed_bible(world: &mut World, bible: Entity) {
 }
 
 fn set_bible_skin(world: &mut World, bible: Entity, skin: usize) {
-    let Some(&(_, state, inhand)) = BIBLE_SKINS.get(skin) else {
+    let (state, inhand) = if skin == SHOT_SKIN {
+        ("shot", None)
+    } else if let Some(&(_, state, inhand)) = BIBLE_SKINS.get(skin) {
+        (state, Some(inhand))
+    } else {
         return;
     };
     if let Some(icon) = world.get::<DmAtom>(bible).map(|a| a.icon.clone()) {
         set_icon_state(world, bible, &icon, state);
     }
-    if let Some(mut item) = world.get_mut::<DmItem>(bible) {
+    if let Some(inhand) = inhand
+        && let Some(mut item) = world.get_mut::<DmItem>(bible)
+    {
         inhand.clone_into(&mut item.inhand_icon_state);
     }
     if let Some(holder) = world.get::<CarriedBy>(bible).map(|c| c.0)
@@ -1364,6 +1653,7 @@ pub(super) fn answer(
             {
                 set_bible_skin(world, bible, i);
                 religion_mut(world).bible_skin = Some(i);
+                skin_boons(world, actor, BIBLE_SKINS[i].1);
             }
         }
         ReligionAsk::Sect { altar } => {
@@ -1429,12 +1719,17 @@ pub(super) fn item_interaction(
     held: Entity,
     target: Entity,
 ) -> bool {
+    if clear_rune(world, client, mob, held, target) {
+        return true;
+    }
     if !is_altar(world, target) {
-        // `portable_song_tuning`: a bible on an empowered instrument offers its song rites.
+        // `portable_song_tuning`: a bible on an empowered instrument offers its song rites; the
+        // ritual totem offers every rite (`RELIGION_TOOL_INVOKE`).
         if is_under(&item_path(world, held), BIBLE)
-            && world
+            && (world
                 .get::<super::festival::PortableAltar>(target)
                 .is_some()
+                || super::maint_sect::is_totem(world, target))
         {
             open_tool(world, client, mob, target);
             return true;
@@ -1454,7 +1749,7 @@ fn open_tool(world: &mut World, client: Entity, mob: Entity, altar: Entity) {
     let deity = glob_deity(world);
     let portable = world.get::<super::festival::PortableAltar>(altar).is_some();
     let Some(sect) = station.sect else {
-        if portable {
+        if portable || super::maint_sect::is_totem(world, altar) {
             return;
         }
         let names = Sect::ALL.iter().map(|s| s.def().name.to_owned()).collect();
@@ -1568,6 +1863,7 @@ fn sacrifice(world: &mut World, client: Entity, mob: Entity, item: Entity) -> bo
     let wanted = match sect {
         Sect::Mechanical => is_under(&path, CELL),
         Sect::Pyre => is_under(&path, CANDLE),
+        Sect::Maintenance => is_under(&path, super::maint_sect::REAGENT_CONTAINER),
         _ => false,
     };
     if !wanted {
@@ -1629,6 +1925,7 @@ fn sacrifice(world: &mut World, client: Entity, mob: Entity, item: Entity) -> bo
             religion_mut(world).adjust_favor(40.0);
             world.despawn(item);
         }
+        Sect::Maintenance => super::maint_sect::sacrifice(world, client, item, &deity),
         _ => {}
     }
     true
@@ -1961,6 +2258,31 @@ fn rite_target(
             Some(Some(corpse))
         }
         Rite::MachineBlessing | Rite::InfiniteCandle | Rite::CustomVending => Some(None),
+        Rite::BlazingStar => {
+            let pos = altar_pos(world, altar).or_else(|| crate::chem::map_pos(world, altar))?;
+            let arrow = world
+                .resource::<SpatialIndex>()
+                .on_tile(pos)
+                .iter()
+                .copied()
+                .find(|&e| {
+                    let path = item_path(world, e);
+                    is_under(&path, HOLY_ARROW) && !is_under(&path, BLAZING_ARROW)
+                });
+            if arrow.is_none() {
+                let what = name_of(world, altar);
+                tell_mob(
+                    world,
+                    user,
+                    Span::Warning,
+                    format!("You need to place a holy arrow on {what} to do this!"),
+                );
+            }
+            Some(Some(arrow?))
+        }
+        Rite::MaintAdaptation | Rite::AdaptedEyes | Rite::AdaptedFood | Rite::RitualTotem => {
+            super::maint_sect::rite_target(world, user, altar, rite)
+        }
         Rite::NullrodTransformation => super::burden::rite_target(world, user, altar),
         Rite::SparringContract | Rite::CeremonialWeapon | Rite::Unbreakable => {
             super::sparring::rite_target(world, user, altar, rite)
@@ -2292,6 +2614,30 @@ fn invoke_effect(world: &mut World, user: Entity, state: PerformingRite) -> bool
             crate::health::gib(world, corpse);
             true
         }
+        Rite::BlazingStar => {
+            let Some(arrow) = state
+                .target
+                .filter(|&a| world.get::<TilePos>(a) == Some(&pos))
+            else {
+                tell_mob(world, user, Span::Warning, "Your target left the altar!");
+                return false;
+            };
+            let name = name_of(world, arrow);
+            say_around(
+                world,
+                arrow,
+                Span::Notice,
+                format!("{name} is blessed by holy fire!"),
+                &[],
+            );
+            sound_at(world, altar, PRAY, 50.0, true);
+            crate::construction::spawn_obj(world, BLAZING_ARROW, pos);
+            world.despawn(arrow);
+            true
+        }
+        Rite::MaintAdaptation | Rite::AdaptedEyes | Rite::AdaptedFood | Rite::RitualTotem => {
+            super::maint_sect::invoke_effect(world, user, state, pos)
+        }
         Rite::InfiniteCandle => {
             for _ in 0..5 {
                 crate::construction::spawn_obj(world, INFINITE_CANDLE, pos);
@@ -2386,6 +2732,92 @@ pub(super) fn heal_hurt_parts(world: &mut World, target: Entity, amount: f32) ->
     true
 }
 
+/// Whether any attached bodypart of `mob` is robotic (`IS_ROBOTIC_LIMB`).
+pub(super) fn has_robotic_limb(world: &World, mob: Entity) -> bool {
+    world
+        .get::<crate::medical::wounds::Limbs>(mob)
+        .is_some_and(|l| l.parts.iter().any(|p| p.robotic && !p.missing))
+}
+
+/// `mechanical/sect_bless` of a human: an ethereal stomach is charged, the robotic bodypart in the
+/// priest's selected zone repaired by 5 brute and 5 burn; a fleshy one alone is refused.
+fn machine_bless(world: &mut World, user: Entity, target: Entity, deity: &str) -> Blessing {
+    let charged = crate::power::ethereal::stomach(world, target).is_some_and(|stomach| {
+        if let Some(mut cell) = world.get_mut::<crate::power::ethereal::EtherealStomach>(stomach) {
+            cell.adjust_charge(0.06 * STANDARD_CELL_CHARGE);
+        }
+        true
+    });
+    let zone = world
+        .get::<crate::health::ZoneSelected>(user)
+        .copied()
+        .unwrap_or_default()
+        .0
+        .check_zone();
+    let robotic = world
+        .get::<crate::medical::wounds::Limbs>(target)
+        .is_some_and(|l| l.limb(zone).robotic && !l.limb(zone).missing);
+    let (name, user_name) = (name_of(world, target), name_of(world, user));
+    if !robotic {
+        if !charged {
+            tell_mob(
+                world,
+                user,
+                Span::Warning,
+                format!("{deity} scoffs at the idea of healing such fleshy matter!"),
+            );
+            return Blessing::Ignored;
+        }
+        say_around(
+            world,
+            target,
+            Span::Notice,
+            format!("{user_name} charges {name} with the power of {deity}!"),
+            &[],
+        );
+        tell_mob(
+            world,
+            target,
+            Span::BoldNotice,
+            format!("You feel charged by the power of {deity}!"),
+        );
+        crate::mood::add_event(world, target, "blessing", &super::library::BLESSING);
+        sound_at(world, user, SYNTH_YES, 25.0, true);
+        return Blessing::Success;
+    }
+    if let Some(mut health) = world.get::<Health>(target).cloned() {
+        health.heal_zone(zone, 5.0, 5.0);
+        let mut stat = world.get::<Stat>(target).copied().unwrap_or_default();
+        let before = stat;
+        crate::health::update_stat(&health, &mut stat);
+        world.entity_mut(target).insert(health);
+        if stat != before {
+            world.entity_mut(target).insert(stat);
+        }
+    }
+    let verb = if charged {
+        "repairs and charges"
+    } else {
+        "repairs"
+    };
+    say_around(
+        world,
+        target,
+        Span::Notice,
+        format!("{user_name} {verb} {name} with the power of {deity}!"),
+        &[],
+    );
+    tell_mob(
+        world,
+        target,
+        Span::BoldNotice,
+        format!("The inner machinations of {deity} {verb} you!"),
+    );
+    sound_at(world, user, BANG, 25.0, true);
+    crate::mood::add_event(world, target, "blessing", &super::library::BLESSING);
+    Blessing::Success
+}
+
 /// The sect's `sect_bless`; `None` leaves it to the bible's own blessing.
 pub(super) fn sect_bless(world: &mut World, user: Entity, target: Entity) -> Option<Blessing> {
     let sect = religion(world).sect?;
@@ -2395,13 +2827,18 @@ pub(super) fn sect_bless(world: &mut World, user: Entity, target: Entity) -> Opt
         Sect::Puritanism | Sect::Pyre | Sect::Spar | Sect::Music => None,
         Sect::Burden => Some(super::burden::sect_bless(world, user, target)),
         Sect::Dreams => Some(super::dream_sect::sect_bless(world, user, target)),
+        Sect::Maintenance => Some(super::maint_sect::sect_bless(world, user, target)),
         Sect::Mechanical => {
+            let mut amount = 0.05 * STANDARD_CELL_CHARGE;
+            if holy_role(world, target) == Some(HolyRole::HighPriest) {
+                amount *= 2.0;
+            }
             // tg adds over the cell's capacity; the cell is meant to fill up.
             let charged = world
                 .get_mut::<crate::silicon::cyborg::Cyborg>(target)
                 .map(|mut borg| {
                     let max = borg.max_charge;
-                    borg.charge = (borg.charge + 0.05 * STANDARD_CELL_CHARGE).min(max);
+                    borg.charge = (borg.charge + amount).min(max);
                 })
                 .is_some();
             if charged {
@@ -2425,13 +2862,7 @@ pub(super) fn sect_bless(world: &mut World, user: Entity, target: Entity) -> Opt
             if !is_human(world, target) {
                 return Some(Blessing::Failed);
             }
-            tell_mob(
-                world,
-                user,
-                Span::Warning,
-                format!("{deity} scoffs at the idea of healing such fleshy matter!"),
-            );
-            Some(Blessing::Ignored)
+            Some(machine_bless(world, user, target, &deity))
         }
         Sect::Greed => {
             if !is_human(world, target) {
@@ -2493,7 +2924,7 @@ pub(super) fn sect_dead_bless(world: &mut World, user: Entity, target: Entity) -
 
 /// `interact_with_atom` on a floor: in the chapel with no altar of the gods anywhere the bible
 /// unpacks into one; elsewhere "floor smacked!". True when `target` is a floor.
-// shortcut: no cult rune revealing.
+// shortcut: no cult rune revealing (cult runes cannot be concealed yet).
 pub(super) fn bible_on_floor(
     world: &mut World,
     client: Entity,
@@ -2572,6 +3003,135 @@ pub(super) fn bible_on_bible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bible_in_suit_storage_takes_one_bullet() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        // The first `prob(2)` of this seed passes.
+        world.insert_resource(crate::combat::CombatRng(29));
+        let bible = world
+            .spawn(DmItem {
+                path: BIBLE.into(),
+                ..Default::default()
+            })
+            .id();
+        let victim = world
+            .spawn((
+                Stat::Conscious,
+                Inventory {
+                    suit_storage: Some(bible),
+                    ..Default::default()
+                },
+            ))
+            .id();
+        assert!(!bible_intercepts(&mut world, victim, "laser", "the beam"));
+        assert!(bible_intercepts(&mut world, victim, "bullet", "the bullet"));
+        assert!(world.get::<PuncturedBible>(bible).is_some());
+        assert_eq!(religion(&world).bible_skin, Some(SHOT_SKIN));
+        // One `block_charges`: the punctured bible stops nothing more.
+        world.insert_resource(crate::combat::CombatRng(29));
+        assert!(!bible_intercepts(
+            &mut world,
+            victim,
+            "bullet",
+            "the bullet"
+        ));
+    }
+
+    #[test]
+    fn the_divine_bow_unlocks_blazing_star_for_the_pyre_god() {
+        let mut r = Religion {
+            sect: Some(Sect::Pyre),
+            ..Default::default()
+        };
+        assert!(!r.rites().contains(&Rite::BlazingStar));
+        r.holy_weapon = Some(DIVINE_BOW.into());
+        assert_eq!(r.rites().last(), Some(&Rite::BlazingStar));
+        r.sect = Some(Sect::Greed);
+        assert!(!r.rites().contains(&Rite::BlazingStar));
+        assert_eq!(Rite::BlazingStar.def().favor_cost, 1500.0);
+        assert_eq!(Rite::BlazingStar.steps(), 3);
+    }
+
+    #[test]
+    fn the_maintenance_god_offers_its_four_rites() {
+        let r = Religion {
+            sect: Some(Sect::Maintenance),
+            ..Default::default()
+        };
+        assert_eq!(
+            r.rites(),
+            [
+                Rite::MaintAdaptation,
+                Rite::AdaptedEyes,
+                Rite::AdaptedFood,
+                Rite::RitualTotem,
+                Rite::Deaconize
+            ]
+        );
+        let costs: Vec<f32> = r.rites()[..4].iter().map(|r| r.def().favor_cost).collect();
+        assert_eq!(costs, [150.0, 300.0, 5.0, 100.0]);
+        assert_eq!(Rite::MaintAdaptation.steps(), 3);
+        assert_eq!(Rite::AdaptedFood.def().length, 5.0);
+        assert_eq!(Rite::RitualTotem.def().name, "Create Ritual Totem");
+        assert_eq!(
+            Sect::Maintenance.def().altar_icon_state,
+            Some("convertaltar-maint")
+        );
+    }
+
+    #[test]
+    fn the_maintenance_adapted_never_lose_addiction_points() {
+        use crate::addictions::{Addiction, Addictions, add_points, process_addiction};
+        let mut world = World::new();
+        let adapted = world.spawn(super::super::MaintAdapted).id();
+        let other = world.spawn_empty().id();
+        for mob in [adapted, other] {
+            add_points(&mut world, mob, Addiction::MaintenanceDrugs, 500.0);
+            process_addiction(&mut world, mob, Addiction::MaintenanceDrugs, 2.0);
+        }
+        let points = |w: &World, m| {
+            w.get::<Addictions>(m)
+                .unwrap()
+                .points(Addiction::MaintenanceDrugs)
+        };
+        assert_eq!(points(&world, adapted), 500.0);
+        assert!(points(&world, other) < 500.0);
+    }
+
+    #[test]
+    fn only_priests_lift_the_ritual_totem() {
+        let mut world = World::new();
+        let totem = world
+            .spawn(DmItem {
+                path: super::super::maint_sect::RITUAL_TOTEM.into(),
+                ..Default::default()
+            })
+            .id();
+        let layman = world.spawn_empty().id();
+        let deacon = world.spawn(HolyRole::Deacon).id();
+        let priest = world.spawn(HolyRole::Priest).id();
+        use super::super::maint_sect::totem_refuses_pickup;
+        assert!(totem_refuses_pickup(&mut world, layman, totem));
+        assert!(totem_refuses_pickup(&mut world, deacon, totem));
+        assert!(!totem_refuses_pickup(&mut world, priest, totem));
+        let rock = world.spawn(DmItem::default()).id();
+        assert!(!totem_refuses_pickup(&mut world, layman, rock));
+    }
+
+    #[test]
+    fn the_syndicate_tome_names_its_own_deity() {
+        let mut world = World::new();
+        let tome = world
+            .spawn(DmItem {
+                path: SYNDICATE_BIBLE.into(),
+                ..Default::default()
+            })
+            .id();
+        assert_eq!(deity(&world, Some(tome)), "The Syndicate");
+        assert_eq!(deity(&world, None), DEFAULT_DEITY);
+    }
 
     #[test]
     fn favor_stays_within_the_sect_limits() {

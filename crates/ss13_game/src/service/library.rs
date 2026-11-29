@@ -10,13 +10,16 @@
 //! - The bible in a holy hand (`super::religion::holy_role`) heals another living human (10
 //!   brute and 10 burn on each hurt bodypart, a `blessing` mood event, in the name of its deity)
 //!   40% of the time, or as the station's sect blesses, else beats them over the head (5 brain
-//!   damage without a helmet); others get burnt. It blesses the water (and unholy water) in a
+//!   damage without a helmet); others get burnt; a clumsy hand drops it on its own head half the
+//!   time (10 brute, 40 s unconscious). Worn in suit storage it may take a bullet
+//!   (`super::religion::bible_intercepts`). It blesses the water (and unholy water) in a
 //!   container into holy water. Its skins, the altar it unpacks into and the sects are
 //!   `super::religion`.
 //! - Pens on books, the archive and the library machines are `super::archive`.
 // shortcut: random bookcases stay empty (the archive is in memory, `super::archive`); no
-// carving or wiki manuals; bookcases cannot be built, wrenched or pried; the bible has no rune
-// revealing, dead blessings, clumsy fumbles or bullet blocking.
+// carving or wiki manuals; bookcases cannot be built, wrenched or pried; the bible reveals no
+// runes (cult runes cannot be concealed yet) and burning it curses nobody (no omens, no
+// `burn_on_item_ignition`).
 
 use std::collections::HashSet;
 
@@ -280,10 +283,14 @@ pub(super) fn item_interaction(
         return true;
     }
     let path = item_path(world, held);
-    if !is_under(&path, BIBLE) || is_under(&path, SYNDICATE_BIBLE) {
+    if !is_under(&path, BIBLE) {
         return false;
     }
     if world.get::<Health>(target).is_some() {
+        // `syndicate/attack`: in combat mode the tome is a plain weapon (`heal_mode = FALSE`).
+        if is_under(&path, SYNDICATE_BIBLE) && crate::medical::surgery::combat_mode(world, mob) {
+            return false;
+        }
         bible_attack(world, client, mob, held, target);
         return true;
     }
@@ -311,6 +318,22 @@ fn hurt(world: &mut World, mob: Entity, kind: DamageType, amount: f32) {
 
 /// `bible/attack` in heal mode.
 fn bible_attack(world: &mut World, client: Entity, user: Entity, bible: Entity, target: Entity) {
+    if crate::genetics::is_clumsy(world, user)
+        && world
+            .resource_mut::<crate::combat::CombatRng>()
+            .chance(50.0)
+    {
+        let bible_name = ss13_shared::capitalize(&name_of(world, bible));
+        tell(
+            world,
+            client,
+            Span::Danger,
+            format!("{bible_name} slips out of your hand and hits your head."),
+        );
+        hurt(world, user, DamageType::Brute, 10.0);
+        crate::status_effects::apply(world, user, crate::status_effects::Incap::Unconscious, 40.0);
+        return;
+    }
     if holy_role(world, user).is_none() {
         tell(
             world,
@@ -390,6 +413,21 @@ fn bless(world: &mut World, user: Entity, bible: Entity, target: Entity) -> Bles
         .is_none_or(|h| h.basic.is_some())
     {
         return Blessing::Failed;
+    }
+    // `bless`/`sect_bless`: robotic bodyparts are refused, so the heal only meets flesh.
+    if super::religion::has_robotic_limb(world, target) {
+        let text = if super::religion::religion(world).sect.is_some() {
+            format!(
+                "{} refuses to heal this metallic taint!",
+                super::religion::glob_deity(world)
+            )
+        } else {
+            "can't heal inorganic!".to_owned()
+        };
+        if let Some(client) = client_of(world, user) {
+            tell(world, client, Span::Warning, text);
+        }
+        return Blessing::Ignored;
     }
     if !super::religion::heal_hurt_parts(world, target, 10.0) {
         return Blessing::Ignored;
