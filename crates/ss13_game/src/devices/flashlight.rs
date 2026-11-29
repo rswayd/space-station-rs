@@ -11,8 +11,8 @@
 // shortcut: the light is omnidirectional (tg `OVERLAY_LIGHT_DIRECTIONAL`: a cone along the
 // holder's facing) and gives way to any other light already on the holder (one `Optics` light
 // per entity, as the PDA's); no item action button, no eye/mouth examine with a penlight, no
-// medical holosign, no paint colour, no flares, glowsticks, candles, torches or the heretic
-// lantern (their own fuel and lighting rules).
+// medical holosign, no paint colour, no flares, glowsticks, candles or torches (their own fuel
+// and lighting rules). The heretic lantern's own rules are `crate::antag::heretic`'s.
 // Cost: one pass over the flashlights whose state, holder or place changed this tick.
 
 use bevy::prelude::*;
@@ -29,14 +29,13 @@ use crate::storage::StoredIn;
 const FLASHLIGHT: &str = "/obj/item/flashlight";
 pub const HARDHAT: &str = "/obj/item/clothing/head/utility/hardhat";
 /// Subtypes with their own `toggle_light`/`attack_self` or light rules (see the shortcut).
-const NOT_SWITCHES: [&str; 7] = [
+const NOT_SWITCHES: [&str; 6] = [
     "/obj/item/flashlight/flare",
     "/obj/item/flashlight/glowstick",
     "/obj/item/flashlight/spotlight",
     "/obj/item/flashlight/flashdark",
     "/obj/item/flashlight/eyelight",
     "/obj/item/flashlight/lamp/space_bubble",
-    "/obj/item/flashlight/lantern/heretic",
 ];
 /// `sound_on`, `sound_off`.
 const SOUND_ON: &str = "sound/items/weapons/magin.ogg";

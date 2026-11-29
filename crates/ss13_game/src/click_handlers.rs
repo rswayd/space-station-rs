@@ -453,6 +453,7 @@
 //! | 1200 | `explosions::sources::fueltank_welder_act` |
 //! | 1300 | `antag::cult::server::item_interaction` |
 //! | 1309 | `antag::cult::server::soulstone_interaction` (a soulstone on a human, a shade or a construct shell) |
+//! | 1390 | `antag::heretic::server::void` (a sickly blade on a cold space, snow or airless floor: the void conduit) |
 //! | 1391 | `antag::heretic::server::items::held_on_target` (organs, flasks, codex and grasp on the mawed crucible; the phylactery's right click; wirecutters on an eldritch painting) |
 //! | 1393 | `antag::heretic::server::morbus_on_rune` (the Codex Morbus right-clicked on a rune: a curse) |
 //! | 1400 | `antag::heretic::server::item_interaction` |

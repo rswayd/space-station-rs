@@ -10,9 +10,9 @@
 // is not lifted by 15 damage; no disgust (Rust mark and blade); no ghouls (Flesh grasp), robotic
 // limb rust (Rust grasp), jumpsuit unzipping (Lock grasp), star marks and cosmic fields (Cosmic),
 // protective blades (Blade), offhand follow-ups (Blade upgrade) or Cosmic combos. Void Pull
-// takes the range, not `view()`. The Void ascension's storm only chills, silences and blurs the
-// crew around (no door/window damage, weather or projectile dodge); other ascensions only
-// announce.
+// takes the range, not `view()`. The Void ascension's storm chills, silences and blurs the
+// crew around here; doors, glass, air, the weather and the projectile deflection are
+// `super::server::void`'s. Other ascensions only announce.
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -24,6 +24,7 @@ use super::server::{
     spell_id, spend_charge, whisper,
 };
 use crate::health::{BodyPosition, DamageType, MoveSpeedModifier, Stat};
+use crate::species::Trait;
 use crate::status_effects::{self, Incap, Timed};
 
 const BLADE_START: &str = "/datum/heretic_knowledge/limited_amount/starting/base_blade";
@@ -41,7 +42,19 @@ const VOID_UPGRADE: &str = "/datum/heretic_knowledge/blade_upgrade/void";
 const COSMIC_UPGRADE: &str = "/datum/heretic_knowledge/blade_upgrade/cosmic";
 
 const BLADE_FINAL: &str = "/datum/heretic_knowledge/ultimate/blade_final";
-const VOID_FINAL: &str = "/datum/heretic_knowledge/ultimate/void_final";
+pub const VOID_FINAL: &str = "/datum/heretic_knowledge/ultimate/void_final";
+const ASH_FINAL: &str = "/datum/heretic_knowledge/ultimate/ash_final";
+
+/// `ash_final` `traits_to_apply`.
+const ASH_FINAL_TRAITS: [Trait; 7] = [
+    Trait::BombImmune,
+    Trait::NoBreath,
+    Trait::NoFire,
+    Trait::ResistCold,
+    Trait::ResistHeat,
+    Trait::ResistHighPressure,
+    Trait::ResistLowPressure,
+];
 
 const VOID_PULL_ACTION: &str = "/datum/action/cooldown/spell/aoe/void_pull";
 const VOID_PULL: &str = "/datum/heretic_knowledge/spell/void_pull";
@@ -123,6 +136,37 @@ fn mark_kind(h: &Heretic) -> Option<MarkKind> {
     .into_iter()
     .find(|(path, _)| h.has(path))
     .map(|(_, kind)| kind)
+}
+
+/// The traits of the ascensions (`ash_final` `traits_to_apply`, `void_final`'s
+/// `TRAIT_RESISTLOWPRESSURE` and `TRAIT_MOVE_FLYING`) and of the Void conduit's buff
+/// (`/datum/status_effect/void_conduit`). Read by [`crate::species::has_trait`].
+pub fn grants(world: &World, mob: Entity, t: Trait) -> bool {
+    if t == Trait::ResistLowPressure
+        && world
+            .get::<super::server::VoidConduitBuff>(mob)
+            .is_some_and(|b| b.until > now(world))
+    {
+        return true;
+    }
+    let Some(h) = world.get::<Heretic>(mob).filter(|h| h.ascended) else {
+        return false;
+    };
+    (h.has(ASH_FINAL) && ASH_FINAL_TRAITS.contains(&t))
+        || (h.has(VOID_FINAL) && matches!(t, Trait::ResistLowPressure | Trait::MoveFlying))
+}
+
+/// `void_final`'s `TRAIT_NEGATES_GRAVITY` (read by [`crate::spacemove::negates_gravity`]).
+pub fn negates_gravity(world: &World, mob: Entity) -> bool {
+    world
+        .get::<Heretic>(mob)
+        .is_some_and(|h| h.ascended && h.has(VOID_FINAL))
+}
+
+/// `void_final`: the eyes' `color_cutoffs = list(30, 30, 30)` (read by
+/// [`crate::vision::worn_vision`]).
+pub fn eye_cutoffs(world: &World, mob: Entity) -> Option<[f32; 3]> {
+    negates_gravity(world, mob).then_some([30.0; 3])
 }
 
 /// Whether the heretic has researched a non-Ash starting knowledge (it triggers marks).
@@ -604,14 +648,16 @@ pub fn tick(world: &mut World, t: f64) {
             .insert(VoidStorm { next_tick: t + 2.0 });
         if world.get::<Stat>(mob) == Some(&Stat::Dead) {
             world.entity_mut(mob).remove::<VoidStorm>();
-            // `on_death`: `sound_loop.stop()`.
+            // `on_death`: `sound_loop.stop()`, the storm ends.
             let path = crate::looping_sound::defs::VOID_LOOP.path;
             crate::looping_sound::stop(world, mob, path);
+            super::server::storm_end(world);
             continue;
         }
         let Some(&center) = world.get::<TilePos>(mob) else {
             continue;
         };
+        super::server::storm_life(world, center);
         for e in carbons_in_range(world, center, 10) {
             if e == mob
                 || is_heretic(world, e)

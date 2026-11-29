@@ -320,11 +320,25 @@ pub(super) fn cast_fire_blast(world: &mut World, mob: Entity) {
         bounce: None,
     });
     let path = "/datum/heretic_knowledge/spell/fire_blast";
+    // `ash_final/on_finished_recipe`: twice the bounces, a third off the cooldown.
+    let ascended = ash_ascended(world, mob);
+    let (bounces, cooldown) = if ascended {
+        (8, 45.0 * 0.66)
+    } else {
+        (4, 45.0)
+    };
     if let Some(target) = fire_blast_target(world, mob, mob) {
-        send_fire_beam(world, mob, target, 4);
+        send_fire_beam(world, mob, target, bounces);
     }
     spend_charge(world, mob, path);
-    set_cooldown(world, mob, &spell_id(path), t + 45.0);
+    set_cooldown(world, mob, &spell_id(path), t + cooldown);
+}
+
+/// The Ash Lord's empowered spells (`ash_final/on_finished_recipe`).
+pub(super) fn ash_ascended(world: &World, mob: Entity) -> bool {
+    world
+        .get::<Heretic>(mob)
+        .is_some_and(|h| h.ash_ascended_spells)
 }
 
 pub(super) fn shout(world: &mut World, mob: Entity, text: &str) {
@@ -337,11 +351,17 @@ pub(super) fn send_fire_beam(world: &mut World, caster: Entity, target: Entity, 
     hurt(world, target, DamageType::Burn, 20.0);
     crate::fire::adjust_fire_stacks(world, target, 3.0);
     crate::fire::ignite_mob(world, target);
+    // `beam_duration * 0.5`, the beam a third faster for the Ash Lord.
+    let delay = if ash_ascended(world, caster) {
+        0.66
+    } else {
+        1.0
+    };
     world.entity_mut(target).insert(FireBlasted {
         until: t + 5.0,
         next_tick: t + 0.6,
         tick_damage: 1.0,
-        bounce: (bounces >= 1).then_some((caster, bounces, t + 1.0)),
+        bounce: (bounces >= 1).then_some((caster, bounces, t + delay)),
     });
     if bounces == 0 {
         // The chain's end: everyone around is knocked down and set on fire.
@@ -387,15 +407,17 @@ pub(super) fn cast_fiery_rebirth(world: &mut World, mob: Entity) {
     }
     let t = now(world);
     let path = "/datum/heretic_knowledge/spell/flame_birth";
-    let cooldown = if victims == 0 {
+    // `ash_final`: `cooldown_time *= 0.16`, then `after_cast` takes 10 s per victim off it
+    // down to 9 s.
+    let base = if ash_ascended(world, mob) {
+        60.0 * 0.16
+    } else {
         60.0
-    } else {
-        (60.0 - f64::from(victims) * 10.0).max(9.0)
     };
-    let cooldown = if world.get::<Heretic>(mob).is_some_and(|h| h.ascended) {
-        cooldown * 0.16
+    let cooldown = if victims == 0 {
+        base
     } else {
-        cooldown
+        (base - f64::from(victims) * 10.0).max(9.0)
     };
     spend_charge(world, mob, path);
     set_cooldown(world, mob, &spell_id(path), t + cooldown);

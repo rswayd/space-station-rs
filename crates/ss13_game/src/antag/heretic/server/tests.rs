@@ -81,3 +81,46 @@ fn ascension_text_fills_name_and_spooks() {
     );
     assert_eq!(text, "<1> Лорд Боб вознесся! <2>");
 }
+
+#[test]
+fn void_prison_skips_crates_and_the_lantern_unlit_candles() {
+    let c = |path: &str| Candidate {
+        thing: Entity::PLACEHOLDER,
+        path: path.into(),
+        stack: None,
+    };
+    let paths = |atoms: &[Candidate<Entity>]| -> Vec<String> {
+        atoms.iter().map(|a| a.path.clone()).collect()
+    };
+    let mut atoms = vec![
+        c("/obj/structure/closet"),
+        c("/obj/structure/closet/crate/large"),
+        c("/obj/structure/closet/body_bag"),
+        c("/obj/item/restraints/handcuffs"),
+    ];
+    void::prison_atoms("/datum/heretic_knowledge/void_prison", &mut atoms);
+    assert_eq!(
+        paths(&atoms),
+        ["/obj/structure/closet", "/obj/item/restraints/handcuffs"]
+    );
+    let mut candles = vec![
+        c("/obj/item/flashlight/flare/candle"),
+        c("/obj/item/flashlight/flare/candle/infinite"),
+        c("/obj/item/flashlight/lamp"),
+    ];
+    lantern::lantern_atoms(
+        "/datum/heretic_knowledge/nightwatchers_lantern",
+        &mut candles,
+    );
+    assert_eq!(
+        paths(&candles),
+        [
+            "/obj/item/flashlight/flare/candle/infinite",
+            "/obj/item/flashlight/lamp"
+        ]
+    );
+    // Other rituals keep their closets and candles.
+    let mut kept = vec![c("/obj/structure/closet/crate")];
+    void::prison_atoms("/datum/heretic_knowledge/armor/void", &mut kept);
+    assert_eq!(kept.len(), 1);
+}

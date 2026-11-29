@@ -128,13 +128,14 @@ fn on_space_turf(world: &World, pos: TilePos) -> bool {
         .is_some_and(|b| is_under(&b.path, SPACE_TURF))
 }
 
-/// `mob_negates_gravity`: `TRAIT_NEGATES_GRAVITY` from active MOD magboots, worn magboots or
-/// a cyborg model's `model_traits`.
+/// `mob_negates_gravity`: `TRAIT_NEGATES_GRAVITY` from active MOD magboots, worn magboots,
+/// a cyborg model's `model_traits` or the Void ascension.
 pub fn negates_gravity(world: &World, e: Entity) -> bool {
     use crate::clothing::traits::{NEGATES_GRAVITY, has_trait};
     world.get::<crate::modsuit::modules::NoSlip>(e).is_some()
         || has_trait(world, e, NEGATES_GRAVITY)
         || crate::silicon::cyborg::model_negates_gravity(world, e)
+        || crate::antag::heretic::paths::negates_gravity(world, e)
 }
 
 /// `!has_gravity()` of `e` at `pos`: `mob_negates_gravity` counts, and a forced gravity of 0

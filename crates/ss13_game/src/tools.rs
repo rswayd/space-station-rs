@@ -720,6 +720,10 @@ fn still_valid(world: &World, mob: Entity, action: &DoAfter) -> bool {
         Job::Heretic(crate::antag::heretic::server::HereticJob::DrawRune) => {
             crate::antag::heretic::server::grasp_in_offhand(world, mob)
         }
+        // `is_valid_turf_callback` of the void conduit.
+        Job::Heretic(crate::antag::heretic::server::HereticJob::Conduit) => {
+            crate::antag::heretic::server::conduit_valid(world, mob, action)
+        }
         _ => true,
     };
     in_place && holding && target && tool && extra

@@ -54,7 +54,7 @@
 Хватка ставит метку пути (пепел, кровь, ржавчина, пустота, космос, замок, луна, клинок), которую детонирует клинок; пассивные бонусы пути с уровнями; холод Пустоты, дремота.
 
 - **Код:** [`mark_effects.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/heretic/status_effects/mark_effects.dm#L1), [`heretic_passive.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/heretic/status_effects/heretic_passive.dm#L1), [`void_chill.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/antagonists/heretic/status_effects/void_chill.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/heretic/server.rs` (`AshMark`, `trigger_ash_mark`, `blade_attack`): только метка Пепла (15 с, 5 повторов: выносливость 6×n и ожог 3×n, перескок на соседа с n−1, 75% перезарядки хватки назад); нет пассивов и меток других путей, холода Пустоты
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/heretic/server.rs` (`AshMark`, `trigger_ash_mark`, `blade_attack`): только метка Пепла (15 с, 5 повторов: выносливость 6×n и ожог 3×n, перескок на соседа с n−1, 75% перезарядки хватки назад); нет пассивов и меток других путей, холода Пустоты (перенесено из «Путь Пепла» и «Путь Пустоты» в heretic-paths.md: пассивы «Клятва Разрушения» и Пустоты, запрет согреваться на 5 стаках холода)
 
 ### Вознесение
 Финальный ритуал пути после выполнения целей: объявление на всю станцию, мощные пассивы и заклинания пути; разрешено только при `can_ascend`.

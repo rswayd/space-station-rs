@@ -117,6 +117,9 @@ pub enum Trait {
     AdvancedToolUser,
     Agender,
     BloodClans,
+    /// `TRAIT_BOMBIMMUNE` (the ascended Ash Lord, `crate::antag::heretic::paths::grants`):
+    /// explosions pass it by (`EX_ACT`).
+    BombImmune,
     BrainlessCarbon,
     CanStrip,
     CatlikeInstinct,
@@ -1500,6 +1503,7 @@ pub fn has_trait(world: &World, mob: Entity, t: Trait) -> bool {
         || crate::antag::zombie::grants(world, mob, t)
         || crate::medical::bioware::grants(world, mob, t)
         || crate::minigames::basketball::grants(world, mob, t)
+        || crate::antag::heretic::paths::grants(world, mob, t)
         || (matches!(t, Trait::ResistCold | Trait::ResistLowPressure)
             && crate::antag::changeling::server::void_adapted(world, mob))
     {

@@ -23,7 +23,8 @@
 //!   ignites, and the Ritual of the Ash Lord (three burning or husked corpses) ascends with
 //!   CentCom's announcement, the emergency shuttle and the Oath of Flame / Fire Cascade spells.
 // shortcut: the Path of Ash is here; the other paths' marks, grasp effects, blade upgrades, Void
-// Pull, Realignment and the Blade and Void ascensions are in [`super::paths`]. Their other
+// Pull, Realignment and the Blade and Void ascensions are in [`super::paths`], the Nightwatcher's
+// lantern in [`lantern`], the Void path's prison, conduit and storm in [`void`]. Their other
 // spells get a button that says it is not ported, recipes spawn their results when the
 // prototype exists, and passives do nothing. Side knowledge has no effects beyond its ritual's
 // results and what [`items`], [`paintings`] and [`summon`] give them (curses: [`curses`]);
@@ -75,11 +76,13 @@ mod clicks;
 mod curses;
 mod gain;
 mod items;
+mod lantern;
 mod paintings;
 mod rune;
 mod sacrifice;
 mod summon;
 mod tick;
+mod void;
 mod windows;
 pub use buttons::*;
 pub use clicks::*;
@@ -91,6 +94,7 @@ pub use items::{
     focus_recharge_amount, has_heretic_vision, hastened, heretic_vision,
 };
 use items::{PAINTING, brew_potion, squeeze_medallion};
+pub use lantern::{BurningLantern, HERETIC_LANTERN};
 use paintings::painting_recipe;
 pub use paintings::{EldritchPainting, PaintingCurse, PaintingExamined, PaintingKind};
 pub use rune::*;
@@ -100,6 +104,11 @@ pub use summon::{
     HereticMonster, PendingSummon, SUMMON_POLL_SECS, is_heretic_or_monster, summon_of,
 };
 pub use tick::*;
+pub use void::{
+    ConduitOverlay, VOID_CONDUIT, VOID_PRISON, VoidConduit, VoidConduitBuff, VoidPrisoned,
+    breakable, conduit_valid, deflect_projectile, imprisoned, smash_prison, spawn_conduit,
+    storm_end, storm_life,
+};
 pub use windows::*;
 
 /// `name = "\improper Еретик"`.
@@ -510,6 +519,8 @@ pub enum HereticJob {
     FireBlast,
     /// The crimson medallion squeezed.
     Squeeze,
+    /// A sickly blade driven into a floor for the void conduit.
+    Conduit,
 }
 
 pub struct HereticPlugin;
@@ -540,6 +551,8 @@ impl Plugin for HereticPlugin {
         });
         items::build(app);
         paintings::build(app);
+        void::build(app);
+        lantern::build(app);
         app.register_ui::<AntagInfoHereticUi>()
             .register_ui::<HereticListWindow>()
             .init_resource::<RealityTracker>()
