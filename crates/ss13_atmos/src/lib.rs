@@ -982,6 +982,7 @@ pub fn gas_overlay_appearance(
                 pixel_offset: [0, 0],
                 plane: None,
                 only_dirs: 0,
+                rotation: 0,
             })
             .collect(),
     })
@@ -1139,6 +1140,7 @@ pub fn hotspot_look(icons: &HotspotIcons, hotspot: &Hotspot) -> Option<(Appearan
                 pixel_offset: [0, 0],
                 plane: None,
                 only_dirs: 0,
+                rotation: 0,
             })
             .into_iter()
             .collect(),

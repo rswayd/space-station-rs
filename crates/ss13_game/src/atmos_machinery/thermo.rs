@@ -280,6 +280,7 @@ pub fn sync_thermo_looks(world: &mut World) {
                 pixel_offset: offset,
                 plane: None,
                 only_dirs: 0,
+                rotation: 0,
             });
         }
         if m.on
@@ -293,6 +294,7 @@ pub fn sync_thermo_looks(world: &mut World) {
                 pixel_offset: [0, 0],
                 plane: Some(ss13_shared::EMISSIVE_PLANE),
                 only_dirs: 0,
+                rotation: 0,
             });
         }
         if new != *appearance {

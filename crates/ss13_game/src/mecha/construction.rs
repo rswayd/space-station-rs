@@ -540,6 +540,7 @@ fn add_part(
             pixel_offset: [0, 0],
             plane: None,
             only_dirs: 0,
+            rotation: 0,
         });
     }
     let pos = world.get::<TilePos>(chassis).copied();

@@ -674,6 +674,7 @@ fn refresh_image(world: &mut World, host: Entity, stage: u8) {
         pixel_offset: [0, 0],
         plane: None,
         only_dirs: 0,
+        rotation: 0,
     });
     let seers = Seers {
         mobs: Vec::new(),

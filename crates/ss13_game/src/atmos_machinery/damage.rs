@@ -9,7 +9,8 @@
 //! - Breaking (`atom_break`) blows up a container holding over 5000 kPa (light impact up to
 //!   range 9 at 100 MPa, `volatile_gas_storage`); a broken canister empties onto its tile,
 //!   lets go of its port and tank and loses its density (`canister_break`).
-// shortcut: cracks are drawn unrotated (tg turns each by a multiple of 10 degrees).
+// Cracks are drawn unrotated, as in tg: `crackable` calls `crack.transform.Turn(i * 10)`, which
+// turns a copy of the matrix and leaves the appearance as it was.
 
 use bevy::prelude::*;
 use ss13_atmos::Atmos;

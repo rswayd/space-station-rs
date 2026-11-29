@@ -578,6 +578,7 @@ pub fn sizzle(world: &mut World, item: Entity, grilled_time: f32) {
             pixel_offset: [0, 0],
             plane: None,
             only_dirs: 0,
+            rotation: 0,
         });
     }
 }

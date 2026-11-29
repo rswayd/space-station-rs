@@ -330,11 +330,15 @@ pub fn sync_appearance(
                 dir: overlay.dir.unwrap_or(dir),
             };
             let prev = old.get(i).and_then(|&e| overlay_state.get(e).ok());
+            // An overlay's own turn is around the tile center in the parent's frame, as the
+            // parent's is in the world's.
+            let (own_turn, overlay_offset) =
+                turn(overlay.rotation, offset + pixels(overlay.pixel_offset));
             let built = make_sprite(
                 &mut atlas,
                 icon,
                 shade(tint(overlay_color(overlay.color, appearance.color)), level),
-                offset + pixels(overlay.pixel_offset),
+                overlay_offset,
                 prev,
                 now,
             );
@@ -343,11 +347,15 @@ pub fn sync_appearance(
                 Some(&e) => {
                     if let Ok(mut t) = overlay_transforms.get_mut(e) {
                         t.translation.z = local_z;
+                        t.rotation = own_turn;
                     }
                     e
                 }
                 None => commands
-                    .spawn((Transform::from_xyz(0.0, 0.0, local_z), ChildOf(entity)))
+                    .spawn((
+                        Transform::from_xyz(0.0, 0.0, local_z).with_rotation(own_turn),
+                        ChildOf(entity),
+                    ))
                     .id(),
             };
             let mut child_commands = commands.entity(child);

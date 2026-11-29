@@ -10,8 +10,6 @@
 //! - A lit welder repairs a damaged one (4 s), else welds it to the floor or cuts it free (2 s);
 //!   a wrench (8 s) dismantles an unwelded one into its iron and its sheets.
 //! - The `mapping` ones are fixed: no tools, no items, no turning, no explosions, no singularity.
-// shortcut: the base sprite turns with the mirror (the appearance has one rotation, tg turns only
-// the deflector overlay; needs an overlay rotation in `ss13_shared::Overlay`).
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -221,20 +219,23 @@ fn refresh_look(world: &mut World, e: Entity) {
     let Some(base) = index.get(&icon, "reflector_base") else {
         return;
     };
+    // tg turns only the deflector overlay (`update_overlays`: `transform = turn(..., rotation_angle)`).
     let overlays: Vec<Overlay> = deflector
-        .and_then(|(kind, _)| index.get(&icon, deflector_state(kind)))
-        .map(Overlay::new)
+        .and_then(|(kind, angle)| {
+            let mut o = Overlay::new(index.get(&icon, deflector_state(kind))?);
+            o.rotation = simplify_degrees(angle.round()) as u16;
+            Some(o)
+        })
         .into_iter()
         .collect();
-    let rotation = deflector.map_or(0, |(_, angle)| simplify_degrees(angle.round()) as u16);
     if let Some(mut appearance) = world.get_mut::<Appearance>(e)
         && (appearance.icon_state != base
             || appearance.overlays != overlays
-            || appearance.rotation != rotation)
+            || appearance.rotation != 0)
     {
         appearance.icon_state = base;
         appearance.overlays = overlays;
-        appearance.rotation = rotation;
+        appearance.rotation = 0;
     }
 }
 

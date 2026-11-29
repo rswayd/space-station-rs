@@ -354,6 +354,7 @@ fn tree_overlay(world: &mut World, turtle: Entity, dead: bool, developed: Option
             pixel_offset: [0, dy],
             plane: None,
             only_dirs: 0,
+            rotation: 0,
         }];
     }
 }

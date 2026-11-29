@@ -385,6 +385,7 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
                 pixel_offset: [0, 0],
                 plane: None,
                 only_dirs: 0,
+                rotation: 0,
             })
             .into_iter()
             .collect();

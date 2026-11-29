@@ -14,7 +14,7 @@ use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
 use ss13_game::tools::{Stack, Welder};
 use ss13_mapload::{DmItem, DmObj};
 use ss13_net::ui::client::UiMessageReceived;
-use ss13_shared::TilePos;
+use ss13_shared::{Appearance, TilePos};
 use ss13_shared::ui::UiServerMessage;
 use ss13_tgui::UiInterface;
 use ss13_world::SpatialIndex;
@@ -304,6 +304,11 @@ fn frame_finishes_turns_welds_and_comes_apart() {
     s.run_until("turned north", |s| s.angle(reflector) == 0.0);
     s.act(0, window, CALCULATE, &[(ANGLE, "-15")]);
     s.run_until("a step back", |s| s.angle(reflector) == 345.0);
+    // Only the mirror turns, the base stays upright.
+    s.run_until("the deflector turned", |s| {
+        let a = s.get::<Appearance>(reflector);
+        a.rotation == 0 && a.overlays.iter().map(|o| o.rotation).eq([345])
+    });
 
     // A screwdriver locks the rotation: the window's acts do nothing.
     s.give_new("/obj/item/screwdriver");

@@ -446,6 +446,7 @@ fn set_comb_reagent(world: &mut World, comb: Entity, path: &str) {
             pixel_offset: [0, 0],
             plane: None,
             only_dirs: 0,
+            rotation: 0,
         });
     }
 }

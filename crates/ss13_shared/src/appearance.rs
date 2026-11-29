@@ -78,6 +78,9 @@ pub struct Overlay {
     /// BYOND direction bits of the parent's facings this overlay is drawn for, `0` = all (tg
     /// crops legs per facing with all-or-nothing masks, `icons/mob/leg_masks.dmi`).
     pub only_dirs: u8,
+    /// Clockwise degrees around the tile's center on top of the parent's
+    /// [`rotation`](Appearance::rotation) (tg turns a reflector's deflector overlay alone).
+    pub rotation: u16,
 }
 
 /// tg `LIGHTING_PLANE`: sprites below it are multiplied by the light, from it up they are not.
@@ -97,6 +100,7 @@ impl Overlay {
             pixel_offset: [0, 0],
             plane: None,
             only_dirs: 0,
+            rotation: 0,
         }
     }
 

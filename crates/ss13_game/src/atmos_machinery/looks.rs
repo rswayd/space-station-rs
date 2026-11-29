@@ -498,6 +498,7 @@ fn draw_component(
         pixel_offset: [0, 0],
         plane: None,
         only_dirs: 0,
+        rotation: 0,
     };
     let (base, base_color, overlays) = match underlays.split_first() {
         Some((&(first, color), rest)) => {
@@ -684,6 +685,7 @@ fn redraw_portables(world: &mut World, icons: &AtmosIcons) {
                 pixel_offset: [0, 0],
                 plane: emissive.then_some(ss13_shared::EMISSIVE_PLANE),
                 only_dirs: 0,
+                rotation: 0,
             })
             .collect();
         if appearance.overlays != overlays {
