@@ -656,7 +656,7 @@ fn tool_act(world: &mut World, actor: Actor, kind: ToolKind, target: Entity) -> 
             .get::<DmTurfBuild>(target)
             .is_some_and(|t| t.overfloor_placed);
         let pries = kind == ToolKind::Crowbar
-            || kind == ToolKind::Screwdriver && is_under(&path, WOOD_FLOOR);
+            || (kind == ToolKind::Screwdriver && is_under(&path, WOOD_FLOOR));
         if pries && is_under(&path, FLOOR) && overfloor {
             pry_tile(world, actor, target, kind);
             return Interact::Done;
