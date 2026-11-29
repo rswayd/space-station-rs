@@ -148,6 +148,14 @@ pub enum Key {
     OccupiedRune,
     NearbyRune,
     DeadCultist,
+    /// Vermin (`crate::mobs::vermin`): `BB_ROACH_HUNT_COOLDOWN`, `BB_CURRENT_HUNTING_TARGET`
+    /// (a mouse's cheese), `BB_MOUSE_CHEESE_HUNT_COOLDOWN`, `BB_SWIM_ALTERNATE_TURF` (a
+    /// [`Value::Tile`]) and `BB_KEY_SWIMMER_COOLDOWN`.
+    RoachHuntCooldown,
+    CurrentHunting,
+    CheeseHuntCooldown,
+    SwimTurf,
+    SwimCooldown,
 }
 
 #[derive(Clone, Debug, PartialEq)]

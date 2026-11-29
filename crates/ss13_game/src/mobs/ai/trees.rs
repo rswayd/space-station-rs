@@ -1,8 +1,8 @@
 //! The ported controllers' trees, node for node after their tg `*.bt.json` (the file named on
 //! each builder) or BandaStation's `behavior_nodes` (`modular_bandastation/mobs/code/
 //! ai_controller.dm`). Branches whose leaves need systems ss13-rs lacks are left out and named
-//! (escape captivity, cheese, instruments, carp rifts and magic, cat homes and food, climbing
-//! trees, swimming, attacking obstructions, most mob abilities); a selector then falls
+//! (escape captivity, instruments, carp rifts and magic, cat homes and food, climbing trees,
+//! attacking obstructions, most mob abilities); a selector then falls
 //! through to the next branch as tg's does when those fail. A parallel that keeps one child
 //! is that child.
 //!
@@ -105,7 +105,7 @@ pub fn build(path: &str, def: &MobDef) -> Option<Built> {
         built.roots = vec![mouse()];
         built.traits = STOP_MOVING_WHEN_PULLED;
     } else if under(path, COCKROACH) {
-        built.roots = vec![cockroach()];
+        built.roots = vec![cockroach(path)];
     } else if under(path, FOX_DOCILE) {
         built.roots = vec![docile_fox()];
         built.retaliates = true;
@@ -438,25 +438,37 @@ fn generic(path: &str) -> Option<Built> {
             ],
             FIND_TARGET_RATE,
         )])
+    } else if is("frog/trash") {
+        // `vermin/trash.bt.json` (crazy frogs): everyone in sight is fought (a scary
+        // fisherman fled). Left out: escape captivity.
+        retaliates = true;
+        selector(vec![par(
+            vec![
+                par(
+                    vec![
+                        selector(vec![frog_engage_target(), random_walk(25.0)]),
+                        speak(Some(speech!("frog"))),
+                    ],
+                    1.0,
+                ),
+                leaf(Behavior::AcquireCombatTarget {
+                    key: Key::CurrentTarget,
+                    strategy: Strategy::Basic,
+                }),
+            ],
+            FIND_TARGET_RATE,
+        )])
     } else if is("frog") {
-        // `vermin/frog.bt.json` with `frog_engage_target`; left out: fleeing scary fishermen,
-        // swimming.
+        // `vermin/frog.bt.json` with `frog_engage_target` and `go_for_swim`.
         retaliates = true;
         par(
             vec![
-                selector(vec![
-                    decorator(
-                        Cond::KeySet(Key::CurrentTarget),
-                        false,
-                        Abort::Both,
-                        melee_combat(Strategy::Basic),
-                    ),
-                    random_walk(25.0),
-                ]),
+                selector(vec![frog_engage_target(), go_for_swim(), random_walk(25.0)]),
                 leaf(Behavior::TargetFromRetaliateList {
                     key: Key::CurrentTarget,
                     strategy: Strategy::Basic,
                 }),
+                find_swim_turf(),
                 speech_loop_of(Some(speech!("frog"))),
             ],
             FIND_TARGET_RATE,
@@ -488,11 +500,26 @@ fn generic(path: &str) -> Option<Built> {
         retaliates = true;
         retaliate_combat()
     } else if is("snail") {
-        // `snails/snail.bt.json`; left out: hiding in the shell (a mob ability).
+        // `snails/snail.bt.json` (the angry snail's `snail/trash` differs in its blackboard
+        // only): someone who hurt it makes it pop in and out of its shell.
         retaliates = true;
         par(
             vec![
-                selector(vec![move_to_and_eat(), random_walk(25.0)]),
+                selector(vec![
+                    decorator(
+                        Cond::KeySet(Key::CurrentTarget),
+                        false,
+                        Abort::Both,
+                        subplan(
+                            vermin(crate::mobs::vermin::VerminLeaf::ShellRetreat),
+                            true,
+                            true,
+                            0.0,
+                        ),
+                    ),
+                    move_to_and_eat(),
+                    random_walk(25.0),
+                ]),
                 retaliate_target(Key::CurrentTarget),
                 find_food(),
             ],
@@ -503,8 +530,8 @@ fn generic(path: &str) -> Option<Built> {
     } else if is("gondola") {
         random_walk(10.0)
     } else if is("crab") {
-        // `vermin/crab.bt.json`: hunts smaller mobs, flees whoever hurt it while hurt; left out:
-        // escape captivity, swimming.
+        // `vermin/crab.bt.json`: hunts smaller mobs, flees whoever hurt it while hurt, swims;
+        // left out: escape captivity.
         retaliates = true;
         flees_injured = true;
         par(
@@ -522,6 +549,7 @@ fn generic(path: &str) -> Option<Built> {
                         Abort::Both,
                         melee_combat(Strategy::Smaller),
                     ),
+                    go_for_swim(),
                     random_walk(25.0),
                 ]),
                 decorator(
@@ -537,6 +565,8 @@ fn generic(path: &str) -> Option<Built> {
                     key: Key::CurrentTarget,
                     strategy: Strategy::Smaller,
                 }),
+                find_swim_turf(),
+                speech_loop_of(Some(speech!("crab"))),
             ],
             FIND_TARGET_RATE,
         )
@@ -1093,8 +1123,9 @@ fn want_cable() -> Node {
     )
 }
 
-/// `vermin/mouse_rat.bt.json`: rats fight what is not a rat. Left out: escape captivity, pet
-/// commands, cheese, smashing obstacles. tg puts the cable wish after the speech loop in a
+/// `vermin/mouse_rat.bt.json`: rats fight what is not a rat, eat cheese and cables. Left out:
+/// escape captivity, smashing obstacles (`attack_obstructions`, `crate::mobs::ai`); pet
+/// commands come with a regal rat (`crate::mobs::space_fauna`). tg puts the cable wish after the speech loop in a
 /// selector, where the loop never ends and the wish never comes; here both run (as in
 /// `mouse.bt.json`).
 fn rat(speech: &'static str) -> Node {
@@ -1116,6 +1147,7 @@ fn rat(speech: &'static str) -> Node {
                         FIND_TARGET_RATE,
                     ),
                 ),
+                eat_cheese(),
                 eat_cable(),
                 random_walk(25.0),
             ]),
@@ -1123,6 +1155,7 @@ fn rat(speech: &'static str) -> Node {
                 key: Key::CurrentTarget,
                 strategy: Strategy::Basic,
             }),
+            find_cheese(),
             decorator(
                 Cond::KeySet(Key::WantsToEatCable),
                 false,
@@ -1411,8 +1444,8 @@ fn hivebot(ranged: Option<(f64, bool)>, mechanic: bool) -> Node {
 
 /// `turtle/turtle.bt.json`: uses its tree's ability when ready, headbutts legs and sniffs
 /// flora once a minute, eats seeds. tg's flora branch checks the headbutt victim key (it never
-/// runs without someone to headbutt); here it checks its own target. Left out:
-/// `express_happiness` (no happiness component).
+/// runs without someone to headbutt); here it checks its own target. It shows its happiness
+/// (`express_happiness`, `crate::mobs::critters`).
 fn turtle() -> Node {
     let visit = |target: Key, cooldown: Key, act: FaunaLeaf| {
         decorator(
@@ -1473,6 +1506,12 @@ fn turtle() -> Node {
             find_food(),
             acquire(Key::HeadbuttVictim, Key::HeadbuttCooldown, false),
             acquire(Key::FloraTarget, Key::FloraCooldown, true),
+            subplan(
+                vermin(crate::mobs::vermin::VerminLeaf::ExpressHappiness),
+                true,
+                true,
+                1.0,
+            ),
         ],
         FIND_TARGET_RATE,
     )])
@@ -1805,8 +1844,8 @@ fn cat() -> Node {
     ])
 }
 
-/// `vermin/mouse.bt.json` with `eat_cable.bt.json`.
-// Left out: cheese, instruments.
+/// `vermin/mouse.bt.json` with `eat_cheese.bt.json` and `eat_cable.bt.json`.
+// Left out: instruments.
 fn mouse() -> Node {
     let flee = decorator(
         Cond::KeySet(Key::CurrentTarget),
@@ -1815,6 +1854,7 @@ fn mouse() -> Node {
         par(
             vec![
                 run_away(Key::CurrentTarget),
+                find_cheese(),
                 leaf(Behavior::AcquireCombatTarget {
                     key: Key::CurrentTarget,
                     strategy: Strategy::Basic,
@@ -1827,6 +1867,7 @@ fn mouse() -> Node {
     let idle = par(
         vec![
             random_walk(25.0),
+            find_cheese(),
             leaf(Behavior::AcquireCombatTarget {
                 key: Key::CurrentTarget,
                 strategy: Strategy::Basic,
@@ -1844,7 +1885,7 @@ fn mouse() -> Node {
     );
     selector(vec![par(
         vec![
-            selector(vec![flee, eat_cable, idle]),
+            selector(vec![eat_cheese(), flee, eat_cable, idle]),
             speech_loop(&MOUSE_SPEECH),
             want_cable(),
         ],
@@ -1852,12 +1893,225 @@ fn mouse() -> Node {
     )])
 }
 
-/// `vermin/cockroach/cockroach.bt.json`.
-// Left out: hunting ants (no ants here).
-fn cockroach() -> Node {
-    par(
-        vec![random_walk(25.0), speech_loop(&COCKROACH_SPEECH)],
+/// A vermin leaf (`crate::mobs::vermin`).
+fn vermin(l: crate::mobs::vermin::VerminLeaf) -> Node {
+    leaf(Behavior::Fauna(FaunaLeaf::Vermin(l)))
+}
+
+/// `vermin/cockroach/cockroach.bt.json` (controller `path`), `cockroach_aggro.bt.json` (sewer
+/// roaches, hauberoaches: melee) and `cockroach_glockroach.bt.json` /
+/// `cockroach_mobroach.bt.json` (shooting every 1 s / 2 s while keeping their distance); all
+/// hunt ants within 2 tiles (5 s apart). Left out: escape captivity.
+fn cockroach(path: &str) -> Node {
+    use crate::mobs::vermin::VerminLeaf;
+    let hunt_ants = decorator(
+        Cond::KeySet(Key::LowPriorityHunting),
+        false,
+        Abort::Both,
+        sequence(vec![
+            leaf(Behavior::MoveToTarget {
+                key: Key::LowPriorityHunting,
+                dist: 1,
+                finish_on_arrival: true,
+            }),
+            vermin(VerminLeaf::HuntAnts {
+                key: Key::LowPriorityHunting,
+            }),
+        ]),
+    );
+    let find_ants = decorator(
+        Cond::KeyOffCooldown(Key::RoachHuntCooldown),
+        false,
+        Abort::None,
+        vermin(VerminLeaf::AcquireAnts {
+            key: Key::LowPriorityHunting,
+        }),
+    );
+    let combat = if under(path, &format!("{COCKROACH}/glockroach"))
+        || under(path, &format!("{COCKROACH}/mobroach"))
+    {
+        let cooldown = if under(path, &format!("{COCKROACH}/mobroach")) {
+            2.0
+        } else {
+            1.0
+        };
+        Some(while_closing_in(
+            ranged_attack(cooldown, false),
+            leaf(Behavior::Fauna(FaunaLeaf::MaintainDistance {
+                key: Key::CurrentTarget,
+            })),
+        ))
+    } else if under(path, &format!("{COCKROACH}/aggro")) {
+        Some(melee_combat(Strategy::Basic))
+    } else {
+        None
+    };
+    let Some(combat) = combat else {
+        return par(
+            vec![
+                selector(vec![hunt_ants, random_walk(25.0)]),
+                find_ants,
+                speech_loop(&COCKROACH_SPEECH),
+            ],
+            FIND_TARGET_RATE,
+        );
+    };
+    selector(vec![par(
+        vec![
+            selector(vec![
+                decorator(Cond::KeySet(Key::CurrentTarget), false, Abort::Both, combat),
+                hunt_ants,
+                random_walk(25.0),
+            ]),
+            leaf(Behavior::AcquireCombatTarget {
+                key: Key::CurrentTarget,
+                strategy: Strategy::Basic,
+            }),
+            find_ants,
+            speech_loop(&COCKROACH_SPEECH),
+        ],
         FIND_TARGET_RATE,
+    )])
+}
+
+/// `vermin/eat_cheese.bt.json`: walk up to the cheese within a tile and eat it (20 s apart).
+fn eat_cheese() -> Node {
+    use crate::mobs::vermin::VerminLeaf;
+    decorator(
+        Cond::KeySet(Key::CurrentHunting),
+        false,
+        Abort::Both,
+        par(
+            vec![
+                sequence(vec![
+                    leaf(Behavior::MoveToTarget {
+                        key: Key::CurrentHunting,
+                        dist: 1,
+                        finish_on_arrival: true,
+                    }),
+                    vermin(VerminLeaf::EatCheese {
+                        key: Key::CurrentHunting,
+                    }),
+                ]),
+                vermin(VerminLeaf::AcquireCheese {
+                    key: Key::CurrentHunting,
+                }),
+            ],
+            FIND_TARGET_RATE,
+        ),
+    )
+}
+
+/// The cheese search of the mouse trees (`key_off_cooldown(BB_MOUSE_CHEESE_HUNT_COOLDOWN)`).
+fn find_cheese() -> Node {
+    decorator(
+        Cond::KeyOffCooldown(Key::CheeseHuntCooldown),
+        false,
+        Abort::None,
+        vermin(crate::mobs::vermin::VerminLeaf::AcquireCheese {
+            key: Key::CurrentHunting,
+        }),
+    )
+}
+
+/// `basic_subtrees/go_for_swim.bt.json`: to the water turf found, 30 s there, then back to
+/// land; splashing about now and then while in water. tg's `oview_water_turfs` source is
+/// overridden by the land one's misnamed proc (it yields land, and the land source nothing);
+/// the intended turfs are used here, and the land turf is forgotten on arrival (else the
+/// subtree would wait on land forever, refreshing the cooldown of the water search).
+fn go_for_swim() -> Node {
+    use crate::mobs::vermin::VerminLeaf;
+    parallel(
+        vec![
+            sequence(vec![
+                decorator(
+                    Cond::KeySet(Key::SwimTurf),
+                    false,
+                    Abort::Both,
+                    leaf(Behavior::MoveToTarget {
+                        key: Key::SwimTurf,
+                        dist: 0,
+                        finish_on_arrival: true,
+                    }),
+                ),
+                leaf(Behavior::Fauna(FaunaLeaf::SetCooldown {
+                    key: Key::SwimCooldown,
+                    secs: crate::mobs::vermin::SWIM_COOLDOWN,
+                })),
+                vermin(VerminLeaf::WaitFor {
+                    secs: crate::mobs::vermin::SWIM_COOLDOWN,
+                    until: None,
+                }),
+                vermin(VerminLeaf::AcquireSwimTurf {
+                    key: Key::SwimTurf,
+                    water: false,
+                }),
+                leaf(Behavior::MoveToTarget {
+                    key: Key::SwimTurf,
+                    dist: 0,
+                    finish_on_arrival: true,
+                }),
+                leaf(Behavior::ClearKey(Key::SwimTurf)),
+            ]),
+            vermin(VerminLeaf::SwimSplash),
+        ],
+        ParallelOpts {
+            repeat_secondary: true,
+            repeat_secondary_delay: 1.0,
+            finish_on_primary: true,
+            ..ParallelOpts::default()
+        },
+    )
+}
+
+/// The water search of the swimmers' trees (`key_off_cooldown(BB_KEY_SWIMMER_COOLDOWN)`).
+fn find_swim_turf() -> Node {
+    decorator(
+        Cond::KeyOffCooldown(Key::SwimCooldown),
+        false,
+        Abort::None,
+        vermin(crate::mobs::vermin::VerminLeaf::AcquireSwimTurf {
+            key: Key::SwimTurf,
+            water: true,
+        }),
+    )
+}
+
+/// `vermin/frog_engage_target.bt.json`: flee a scary fisherman, fight anyone else.
+fn frog_engage_target() -> Node {
+    use crate::mobs::vermin::VerminCond;
+    decorator(
+        Cond::KeySet(Key::CurrentTarget),
+        false,
+        Abort::Both,
+        selector(vec![
+            decorator(
+                Cond::Fauna(FaunaCond::Vermin(VerminCond::ScaryFisherman(
+                    Key::CurrentTarget,
+                ))),
+                false,
+                Abort::None,
+                par(
+                    vec![
+                        subplan(
+                            leaf(Behavior::FindFleeLocation {
+                                key: Key::CurrentTarget,
+                            }),
+                            true,
+                            true,
+                            0.0,
+                        ),
+                        leaf(Behavior::MoveToTarget {
+                            key: Key::FleeLocation,
+                            dist: 0,
+                            finish_on_arrival: false,
+                        }),
+                    ],
+                    0.0,
+                ),
+            ),
+            melee_combat(Strategy::Basic),
+        ]),
     )
 }
 

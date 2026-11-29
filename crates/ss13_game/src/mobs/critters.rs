@@ -13,9 +13,15 @@
 //! - A turtle eats seeds whose plant bears food and spits out the produce 30 s later (random
 //!   seeds come back out after 20 s); it headbutts the legs of people around and sniffs trays and
 //!   potted plants (each once a minute).
-// shortcut: no swimming crabs or speech mod (`crustacean` replacements), no turtle happiness
-// (`express_happiness`), mirrored sprite when turning, resting or warp effect; a spat random seed
-// is a new packet (its stats are not kept).
+//! - Its happiness ([`Happiness`], tg `/datum/component/happiness`, 0-400): +30 when petted
+//!   (10 s apart, out of combat mode, conscious), +300 when it eats, -1 a second; a rise shows a
+//!   heart and a 2 s spin. Examined from next to it, hearts over it show the level (four, 5 s,
+//!   10 s apart). Its AI emotes it (`express_happiness`, 5% a second once it has one: happy from
+//!   70%, content from 50%, else sad).
+//! - Turning to the side it did not face last, east or west, it mirrors (`setDir`:
+//!   `transform.Scale(-1, 1)`).
+// shortcut: no resting verb or warp effect; a spat random seed is a new packet (its stats are not
+// kept); grooming (`COMSIG_COMPONENT_CLEAN_ACT`, +200) waits for soap and mops cleaning mobs.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -27,7 +33,7 @@ use ss13_world::{Moved, SpatialIndex};
 
 use super::BasicMob;
 use super::ai::AiCtx;
-use super::ai::behaviors::{DELAY_FAIL, DELAY_SUCCEED, Perform, can_see};
+use super::ai::behaviors::{DELAY_FAIL, DELAY_SUCCEED, Perform, SUCCEED, can_see};
 use crate::click_handlers::ClickCtx;
 use crate::combat::CombatRng;
 use crate::health::{DamageType, Stat};
@@ -92,6 +98,44 @@ impl TreePath {
     }
 }
 
+/// `/datum/component/happiness` defaults: `maximum_happiness`, `on_petted_change`,
+/// `on_eat_change`, `PET_COOLDOWN`, `INSPECT_TIMER`, the hearts' 5 s.
+const MAX_HAPPINESS: f32 = 400.0;
+const ON_PETTED: f32 = 30.0;
+const ON_EAT: f32 = 300.0;
+const PET_COOLDOWN: f64 = 10.0;
+const INSPECT_COOLDOWN: f64 = 10.0;
+const HEARTS_SECS: f64 = 5.0;
+const EFFECTS_DMI: &str = "icons/effects/effects.dmi";
+/// `happiness_overlay` `heart_positions`.
+const HEART_X: [i16; 4] = [-13, -5, 3, 11];
+/// The turtle controller's `BB_HAPPY_EMOTIONS`, `BB_MODERATE_EMOTIONS`, `BB_SAD_EMOTIONS`.
+const HAPPY: [&str; 3] = [
+    "радостно трясёт своим деревом!",
+    "высоко поднимает голову!",
+    "восторженно виляет хвостом!",
+];
+const MODERATE: [&str; 2] = [
+    "держит голову ровно, прикрыв глаза.",
+    "мирно греется на свету.",
+];
+const SAD: [&str; 2] = [
+    "разочарованно смотрит в пол...",
+    "листья на её дереве поникли...",
+];
+
+/// `/datum/component/happiness`: its level, and whether it ever changed (`BB_BASIC_HAPPINESS`
+/// is set from then on).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Happiness {
+    pub level: f32,
+    pub known: bool,
+    pub pet_ready_at: f64,
+    pub inspect_ready_at: f64,
+    /// The hearts shown over it until then.
+    pub hearts_until: f64,
+}
+
 /// A crab's facing (`sideway_movement`).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sideways(pub Dir);
@@ -112,8 +156,10 @@ pub struct Turtle {
     pub next_pulse: f64,
     /// `process_food` timers: when, and what comes out.
     pub spit: Vec<(f64, String)>,
-    /// The tree overlay shown: (dead, developed).
-    shown: Option<(bool, Option<TreePath>)>,
+    /// The overlays shown: (dead, developed, hearts).
+    shown: Option<(bool, Option<TreePath>, Option<u32>)>,
+    /// `last_direction` east (else west, its start).
+    pub last_east: bool,
 }
 
 impl Turtle {
@@ -127,6 +173,7 @@ impl Turtle {
             next_pulse: 0.0,
             spit: Vec::new(),
             shown: None,
+            last_east: false,
         }
     }
 
@@ -198,6 +245,8 @@ pub(super) fn build(app: &mut App) {
         (
             crab_sideways.after(ss13_world::WorldSystems::Movement),
             turtles.after(crate::health::HealthSystems),
+            turtle_mirror,
+            inspect_happiness,
         ),
     );
 }
@@ -211,7 +260,9 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
         world.entity_mut(mob).insert(Sideways(dir));
     }
     if is_under(&def.path, TURTLE) {
-        world.entity_mut(mob).insert(Turtle::new());
+        world
+            .entity_mut(mob)
+            .insert((Turtle::new(), Happiness::default()));
     }
 }
 
@@ -284,6 +335,19 @@ fn turtles(world: &mut World) {
                 t.grow_tree();
             }
         }
+        // `happiness/process`: -1 a second while above 0.
+        for _ in 0..fires {
+            if world
+                .get::<Happiness>(turtle)
+                .is_some_and(|h| h.level > 0.0)
+            {
+                change_happiness(world, turtle, -1.0);
+            }
+        }
+        let hearts = world
+            .get::<Happiness>(turtle)
+            .filter(|h| now < h.hearts_until)
+            .map(|h| (HEART_X.len() as f32 * h.level / MAX_HAPPINESS).round() as u32);
         let due: Vec<String> = t
             .spit
             .iter()
@@ -301,7 +365,7 @@ fn turtles(world: &mut World) {
             }
         }
         let developed = t.developed;
-        let shown = (!alive, developed);
+        let shown = (!alive, developed, hearts);
         let refresh = t.shown != Some(shown);
         t.shown = Some(shown);
         world.entity_mut(turtle).insert(t);
@@ -316,7 +380,7 @@ fn turtles(world: &mut World) {
             tree_effect(world, turtle, path);
         }
         if refresh {
-            tree_overlay(world, turtle, !alive, developed);
+            tree_overlay(world, turtle, !alive, developed, hearts);
         }
     }
 }
@@ -332,8 +396,15 @@ fn spit_out(world: &mut World, turtle: Entity, items: &[String]) {
     super::defense::emote(world, turtle, "выплёвывает немного еды.");
 }
 
-/// `update_overlays`: the growing, grown or withered tree on the shell.
-fn tree_overlay(world: &mut World, turtle: Entity, dead: bool, developed: Option<TreePath>) {
+/// `update_overlays`: the growing, grown or withered tree on the shell, and the happiness
+/// hearts over it (`vis_contents`, `ABOVE_HUD_PLANE`).
+fn tree_overlay(
+    world: &mut World,
+    turtle: Entity,
+    dead: bool,
+    developed: Option<TreePath>,
+    hearts: Option<u32>,
+) {
     let (dmi, state, dy) = match (dead, developed) {
         (true, Some(_)) => (PETS_DMI, "dead_tree", -2),
         (true, None) => (PETS_DMI, "growing_tree", -2),
@@ -346,16 +417,146 @@ fn tree_overlay(world: &mut World, turtle: Entity, dead: bool, developed: Option
     else {
         return;
     };
+    let mut overlays = vec![Overlay {
+        icon_state,
+        dir: None,
+        color: None,
+        pixel_offset: [0, dy],
+        plane: None,
+        only_dirs: 0,
+        rotation: 0,
+    }];
+    if let Some(full) = hearts
+        && let Some(index) = world.get_resource::<ss13_mapload::IconIndex>()
+    {
+        for (i, x) in HEART_X.into_iter().enumerate() {
+            let state = if full as usize > i {
+                "full_heart"
+            } else {
+                "empty_heart"
+            };
+            if let Some(heart) = index.get(EFFECTS_DMI, state) {
+                // `get_cached_height() + 1` over a 32 px turtle.
+                overlays.push(Overlay {
+                    icon_state: heart,
+                    dir: None,
+                    color: None,
+                    pixel_offset: [x, 33],
+                    plane: Some(ss13_shared::ABOVE_LIGHTING_PLANE),
+                    only_dirs: 0,
+                    rotation: 0,
+                });
+            }
+        }
+    }
     if let Some(mut look) = world.get_mut::<Appearance>(turtle) {
-        look.overlays = vec![Overlay {
-            icon_state,
-            dir: None,
-            color: None,
-            pixel_offset: [0, dy],
-            plane: None,
-            only_dirs: 0,
-            rotation: 0,
-        }];
+        look.overlays = overlays;
+    }
+}
+
+/// `happiness/change_happiness_level`: clamped to 0-400; a rise shows a heart and spins it.
+pub fn change_happiness(world: &mut World, mob: Entity, amount: f32) {
+    let Some(mut h) = world.get::<Happiness>(mob).copied() else {
+        return;
+    };
+    h.level = (h.level + amount).clamp(0.0, MAX_HAPPINESS);
+    h.known = true;
+    world.entity_mut(mob).insert(h);
+    if amount > 0.0 {
+        super::defense::heart(world, mob);
+        crate::speech::spin(world, mob, 20, 1);
+    }
+}
+
+/// `happiness/on_petted`: an out-of-combat hand on a conscious turtle, 10 s apart.
+pub fn petted(world: &mut World, mob: Entity) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let ready = world
+        .get::<Happiness>(mob)
+        .is_some_and(|h| now >= h.pet_ready_at);
+    if !ready || world.get::<Stat>(mob) != Some(&Stat::Conscious) {
+        return;
+    }
+    change_happiness(world, mob, ON_PETTED);
+    if let Some(mut h) = world.get_mut::<Happiness>(mob) {
+        h.pet_ready_at = now + PET_COOLDOWN;
+    }
+}
+
+/// `happiness/view_happiness` (`COMSIG_SHIFT_CLICKED_ON`): examined from next to it, the
+/// hearts show for 5 s, 10 s apart.
+fn inspect_happiness(
+    world: &mut World,
+    mut clicks: Local<MessageCursor<crate::click::ExamineClick>>,
+) {
+    let clicks: Vec<crate::click::ExamineClick> = clicks
+        .read(world.resource::<Messages<crate::click::ExamineClick>>())
+        .copied()
+        .collect();
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    for click in clicks {
+        let Some(h) = world.get::<Happiness>(click.target).copied() else {
+            continue;
+        };
+        let near = world
+            .get::<TilePos>(click.examiner)
+            .zip(world.get::<TilePos>(click.target))
+            .and_then(|(a, b)| a.chebyshev(*b))
+            .is_some_and(|d| d <= 1);
+        if !near || now < h.inspect_ready_at {
+            continue;
+        }
+        if let Some(mut h) = world.get_mut::<Happiness>(click.target) {
+            h.inspect_ready_at = now + INSPECT_COOLDOWN;
+            h.hearts_until = now + HEARTS_SECS;
+        }
+    }
+}
+
+/// `express_happiness`: 5% a second, an emote of its level once it has one.
+pub fn express_happiness(ctx: &mut AiCtx) -> Perform {
+    let Some(h) = ctx.world.get::<Happiness>(ctx.pawn).copied() else {
+        return SUCCEED;
+    };
+    if !ctx.spt_prob(5.0) || !h.known {
+        return SUCCEED;
+    }
+    let level = h.level / MAX_HAPPINESS;
+    let list: &[&str] = if level >= 0.7 {
+        &HAPPY
+    } else if level >= 0.5 {
+        &MODERATE
+    } else {
+        &SAD
+    };
+    let text = list[ctx.rng.range(0, list.len() as u32 - 1) as usize];
+    super::defense::emote(ctx.world, ctx.pawn, text);
+    SUCCEED
+}
+
+/// `turtle/setDir`: turning towards the side opposite its `last_direction` mirrors it.
+fn turtle_mirror(world: &mut World) {
+    let turned: Vec<(Entity, Dir)> = world
+        .query_filtered::<(Entity, Ref<Facing>), With<Turtle>>()
+        .iter(world)
+        .filter(|(_, f)| f.is_changed())
+        .map(|(e, f)| (e, f.0))
+        .collect();
+    for (turtle, dir) in turned {
+        let Some(last_east) = world.get::<Turtle>(turtle).map(|t| t.last_east) else {
+            continue;
+        };
+        let (dx, _) = dir.offset();
+        let reverse = if last_east { dx < 0 } else { dx > 0 };
+        if !reverse {
+            continue;
+        }
+        if let Some(mut t) = world.get_mut::<Turtle>(turtle) {
+            t.last_east = !last_east;
+        }
+        if let Some(mut look) = world.get_mut::<Appearance>(turtle) {
+            look.scale[0] = -look.scale[0];
+        }
     }
 }
 
@@ -446,8 +647,10 @@ pub fn turtle_accepts(world: &World, food: Entity) -> bool {
         .is_some_and(|product| is_under(&product, "/obj/item/food/grown"))
 }
 
-/// `post_eat`: the produce comes out in 30 s, a random seed in 20 s.
+/// `post_eat`: the produce comes out in 30 s, a random seed in 20 s; it is happier
+/// (`happiness/on_eat`).
 pub fn turtle_ate(world: &mut World, turtle: Entity, food: Entity) {
+    change_happiness(world, turtle, ON_EAT);
     let now = world.resource::<Time>().elapsed_secs_f64();
     let Some(path) = world
         .get::<ss13_mapload::DmItem>(food)

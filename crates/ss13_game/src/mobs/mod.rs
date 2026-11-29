@@ -22,7 +22,8 @@
 //!   `troopers` (NPC soldiers' guns and drops),
 //!   `lavaland` (the mining level's fauna, their abilities and cave population).
 //!   `megafauna` (the lavaland bosses), `space_fauna` (statues, the regal rat, the changeling's
-//!   creatures), `gorilla`, `bees`.
+//!   creatures), `gorilla`, `bees`, `vermin` (roaches, frogs, snails, mice and cheese,
+//!   swimming).
 
 pub mod ai;
 pub mod bees;
@@ -52,6 +53,7 @@ pub mod spawn;
 pub mod swarming;
 pub mod trader;
 pub mod troopers;
+pub mod vermin;
 pub mod wisdoms;
 
 use std::collections::HashMap;
@@ -196,6 +198,7 @@ impl Plugin for MobsServerPlugin {
         riding::build(app);
         oozes::build(app);
         guardian::build(app);
+        vermin::build(app);
     }
 }
 
@@ -364,6 +367,7 @@ fn attach(world: &mut World, entity: Entity) {
     bees::attach(world, entity, &def);
     swarming::attach(world, entity, &def);
     oozes::attach(world, entity, &def);
+    vermin::attach(world, entity, &def);
     crate::antag::xeno::attach(world, entity, &def);
     crate::antag::spiders::attach(world, entity, &def);
     crate::silicon::drones::attach(world, entity, &def);
@@ -633,6 +637,7 @@ fn death(world: &mut World, mob: Entity, basic: &BasicMob) {
     cult_pets::on_death(world, mob, pos);
     guardian::on_death(world, mob);
     oozes::on_death(world, mob);
+    vermin::on_death(world, mob, def, pos);
     crate::antag::slaughter::on_death(world, mob, def, pos);
     crate::antag::voidwalker::on_death(world, mob, pos);
     crate::spells::shapeshift::on_shape_death(world, mob);
@@ -704,6 +709,7 @@ pub fn examine_lines(world: &World, mob: Entity, lines: &mut Vec<crate::examine:
     critters::examine_lines(world, mob, lines);
     constructs::examine_lines(world, mob, lines);
     space_fauna::examine_lines(world, mob, lines);
+    vermin::examine_lines(world, mob, lines);
     if world.get::<Stat>(mob) == Some(&Stat::Dead) {
         // tg `span_deadsay`, untranslated in BandaStation; the plural pronoun of
         // `p_they()` without a gender.

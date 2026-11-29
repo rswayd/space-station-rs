@@ -215,6 +215,7 @@ fn attacked_by_humans(
                 let item_name = name_of(world, item);
                 hurt(world, mob, kind, dm.force, None);
                 ai::record_attacker(world, mob, user);
+                super::vermin::attacked_by_item(world, mob);
                 send_seen(
                     world,
                     user,
@@ -258,6 +259,8 @@ fn attacked_by_humans(
                     },
                 );
                 pet_bonus(world, user, mob, mob_stat, &basic);
+                super::vermin::attack_hand(world, user, mob);
+                super::critters::petted(world, mob);
                 super::snakes::touched(world, mob, false);
                 super::parrot::on_pet(world, mob);
                 super::oneoffs::festivus_touch(world, mob);
@@ -289,6 +292,7 @@ fn attacked_by_humans(
                 );
                 hurt(world, mob, DamageType::Brute, damage, None);
                 ai::record_attacker(world, mob, user);
+                super::vermin::attack_hand(world, user, mob);
                 super::snakes::touched(world, mob, true);
             }
         }
@@ -488,11 +492,12 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
     super::jungle::after_melee(world, attacker, target);
     super::farm::after_melee(world, attacker, target);
     super::snakes::after_melee(world, attacker, target, zone);
+    super::vermin::after_melee(world, attacker, target, zone);
     true
 }
 
 /// tg mouse `on_entered` ("Сквик!" to a human walking over a conscious mouse; BandaStation's
-/// hamster pup is crushed instead) and the cockroach's `squashable` (a 50% chance to be stepped on, 1 brute; it is gibbed).
+/// hamster pup is crushed instead). The cockroaches' `squashable` is `crate::mobs::vermin`'s.
 pub(super) fn squeak_on_cross(
     world: &mut World,
     mut cursor: Local<bevy::ecs::message::MessageCursor<Moved>>,
@@ -540,13 +545,6 @@ pub(super) fn squeak_on_cross(
                     clients: vec![client],
                     message: ChatMessage::simple(ChatChannel::Info, Span::Notice, "Сквик!"),
                 });
-            } else if ss13_mapload::fidelity::is_under(&path, "/mob/living/basic/cockroach") {
-                let mut rng = CombatRng(world.resource::<CombatRng>().0);
-                let squash = rng.chance(50.0);
-                world.resource_mut::<CombatRng>().0 = rng.0;
-                if squash || !alive {
-                    hurt(world, critter, DamageType::Brute, 1.0, None);
-                }
             }
         }
     }

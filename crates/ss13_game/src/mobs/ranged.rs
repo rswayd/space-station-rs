@@ -4,7 +4,7 @@
 //! `avoid_friendly_fire`, never through a friend in the way (the shooter steps aside instead).
 //!
 //! The ported shooters are the hivebots (`/obj/item/ammo_casing/hivebot`: 10 brute), the
-//! stick gunman (`/obj/item/ammo_casing/c9mm`, 5 s), and lavaland's watchers and basilisks
+//! glockroaches (10 brute, 1 s; mobroaches in bursts of 4, 2 s), the stick gunman (`/obj/item/ammo_casing/c9mm`, 5 s), and lavaland's watchers and basilisks
 //! (`/obj/projectile/temp/watcher`: 10 burn, the wings' 5; 3 s).
 //! Troopers (`crate::mobs::troopers`) fire their casings' projectiles (with pellets), in
 //! `burst_shots` 0.2 s apart (`burst_intervals`), with their `projectile_sound`.
@@ -136,6 +136,21 @@ fn ranged_of(path: &str) -> Option<RangedAttacks> {
         return watcher(ProjectileData {
             speed: 0.25,
             ..watcher_blast("/obj/projectile/temp/ice_demon", 5.0)
+        });
+    }
+    if under("/mob/living/basic/cockroach/glockroach") {
+        // `/obj/item/ammo_casing/glockroach` (`/obj/projectile/glockroachbullet`: 10 brute) every
+        // `ranged_cooldown` (1 s), with the component's pistol shot; the mobroach fires 4-shot
+        // bursts every 2 s.
+        let mobroach = under("/mob/living/basic/cockroach/glockroach/mobroach");
+        let bullet = ProjectileData {
+            path: "/obj/projectile/glockroachbullet".to_owned(),
+            ..hivebot_bullet()
+        };
+        return Some(RangedAttacks {
+            sound: "sound/items/weapons/gun/pistol/shot.ogg".to_owned(),
+            burst: if mobroach { 4 } else { 1 },
+            ..RangedAttacks::new(bullet, if mobroach { 2.0 } else { 1.0 })
         });
     }
     if under("/mob/living/basic/stickman/ranged") {
