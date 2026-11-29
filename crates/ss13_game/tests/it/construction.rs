@@ -471,6 +471,8 @@ fn pry_a_floor_tile_and_put_it_back() {
 #[test]
 fn weld_broken_plating_then_reinforce_it() {
     let mut s = Station::start("weld_broken_plating_then_reinforce_it");
+    // A good mood speeds the 3 s up.
+    s.0.without_mood();
     let crowbar = s.item_at(CROWBAR_AT, "/obj/item/crowbar").unwrap();
     s.pick_up(crowbar);
     let floor = s.turf(BUILD_AT);
