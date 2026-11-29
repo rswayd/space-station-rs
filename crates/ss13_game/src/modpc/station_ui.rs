@@ -85,6 +85,9 @@ pub struct RobotactData {
     /// `(health + 100) / 2`.
     pub integrity: f32,
     pub sensors: bool,
+    /// `lampIntensity` (1 to 5) and `lampConsumption`, watts per intensity.
+    pub lamp_intensity: u8,
+    pub lamp_consumption: f64,
     pub self_destruct_able: bool,
     /// Every cyborg on the same AI (`evaluate_borg`).
     pub cyborgs: Vec<RobotactPeer>,
@@ -304,6 +307,8 @@ pub const ROBOTACT_LAW_STATE: &str = "lawstate";
 pub const ROBOTACT_ALERT_POWER: &str = "alertPower";
 pub const ROBOTACT_SENSORS: &str = "toggleSensors";
 pub const ROBOTACT_SELF_DESTRUCT: &str = "selfDestruct";
+/// `act('lampIntensity', { ref })`.
+pub const ROBOTACT_LAMP_INTENSITY: &str = "lampIntensity";
 // `NtosPay` acts.
 pub const PAY_TRANSACTION: &str = "Transaction";
 pub const PAY_GET_TOKEN: &str = "GetPayToken";

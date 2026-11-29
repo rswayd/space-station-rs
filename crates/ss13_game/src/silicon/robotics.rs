@@ -10,8 +10,10 @@
 //!   cyborg at a time, tells it where the console is, and releases its own lockdown or the
 //!   AI's. The lockdown itself is `crate::silicon::chassis::set_lockdown`.
 //! - A depowered or deleted console releases its cyborg (`on_set_machine_stat`, `Destroy`).
-// shortcut: no drones tab, no `killbot` (only a malf AI detonates, and there is none) and no
-// `magbot` (`hack_software`, malf only); the Lockdown button asks no confirmation
+//! - A malfunctioning AI (`malf_picker`, `hack_software`) has "Detonate" (`killbot`) on its own
+//!   cyborgs, which self-destruct (`crate::modpc::programs::robotact::self_destruct`), and
+//!   "Hack" (`magbot`) on those not emagged nor scrambled: they are emagged.
+// shortcut: no drones tab; the Lockdown and Detonate buttons ask no confirmation
 // (`Button.Confirm`); the z-level check is the same z (tg `is_valid_z_level` also joins
 // multi-z station levels); no `active_power_usage` while holding a cyborg.
 
@@ -31,7 +33,7 @@ use super::Silicons;
 use super::ai::AiEye;
 use super::chassis::{Chassis, ROBOTICS_ACCESS, allowed, name_of, set_lockdown, tell_ai, tell_mob};
 use super::cyborg::Cyborg;
-use super::ui::{RoboticsConsoleData, RoboticsConsoleUi, RoboticsCyborg, STOPBOT};
+use super::ui::{KILLBOT, MAGBOT, RoboticsConsoleData, RoboticsConsoleUi, RoboticsCyborg, STOPBOT};
 use crate::click::{ClickResolved, ResolveClicks};
 use crate::health::Stat;
 use crate::inventory::Inventory;
@@ -153,15 +155,16 @@ impl ServerUi for RoboticsConsoleUi {
         Query<'static, 'static, &'static AiEye>,
         Query<'static, 'static, &'static Name>,
         Res<'static, Silicons>,
+        Query<'static, 'static, (), With<super::malf::MalfAi>>,
     );
-    type Act = Entity;
+    type Act = RoboticsAct;
 
     fn static_data(_: (&RoboticsConsole, &TilePos)) {}
 
     fn data(
         (_, &pos): (&RoboticsConsole, &TilePos),
         user: Entity,
-        (borgs, eyes, names, silicons): &SystemParamItem<'_, '_, Self::UserParam>,
+        (borgs, eyes, names, silicons, malfs): &SystemParamItem<'_, '_, Self::UserParam>,
     ) -> RoboticsConsoleData {
         let user_ai = eyes.get(user).ok().map(|e| e.ai);
         let user_is_borg = borgs.contains(user);
@@ -196,19 +199,100 @@ impl ServerUi for RoboticsConsoleUi {
             })
             .collect();
         cyborgs.sort_by(|a, b| a.name.cmp(&b.name));
-        RoboticsConsoleData { cyborgs }
+        RoboticsConsoleData {
+            cyborgs,
+            can_hack: user_ai.is_some_and(|ai| malfs.contains(ai)),
+            can_detonate: user_ai.is_some_and(|ai| malfs.contains(ai)),
+        }
     }
 
-    fn parse_act(action: &str, params: &UiParams) -> Result<Entity, UiReject> {
-        if action != STOPBOT {
-            return Err(UiReject::UnknownAction);
-        }
+    fn parse_act(action: &str, params: &UiParams) -> Result<RoboticsAct, UiReject> {
+        let act = match action {
+            STOPBOT => RoboticsAct::StopBot,
+            KILLBOT => RoboticsAct::KillBot,
+            MAGBOT => RoboticsAct::MagBot,
+            _ => return Err(UiReject::UnknownAction),
+        };
         params
             .get("ref")
             .and_then(|r| r.parse::<u64>().ok())
             .and_then(Entity::try_from_bits)
+            .map(act)
             .ok_or_else(|| UiReject::BadParams("ref: not a ref".into()))
     }
+}
+
+/// The console's acts, on the cyborg they name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoboticsAct {
+    StopBot(Entity),
+    /// tg `killbot`: a malfunctioning AI detonates one of its cyborgs (`self_destruct`).
+    KillBot(Entity),
+    /// tg `magbot`: a malfunctioning AI (`hack_software`) emags one of its cyborgs.
+    MagBot(Entity),
+}
+
+/// tg `ui_act("magbot")`: the AI with `hack_software`, its own cyborg that is not emagged,
+/// not scrambled and that it may control.
+fn magbot(world: &mut World, actor: Entity, console: Entity, borg: Entity) {
+    let Some(ai) = world.get::<AiEye>(actor).map(|e| e.ai) else {
+        return;
+    };
+    let (Some(cyborg), Some(chassis)) = (
+        world.get::<Cyborg>(borg).cloned(),
+        world.get::<Chassis>(borg).cloned(),
+    ) else {
+        return;
+    };
+    let same_z = world
+        .get::<TilePos>(console)
+        .zip(world.get::<TilePos>(borg))
+        .is_some_and(|(a, b)| a.z == b.z);
+    if world.get::<super::malf::MalfAi>(ai).is_none()
+        || chassis.emagged
+        || cyborg.connected_ai != Some(ai)
+        || chassis.scrambledcodes
+        || !same_z
+        || !can_control(actor, Some(ai), false, borg, &cyborg, &chassis)
+    {
+        return;
+    }
+    info!(
+        "{} ({actor}) emagged {} using robotic console!",
+        name_of(world, actor),
+        name_of(world, borg)
+    );
+    super::chassis::set_emagged(world, borg, true);
+    // `num2hex(rand(1,65535), -1)` twice.
+    let (a, b) = {
+        let mut rng = world.get_resource_or_init::<crate::combat::CombatRng>();
+        (rng.range(1, 0xFFFF), rng.range(1, 0xFFFF))
+    };
+    crate::modpc::silicon::logevent(
+        world,
+        borg,
+        &format!("WARN: root privleges granted to PID {a:X}{b:X}."),
+    );
+}
+
+/// tg `ui_act("killbot")`: only the AI with `malf_picker`, only its own cyborg; no access or
+/// `can_control` check.
+fn killbot(world: &mut World, actor: Entity, borg: Entity) {
+    let Some(ai) = world.get::<AiEye>(actor).map(|e| e.ai) else {
+        return;
+    };
+    if world.get::<super::malf::MalfAi>(ai).is_none()
+        || world.get::<Cyborg>(borg).and_then(|c| c.connected_ai) != Some(ai)
+    {
+        return;
+    }
+    let emagged = world.get::<Chassis>(borg).is_some_and(|c| c.emagged);
+    info!(
+        "{} ({actor}) detonated {} from a robotics console",
+        name_of(world, actor),
+        name_of(world, borg)
+    );
+    crate::modpc::programs::robotact::self_destruct(world, borg, emagged);
 }
 
 /// What `stopbot` does.
@@ -254,11 +338,22 @@ pub fn stopbot(
 }
 
 fn console_acts(world: &mut World, mut acts: Local<MessageCursor<UiActed<RoboticsConsoleUi>>>) {
-    let acts: Vec<(Entity, Entity, Entity, Entity)> = acts
+    let acts: Vec<(Entity, Entity, Entity, RoboticsAct)> = acts
         .read(world.resource::<Messages<UiActed<RoboticsConsoleUi>>>())
         .map(|a| (a.client, a.actor, a.source, a.act))
         .collect();
-    for (client, actor, console, borg) in acts {
+    for (client, actor, console, act) in acts {
+        let borg = match act {
+            RoboticsAct::StopBot(borg) => borg,
+            RoboticsAct::KillBot(borg) => {
+                killbot(world, actor, borg);
+                continue;
+            }
+            RoboticsAct::MagBot(borg) => {
+                magbot(world, actor, console, borg);
+                continue;
+            }
+        };
         let Some(state) = world.get::<RoboticsConsole>(console).copied() else {
             continue;
         };

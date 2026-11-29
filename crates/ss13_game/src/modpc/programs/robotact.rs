@@ -9,9 +9,10 @@
 //! - Unlock opens the cover lock (`toggle_cover`), Sensor Overlay toggles the sensors, Self
 //!   Destruct (emagged or syndicate cyborgs, not while stunned or locked down) detonates the
 //!   cyborg (`self_destruct`).
-// shortcut: no photo buttons (no silicon camera or printer), toner, ion thrusters or lamp
-// intensity (none of them exist here); the camera wire reads FAULT only when cut (cyborgs have
-// no built-in camera).
+//! - Lamp Power sets the headlamp's intensity, 1 to 5 (`lampIntensity`).
+// shortcut: no photo buttons (no silicon camera or printer), toner or ion thrusters (none of
+// them exist here); the camera wire reads FAULT only when cut (cyborgs have no built-in
+// camera).
 
 use bevy::prelude::*;
 use ss13_shared::TilePos;
@@ -34,10 +35,18 @@ pub enum RobotactAct {
     AlertPower,
     Sensors,
     SelfDestruct,
+    /// `lampIntensity`: the lamp's power, clamped to the slider's 1 to 5 (tg trusts `ref`).
+    LampIntensity(u8),
 }
 
-pub fn parse(action: &str) -> Option<RobotactAct> {
+pub fn parse(action: &str, params: &ss13_tgui::server::UiParams) -> Option<RobotactAct> {
     Some(match action {
+        ROBOTACT_LAMP_INTENSITY => RobotactAct::LampIntensity(
+            params
+                .get("ref")
+                .and_then(|r| r.parse::<u8>().ok())?
+                .clamp(1, 5),
+        ),
         ROBOTACT_COVER_UNLOCK => RobotactAct::CoverUnlock,
         ROBOTACT_LAW_CHANNEL => RobotactAct::LawChannel,
         ROBOTACT_LAW_STATE => RobotactAct::LawState,
@@ -163,6 +172,10 @@ pub fn data(world: &World, pc: Entity) -> RobotactData {
         max_charge,
         integrity: integrity(world, borg),
         sensors: world.get::<crate::records::hud::SensorsOff>(borg).is_none(),
+        lamp_intensity: world
+            .get::<crate::silicon::cyborg::Headlamp>(borg)
+            .map_or(0, |l| l.intensity),
+        lamp_consumption: crate::silicon::cyborg::BORG_LAMP_POWER_CONSUMPTION,
         self_destruct_able: chassis.emagged || is_syndicate(world, cyborg),
         cyborgs,
         cover_locked: chassis.locked,
@@ -241,6 +254,12 @@ pub fn apply(
             }
         }
         RobotactAct::Sensors => crate::silicon::ai_hud::toggle_sensors(world, client, borg),
+        // `toggle_headlamp(FALSE, TRUE)`: a lit lamp stays lit at the new power.
+        RobotactAct::LampIntensity(value) => {
+            if let Some(mut lamp) = world.get_mut::<crate::silicon::cyborg::Headlamp>(borg) {
+                lamp.intensity = value;
+            }
+        }
         RobotactAct::SelfDestruct => {
             // "No detonation while stunned or locked down".
             let stunned = crate::status_effects::incapacitation(world, borg).incapacitated;
@@ -334,8 +353,19 @@ mod tests {
 
     #[test]
     fn acts_parse_by_tgui_name() {
-        assert_eq!(parse("coverunlock"), Some(RobotactAct::CoverUnlock));
-        assert_eq!(parse("selfDestruct"), Some(RobotactAct::SelfDestruct));
-        assert_eq!(parse("printImage"), None);
+        let none = ss13_tgui::server::UiParams::new(&[]);
+        assert_eq!(parse("coverunlock", &none), Some(RobotactAct::CoverUnlock));
+        assert_eq!(
+            parse("selfDestruct", &none),
+            Some(RobotactAct::SelfDestruct)
+        );
+        assert_eq!(parse("printImage", &none), None);
+        assert_eq!(parse("lampIntensity", &none), None, "no ref");
+        let params = [("ref".to_owned(), "9".to_owned())];
+        assert_eq!(
+            parse("lampIntensity", &ss13_tgui::server::UiParams::new(&params)),
+            Some(RobotactAct::LampIntensity(5)),
+            "clamped to the slider"
+        );
     }
 }

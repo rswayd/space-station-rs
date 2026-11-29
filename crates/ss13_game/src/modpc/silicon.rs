@@ -43,10 +43,16 @@ pub struct BorgLog(pub Vec<String>);
 /// tg `logevent`: "[round time] - text" in a living cyborg's journal (its computer is made if
 /// it has none yet).
 pub fn logevent(world: &mut World, silicon: Entity, text: &str) {
-    if text.is_empty()
-        || world.get::<Cyborg>(silicon).is_none()
-        || world.get::<crate::health::Stat>(silicon) == Some(&crate::health::Stat::Dead)
-    {
+    if world.get::<crate::health::Stat>(silicon) == Some(&crate::health::Stat::Dead) {
+        return;
+    }
+    append_log(world, silicon, text);
+}
+
+/// [`logevent`] whatever the stat: robot `death()` logs before `stat` is `DEAD`, which the port
+/// has already set when it runs.
+pub fn append_log(world: &mut World, silicon: Entity, text: &str) {
+    if text.is_empty() || world.get::<Cyborg>(silicon).is_none() {
         return;
     }
     let Some(pc) = create(world, silicon, CYBORG_PDA, "Cyborg") else {

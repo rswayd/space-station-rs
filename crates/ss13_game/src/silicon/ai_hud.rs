@@ -71,6 +71,8 @@ const SENSORS: &str = "sensors";
 const STATE_LAWS: &str = "state_laws";
 /// `/atom/movable/screen/ai/modpc`, `/atom/movable/screen/robot/modpc` (`crate::modpc::silicon`).
 const MODPC: &str = "modpc";
+/// `/atom/movable/screen/robot/lamp` (`toggle_headlamp`).
+const LAMP: &str = "lamp";
 const SCREEN_CYBORG: &str = "icons/hud/screen_cyborg.dmi";
 
 /// tg `GLOB.ai_core_display_screens` (sorted).
@@ -219,13 +221,33 @@ pub(crate) fn give_ai_buttons(world: &mut World, eye: Entity) {
     set_buttons(world, eye, buttons);
 }
 
-/// A cyborg's alert panel (tg `/atom/movable/screen/robot/alerts`).
+/// A cyborg's alert panel (tg `/atom/movable/screen/robot/alerts`), its tablet and its
+/// headlamp (`/atom/movable/screen/robot/lamp`).
 pub(crate) fn give_borg_buttons(world: &mut World, borg: Entity) {
     let buttons = vec![
         button(world, MODPC, "Modular Interface", SCREEN_CYBORG, "template"),
         button(world, ALERTS, "Alert Panel", SCREEN_AI, "alerts"),
+        button(world, LAMP, "headlamp", SCREEN_CYBORG, "lamp_off"),
     ];
     set_buttons(world, borg, buttons);
+}
+
+/// `lamp/update_icon_state`: `lamp_on` or `lamp_off`.
+pub(crate) fn refresh_lamp_button(world: &mut World, borg: Entity, on: bool) {
+    let Some(mut list) = world
+        .get::<crate::actions::ActionButtons>(borg)
+        .map(|b| b.0.clone())
+    else {
+        return;
+    };
+    let state = if on { "lamp_on" } else { "lamp_off" };
+    let id = icon(world, SCREEN_CYBORG, state);
+    for (b, _) in &mut list {
+        if b.id == LAMP {
+            b.icon = id;
+        }
+    }
+    set_buttons(world, borg, list);
 }
 
 fn warn(world: &mut World, client: Entity, text: impl Into<String>) {
@@ -246,6 +268,14 @@ fn trigger(world: &mut World, mut acts: Local<MessageCursor<UiActed<ActionButton
                 super::alarms::open(world, client, actor, actor);
             } else if id == MODPC {
                 crate::modpc::silicon::interact(world, client, actor);
+            } else if id == LAMP {
+                super::cyborg::toggle_headlamp(world, actor, false);
+            } else if id == super::cyborg::MESON_BUTTON
+                && world
+                    .get::<crate::actions::ActionButtons>(actor)
+                    .is_some_and(|b| b.0.iter().any(|(b, _)| b.id == id))
+            {
+                super::cyborg::toggle_meson(world, actor);
             }
             continue;
         }

@@ -280,6 +280,23 @@ fn robotact(d: &RobotactData) -> Part {
         ROBOTACT_SENSORS,
         none(),
     ));
+    // tgui's lamp Slider (1 to 5) as a step down and up.
+    parts.push(line(format!(
+        "Lamp Power: {} ({:.0} W)",
+        d.lamp_intensity,
+        f64::from(d.lamp_intensity) * d.lamp_consumption
+    )));
+    for (label, icon, value) in [
+        ("Lamp -", "minus", d.lamp_intensity.saturating_sub(1).max(1)),
+        ("Lamp +", "plus", d.lamp_intensity.saturating_add(1).min(5)),
+    ] {
+        parts.push(button(
+            label.to_owned(),
+            icon,
+            ROBOTACT_LAMP_INTENSITY,
+            vec![("ref".to_owned(), value.to_string())],
+        ));
+    }
     if d.self_destruct_able {
         parts.push(button(
             "Self Destruct".to_owned(),
