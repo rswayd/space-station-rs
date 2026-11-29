@@ -2067,6 +2067,7 @@ mod tests {
                 .map(|icon| Overlay::new(IconStateId(icon)))
                 .into_iter()
                 .collect(),
+            scale: [1.0, 1.0],
         }
     }
 

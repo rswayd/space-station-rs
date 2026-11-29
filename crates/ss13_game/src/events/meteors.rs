@@ -843,6 +843,7 @@ pub fn spawn_meteor_at(
                 overlays: vec![],
                 mouse_opacity: MouseOpacity::Icon,
                 glide: 0,
+                scale: [1.0, 1.0],
             },
             Density,
             Networked,

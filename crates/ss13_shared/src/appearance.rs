@@ -28,6 +28,9 @@ pub struct Appearance {
     /// BYOND `transform` turned clockwise by this many degrees around the icon's center, with
     /// overlays (tg `lying_angle`: 90 or 270 for a mob lying down); 0 = upright.
     pub rotation: u16,
+    /// BYOND `transform` scaled by this around the icon's center, with overlays (`[1, 1]` =
+    /// as drawn; tg grown produce: `potency / 100 + 0.5`). Applied before the rotation.
+    pub scale: [f32; 2],
     /// Drawn above the base sprite in list order.
     pub overlays: Vec<Overlay>,
     /// BYOND `mouse_opacity`: whether clicks stop at this atom.

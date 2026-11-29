@@ -60,6 +60,7 @@ fn world_with_airlock(req_access: &[&str]) -> (World, Entity) {
                 overlays: vec![],
                 mouse_opacity: default(),
                 glide: 0,
+                scale: [1.0, 1.0],
             },
             TilePos::new(5, 5, 1),
         ))

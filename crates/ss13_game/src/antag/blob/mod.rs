@@ -566,6 +566,7 @@ pub fn spawn_overmind(world: &mut World, pos: TilePos, points: f32) -> Entity {
                 mouse_opacity: ss13_shared::MouseOpacity::Transparent,
                 glide: 0,
                 overlays: vec![],
+                scale: [1.0, 1.0],
             },
             Invisibility(crate::ghost::INVISIBILITY_OBSERVER),
             Networked,

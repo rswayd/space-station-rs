@@ -578,6 +578,7 @@ mod tests {
                     mouse_opacity: Default::default(),
                     glide: 0,
                     overlays: Vec::new(),
+                    scale: [1.0, 1.0],
                 },
             ))
             .id();
@@ -610,6 +611,7 @@ mod tests {
                 mouse_opacity: Default::default(),
                 glide: 0,
                 overlays: Vec::new(),
+                scale: [1.0, 1.0],
             })
             .id();
         on_processed(&mut world, holder, &[slice]);

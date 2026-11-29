@@ -263,6 +263,7 @@ pub(crate) fn spawn_ai(
                 mouse_opacity: ss13_shared::MouseOpacity::Transparent,
                 glide: 0,
                 overlays: vec![],
+                scale: [1.0, 1.0],
             },
             Invisibility(AI_EYE_INVISIBILITY),
             Networked,

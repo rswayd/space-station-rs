@@ -836,6 +836,7 @@ mod tests {
             mouse_opacity: Default::default(),
             glide: 0,
             overlays: vec![],
+            scale: [1.0, 1.0],
         }
     }
 

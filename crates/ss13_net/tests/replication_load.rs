@@ -85,6 +85,7 @@ fn appearance(rng: &mut Rng) -> Appearance {
         mouse_opacity: Default::default(),
         glide: 0,
         overlays,
+        scale: [1.0, 1.0],
     }
 }
 

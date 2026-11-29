@@ -2279,6 +2279,7 @@ mod tests {
             mouse_opacity: default(),
             glide: 0,
             overlays: vec![],
+            scale: [1.0, 1.0],
         };
         let airlock = (test_airlock(&[]), look, pos, Unpowered);
         let airlock = world.spawn(airlock).id();
@@ -2344,6 +2345,7 @@ mod tests {
             mouse_opacity: default(),
             glide: 0,
             overlays: vec![],
+            scale: [1.0, 1.0],
         };
         let env = DoorEnv {
             powered: true,

@@ -167,6 +167,28 @@ fn turn(degrees: u16, pixel_offset: Vec2) -> (Quat, Vec2) {
     (rotation, local.xy() - center)
 }
 
+/// [`turn`] with a scale around the same center, applied before the turn (BYOND
+/// `matrix().Scale(x, y).Turn(degrees)`). A zero or non-finite scale draws nothing rather than
+/// a degenerate transform.
+fn turn_scaled(degrees: u16, scale: Vec2, pixel_offset: Vec2) -> (Quat, Vec2) {
+    if scale == Vec2::ONE {
+        return turn(degrees, pixel_offset);
+    }
+    let scale = if scale.is_finite() && scale.x != 0.0 && scale.y != 0.0 {
+        scale
+    } else {
+        Vec2::splat(f32::MIN_POSITIVE)
+    };
+    let rotation = if degrees.is_multiple_of(360) {
+        Quat::IDENTITY
+    } else {
+        Quat::from_rotation_z(-f32::from(degrees).to_radians())
+    };
+    let center = Vec2::splat(TILE_SIZE as f32 / 2.0);
+    let local = (rotation.inverse() * (center + pixel_offset).extend(0.0)).xy() / scale;
+    (rotation, local - center)
+}
+
 /// Bottom-left anchor moved by `offset` pixels; `Anchor` is in units of the sprite size.
 fn offset_anchor(offset: Vec2, size: Vec2) -> Anchor {
     Anchor(Anchor::BOTTOM_LEFT.0 - offset / size)
@@ -278,17 +300,23 @@ pub fn sync_appearance(
         let level =
             level_offset(pos.z, appearance.plane, active_z.0, stack.as_deref()).unwrap_or(0.0);
         let z = order.z(appearance.plane, appearance.layer.0, tiebreak) + level;
-        let (rotation, offset) = turn(appearance.rotation, pixels(appearance.pixel_offset));
+        let scale = Vec2::from(appearance.scale);
+        let (rotation, offset) =
+            turn_scaled(appearance.rotation, scale, pixels(appearance.pixel_offset));
+        let scale = scale.extend(1.0);
         match transform {
             Some(mut t) => {
                 t.translation.z = z;
                 t.rotation = rotation;
+                t.scale = scale;
             }
             None => {
                 let xy = tile_translation(*pos);
-                commands
-                    .entity(entity)
-                    .insert(Transform::from_xyz(xy.x, xy.y, z).with_rotation(rotation));
+                commands.entity(entity).insert(
+                    Transform::from_xyz(xy.x, xy.y, z)
+                        .with_rotation(rotation)
+                        .with_scale(scale),
+                );
             }
         }
         if !dirty {
@@ -495,6 +523,17 @@ mod tests {
             overlay_color(Some([1, 2, 3, 128]), tint),
             Some([1, 2, 3, 128])
         );
+    }
+
+    #[test]
+    fn scaled_sprites_grow_around_the_tile_center() {
+        let center = Vec2::splat(TILE_SIZE as f32 / 2.0);
+        for (degrees, scale) in [(0, Vec2::splat(0.5)), (90, Vec2::new(1.5, 0.75))] {
+            let pixel = Vec2::new(3.0, -6.0);
+            let (rotation, offset) = turn_scaled(degrees, scale, pixel);
+            let drawn = rotation * (scale * (offset + center)).extend(0.0);
+            assert!((drawn.xy() - (center + pixel)).length() < 1e-4, "{degrees}");
+        }
     }
 
     #[test]

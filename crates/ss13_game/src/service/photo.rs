@@ -1339,6 +1339,7 @@ mod tests {
             overlays: Vec::new(),
             mouse_opacity: ss13_shared::MouseOpacity::default(),
             glide: 0,
+            scale: [1.0, 1.0],
         }
     }
 

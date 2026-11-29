@@ -6,11 +6,13 @@
 //! - Once a second (tg `SSdcs`) each ghost orbiting it adds 20% to the chance of a bite; a bite
 //!   plays the eating sound and takes 3 units (its `bite_consumption`) of its reagents. Eaten
 //!   up, it "disappears completely!" and leaves ectoplasm.
-// shortcut: no shrinking towards 60% of its size as it is eaten (the appearance has no scale),
-// until `Appearance` carries a transform scale.
+//! - Each bite shrinks it towards 60% of its size by the share of its reagents left, with a
+//!   squeeze to 80% and back over 0.2 s.
 
 use bevy::prelude::*;
 use ss13_mapload::{DmFood, DmItem};
+use ss13_shared::Appearance;
+use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
 use ss13_shared::chat::Span;
 
 use crate::chem::{Reagents, name_of, tell_mob, visible};
@@ -35,7 +37,12 @@ const EAT_SOUND: &str = "sound/items/eatfood.ogg";
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct GhostEdible {
     pub bite_consumption: f32,
+    /// `initial_reagent_volume`: its reagents when it became edible.
+    pub initial_volume: f32,
 }
+
+/// `minimum_scale`: its size when nearly eaten up.
+const MINIMUM_SCALE: f32 = 0.6;
 
 pub struct GhostEdiblePlugin;
 
@@ -62,13 +69,15 @@ fn attach(add: On<Add<Food>>, foods: Query<(&DmItem, &DmFood, &Reagents)>, mut c
         return;
     }
     let bite_consumption = dm.bite_consumption;
+    let initial_volume = reagents.0.total_volume;
     commands.queue(move |world: &mut World| {
         if world.get_entity(food).is_err() {
             return;
         }
-        world
-            .entity_mut(food)
-            .insert(GhostEdible { bite_consumption });
+        world.entity_mut(food).insert(GhostEdible {
+            bite_consumption,
+            initial_volume,
+        });
         // `notify_ghosts(...)`, as a line to every ghost.
         let text = format!("{} is edible by ghosts!", name_of(world, food));
         for ghost in crate::ghost_poll::ghosts(world) {
@@ -101,6 +110,34 @@ fn munch(world: &mut World, mut next: Local<f64>) {
     }
 }
 
+/// `matrix().Scale(LERP(minimum_scale, 1, left / initial))`, reached through a squeeze to 80%
+/// of it (`animate(transform = final * 0.8, time = 1)`, then to `final`).
+fn shrink(world: &mut World, food: Entity, left: f32) {
+    let Some(initial) = world
+        .get::<GhostEdible>(food)
+        .map(|g| g.initial_volume)
+        .filter(|&v| v > 0.0)
+    else {
+        return;
+    };
+    let scale = MINIMUM_SCALE + (1.0 - MINIMUM_SCALE) * (left / initial).clamp(0.0, 1.0);
+    if let Some(mut look) = world.get_mut::<Appearance>(food) {
+        look.scale = [scale, scale];
+    }
+    let squeeze = AnimationStep {
+        scale: [0.8, 0.8],
+        ..AnimationStep::rest(1.0)
+    };
+    crate::animation::play(
+        world,
+        food,
+        Animation::Transform(TransformAnimation {
+            steps: vec![squeeze, AnimationStep::rest(1.0)],
+            loops: 1,
+        }),
+    );
+}
+
 /// One ghost bite: the sound, `remove_all(bite_consumption)`, and the food gone when empty.
 pub fn bite_once(world: &mut World, food: Entity, bite: f32) {
     let Some(pos) = crate::explosions::turf_of(world, food) else {
@@ -116,6 +153,7 @@ pub fn bite_once(world: &mut World, food: Entity, bite: f32) {
         reagents.0.total_volume
     };
     if left > 0.0 {
+        shrink(world, food, left);
         return;
     }
     let text = format!("{} disappears completely!", name_of(world, food));

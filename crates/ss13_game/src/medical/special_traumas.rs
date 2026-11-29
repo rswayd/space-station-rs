@@ -405,6 +405,7 @@ fn spawn_stream(world: &mut World, owner: Entity, pos: TilePos, now: f64) -> Ent
                 overlays: Vec::new(),
                 mouse_opacity: MouseOpacity::Icon,
                 glide: 0,
+                scale: [1.0, 1.0],
             },
             Networked,
             Invisibility(u8::MAX),

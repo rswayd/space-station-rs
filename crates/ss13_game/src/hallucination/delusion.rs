@@ -124,6 +124,7 @@ pub fn start(world: &mut World, mob: Entity, preset: Delusion, args: Args) -> bo
             mouse_opacity: own.mouse_opacity,
             glide: 0,
             overlays: Vec::new(),
+            scale: [1.0, 1.0],
         };
         if !add_alt_appearance(world, target, key.clone(), Seers::mob(mob), look) {
             continue;
@@ -193,6 +194,7 @@ mod tests {
             mouse_opacity: Default::default(),
             glide: 0,
             overlays: Vec::new(),
+            scale: [1.0, 1.0],
         }
     }
 

@@ -985,6 +985,7 @@ pub fn gas_overlay_appearance(
                 rotation: 0,
             })
             .collect(),
+        scale: [1.0, 1.0],
     })
 }
 
@@ -1144,6 +1145,7 @@ pub fn hotspot_look(icons: &HotspotIcons, hotspot: &Hotspot) -> Option<(Appearan
             })
             .into_iter()
             .collect(),
+        scale: [1.0, 1.0],
     };
     let optics = Optics {
         opaque: false,

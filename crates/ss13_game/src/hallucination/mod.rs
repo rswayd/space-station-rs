@@ -770,6 +770,7 @@ pub fn show_image(
                 overlays: Vec::new(),
                 mouse_opacity: MouseOpacity::Transparent,
                 glide: 0,
+                scale: [1.0, 1.0],
             },
             Networked,
             Invisibility(IMAGE_INVISIBILITY),

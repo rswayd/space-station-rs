@@ -174,6 +174,7 @@ mod tests {
                     mouse_opacity: MouseOpacity::default(),
                     glide: 0,
                     overlays: Vec::new(),
+                    scale: [1.0, 1.0],
                 },
                 TilePos::new(2, 2, 1),
             ))

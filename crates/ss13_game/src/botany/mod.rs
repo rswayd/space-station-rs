@@ -220,6 +220,7 @@ impl Plugin for BotanyServerPlugin {
             app.insert_resource(HydroSpeed(speed));
         }
         app.add_observer(add_seed)
+            .add_observer(scale_by_potency)
             .add_systems(ss13_world::MapInit, setup_trays)
             .add_systems(Update, (ctrl_clicks, process_trays));
         produce::build(app);
@@ -305,6 +306,28 @@ fn add_seed(
     if let Some(seed) = seed {
         commands.entity(add.entity).insert_if_new(seed);
     }
+}
+
+/// `transform *= TRANSFORM_USING_VARIABLE(seed.potency, 100) + 0.5` of a grown item, edible
+/// or not: from half size at potency 0 to one and a half at 100.
+fn scale_by_potency(
+    insert: On<Insert<Seed>>,
+    items: Query<(&DmItem, &Seed)>,
+    mut looks: Query<&mut Appearance>,
+) {
+    let (Ok((item, seed)), Ok(mut look)) = (items.get(insert.entity), looks.get_mut(insert.entity))
+    else {
+        return;
+    };
+    if is_under(&item.path, GROWN_ROOT) || is_under(&item.path, GROWN_INEDIBLE_ROOT) {
+        let scale = potency_scale(seed.potency);
+        look.scale = [scale, scale];
+    }
+}
+
+/// tg `TRANSFORM_USING_VARIABLE(potency, 100) + 0.5`: `sin(90 * potency / 100)^2 + 0.5`.
+pub fn potency_scale(potency: f32) -> f32 {
+    (90.0 * potency / 100.0).to_radians().sin().powi(2) + 0.5
 }
 
 /// The trays on the map (`Initialize(mapload)`): full of water, half their nutrients (at least
@@ -1328,5 +1351,15 @@ mod snail_tests {
         assert!(world.get::<TraySnail>(tray).is_some());
         snail_left(&mut world, tray, holder);
         assert!(world.get::<TraySnail>(tray).is_none());
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    #[test]
+    fn potency_scale_follows_tg() {
+        assert!((super::potency_scale(0.0) - 0.5).abs() < 1e-6);
+        assert!((super::potency_scale(50.0) - 1.0).abs() < 1e-6);
+        assert!((super::potency_scale(100.0) - 1.5).abs() < 1e-6);
     }
 }

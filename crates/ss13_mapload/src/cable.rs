@@ -170,6 +170,7 @@ mod tests {
             rotation: 0,
             mouse_opacity: Default::default(),
             glide: 0,
+            scale: [1.0, 1.0],
         }
     }
 

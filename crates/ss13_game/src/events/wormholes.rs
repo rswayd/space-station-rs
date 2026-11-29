@@ -137,6 +137,7 @@ pub fn spawn_wormhole(world: &mut World, pos: TilePos) -> Entity {
                 overlays: vec![],
                 mouse_opacity: MouseOpacity::Icon,
                 glide: 0,
+                scale: [1.0, 1.0],
             },
             Density,
             Networked,

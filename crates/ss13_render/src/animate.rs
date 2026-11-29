@@ -370,7 +370,10 @@ mod tests {
         };
         let alpha = |secs: f32| sample(&anim, secs).map(|p| p.alpha);
         assert!((alpha(0.1).unwrap() - 0.5).abs() < 1e-4);
-        assert!(alpha(0.3).unwrap().abs() < 1e-4, "kept by a step without alpha");
+        assert!(
+            alpha(0.3).unwrap().abs() < 1e-4,
+            "kept by a step without alpha"
+        );
         let mut anims = TransformAnims::default();
         anims.play(anim, 0.0);
         anims.play(

@@ -293,6 +293,7 @@ fn smooth_entities(
             mouse_opacity: ss13_shared::MouseOpacity::from_dm(atom.mouse_opacity),
             glide: 0,
             overlays,
+            scale: [1.0, 1.0],
         });
     }
 }

@@ -238,6 +238,7 @@ fn do_item_attack_animation(
                 overlays: vec![],
                 mouse_opacity: ss13_shared::MouseOpacity::Transparent,
                 glide: 0,
+                scale: [1.0, 1.0],
             };
             (look, Dir::South, vec![effect_sweep()])
         }

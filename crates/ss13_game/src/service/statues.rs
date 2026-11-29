@@ -563,6 +563,7 @@ mod tests {
             overlays: vec![Overlay::new(IconStateId(9))],
             mouse_opacity: MouseOpacity::Icon,
             glide: 0,
+            scale: [1.0, 1.0],
         };
         let tint = Some([200, 200, 200, 255]);
         let out = statue_overlays(&model, tint);

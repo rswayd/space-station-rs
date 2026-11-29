@@ -523,6 +523,7 @@ pub fn spawn_vine(
                 overlays: vec![],
                 mouse_opacity: MouseOpacity::Opaque,
                 glide: 0,
+                scale: [1.0, 1.0],
             },
             crate::obj_damage::Anchored(true),
             Networked,

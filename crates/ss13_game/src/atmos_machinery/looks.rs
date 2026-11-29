@@ -528,6 +528,7 @@ fn draw_component(
         overlays,
         mouse_opacity: appearance.mouse_opacity,
         glide: 0,
+        scale: [1.0, 1.0],
     };
     if *appearance != new {
         *appearance = new;

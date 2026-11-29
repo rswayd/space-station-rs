@@ -335,6 +335,7 @@ pub fn spawn_influence(world: &mut World, pos: TilePos) -> Option<Entity> {
                     overlays: Vec::new(),
                     mouse_opacity: ss13_shared::MouseOpacity::Icon,
                     glide: 0,
+                    scale: [1.0, 1.0],
                 });
             }
         }

@@ -211,6 +211,7 @@ pub fn activate_holo(world: &mut World, client: Entity, ai: Entity, pad: Entity)
                 mouse_opacity: MouseOpacity::Transparent,
                 glide: 0,
                 overlays: vec![],
+                scale: [1.0, 1.0],
             },
             Networked,
             Name::new(format!("{name} (Hologram)")),
