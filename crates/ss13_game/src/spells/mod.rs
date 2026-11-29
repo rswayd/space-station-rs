@@ -168,6 +168,8 @@ pub enum Spell {
     Telepathy,
     /// Santa's (`area_teleport/wizard/santa`): no robes, no antimagic check, the area unsaid.
     SantaTeleport,
+    /// The mime's "Break Vow" (`crate::jobs::service`).
+    VowOfSilence,
 }
 
 /// A spell type's vars.
@@ -234,7 +236,7 @@ const fn def(spell: Spell, path: &'static str, name: &'static str) -> SpellDef {
 }
 
 /// Every ported spell, in [`Spell`] order.
-pub const SPELLS: [SpellDef; 51] = [
+pub const SPELLS: [SpellDef; 52] = [
     SpellDef {
         desc: "This spell fires several, slow moving, magic projectiles at nearby targets.",
         icon: "magicm",
@@ -999,6 +1001,22 @@ pub const SPELLS: [SpellDef; 51] = [
             "Santa Teleport",
         )
     },
+    SpellDef {
+        desc: "Break your vow of silence. Permanently.",
+        dmi: "icons/mob/actions/actions_mime.dmi",
+        icon: "mime_speech",
+        background: "bg_mime",
+        overlay: "bg_mime_border",
+        max_level: 1,
+        requirements: 0,
+        antimagic: 0,
+        garble: false,
+        ..def(
+            Spell::VowOfSilence,
+            "/datum/action/cooldown/spell/vow_of_silence",
+            "Break Vow",
+        )
+    },
 ];
 
 impl Spell {
@@ -1755,6 +1773,12 @@ fn trigger(world: &mut World, client: Entity, mob: Entity, spell: Spell) {
         Targeting::Caster if spell == Spell::Telepathy => {
             if ready(world, mob, spell) && checked(world, mob, spell) {
                 telepathy::open_list(world, client, mob);
+            }
+        }
+        // `vow_of_silence/before_cast`: the confirmation first.
+        Targeting::Caster if spell == Spell::VowOfSilence => {
+            if ready(world, mob, spell) && checked(world, mob, spell) {
+                crate::jobs::service::ask_break_vow(world, client, mob);
             }
         }
         Targeting::Caster if spell == Spell::TeslaBlast => {

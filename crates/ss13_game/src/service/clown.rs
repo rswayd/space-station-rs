@@ -16,13 +16,12 @@
 //!   radial: invisible wall, chair or box (`crate::spells`, which need the vow); the pick is
 //!   learned and the book is gone.
 //! - The mime spawns under the vow of silence (`TRAIT_MIMING`): it cannot say, whisper or use
-//!   the radio (`crate::medical::traumas::refresh` folds it into the mute flag).
-// shortcut: the Advanced Mimery books (Invisible Blockade, Finger Guns) are not ported; a
-// non-mime reading the mimery book gets no vow action.
+//!   the radio (`crate::medical::traumas::refresh` folds it into the mute flag); the vow's
+//!   "Break Vow" spell ends it (`crate::jobs::service`).
+// shortcut: the Advanced Mimery books (Invisible Blockade, Finger Guns) are not ported.
 // shortcut: no squeaks on bumps, throws, projectiles, disposals or hulk hits; plushies keep
-// silent; the golden horn does not flip people; the vow cannot be broken (the spell action is
-// not ported) and mime emotes are not muted; desk bells cannot be fixed, taken apart or picked
-// up.
+// silent; the golden horn does not flip people; mime emotes are not muted; desk bells cannot be
+// fixed, taken apart or picked up.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -297,15 +296,15 @@ pub(super) fn squeak_on_moves(world: &mut World, mut cursor: Local<MessageCursor
     }
 }
 
-/// The mime's `/datum/action/cooldown/spell/vow_of_silence` grant: miming from the spawn.
+/// The mime's `/datum/action/cooldown/spell/vow_of_silence` grant (`crate::jobs::service`):
+/// miming from the spawn.
 pub(super) fn mime_takes_the_vow(add: On<Add<crate::jobs::PlayerJob>>, mut commands: Commands) {
     let mob = add.entity;
     commands.queue(move |world: &mut World| {
         if job_title(world, mob).as_deref() != Some(MIME) || world.get_entity(mob).is_err() {
             return;
         }
-        world.entity_mut(mob).insert(MimeVow);
-        crate::medical::traumas::refresh(world, mob);
+        crate::jobs::service::grant_vow(world, mob);
     });
 }
 
@@ -484,6 +483,10 @@ pub(super) fn mimery_answer(world: &mut World, mob: Entity, ask: MimeryAsk, choi
         || knows(world, mob, spell)
     {
         return;
+    }
+    // `on_reading_finished`: a reader without the vow takes it.
+    if !knows(world, mob, crate::spells::Spell::VowOfSilence) {
+        crate::jobs::service::grant_vow(world, mob);
     }
     crate::spells::learn(world, mob, spell);
     if let Some(client) = super::server::client_of(world, mob) {

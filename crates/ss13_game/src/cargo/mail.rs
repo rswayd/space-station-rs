@@ -277,6 +277,8 @@ fn initialize_for_recipient(
     if let Some(j) = job_goodies {
         goodies.extend(j.mail_goodies);
     }
+    // The job's own `get_mail_goodies` (`crate::jobs::service`).
+    goodies.extend(crate::jobs::service::mail_goodies(world, &title));
     for _ in 0..goodie_count {
         let Some(path) = pick_weight(world, &goodies) else {
             break;

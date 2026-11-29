@@ -235,6 +235,10 @@ pub(super) fn cast(
         return false;
     };
     match (spell, on) {
+        (Spell::VowOfSilence, _) => {
+            crate::jobs::service::break_vow(world, client, mob);
+            true
+        }
         (Spell::MagicMissile, _) => {
             magic_missile(world, mob, pos);
             true

@@ -47,6 +47,7 @@ use crate::round::{JobPreferences, NewPlayer, RoundConfig};
 use crate::server::{PlayerMob, SpawnPoints};
 
 pub mod security;
+pub mod service;
 
 /// tgui window title (`new(user, src, "JobSelection", "Latejoin Menu")`).
 pub const WINDOW_TITLE: &str = "Latejoin Menu";
@@ -66,6 +67,7 @@ impl Plugin for JobsServerPlugin {
         app.register_ui::<JobSelectionWindow>()
             .init_resource::<JobSpawns>()
             .init_resource::<security::SecurityDistribution>()
+            .add_plugins(service::plugin)
             .add_systems(
                 Startup,
                 (load_jobs, build_outfit_templates)
@@ -468,6 +470,17 @@ fn build_outfit_templates(world: &mut World) {
             .chain(crate::quirks::item_paths())
             // `/datum/outfit/job/scientist/get_types_to_preload`.
             .chain([HORRIBLE_TIE.to_owned()])
+            // The other outfits' `get_types_to_preload` and the holiday hats (`service`).
+            .chain(
+                ss13_mapload::jobs::JOB_RUNTIME_TYPES
+                    .iter()
+                    .map(|&p| p.to_owned()),
+            )
+            .chain(
+                ss13_mapload::jobs::HOLIDAY_HATS
+                    .iter()
+                    .map(|&(_, hat)| hat.to_owned()),
+            )
             .collect::<Vec<_>>()
     };
     let Some(assets) = world
@@ -530,6 +543,7 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
         world.entity_mut(client).remove::<(NewPlayer, JobBoard)>();
         return mob;
     }
+    let name = service::spawn_name(world, &def.title, name);
     let forced =
         crate::server::dev_spawn(world, client).or_else(|| world.resource::<SpawnPoints>().forced);
     // `get_roundstart_spawn_point`: `STATION_TRAIT_LATE_ARRIVALS` sends everyone to latejoin.
@@ -565,6 +579,7 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
             .items
             .push((OutfitSlot::Neck, HORRIBLE_TIE.to_owned()));
     }
+    service::pre_equip(world, &mut def);
     let mut inventory = equip(world, mob, &def, &name);
     // `pre_equip_species_outfit`: what the species needs to live (plasmamen), by job.
     crate::species::equip_job_species_outfit(world, mob, &def, &mut inventory);
@@ -611,15 +626,22 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
     if def.outfit.as_ref().is_some_and(|o| o.path == CLOWN_OUTFIT) {
         crate::genetics::make_clown_clumsy(world, mob);
     }
+    service::post_spawn(world, mob, &def.title);
+    security::pig_cop(world, mob, &def.title);
     // `/datum/job/chaplain/after_spawn`: the bible, the religion's names.
     crate::service::chaplain_spawned(world, client, mob);
     // The job traits' jobs' `after_spawn` (the veteran advisor's paraplegia and PTSD).
     crate::station_traits::job_after_spawn(world, mob, &def.title);
-    // `/datum/outfit/job/curator/post_equip`: `grant_all_languages(source = LANGUAGE_CURATOR)`.
+    // `/datum/outfit/job/curator/post_equip`: `grant_all_languages(source = LANGUAGE_CURATOR)`
+    // and nothing blocked.
     if def.path == "/datum/job/curator"
         && let Some(mut holder) = world.get_mut::<ss13_chat::language::LanguageHolder>(mob)
     {
         holder.grant_all(ss13_chat::language::LanguageSource::Mind);
+        // `remove_blocked_language(GLOB.all_languages, source = LANGUAGE_ALL)`.
+        for language in ss13_chat::language::LanguageId::ALL {
+            holder.unblock(language, ss13_chat::language::ALL, None);
+        }
     }
     crate::records::manifest::inject_joiner(world, mob, job);
     // `/datum/job/prisoner/handle_prisoner_joining`.
@@ -842,13 +864,47 @@ pub fn roundstart_captaincy(world: &mut World, spawned: &[(Entity, Entity, usize
     crate::security_level::minor_announce(world, "", &captaincy_announcement(full, &name), false);
 }
 
-/// tg `SSjob.promote_to_captain`: command access forced onto the ID card, the shift has its
-/// captain.
-// shortcut: no spare ID safe (`SSid_access.spare_id_safe_code`) here, so no code folder or
-// memory: the full captain's message is only about it and is left out, the acting one's note
-// part too. Add both with the spare ID safe.
+/// tg `SSjob.promote_to_captain`: the spare ID safe code card in a pocket, the backpack or the
+/// hands (else at the feet), command access forced onto the ID card, the shift has its captain.
+// shortcut: no `/datum/memory/key/captains_spare_code` (no memories, ../mobs/mind.md).
 pub fn promote_to_captain(world: &mut World, mob: Entity, acting: bool) {
-    world.resource_mut::<Jobs>().assigned_captain = true;
+    use crate::quirks::Location;
+    let code_card = crate::construction::spawn_detached(world, SPARE_ID_CODE_CARD);
+    let place = code_card.map(|code_card| {
+        world
+            .entity_mut(code_card)
+            .insert(ss13_net::server::Networked);
+        crate::quirks::place_item(
+            world,
+            mob,
+            code_card,
+            &[
+                Location::LeftPocket,
+                Location::RightPocket,
+                Location::Backpack,
+                Location::Hands,
+            ],
+        )
+    });
+    let where_ = place.unwrap_or("у ваших ног");
+    if let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
+        let text = if acting {
+            format!(
+                "В связи с вашим положением в цепочке командования вы назначены исполняющим \
+                 обязанности капитана. Важную записку об этом вы найдёте {where_}."
+            )
+        } else {
+            format!("Код от сейфа с запасной ID-картой на мостике вы найдёте {where_}.")
+        };
+        world.write_message(ss13_net::chat::server::SendChat {
+            clients: vec![client],
+            message: ss13_shared::chat::ChatMessage::simple(
+                ss13_shared::chat::ChatChannel::System,
+                ss13_shared::chat::Span::Notice,
+                text,
+            ),
+        });
+    }
     if let Some(card) = world
         .get::<crate::inventory::Inventory>(mob)
         .and_then(|inv| inv.id)
@@ -858,18 +914,11 @@ pub fn promote_to_captain(world: &mut World, mob: Entity, acting: bool) {
     {
         card.access.push(ACCESS_COMMAND.to_owned());
     }
-    if acting && let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
-        world.write_message(ss13_net::chat::server::SendChat {
-            clients: vec![client],
-            message: ss13_shared::chat::ChatMessage::simple(
-                ss13_shared::chat::ChatChannel::System,
-                ss13_shared::chat::Span::Notice,
-                "Due to your position in the chain of command, you have been promoted to \
-                 Acting Captain.",
-            ),
-        });
-    }
+    world.resource_mut::<Jobs>().assigned_captain = true;
 }
+
+/// `/obj/item/folder/biscuit/confidential/spare_id_safe_code`.
+const SPARE_ID_CODE_CARD: &str = "/obj/item/folder/biscuit/confidential/spare_id_safe_code";
 
 /// BandaStation `is_job_allowed_for_species_with_string` (inverted): the `job_restrictions`
 /// config keeps `title` from every species path outside `allowed_species`; an empty

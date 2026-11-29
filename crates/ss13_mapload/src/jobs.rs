@@ -36,6 +36,82 @@ const JOB_ANTAG_BLACKLISTED: i64 = 1 << 13;
 const JOB_ANTAG_PROTECTED: i64 = 1 << 14;
 /// `DEPARTMENT_BITFLAG_COMMAND`.
 const DEPARTMENT_BITFLAG_COMMAND: i64 = 1 << 1;
+/// What the jobs' own spawn code (`ss13_game::jobs::service`) puts on a body by constant path:
+/// the outfits' `get_types_to_preload` extras (the second cook's apron and cap, the janitor's
+/// Garbage Day revolver, the clown's bananium, the curator's camera, the prisoner's D-boy
+/// beanie, the captain's banner), the captain's spare ID code card, the HoP's mail goodie and
+/// the pig cops' pork.
+pub const JOB_RUNTIME_TYPES: &[&str] = &[
+    "/obj/item/clothing/suit/apron/chef",
+    "/obj/item/clothing/head/soft/mime",
+    "/obj/item/gun/ballistic/revolver",
+    "/obj/item/ammo_box/speedloader/c357",
+    "/obj/item/stack/sheet/mineral/bananium/five",
+    "/obj/item/broadcast_camera",
+    "/obj/item/clothing/head/beanie/black/dboy",
+    "/obj/item/station_charter/banner",
+    "/obj/item/folder/biscuit/confidential/spare_id_safe_code",
+    "/obj/item/paper/paperslip/corporate/fluff/spare_id_safe_code",
+    "/obj/item/reagent_containers/cup/bottle/strange_reagent",
+    "/obj/item/food/meat/slab/pig",
+];
+
+/// `/datum/holiday` `name` and `holiday_hat` of the holidays with a hat
+/// (`code/modules/holiday/holidays.dm`, `nth_week.dm`), in file order: an assistant may wear
+/// one (`/datum/outfit/job/assistant/proc/give_holiday_hat`).
+pub const HOLIDAY_HATS: &[(&str, &str)] = &[
+    ("Fleet Day", "/obj/item/clothing/head/mothcap"),
+    (
+        "Birthday of Space Station 13",
+        "/obj/item/clothing/head/costume/festive",
+    ),
+    ("St. Patrick's Day", "/obj/item/clothing/head/soft/green"),
+    (
+        "April Fool's Day",
+        "/obj/item/clothing/head/chameleon/broken",
+    ),
+    ("Cosmonautics Day", "/obj/item/clothing/head/syndicatefake"),
+    ("Four-Twenty", "/obj/item/clothing/head/rasta"),
+    ("ANZAC Day", "/obj/item/food/grown/flower/poppy"),
+    ("Labor Day", "/obj/item/clothing/head/utility/hardhat"),
+    (
+        "Firefighter's Day",
+        "/obj/item/clothing/head/utility/hardhat/red",
+    ),
+    ("Summer Solstice", "/obj/item/clothing/head/costume/garland"),
+    ("Doctor's Day", "/obj/item/clothing/head/costume/nursehat"),
+    ("UFO Day", "/obj/item/clothing/head/collectable/xenom"),
+    (
+        "US Independence Day",
+        "/obj/item/clothing/head/cowboy/brown",
+    ),
+    ("Bastille Day", "/obj/item/clothing/head/beret"),
+    ("Wizard's Day", "/obj/item/clothing/head/wizard"),
+    (
+        "Tiziran Unification Day",
+        "/obj/item/clothing/head/costume/lizard",
+    ),
+    (
+        "Talk-Like-a-Pirate Day",
+        "/obj/item/clothing/head/costume/pirate",
+    ),
+    (
+        "Smiling Day",
+        "/obj/item/clothing/head/costume/papersack/smiley",
+    ),
+    ("Boss' Day", "/obj/item/clothing/head/hats/tophat"),
+    ("Remembrance Day", "/obj/item/food/grown/flower/poppy"),
+    ("Flowers Day", "/obj/item/food/grown/flower/moonflower"),
+    ("Festive Season", "/obj/item/clothing/head/costume/santa"),
+    ("Christmas", "/obj/item/clothing/head/costume/santa"),
+    ("New Year", "/obj/item/clothing/head/costume/festive"),
+    ("Easter", "/obj/item/clothing/head/costume/rabbitears"),
+    (
+        "Thanksgiving in the United States",
+        "/obj/item/clothing/head/hats/tophat",
+    ),
+];
+
 /// `strings/names/` files of `GLOB.first_names_male`, `first_names_female`, `last_names`.
 pub const NAME_FILES: [&str; 3] = ["first_male.txt", "first_female.txt", "last.txt"];
 

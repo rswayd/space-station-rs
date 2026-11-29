@@ -39,6 +39,7 @@ use crate::zone::BodyZone;
 
 pub const GIBBER_ROOT: &str = "/obj/machinery/gibber";
 const HUMAN_MEAT: &str = "/obj/item/food/meat/slab/human";
+const PIG_MEAT: &str = "/obj/item/food/meat/slab/pig";
 const HUMAN_SKIN: &str = "/obj/item/stack/sheet/animalhide/carbon/human";
 const FAT: &str = "/datum/reagent/consumable/nutriment/fat";
 /// `/obj/effect/gibspawner/human` `gibtypes` (its keys: `pick` on an assoc list).
@@ -322,6 +323,12 @@ fn go_out(world: &mut World, e: Entity) {
 fn butcher_drops(world: &World, victim: Entity) -> Vec<(&'static str, u32)> {
     let limbs = world.get::<crate::medical::wounds::Limbs>(victim);
     let present = |z: BodyZone| limbs.is_none_or(|l| !l.limb(z).missing);
+    // A pig cop's `butcher_drops_override` (`crate::jobs::security::PigCop`).
+    let meat = if world.get::<crate::jobs::security::PigCop>(victim).is_some() {
+        PIG_MEAT
+    } else {
+        HUMAN_MEAT
+    };
     let mut out = Vec::new();
     for zone in [
         BodyZone::Chest,
@@ -335,10 +342,10 @@ fn butcher_drops(world: &World, victim: Entity) -> Vec<(&'static str, u32)> {
             continue;
         }
         match zone {
-            BodyZone::Chest => out.extend([(HUMAN_MEAT, 2), (HUMAN_SKIN, 1)]),
+            BodyZone::Chest => out.extend([(meat, 2), (HUMAN_SKIN, 1)]),
             // `base_meat_amount = 0`: only the skin.
             BodyZone::Head => out.push((HUMAN_SKIN, 1)),
-            _ => out.push((HUMAN_MEAT, 1)),
+            _ => out.push((meat, 1)),
         }
     }
     out

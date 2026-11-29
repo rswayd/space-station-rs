@@ -64,8 +64,9 @@ pub use afflictions::{
 pub use defs::{BLACKLIST, NEARSIGHTED_GLASSES, OPTIONS, QUIRKS};
 use effects::*;
 pub use effects::{
-    anxiety_mod, anxiety_mood_mod, booze_multiplier, count_nearby_fire_sources, csl_fallback_of,
-    examined, food_tastes, heat_multiplier, reremove_common, tagger_multiplier,
+    Location, anxiety_mod, anxiety_mood_mod, booze_multiplier, count_nearby_fire_sources,
+    csl_fallback_of, examined, food_tastes, heat_multiplier, place_item, reremove_common,
+    tagger_multiplier,
 };
 use lifecycle::*;
 pub use lifecycle::{

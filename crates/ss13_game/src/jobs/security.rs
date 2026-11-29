@@ -13,13 +13,16 @@
 //! - The prisoner's crime (`/datum/job/prisoner/handle_prisoner_joining`): a random
 //!   `/datum/prisoner_crime` on the crew record, written by Central Command.
 //! - The detective's lit cigarette (`/datum/outfit/job/detective/post_equip`).
+//! - Pig cops (`PIG_COP_PROBABILITY`, the HoS's, warden's and officers' `after_spawn`): 40% of
+//!   them butcher into pork in the gibber ([`PigCop`]).
 // shortcut: no `prefered_security_department` / `prisoner_crime` preferences (every player has
 // the defaults: "Нет", which still gets the least staffed department, and "Random");
 // `DEPSEC_ACCESS_LEVEL` is BandaStation config's 2 (elevated access always) and `SEC_START_BRIG`
 // is off, as `config/game_options.txt` ships them. Read them when the round config reads
 // `game_options`.
-// shortcut: no prison tattoos (persistence), no permabrig crime memory (no memories here), no
-// 1% D-boy beanie, no pig cop butcher drops (the gibber's meat is per limb, not per body).
+// shortcut: no prison tattoos (persistence), no permabrig crime memory (no memories here).
+// shortcut: the pork is the body's, not each limb's `butcher_drops_override` (limbs are not
+// entities here): a limb moved to another body does not carry it. Upgrade with limb entities.
 
 use std::collections::HashMap;
 
@@ -41,6 +44,24 @@ use crate::tools::tell;
 pub const SECURITY_OFFICER: &str = "Security Officer";
 /// `JOB_PRISONER`.
 pub const PRISONER: &str = "Prisoner";
+/// `PIG_COP_PROBABILITY`.
+const PIG_COP_PROBABILITY: f32 = 40.0;
+const PIG_COP_JOBS: [&str; 3] = ["Head of Security", "Warden", SECURITY_OFFICER];
+
+/// On a body whose limbs butcher into pig slabs (`butcher_drops_override`, `crate::gibber`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PigCop;
+
+/// The security jobs' `after_spawn`: `prob(PIG_COP_PROBABILITY)` makes the body pork.
+pub fn pig_cop(world: &mut World, mob: Entity, title: &str) {
+    if PIG_COP_JOBS.contains(&title)
+        && world
+            .get_resource_mut::<crate::combat::CombatRng>()
+            .is_some_and(|mut rng| rng.chance(PIG_COP_PROBABILITY))
+    {
+        world.entity_mut(mob).insert(PigCop);
+    }
+}
 /// `/datum/job/detective`'s `outfit`.
 pub const DETECTIVE_OUTFIT: &str = "/datum/outfit/job/detective";
 /// `/obj/structure/closet/secure_closet/security/sec`: the lockers BandaStation counts
@@ -518,6 +539,23 @@ pub fn light_mask_cigarette(world: &mut World, mob: Entity) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_security_jobs_are_pig_cops() {
+        let mut world = World::new();
+        world.insert_resource(crate::combat::CombatRng(7));
+        let mut pork = 0;
+        for _ in 0..500 {
+            let mob = world.spawn_empty().id();
+            pig_cop(&mut world, mob, "Warden");
+            pork += usize::from(world.get::<PigCop>(mob).is_some());
+            let clown = world.spawn_empty().id();
+            pig_cop(&mut world, clown, "Clown");
+            assert!(world.get::<PigCop>(clown).is_none());
+        }
+        // 40% of 500, give or take.
+        assert!((150..250).contains(&pork), "{pork}");
+    }
 
     const DEPTS: [&str; 4] = [
         "Инженерный",

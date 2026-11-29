@@ -18,7 +18,7 @@ pub fn booze_multiplier(world: &World, mob: Entity) -> f32 {
 
 /// tg `LOCATION_*` of `give_item_to_holder`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Location {
+pub enum Location {
     Eyes,
     LeftPocket,
     RightPocket,
@@ -56,7 +56,7 @@ pub(super) fn spawn_item(world: &mut World, path: &str) -> Option<Entity> {
 }
 
 /// The rest of `give_item_to_holder`: `item` into the first location that takes it.
-pub(super) fn place_item(
+pub fn place_item(
     world: &mut World,
     mob: Entity,
     item: Entity,

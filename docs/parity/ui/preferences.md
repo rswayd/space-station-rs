@@ -25,7 +25,7 @@
 
 - **Код:** [`species.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/species.dm#L1), [`names.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/names.dm#L1), [`gender.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/gender.dm#L1), [`code/modules/client/preferences/species_features`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/species_features)
 - **BandaStation:** [`hair.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/customization/code/sprite_accessories/hair.dm#L1) — 124 дополнительные причёски; [`body_type.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/preferences/code/modules/client/preferences/body_type.dm#L1)
-- **Статус в ss13-rs:** ❌ нет — тело всегда мужское со случайным именем (`crates/ss13_game/src/jobs.rs`)
+- **Статус в ss13-rs:** ❌ нет — тело всегда мужское со случайным именем (`crates/ss13_game/src/jobs.rs`); перенесено из ../round/jobs-command-security.md: нет нижнего белья (`undershirt`), поэтому ГП в день рождения Иана не носит `undershirt/ian`
 
 ### Квирки
 Положительные/нейтральные/отрицательные черты с балансом очков; квирки-предпочтения (фобия, протезы, аллергия, шрамы...).
@@ -46,7 +46,7 @@ _«Аугментации, протезы и ампутации (BandaStation)»
 Отдел офицера СБ, расположение аплинка, предпочитаемая карта, ИИ-дисплей/голограмма, вид оперативника, преступление заключённого, PDA-рингтон.
 
 - **Код:** [`security_department.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/security_department.dm#L1), [`uplink_location.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/uplink_location.dm#L1), [`preferred_map.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/preferred_map.dm#L1), [`pda.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/pda.dm#L1)
-- **Статус в ss13-rs:** ❌ нет
+- **Статус в ss13-rs:** ❌ нет; перенесено из ../round/jobs-service-silicon.md и jobs-command-security.md: имена клоуна и мима (`clown_name`, `mime_name`; сейчас — случайные из `strings/names/clown.txt`, `mime.txt`, `crate::jobs::service::spawn_name`), религия, божество и Библия капеллана (спрашиваются в игре), преступление заключённого (`prisoner_crime`, всегда «Random»); нет возраста персонажа: возраст на ID несовершеннолетнего бармена, конфета и детская шляпа несовершеннолетнего детектива
 
 ### Экспорт и импорт предпочтений
 Верб «Export Preferences» выгружает savefile в JSON.

@@ -417,7 +417,9 @@ pub fn curse_of_babel(world: &mut World, mob: Entity) -> bool {
     }
     let immune = world
         .get::<ss13_chat::language::LanguageHolder>(mob)
-        .is_some_and(|h| h.babel);
+        .is_some_and(|h| h.babel)
+        // The curator's `mind_traits` (`crate::jobs`).
+        || crate::mind::has_mind_trait(world, mob, "tower_of_babel");
     if immune
         || crate::spells::can_block_magic(
             world,

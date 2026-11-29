@@ -197,6 +197,15 @@ fn add_secure_safe(add: On<Add<DmObj>>, objs: Query<(&DmObj, &DmAtom)>, mut comm
     });
 }
 
+/// `SSid_access.spare_id_safe_code`: the code of the station's spare ID safe, if it has one.
+pub fn spare_id_safe_code(world: &mut World) -> Option<String> {
+    world
+        .query::<(&DmObj, &SecureSafe)>()
+        .iter(world)
+        .find(|(dm, _)| is_under(&dm.path, CAPS_SPARE))
+        .and_then(|(_, safe)| safe.code.clone())
+}
+
 /// `PopulateContents` of mapped safes.
 fn fill_mapped(world: &mut World) {
     let safes: Vec<(Entity, bool)> = world

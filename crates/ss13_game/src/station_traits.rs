@@ -19,15 +19,15 @@
 //! overflow bureaucracy, skub, GMM spotlight, pet day, random spawns and colored assistants
 //! (`modular_bandastation/balance/code/station_traits.dm`): they stay out of the pool for good.
 // shortcut: not in the pool (their systems are not ported): lucky winner, bountiful bounties,
-// glowsticks, premium internals, deathrattle departments, cybernetic revolution, luxury and
-// cramped pods, advanced medbots, shuttle loans, wise cows, ion storms, shuttle sale, missing
-// wallet, assistant gimmicks, hangover, overflow bureaucracy, bot and machine languages, Pun
-// Pun's revenge, revolutionary trashing, nebulae, structural weaknesses, every neutral trait but
-// the announcers and two job traits; planetary-only ones (bright day, forested, eternal storm)
-// never apply to the space maps here. No admin traits panel (forcing is `SS13_STATION_TRAITS`), no
-// `revert()`. Job traits: the bridge assistant and the veteran advisor are in the pool
-// ([`pre_jobs_assigned`] gives their job to a lobby sign-up); the cargo gorilla, the human AI
-// and Pun Pun are not (no player gorilla, no human AI job kit, no Pun Pun crew job).
+// glowsticks, premium internals, deathrattle departments, cybernetic revolution, luxury and cramped
+// pods, advanced medbots, shuttle loans, wise cows, ion storms, shuttle sale, missing wallet,
+// assistant gimmicks, hangover, overflow bureaucracy, bot and machine languages, Pun Pun's revenge,
+// revolutionary trashing, nebulae, structural weaknesses, every neutral trait but the announcers,
+// the bananium shipment and two job traits; planetary-only ones (bright day, forested, eternal
+// storm) never apply to the space maps here. No admin traits panel (forcing is
+// `SS13_STATION_TRAITS`), no `revert()`. Job traits: the bridge assistant and the veteran advisor
+// are in the pool ([`pre_jobs_assigned`] gives their job to a lobby sign-up); the cargo gorilla,
+// the human AI and Pun Pun are not (no player gorilla, no human AI job kit, no Pun Pun crew job).
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -55,6 +55,7 @@ pub const DUST_STORMS: &str = "/datum/station_trait/random_event_weight_modifier
 pub const SPIKED_DRINKS: &str = "/datum/station_trait/spiked_drinks";
 pub const VENDING_SHORTAGE: &str = "/datum/station_trait/vending_shortage";
 pub const XENOBUREAUCRACY_ERROR: &str = "/datum/station_trait/xenobureaucracy_error";
+pub const BANANIUM_SHIPMENT: &str = "/datum/station_trait/bananium_shipment";
 pub const BRIDGE_ASSISTANT: &str = "/datum/station_trait/job/bridge_assistant";
 pub const VETERAN_ADVISOR: &str = "/datum/station_trait/job/veteran_advisor";
 const CARGORILLA: &str = "/datum/station_trait/job/cargorilla";
@@ -151,7 +152,7 @@ const fn def(
 use TraitKind::{Negative, Neutral, Positive};
 
 /// The ported traits with tg's (BandaStation's) vars, in tg's file order.
-pub static TRAITS: [TraitDef; 20] = [
+pub static TRAITS: [TraitDef; 21] = [
     def(
         GALACTIC_GRANT,
         "Галактический грант",
@@ -337,6 +338,21 @@ pub static TRAITS: [TraitDef; 20] = [
          matters.",
         &[CARGORILLA, BRIDGE_ASSISTANT, HUMAN_AI, PUN_PUN],
     ),
+    // `STATION_TRAIT_BANANIUM_SHIPMENTS`: the clown's five bananium sheets
+    // (`crate::jobs::service::pre_equip`); not in the report.
+    TraitDef {
+        show_in_report: false,
+        ..def(
+            BANANIUM_SHIPMENT,
+            "Поставка бананиума",
+            Neutral,
+            5,
+            COST_LOW,
+            "Ходят слухи, что планета клоунов отправляет посылки для поддержки клоунов в этой \
+             системе.",
+            &[],
+        )
+    },
     // BandaStation `/datum/station_trait/xenobureaucracy_error`: weight 0, only forced (an
     // admin's pick); lifts the species job restrictions (`crate::jobs::species_restricted`).
     def(

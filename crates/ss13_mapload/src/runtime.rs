@@ -2175,6 +2175,9 @@ pub fn runtime_types() -> BTreeSet<&'static str> {
     ];
     out.extend(tables.into_iter().flatten().copied());
     out.extend(SHUTTLE_LOAN_RUNTIME_TYPES);
+    // The jobs' spawn extras and the assistants' holiday hats (`ss13_game::jobs::service`).
+    out.extend(crate::jobs::JOB_RUNTIME_TYPES);
+    out.extend(crate::jobs::HOLIDAY_HATS.iter().map(|&(_, hat)| hat));
     // What a bullet or a fragment leaves in a body (`ss13_game::embedding`).
     out.extend(crate::embed::SHRAPNEL_RUNTIME_TYPES);
     // What the food reactions make (`ss13_game::chem`).

@@ -246,27 +246,38 @@ fn paperwork_for(world: &mut World, path: &str) -> Paperwork {
     work
 }
 
-/// `biscuit/Initialize`: the spare ID safe code cards make their slip. The station has no spare
-/// ID safe, so the code reads `[REDACTED]` as tg prints it without a code.
+/// `biscuit/Initialize`: the spare ID safe code cards make their slip, with the code of the
+/// station's spare ID safe (`[REDACTED]` without one, as tg prints it).
 fn add_biscuit_slip(world: &mut World, biscuit: Entity, path: &str) {
+    let code =
+        crate::secure_safes::spare_id_safe_code(world).unwrap_or_else(|| "[REDACTED]".to_owned());
     let (slip, text) = match path.rsplit('/').next().unwrap_or_default() {
         "spare_id_safe_code" => (
             "/obj/item/paper/paperslip/corporate/fluff/spare_id_safe_code",
-            "Captain's Spare ID safe code combination: [REDACTED]<br><br>The spare ID can be \
-             found in its dedicated safe on the bridge.<br><br>If your job would not ordinarily \
-             have Head of Staff access, your ID card has been specially modified to possess it.",
+            format!(
+                "Captain's Spare ID safe code combination: {code}<br><br>The spare ID can be \
+                 found in its dedicated safe on the bridge.<br><br>If your job would not \
+                 ordinarily have Head of Staff access, your ID card has been specially modified \
+                 to possess it."
+            ),
         ),
         "emergency_spare_id_safe_code" => (
             "/obj/item/paper/paperslip/corporate/fluff/emergency_spare_id_safe_code",
-            "Captain's Spare ID safe code combination: [REDACTED]<br><br>The spare ID can be \
-             found in its dedicated safe on the bridge.",
+            format!(
+                "Captain's Spare ID safe code combination: {code}<br><br>The spare ID can be \
+                 found in its dedicated safe on the bridge."
+            ),
         ),
         _ => return,
     };
-    let Some(pos) = map_pos(world, biscuit) else {
-        return;
+    // A card made in someone's pocket (`promote_to_captain`) is nowhere on the map yet.
+    let slip = match map_pos(world, biscuit) {
+        Some(pos) => crate::construction::spawn_obj(world, slip, pos),
+        None => crate::construction::spawn_detached(world, slip).inspect(|&slip| {
+            world.entity_mut(slip).insert(ss13_net::server::Networked);
+        }),
     };
-    let Some(slip) = crate::construction::spawn_obj(world, slip, pos) else {
+    let Some(slip) = slip else {
         return;
     };
     put_inside(world, slip, biscuit);
