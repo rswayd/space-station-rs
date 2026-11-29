@@ -13,13 +13,20 @@
 //! - methamphetamine: faster movement while it metabolizes, shorter stuns, stamina, jitter and
 //!   brain damage; an overdose walks randomly, laughs, flails the hands empty;
 //! - bath salts, aranesp, happiness, pump-up, the maintenance powder, sludge and tar, the
-//!   mushroom hallucinogen, kronkaine and syndol with their own effects and overdoses.
+//!   mushroom hallucinogen, kronkaine and syndol with their own effects and overdoses;
+//! - BandaStation's cocaine (`objects/code/items/chems/drugs/cocaine_chem.dm`; freebase twice
+//!   as harmful): faster movement, shorter stuns and sleep, shivers that hurt the brain; an
+//!   overdose poisons, hurts the heart, jitters and drops its user to the floor;
+//! - BandaStation's tramadol (`painkillers/painkillers.dm`): the numb moodlet and a healthy-looking
+//!   health HUD, poison above 20 units; an overdose drugs and chokes, a critical one poisons.
 //!
 //! Any reagent that starts overdosing gives the `overdose` moodlet (-8 for 5 minutes).
 //!
 //! The stacked effects: coffee with sugar or tea with sugar give their moodlets, coffee with
 //! iced coffee (and hot iced coffee) heal suffocation.
-// shortcut: no blast-off, saturn-x, gore or BandaStation cocaine; no psychotic brawling of bath
+// shortcut: no blast-off, saturn-x or gore; no `TRAIT_BATON_RESISTANCE` of cocaine (batons
+// have no resistance check, `crate::security`), no surgery speed of tramadol on the skin
+// (`add_surgery_speed_mod` exists for no reagent); no psychotic brawling of bath
 // salts, no monkey AI calming, no `stoned` status effect, no mushroom colour shift or kronkaine
 // sound environment and heartbeat, no maintenance metabolism (`TRAIT_MAINTENANCE_METABOLISM`),
 // no experience multiplier of the maintenance powder, no adrenal crisis of kronkaine with
@@ -56,6 +63,17 @@ pub const MAINT_TAR: &str = "/datum/reagent/drug/maint/tar";
 pub const MUSHROOM: &str = "/datum/reagent/drug/mushroomhallucinogen";
 pub const KRONKAINE: &str = "/datum/reagent/drug/kronkaine";
 pub const SYNDOL: &str = "/datum/reagent/drug/syndol";
+pub const COCAINE: &str = "/datum/reagent/drug/cocaine";
+pub const FREEBASE_COCAINE: &str = "/datum/reagent/drug/cocaine/freebase_cocaine";
+pub const POWDER_COCAINE: &str = "/datum/reagent/drug/cocaine/powder_cocaine";
+pub const TRAMADOL: &str = "/datum/reagent/medicine/tramadol";
+
+/// `/datum/movespeed_modifier/reagent/stimulants`, deciseconds a tile.
+const STIMULANTS_SPEED: f32 = -0.55;
+const STIMULANTS_ID: &str = "/datum/movespeed_modifier/reagent/stimulants";
+/// `/datum/reagent/medicine/tramadol`: `overdose_crit_threshold`, and the volume it poisons above.
+const TRAMADOL_CRIT: f32 = 50.0;
+const TRAMADOL_TOXIC: f32 = 20.0;
 
 /// `/datum/movespeed_modifier/reagent/methamphetamine`, deciseconds a tile.
 const METH_SPEED: f32 = -0.65;
@@ -86,6 +104,12 @@ const STIMULANT_HEAVY: MoodEvent = ev(
     "stimulant_heavy",
     "ЕЕЕ-ХАААА! ХА ХА ХА ХА ХАА! Аххх.",
     6.0,
+    180.0,
+);
+const NARCOTIC_MEDIUM: MoodEvent = ev(
+    "narcotic_medium",
+    "Я чувствую комфортное онемение.",
+    4.0,
     180.0,
 );
 const HAPPINESS_DRUG: MoodEvent = ev("happiness_drug", "Я ничего не чувствую...", 50.0, 0.0);
@@ -148,10 +172,36 @@ pub fn set_speed_mod(world: &mut World, mob: Entity, id: &'static str, slowdown:
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct DrugsActive(pub Vec<&'static str>);
 
-const STARTS: [&str; 5] = [METH, HAPPINESS, MUSHROOM, KRONKAINE, SYNDOL];
+const STARTS: [&str; 9] = [
+    METH,
+    HAPPINESS,
+    MUSHROOM,
+    KRONKAINE,
+    SYNDOL,
+    COCAINE,
+    FREEBASE_COCAINE,
+    POWDER_COCAINE,
+    TRAMADOL,
+];
+
+/// `unhealthy_multiplier` of a cocaine; `None` for other reagents.
+fn cocaine_harm(path: &str) -> Option<f32> {
+    match path {
+        COCAINE | POWDER_COCAINE => Some(1.0),
+        FREEBASE_COCAINE => Some(2.0),
+        _ => None,
+    }
+}
 
 fn on_metabolize(world: &mut World, mob: Entity, path: &'static str) {
+    if cocaine_harm(path).is_some() {
+        set_speed_mod(world, mob, STIMULANTS_ID, Some(STIMULANTS_SPEED));
+        return;
+    }
     match path {
+        TRAMADOL => crate::hallucination::screwy(world, mob, |hud| {
+            hud.healthy = hud.healthy.saturating_add(1);
+        }),
         METH => set_speed_mod(world, mob, METH, Some(METH_SPEED)),
         HAPPINESS => crate::mood::add_event(world, mob, "happiness_drug", &HAPPINESS_DRUG),
         MUSHROOM => crate::mood::add_event(world, mob, "tripping", &HIGH),
@@ -166,7 +216,14 @@ fn on_metabolize(world: &mut World, mob: Entity, path: &'static str) {
 }
 
 fn on_end_metabolize(world: &mut World, mob: Entity, path: &'static str) {
+    if cocaine_harm(path).is_some() {
+        set_speed_mod(world, mob, STIMULANTS_ID, None);
+        return;
+    }
     match path {
+        TRAMADOL => crate::hallucination::screwy(world, mob, |hud| {
+            hud.healthy = hud.healthy.saturating_sub(1);
+        }),
         METH => set_speed_mod(world, mob, METH, None),
         // `on_mob_delete`.
         HAPPINESS => crate::mood::clear_event(world, mob, "happiness_drug"),
@@ -300,6 +357,15 @@ fn overdose_start(world: &mut World, chem: &Chemistry, mob: Entity, path: &str) 
     if let Some(mut m) = world.get_mut::<crate::mood::Mood>(mob) {
         m.add_instance(now, mood);
     }
+    if cocaine_harm(path).is_some() {
+        tell_mob(
+            world,
+            mob,
+            Span::BoldWarning,
+            "Ваше сердце бьется слишком быстро, это причиняет вам боль!",
+        );
+        return;
+    }
     match path {
         SPACE_DRUGS => tell_mob(world, mob, Span::BoldWarning, "You start tripping hard!"),
         PUMPUP => tell_mob(
@@ -314,7 +380,32 @@ fn overdose_start(world: &mut World, chem: &Chemistry, mob: Entity, path: &str) 
 
 fn overdose(world: &mut World, mob: Entity, path: &str, m: &Metabolized, secs: f32) {
     let r = m.ratio;
+    if let Some(harm) = cocaine_harm(path) {
+        hurt(world, mob, DamageType::Tox, r * secs * harm);
+        let heart = rand(world, 10, 20) as f32 / 10.0;
+        organs::adjust_organ_loss(world, mob, Slot::Heart, heart * harm * r * secs);
+        status_effects::set_timed(world, mob, Timed::Jitter, 5.0 * harm, true);
+        if prob(world, 2.5, secs) {
+            emote(world, mob, &["twitch", "drool"]);
+        }
+        if !status_effects::incapacitation(world, mob).floored && prob(world, 1.5, secs) {
+            let name = ss13_chat::capitalize(&name_of(world, mob));
+            let text = format!("{name} падает на пол!");
+            visible(world, mob, &text, &text, Span::Danger);
+            status_effects::apply(world, mob, Incap::Paralyze, 13.5 * harm);
+            drop_all(world, mob);
+        }
+        return;
+    }
     match path {
+        TRAMADOL => {
+            status_effects::set_timed(world, mob, Timed::Drugginess, 30.0 * r * secs, false);
+            hurt(world, mob, DamageType::Oxy, 1.0);
+            // `overdose_crit_process`.
+            if m.held >= TRAMADOL_CRIT {
+                hurt(world, mob, DamageType::Tox, 5.0);
+            }
+        }
         SPACE_DRUGS => {
             if crate::hallucination::remaining(world, mob) < m.held && prob(world, 10.0, secs) {
                 crate::hallucination::adjust_hallucinations(world, mob, 10.0);
@@ -445,7 +536,36 @@ fn notice(world: &mut World, mob: Entity, percent: f32, secs: f32, lines: &[&str
 
 fn life(world: &mut World, mob: Entity, path: &str, m: &Metabolized, secs: f32) {
     let r = m.ratio;
+    if let Some(harm) = cocaine_harm(path) {
+        notice(
+            world,
+            mob,
+            2.5,
+            secs,
+            &[
+                "Ты чувствуешь себя нервозным.",
+                "Ты чувствуешь, что должен действовать быстро.",
+                "Ты чувствуешь, что нужно сделать шаг вперед.",
+            ],
+        );
+        crate::mood::add_event(world, mob, "zoinked", &STIMULANT_HEAVY);
+        // `-15` deciseconds of each.
+        immobility(world, mob, -1.5 * r * secs);
+        if prob(world, 2.5, secs) {
+            emote(world, mob, &["shiver"]);
+            let hit = rand(world, 1, 2) as f32 * harm;
+            brain(world, mob, hit * r * secs);
+        }
+        return;
+    }
     match path {
+        TRAMADOL => {
+            // The first `on_mob_life` override: per tick, not per second.
+            if m.held > TRAMADOL_TOXIC {
+                hurt(world, mob, DamageType::Tox, 1.0);
+            }
+            crate::mood::add_event(world, mob, "numb", &NARCOTIC_MEDIUM);
+        }
         SPACE_DRUGS => {
             if prob(world, 5.0, secs) {
                 random_step(world, mob);

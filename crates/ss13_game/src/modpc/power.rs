@@ -121,6 +121,10 @@ pub fn use_energy(world: &mut World, pc: Entity, amount: f64, check_programs: bo
     if world.get::<super::silicon::SiliconPda>(pc).is_some() {
         return true;
     }
+    // `cell/infinite/use`: always paid, never drained.
+    if is_under(&path, super::programs::CENTCOM_PDA) {
+        return true;
+    }
     if is_console(&path) && world.get::<Unpowered>(pc).is_none() {
         // A machine with no `PowerMachine` uses no power (tg `NO_POWER_USE`).
         if world.get::<PowerMachine>(pc).is_some()

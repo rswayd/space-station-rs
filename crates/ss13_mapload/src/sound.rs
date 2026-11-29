@@ -497,7 +497,8 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 539] = [
+    pub const GAME_CODE: [&str; 540] = [
+        "modular_bandastation/objects/code/items/chems/sound/drugs_sniff.ogg",
         "sound/items/paper_flip.ogg",
         "sound/machines/nuke/angry_beep.ogg",
         "sound/effects/emotes/kiss.ogg",

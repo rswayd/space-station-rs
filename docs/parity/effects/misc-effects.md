@@ -106,7 +106,7 @@
 Горючий предмет или структура от огня получает компонент горения: горит, получает урон, может сгореть в пепел; на горящем человеке одежда повреждается и сгорает (`burn_clothing`). Перенесено из ../atmos/fire.md.
 
 - **Код:** [`/datum/component/burning`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/burning.dm#L8), [`proc/burn_clothing()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/living/carbon/human/human_defense.dm#L674)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/fire.rs` (`Burning`): горят только структуры и машины; предметы и одежда не горят (предметы в духовке и на сковороде только получают урон `fire_act` до пепла, `crate::cooking::scorch`); перенесено из ../service/religion.md: поджигание горючих предметов горячим предметом (`burn_on_item_ignition`) и проклятие сжёгшего библию (`curse_heathen`: `/datum/component/omen/bible`, при повторном — гиб) — омены (`/datum/component/omen`) не портированы
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/fire.rs` (`Burning`): горят только структуры и машины; предметы и одежда не горят (предметы в духовке и на сковороде только получают урон `fire_act` до пепла, `crate::cooking::scorch`); перенесено из ../service/religion.md: поджигание горючих предметов горячим предметом (`burn_on_item_ignition`) и проклятие сжёгшего библию (`curse_heathen`: `/datum/component/omen/bible`, при повторном — гиб) — омены (`/datum/component/omen`) не портированы; перенесено из ../items/bandastation-objects.md: горючие флаги форка (`/obj/structure/sign` `FLAMMABLE`) — горят как структуры
 
 ### Заморозка предметов
 Конденсация пара при очень низкой температуре (`freeze_turf`) замораживает предметы на тайле: элемент `frozen` (синий оттенок, ломкость). Перенесено из ../atmos/reactions.md.
@@ -119,3 +119,10 @@
 
 - **Код:** [`/obj/effect/powerup`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/effects/powerup.dm#L1), [`/obj/effect/dummy/phased_mob`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/effects/phased_mob.dm#L1), [`/obj/effect/abstract/info`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/effects/info.dm#L2), [`/obj/effect/weakpoint`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/effects/decals/turfdecal/weakpoint.dm#L9)
 - **Статус в ss13-rs:** ❌ нет — не портированы
+
+### Просвечивание крупных объектов (seethrough)
+Крупный объект (рекламный щит, врата некрополя, большие кости) становится полупрозрачным для того, кто стоит за ним в заданной области. Перенесено из ../items/bandastation-objects.md: карта-статуя «Кибериады» форка.
+
+- **Код:** [`/datum/component/seethrough`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/seethrough.dm#L2)
+- **BandaStation:** [`/obj/structure/statue/station_map`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/objects/code/structures/statues.dm)
+- **Статус в ss13-rs:** ❌ нет

@@ -55,3 +55,10 @@
 
 - **Код:** [`/obj/machinery/computer/records/medical`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/machinery/computer/records/medical.dm#L1); tgui: [`MedicalRecords`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/MedicalRecords)
 - **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/records/console.rs`, `records/client.rs`: вход по ID, статусы, причина смерти, группа крови, поля, заметки (не больше трёх), удаление; нет превью персонажа и новых записей по фото
+
+### Морг и крематорий
+Ящики морга (выдвижной лоток, индикатор души и одежды тела), крематорий с кнопкой поджига по `id`, сжигание содержимого в пепел. Перенесено из ../items/bandastation-objects.md: в форке разобранный крематорий становится сломанным, который чинится в 4 этапа (5 воспламенителей, отвёртка, 2 листа пластали, сварка) и искрит до установки воспламенителей.
+
+- **Код:** [`/obj/structure/bodycontainer`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/morgue.dm#L33), [`/obj/structure/bodycontainer/morgue`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/morgue.dm#L228), [`/obj/structure/bodycontainer/crematorium`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/morgue.dm#L428)
+- **BandaStation:** [`/obj/structure/bodycontainer/crematorium/broken`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/objects/code/structures/morgue.dm)
+- **Статус в ss13-rs:** ❌ нет

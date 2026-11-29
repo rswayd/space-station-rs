@@ -104,6 +104,59 @@ const DEFAULT_PARTS: [&str; 4] = [
     CAPACITOR,
     SERVO,
 ];
+/// The mechs with their own `populate_parts` (the most specific root wins; subtypes inherit
+/// it): tg's loaded combat mechs and Big Bess, BandaStation's loaded Gygax (`mecha.dm`).
+const POPULATE_PARTS: [(&str, &[&str]); 7] = {
+    const ELITE: &[&str] = &[
+        "/obj/item/stock_parts/power_store/cell/bluespace",
+        "/obj/item/stock_parts/scanning_module/triphasic",
+        "/obj/item/stock_parts/capacitor/quadratic",
+        "/obj/item/stock_parts/servo/femto",
+    ];
+    [
+        ("/obj/vehicle/sealed/mecha/gygax/dark/loaded", ELITE),
+        ("/obj/vehicle/sealed/mecha/gygax/loaded", ELITE),
+        ("/obj/vehicle/sealed/mecha/marauder/loaded", ELITE),
+        ("/obj/vehicle/sealed/mecha/marauder/mauler/loaded", ELITE),
+        (
+            "/obj/vehicle/sealed/mecha/reticence/loaded",
+            &[
+                "/obj/item/stock_parts/power_store/cell/bluespace",
+                "/obj/item/stock_parts/scanning_module/phasic",
+                "/obj/item/stock_parts/capacitor/super",
+                "/obj/item/stock_parts/servo/pico",
+            ],
+        ),
+        (
+            "/obj/vehicle/sealed/mecha/honker/dark/loaded",
+            &[
+                "/obj/item/stock_parts/power_store/cell/hyper",
+                "/obj/item/stock_parts/scanning_module/phasic",
+                "/obj/item/stock_parts/capacitor/super",
+                "/obj/item/stock_parts/servo/pico",
+            ],
+        ),
+        // "No scanmod for Big Bess".
+        (
+            "/obj/vehicle/sealed/mecha/ripley/cargo",
+            &[
+                "/obj/item/stock_parts/power_store/cell/high",
+                CAPACITOR,
+                SERVO,
+            ],
+        ),
+    ]
+};
+
+/// `populate_parts` of a mech type.
+fn populate_parts(path: &str) -> &'static [&'static str] {
+    POPULATE_PARTS
+        .iter()
+        .filter(|(root, _)| ss13_mapload::fidelity::is_under(path, root))
+        .max_by_key(|(root, _)| root.len())
+        .map_or(&DEFAULT_PARTS as &[&str], |(_, parts)| *parts)
+}
+
 const AIRLOCK: &str = "/obj/machinery/door";
 
 /// `<assets>/mecha.ron` with lookups by type.
@@ -462,7 +515,7 @@ pub fn init_mech(world: &mut World, mech: Entity, path: &str, built_manually: bo
         world.entity_mut(mech).insert(Facing(Dir::South));
     }
     if !built_manually {
-        for part in DEFAULT_PARTS {
+        for part in populate_parts(path) {
             spawn_inside(world, part, mech);
         }
     }
@@ -2105,6 +2158,20 @@ pub fn wreckage_tool(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loaded_mechs_get_their_own_parts() {
+        let ert = super::populate_parts("/obj/vehicle/sealed/mecha/marauder/loaded/ert");
+        assert!(ert.contains(&"/obj/item/stock_parts/servo/femto"));
+        assert_eq!(
+            super::populate_parts("/obj/vehicle/sealed/mecha/ripley/cargo").len(),
+            3
+        );
+        assert_eq!(
+            super::populate_parts("/obj/vehicle/sealed/mecha/gygax"),
+            &super::DEFAULT_PARTS[..]
+        );
+    }
+
     use super::*;
 
     fn ripley() -> MechDef {

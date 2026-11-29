@@ -44,7 +44,7 @@ pub(crate) fn holdable(env: &Environment) -> Holdable {
         let Some(code) = crate::proc_code(env, path, "New") else {
             continue;
         };
-        if let Some(lists) = scan(env, code) {
+        if let Some(lists) = scan(env, code).or_else(|| assigned(env, ty, code)) {
             out.insert(path.clone(), lists);
         }
     }
@@ -73,6 +73,45 @@ fn scan(env: &Environment, code: &[Spanned<Statement>]) -> Option<HoldLists> {
         }
     }
     found
+}
+
+/// `holdables = <list>; return ..()`: the list a parent's `set_holdable(holdables)` gets
+/// (`/datum/storage/medkit/New`, BandaStation's surgery kit).
+fn assigned(
+    env: &Environment,
+    ty: dm::objtree::TypeRef<'_>,
+    code: &[Spanned<Statement>],
+) -> Option<HoldLists> {
+    code.iter().find_map(|statement| {
+        let Statement::Expr(Expression::AssignOp {
+            op: AssignOp::Assign,
+            lhs,
+            rhs,
+        }) = &statement.elem
+        else {
+            return None;
+        };
+        if !matches!(lhs.as_term(), Some(Term::Ident(name)) if name.as_str() == "holdables") {
+            return None;
+        }
+        let can_hold = match rhs.as_term() {
+            // A type's `static/list` var: the object tree leaves it unevaluated.
+            Some(Term::Ident(var)) => {
+                let value = ty.get_value(var.as_str())?;
+                let constant = value
+                    .expression
+                    .clone()?
+                    .simple_evaluate(value.location)
+                    .ok()?;
+                json_types(&crate::constant_to_json(&constant)?)?
+            }
+            _ => types(env, rhs, statement.location)?,
+        };
+        Some(HoldLists {
+            can_hold,
+            ..HoldLists::default()
+        })
+    })
 }
 
 fn call_args(e: &Expression) -> Option<&[Expression]> {

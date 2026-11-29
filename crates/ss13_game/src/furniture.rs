@@ -110,6 +110,7 @@ pub fn is_chair(path: &str) -> bool {
 /// buckling covers.
 pub fn can_buckle(path: &str) -> bool {
     is_chair(path)
+        || crate::instruments::drums::is_kit_path(path)
         || crate::medical::surgery::buckles_lying(path)
         || crate::vehicles::is_ridable(path)
         || crate::deployable_turrets::def(path).is_some()
@@ -158,6 +159,10 @@ fn sitter(world: &mut World, chair: Entity) -> Option<Entity> {
 
 /// `handle_layer`: a chair facing north with someone on it is drawn above them.
 fn refresh_layer(world: &mut World, chair: Entity) {
+    // The drum kit keeps its own layer (`crate::instruments::drums::refresh`).
+    if crate::instruments::drums::is_kit(world, chair) {
+        return;
+    }
     let Some(base) = world.get::<DmAtom>(chair).map(|a| a.layer) else {
         return;
     };
@@ -193,7 +198,9 @@ pub(crate) fn post_buckle(world: &mut World, actor: Actor, mob: Entity, furnitur
     if is_under(&dm.path, MEDICAL_BED) {
         refresh_medical_bed(world, furniture, true);
     }
-    if !is_chair(&dm.path) {
+    // The drum kit seats its drummer facing south (`buckle_dir`), drawn above them.
+    let drums = crate::instruments::drums::is_kit_path(&dm.path);
+    if !is_chair(&dm.path) && !drums {
         return false;
     }
     let up = if is_under(&dm.path, BAR_STOOL) {
@@ -207,7 +214,11 @@ pub(crate) fn post_buckle(world: &mut World, actor: Actor, mob: Entity, furnitur
         chair: furniture,
         up,
     });
-    let dir = facing(world, furniture);
+    let dir = if drums {
+        Dir::South
+    } else {
+        facing(world, furniture)
+    };
     set_facing(world, mob, dir);
     if let Some(&pos) = world.get::<TilePos>(furniture) {
         crate::tables::reelevate(world, pos);
@@ -261,7 +272,7 @@ pub(crate) fn post_unbuckle(
     if is_under(&dm.path, MEDICAL_BED) {
         refresh_medical_bed(world, furniture, false);
     }
-    if !is_chair(&dm.path) {
+    if !is_chair(&dm.path) && !crate::instruments::drums::is_kit_path(&dm.path) {
         return false;
     }
     unseat(world, mob, furniture);

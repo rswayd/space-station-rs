@@ -265,6 +265,8 @@ pub mod client_settings;
 pub mod closets;
 pub mod clothing;
 #[cfg(feature = "server")]
+pub mod cocaine;
+#[cfg(feature = "server")]
 pub mod coffee;
 #[cfg(feature = "server")]
 pub mod combat;
@@ -349,6 +351,8 @@ pub mod examine;
 pub mod explosions;
 #[cfg(feature = "server")]
 pub mod extinguisher;
+#[cfg(feature = "server")]
+pub mod fake_light;
 #[cfg(feature = "server")]
 pub mod falsewall;
 #[cfg(feature = "server")]

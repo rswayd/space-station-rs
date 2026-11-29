@@ -18,7 +18,7 @@
 // shortcut: the showpiece is drawn at full size (overlays have no `transform` scale), no red
 // "fire" lights in the alarmed area (`set_fire_effect` here also means a fire alarm), only
 // airlocks are locked down (tg also closes the other doors), no trophy case persistence or its
-// `Trophycase` window and curator key, no Vend-A-Tray, no HoS case's random donut, no attack
+// `Trophycase` window and curator key, no Vend-A-Tray, no attack
 // sounds of the glass. Add each with its mechanic.
 
 use bevy::prelude::*;
@@ -137,9 +137,33 @@ fn start_showpiece(path: &str) -> Option<&'static str> {
         Some("/obj/item/gun/energy/laser/captain")
     } else if is_under(path, "/obj/structure/displaycase/labcage") {
         Some("/obj/item/clothing/mask/facehugger/lamarr")
+    } else if is_under(path, HOS_CASE) {
+        Some(DONUT)
     } else {
         None
     }
+}
+
+/// BandaStation's HoS case: `start_showpiece_type = pick(subtypesof(/obj/item/food/donut))`.
+const HOS_CASE: &str = "/obj/structure/displaycase/hos";
+const DONUT: &str = "/obj/item/food/donut";
+
+/// The showpiece type to make: the HoS case's donut is one of the donut types that exist.
+fn pick_showpiece(world: &mut World, path: &'static str) -> Option<String> {
+    if path != DONUT {
+        return Some(path.to_owned());
+    }
+    let mut donuts: Vec<String> = world
+        .get_resource::<ss13_proto::Prototypes>()?
+        .ids()
+        .filter(|id| id.len() > DONUT.len() && is_under(id, DONUT))
+        .map(str::to_owned)
+        .collect();
+    donuts.sort_unstable();
+    let roll = world
+        .get_resource_mut::<crate::storage::ContentsRng>()
+        .map_or(0, |mut rng| rng.0.next_u64());
+    (!donuts.is_empty()).then(|| donuts.swap_remove((roll % donuts.len() as u64) as usize))
 }
 
 fn add_case(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Commands) {
@@ -170,7 +194,9 @@ fn fill_mapped_cases(world: &mut World) {
         .filter_map(|(e, dm, _)| start_showpiece(&dm.path).map(|p| (e, p)))
         .collect();
     for (case, path) in cases {
-        if let Some(item) = crate::construction::spawn_detached(world, path) {
+        let item = pick_showpiece(world, path)
+            .and_then(|path| crate::construction::spawn_detached(world, &path));
+        if let Some(item) = item {
             crate::storage::put_inside(world, item, case);
             if let Some(mut c) = world.get_mut::<DisplayCase>(case) {
                 c.showpiece = Some(item);

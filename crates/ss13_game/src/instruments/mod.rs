@@ -15,15 +15,16 @@
 //!   (incapacitated, not next to it, an item worn in its own slot unless playable worn, an
 //!   unanchored structure, no hands) or on the play button.
 //! - The harmonica stops when its wearer speaks; headphones show their `_on` state while playing.
-//! - A wrench (4 s) fastens or unfastens a piano (`default_unfasten_wrench`).
+//! - A wrench (4 s) fastens or unfastens a piano (`default_unfasten_wrench`); BandaStation's
+//!   drum kit folds and unfolds with it instead ([`drums`]).
 // shortcut: notes are one-shot sounds: no per-channel sustain decay (the linear/exponential
 // settings and "hold the last note" are kept and shown but the note fades on its own sample),
 // no 128-channel limit and no instrument volume preference; no song sync (`id`, BandaStation's
 // auto unison and multi-track), no musician trait's good music mood, no synthesizer circuit
-// component, the drum kit does not fold into an item (a wrench fastens it like a piano). Add the
-// sustain with per-channel volume updates (`ChannelSound::update`).
+// component. Add the sustain with per-channel volume updates (`ChannelSound::update`).
 
 pub mod boombox;
+pub mod drums;
 pub mod jukebox;
 pub mod music;
 pub mod song;
@@ -250,6 +251,20 @@ impl Plugin for InstrumentsPlugin {
                 crate::instruments::item_interaction(w, c.client, c.mob, h, c.target)
             })
         });
+        // A wrench on the folded drum kit in the other hand.
+        app.add_click_handler(ClickPhase::OtherHand, 472, |w, c| {
+            let wrench = c.held.is_some_and(|h| {
+                matches!(
+                    crate::tools::tool_of(w, h),
+                    Some((crate::tools::ToolKind::Wrench, _))
+                )
+            });
+            if !wrench || !drums::is_folded(w, c.target) {
+                return false;
+            }
+            drums::unfold(w, c.client, c.mob, c.target);
+            true
+        });
         app.add_click_handler(ClickPhase::OtherHand, 477, |w, c| {
             crate::instruments::boombox::other_hand(w, c.client, c.mob, c.held, c.target)
         });
@@ -366,6 +381,10 @@ fn open_editor(world: &mut World, client: Entity, mob: Entity, e: Entity) {
 
 /// `attack_self`: a held instrument opens its editor, a boombox its menu.
 pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity) -> bool {
+    // `drumskit_folded/ui_interact`: nothing.
+    if drums::is_folded(world, item) {
+        return true;
+    }
     if world.get::<Song>(item).is_some_and(|s| !s.stationary) {
         open_editor(world, client, mob, item);
         return true;
@@ -379,9 +398,7 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, e: Entity, ri
         && song.stationary
     {
         // Drum kit `ui_interact`: nothing while unanchored or broken.
-        let drums = world
-            .get::<DmObj>(e)
-            .is_some_and(|o| is_under(&o.path, "/obj/structure/musician/drumskit"));
+        let drums = drums::is_kit(world, e);
         let broken = world
             .get::<crate::obj_damage::Integrity>(e)
             .is_some_and(|i| i.broken);
@@ -404,12 +421,19 @@ pub fn item_interaction(
     held: Entity,
     target: Entity,
 ) -> bool {
-    if world.get::<Song>(target).is_some_and(|s| s.stationary)
-        && matches!(
-            crate::tools::tool_of(world, held),
-            Some((crate::tools::ToolKind::Wrench, _))
-        )
-    {
+    let wrench = matches!(
+        crate::tools::tool_of(world, held),
+        Some((crate::tools::ToolKind::Wrench, _))
+    );
+    if wrench && drums::is_kit(world, target) {
+        drums::pack(world, client, mob, target);
+        return true;
+    }
+    if wrench && drums::is_folded(world, target) {
+        drums::unfold(world, client, mob, target);
+        return true;
+    }
+    if wrench && world.get::<Song>(target).is_some_and(|s| s.stationary) {
         unfasten(world, client, mob, held, target, MUSICIAN_WRENCH_DS);
         return true;
     }
@@ -527,6 +551,7 @@ pub fn start_playing(world: &mut World, client: Entity, e: Entity, user: Entity)
     }
     world.entity_mut(e).insert(song);
     headphones_icon(world, e);
+    drums::refresh(world, e);
 }
 
 /// `stop_playing()`.
@@ -541,6 +566,7 @@ pub fn stop_playing(world: &mut World, e: Entity) {
         song.stop();
     }
     headphones_icon(world, e);
+    drums::refresh(world, e);
 }
 
 /// `/obj/item/instrument/piano_synth/headphones/update_icon_state`.

@@ -1291,6 +1291,11 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/instrument/soundhand_bass_guitar",
     "/obj/item/instrument/soundhand_rock_guitar",
     "/obj/item/instrument/drumskit_folded",
+    "/obj/structure/musician/drumskit",
+    // BandaStation's cocaine doses and what they break into (`ss13_game::cocaine`).
+    "/obj/item/reagent_containers/cocaine",
+    "/obj/item/reagent_containers/cocaine_small",
+    "/obj/item/reagent_containers/crack",
     "/obj/item/storage/box/hero",
     "/obj/item/storage/box/hero/astronaut",
     "/obj/item/storage/box/hero/scottish",
@@ -2130,6 +2135,48 @@ pub const CARGO_FLORA_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/food/grown/drake_beet",
 ];
 
+/// `subtypesof(/obj/item/id_sticker)`: what BandaStation's ID sticker box picks its three
+/// stickers from (`ss13_game::storage`).
+pub const ID_STICKERS: [&str; 24] = [
+    "/obj/item/id_sticker/boykisser",
+    "/obj/item/id_sticker/business",
+    "/obj/item/id_sticker/clown",
+    "/obj/item/id_sticker/colored",
+    "/obj/item/id_sticker/colored/kitty",
+    "/obj/item/id_sticker/colored/neon",
+    "/obj/item/id_sticker/colored/silver",
+    "/obj/item/id_sticker/colored/snake",
+    "/obj/item/id_sticker/cursedmiku",
+    "/obj/item/id_sticker/donut",
+    "/obj/item/id_sticker/gold",
+    "/obj/item/id_sticker/jokerge",
+    "/obj/item/id_sticker/kitty",
+    "/obj/item/id_sticker/lifetime",
+    "/obj/item/id_sticker/magic",
+    "/obj/item/id_sticker/missing",
+    "/obj/item/id_sticker/neon",
+    "/obj/item/id_sticker/ouija",
+    "/obj/item/id_sticker/paradise",
+    "/obj/item/id_sticker/rainbow",
+    "/obj/item/id_sticker/silver",
+    "/obj/item/id_sticker/space",
+    "/obj/item/id_sticker/terminal",
+    "/obj/item/id_sticker/ussp",
+];
+
+/// The stock parts of the mechs with their own `populate_parts` (`ss13_game::mecha::core`).
+pub const MECH_PART_RUNTIME_TYPES: [&str; 9] = [
+    "/obj/item/stock_parts/power_store/cell/bluespace",
+    "/obj/item/stock_parts/power_store/cell/hyper",
+    "/obj/item/stock_parts/scanning_module/triphasic",
+    "/obj/item/stock_parts/scanning_module/phasic",
+    "/obj/item/stock_parts/capacitor/quadratic",
+    "/obj/item/stock_parts/capacitor/super",
+    "/obj/item/stock_parts/servo/femto",
+    "/obj/item/stock_parts/servo/pico",
+    "/obj/item/stock_parts/power_store/cell/high",
+];
+
 pub fn runtime_types() -> BTreeSet<&'static str> {
     use crate::{antag, atmos_machine, cargo, mobs, service, silicon};
     let mut out = BTreeSet::new();
@@ -2175,6 +2222,8 @@ pub fn runtime_types() -> BTreeSet<&'static str> {
     ];
     out.extend(tables.into_iter().flatten().copied());
     out.extend(SHUTTLE_LOAN_RUNTIME_TYPES);
+    out.extend(ID_STICKERS);
+    out.extend(MECH_PART_RUNTIME_TYPES);
     // What a bullet or a fragment leaves in a body (`ss13_game::embedding`).
     out.extend(crate::embed::SHRAPNEL_RUNTIME_TYPES);
     // What the food reactions make (`ss13_game::chem`).
