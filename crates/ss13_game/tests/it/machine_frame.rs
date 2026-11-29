@@ -662,6 +662,8 @@ fn metastation_families() {
                     || e.contains::<ss13_game::coffee::CoffeeMaker>()
                     || e.contains::<ss13_game::gibber::Gibber>()
                     || e.contains::<ss13_game::stove::Stove>()
+                    // The recycler keeps no state until matter goes in (`MonkeyRecycler`).
+                    || def.build_path.starts_with("/obj/machinery/monkey_recycler")
             }
             Family::Tray => e.contains::<ss13_game::botany::tray::Tray>(),
             // Every teleportation part (hub, station, consoles, pads) gets its state on first use
