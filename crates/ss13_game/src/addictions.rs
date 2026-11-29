@@ -21,7 +21,7 @@
 // shortcut: no disgust (opioid stage 3, its halving at the end), no hallucinogen screen blur
 // and wave filters, no maintenance-drug fake healthy HUD, tongue food types, night vision or
 // bright-light dizziness, no medicine fake health doll, fake alerts, fake crit or organ pain
-// lines; no `TRAIT_NO_WITHDRAWALS`, `TRAIT_HOPELESSLY_ADDICTED`, `TRAIT_ADDICTIONRESILIENT`,
+// lines; no `TRAIT_NO_WITHDRAWALS`, `TRAIT_ADDICTIONRESILIENT`,
 // `TRAIT_ANTICONVULSANT`, `TRAIT_OVERDOSEIMMUNE` or high sanity loss bonus. Add each with the
 // system it needs.
 
@@ -524,7 +524,9 @@ pub fn process_addiction(world: &mut World, mob: Entity, a: Addiction, secs: f32
     }
     let cycle = world.get::<Addictions>(mob).and_then(|x| x.cycle(a));
     let stage_now = cycle.map_or(0, stage);
-    if !relieved && remove_points(world, mob, a, LOSS_PER_STAGE[stage_now] * secs) {
+    // `TRAIT_HOPELESSLY_ADDICTED` (the maintenance god's adapted): the points never drop.
+    let hopeless = world.get::<crate::service::MaintAdapted>(mob).is_some();
+    if !relieved && !hopeless && remove_points(world, mob, a, LOSS_PER_STAGE[stage_now] * secs) {
         return;
     }
     let Some(cycle) = cycle else {

@@ -2,6 +2,7 @@
 //! station's holy weapon); the bible on the altar of the gods picks the machine god; with the
 //! favor for it the "Receive Blessing" rite runs its invocations and pays the favor. The
 //! festival god drops a music beacon for its priest and its first rite makes the holy violin.
+//! The maintenance god's "Moldify" turns the food on the altar into moldy food.
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +48,9 @@ const TYPES: &str = r##"{
     "/obj/item/instrument": { "parent": "/obj/item" },
     "/obj/item/instrument/violin": { "parent": "/obj/item/instrument" },
     "/obj/item/instrument/violin/festival": { "parent": "/obj/item/instrument/violin" },
+    "/obj/item/food": { "parent": "/obj/item" },
+    "/obj/item/food/badrecipe": { "parent": "/obj/item/food" },
+    "/obj/item/food/badrecipe/moldy": { "parent": "/obj/item/food/badrecipe" },
     "/obj/item/card": { "parent": "/obj/item" },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "icon_state": "card_grey", "slot_flags": 256 } },
@@ -79,11 +83,12 @@ const TYPES: &str = r##"{
   }
 }"##;
 
-/// The player starts at (2,3): the altar east (3,3), the null rod south (2,2), the bible (3,2).
+/// The player starts at (2,3): the altar east (3,3) with a food on it, the null rod south (2,2),
+/// the bible (3,2).
 const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "f" = (/turf/open/floor,/area/space)
 "s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/space)
-"a" = (/obj/structure/altar/of_gods,/turf/open/floor,/area/space)
+"a" = (/obj/structure/altar/of_gods,/obj/item/food,/turf/open/floor,/area/space)
 "n" = (/obj/item/nullrod,/turf/open/floor,/area/space)
 "b" = (/obj/item/book/bible,/turf/open/floor,/area/space)
 
@@ -110,6 +115,8 @@ const BIBLE: &str = "/obj/item/book/bible";
 const ALTAR: &str = "/obj/structure/altar/of_gods";
 const MUSIC_BEACON: &str = "/obj/item/choice_beacon/music";
 const FESTIVAL_VIOLIN: &str = "/obj/item/instrument/violin/festival";
+const FOOD: &str = "/obj/item/food";
+const MOLDY_FOOD: &str = "/obj/item/food/badrecipe/moldy";
 
 fn fixture_assets(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -124,6 +131,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         ALTAR,
         MUSIC_BEACON,
         FESTIVAL_VIOLIN,
+        FOOD,
+        MOLDY_FOOD,
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -297,4 +306,31 @@ fn the_festival_god_gives_a_music_beacon_and_a_holy_violin() {
         s.find_item(FESTIVAL_VIOLIN).is_some()
     });
     assert_eq!(s.religion().favor, 10.0);
+}
+
+#[test]
+fn the_maintenance_god_moldifies_the_food_on_the_altar() {
+    let mut s = Station::start("the_maintenance_god_moldifies_the_food_on_the_altar");
+
+    let (bible, altar) = (s.item(BIBLE), s.altar());
+    let food = s.item(FOOD);
+    s.put_in_hand(bible);
+    s.click(0, altar);
+    let list = s.next_list(None);
+    s.act(0, list, "submit", &[("entry", "Maintenance God")]);
+    s.run_until("the maintenance god is the sect", |s| {
+        s.religion().sect == Some(Sect::Maintenance)
+    });
+
+    s.server.world_mut().resource_mut::<Religion>().favor = 10.0;
+    s.click(0, altar);
+    let list = s.next_list(Some(list));
+    s.act(0, list, "submit", &[("entry", "Moldify (5 favor)")]);
+    s.run_until_for(10.0, "the food turns moldy", |s| {
+        s.find_item(MOLDY_FOOD).is_some()
+    });
+    assert!(s.server.world().get_entity(food).is_err());
+    let moldy = s.find_item(MOLDY_FOOD).unwrap();
+    assert_eq!(s.try_get::<TilePos>(moldy), Some(&TilePos::new(3, 3, 1)));
+    assert_eq!(s.religion().favor, 5.0);
 }

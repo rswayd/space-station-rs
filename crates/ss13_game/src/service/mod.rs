@@ -46,6 +46,8 @@ mod library;
 #[cfg(feature = "server")]
 mod library_console;
 #[cfg(feature = "server")]
+mod maint_sect;
+#[cfg(feature = "server")]
 mod manual_data;
 #[cfg(feature = "server")]
 mod manuals;
@@ -91,6 +93,8 @@ pub use library::Book;
 #[cfg(feature = "server")]
 pub use library_console::{ConsoleAct as LibraryConsoleAct, emag_act as library_emag_act};
 #[cfg(feature = "server")]
+pub use maint_sect::{MaintAdapted, is_totem as is_ritual_totem, totem_refuses_pickup};
+#[cfg(feature = "server")]
 pub use office::{Clipboard, Fax, Photocopier, Toner};
 #[cfg(feature = "server")]
 pub use paper::{Paper, PaperBin, write_printed};
@@ -101,9 +105,9 @@ pub use photo::{
 };
 #[cfg(feature = "server")]
 pub use religion::{
-    BIBLE_SKINS, BibleDeity, HolyRole, PerformingRite, Religion, ReligionJob, Rite, Sect,
-    antimagic_flags as religion_antimagic, chaplain_spawned, complete as religion_complete,
-    holy_role,
+    BIBLE_SKINS, BibleDeity, HolyRole, PerformingRite, PuncturedBible, Religion, ReligionJob, Rite,
+    SHOT_SKIN, Sect, antimagic_flags as religion_antimagic, bible_intercepts, chaplain_spawned,
+    complete as religion_complete, holy_role,
 };
 #[cfg(feature = "server")]
 pub use sparring::{SparMatch, Sparring, Unbreakable};

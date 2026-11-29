@@ -336,6 +336,10 @@ pub fn can_be_pulled(world: &World, puller: Entity, target: Entity) -> bool {
     if target == puller || !entity.contains::<TilePos>() || entity.contains::<CarriedBy>() {
         return false;
     }
+    // `ritual_totem/can_be_pulled`.
+    if crate::service::is_ritual_totem(world, target) {
+        return false;
+    }
     // `force < move_resist * MOVE_FORCE_PULL_RATIO` (1): every puller here pulls with
     // `MOVE_FORCE_DEFAULT`, short of mechs, megafauna, doors.
     if crate::bump::move_resist(world, target) > crate::fire::MOVE_FORCE_DEFAULT {

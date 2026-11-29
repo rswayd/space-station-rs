@@ -497,7 +497,7 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 536] = [
+    pub const GAME_CODE: [&str; 537] = [
         "sound/effects/emotes/kiss.ogg",
         "sound/mobs/humanoids/ethereal/ethereal_hiss.ogg",
         "sound/mobs/humanoids/human/salute/salute.ogg",
@@ -732,6 +732,8 @@ pub mod files {
         "sound/effects/cartoon_sfx/cartoon_pop.ogg",
         "sound/effects/ping_hit.ogg",
         "sound/machines/synth/synth_no.ogg",
+        // The machine god's blessing of an ethereal (`ss13_game::service::religion`).
+        "sound/machines/synth/synth_yes.ogg",
         "sound/items/toy_squeak/toysqueak1.ogg",
         "sound/misc/sadtrombone.ogg",
         "sound/effects/ghost.ogg",

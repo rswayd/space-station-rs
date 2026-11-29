@@ -907,6 +907,10 @@ pub(crate) fn pick_up(world: &mut World, mob: Entity, target: Entity, hand: usiz
     if !pickable || !crate::medical::bodyparts::has_hand(world, mob, hand) {
         return;
     }
+    // `ritual_totem/pickup`: only a priest lifts it.
+    if crate::service::totem_refuses_pickup(world, mob, target) {
+        return;
+    }
     world
         .entity_mut(target)
         .remove::<TilePos>()
