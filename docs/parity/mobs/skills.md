@@ -23,7 +23,7 @@
 Опыт за копание руды; ускоряет кирку и бур.
 
 - **Код:** [`/datum/skill/mining`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/skills/mining.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/skills.rs`, `crates/ss13_game/src/mining/rocks.rs`: кирка/бур и копание руками быстрее по уровню, опыт за стены инструментом и кинетическим выстрелом (`mine_experience` × количество руды, 4 за пустую породу); нет скан-импульса с уровня Journeyman
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/skills.rs`, `crates/ss13_game/src/mining/rocks.rs`: кирка/бур и копание руками быстрее по уровню, опыт за стены инструментом и кинетическим выстрелом (`mine_experience` × количество руды, 4 за пустую породу); с уровня Journeyman применение шахтёрского инструмента с шансом `SKILL_PROBS_MODIFIER` сканирует руду вокруг (радиус 2, `mining::rocks::journeyman_pulse`)
 
 _«Навык рыбалки» описано в [../service/fishing.md](../service/fishing.md)._
 

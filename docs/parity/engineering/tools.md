@@ -5,7 +5,7 @@
 Предмет с `tool_behaviour` вне боевого режима сначала вызывает `tool_act` цели; долгие шаги — `do_after` (задержка × `toolspeed`), прерывается движением, сменой предмета или цели; повторная проверка состояния в конце.
 
 - **Код:** [`proc/use_tool()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items.dm#L1216), [`proc/tool_use_check()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items.dm#L1269), [`proc/do_after()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/timed_actions.dm#L211)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/tools.rs` (`DoAfter`, `use_tool`), `crates/ss13_game/src/construction.rs`: шесть поведений, `toolspeed`, проверки в конце; нет полосы прогресса, `extra_checks` и прочих поведений (анализатор, кирка, пила, ...)
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/tools.rs` (`DoAfter`, `use_tool`), `crates/ss13_game/src/construction.rs`: шесть поведений, `toolspeed`, проверки в конце; нет полосы прогресса, `extra_checks` и прочих поведений (анализатор, кирка, пила, ...); звуки `usesound` (`play_tool_sound`) при `use_tool`, в т.ч. кирок, дрелей, отбойного молотка и лопат (перенесено из cargo/mining-equipment.md)
 
 ### Лом
 Поддевает плитку, вскрывает обесточенные двери, разбирает окна/шлюзы; большой и аварийный ломы, абдукторский, лом-молот.

@@ -37,7 +37,7 @@
 Куски мяса разных существ (из гиббера, мясника), котлеты, стейки, отбивные, рыба, морепродукты; сырое мясо жарится на гриле/сковороде в стейк.
 
 - **Код:** [`/obj/item/food/meat`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/food/meatslab.dm#L1), [`/obj/item/food/cubancarp`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/food/meatdish.dm#L6)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/food.rs`: нарезка мяса; жарка на гриле (`cooking.rs`, `grill_result`), фритюр; синтетическое мясо и имитация карпа из реакций (`chem.rs`); мясо из гиббера — `gibber.rs`; нет разделки туш ножом (`butchering`)
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/food.rs`: нарезка мяса; жарка на гриле (`cooking.rs`, `grill_result`), фритюр; синтетическое мясо и имитация карпа из реакций (`chem.rs`); мясо из гиббера — `gibber.rs`; нет разделки туш ножом (`butchering`) (в т.ч. лопатой: `/datum/component/butchering` у `/obj/item/shovel`, из cargo/mining-equipment.md)
 
 ### Яйца
 Яйца, варёные и жареные яйца, омлеты, шоколадные яйца; яйцо можно разбить о предмет или в посуду.
