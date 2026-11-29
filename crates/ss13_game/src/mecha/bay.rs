@@ -3,17 +3,21 @@
 //! (tgui `MechBayPowerConsole`). The `recharge_floor` turf under the mech is decoration in tg.
 //!
 //! - The port charges the cell of a mech standing on the tile it faces (`recharging_turf`, one
-//!   step in its `dir`) by `recharge_power` (5 tier 1 capacitors × 0.0125 ×
-//!   `STANDARD_CELL_RATE`: 625 W) every machine tick, from the grid's surplus only
-//!   (`charge_cell(grid_only = TRUE)`), and pays 1% of it plus its active load as heat loss. It
-//!   works only while powered and linked to a console.
+//!   step in its `dir`) by `recharge_power` (its capacitors' tiers × 0.0125 ×
+//!   `STANDARD_CELL_RATE`: 625 W with the board's 5 tier 1, `RefreshParts`) every machine tick,
+//!   from the grid's surplus only (`charge_cell(grid_only = TRUE)`), and pays 1% of it plus its
+//!   active load as heat loss. It works only while powered and linked to a console. Examined, it
+//!   shows the recharge power.
+//! - Both are built and taken apart as machines (`crate::machine_frame`, family `MechBay`): a
+//!   screwdriver opens the port's panel (`recharge_port-o`), a crowbar then takes it apart, a
+//!   wrench with the panel open turns it clockwise and moves its charging tile. A link to a
+//!   port or console that is gone is dropped (`Destroy`).
 //! - The console links at startup (`reconnect`) to a port within one tile, else two tiles away
 //!   in a cardinal direction, unless that port already has a console; "Sync" retries. A click
 //!   with an empty hand on the powered console opens the window: the mech's integrity and its
 //!   cell's charge. While a mech's cell is below full the screen shows `recharge_comp_on`.
 //!
 //! Cost: O(ports) per machine tick (0.5 Hz; MetaStation maps three) and one tile lookup each.
-// shortcut: tier 1 parts only, no wrench/screwdriver/crowbar (turning, deconstruction).
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
@@ -31,6 +35,7 @@ use ss13_world::SpatialIndex;
 use super::core::{ItemCell, Mech, MechaDb};
 use crate::power::chargers::STANDARD_CELL_RATE;
 use crate::power::{MACHINE_TICK_SECS, MachineTicks, Unpowered};
+use crate::stock_parts::PartKind;
 use ss13_mapload::DmPower;
 
 pub const PORT: &str = "/obj/machinery/mech_bay_recharge_port";
@@ -39,6 +44,7 @@ pub const CONSOLE: &str = "/obj/machinery/computer/mech_bay_power_console";
 const COMPUTER_DMI: &str = "icons/obj/machines/computer.dmi";
 /// `RefreshParts` with the board's five tier 1 capacitors.
 pub const RECHARGE_POWER: f64 = 5.0 * 0.0125 * STANDARD_CELL_RATE;
+const PORT_STATE: &str = "recharge_port";
 
 /// `/obj/machinery/mech_bay_recharge_port`.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -48,6 +54,8 @@ pub struct MechBayPort {
     pub mech: Option<Entity>,
     /// `recharging_turf`: one step in its `dir`.
     pub turf: TilePos,
+    /// `recharge_power`, watts.
+    pub recharge_power: f64,
 }
 
 /// `/obj/machinery/computer/mech_bay_power_console`: `recharge_port`, and whether the screen
@@ -77,6 +85,7 @@ impl Plugin for MechBayPlugin {
                 Update,
                 (
                     console_acts.in_set(UiSystems::Handle),
+                    port_looks,
                     (process_ports, console_looks)
                         .chain()
                         .after(crate::power::PowerSystems),
@@ -105,12 +114,7 @@ fn init_bays(world: &mut World) {
         .collect();
     for &(e, port, pos, dir) in &found {
         if port {
-            let turf = Dir::from_bits(dir).map_or(pos, |d| pos.step(d));
-            world.entity_mut(e).insert(MechBayPort {
-                console: None,
-                mech: None,
-                turf,
-            });
+            insert_port(world, e, pos, dir);
         }
     }
     for &(e, port, ..) in &found {
@@ -119,6 +123,128 @@ fn init_bays(world: &mut World) {
             reconnect(world, e);
         }
     }
+}
+
+fn insert_port(world: &mut World, e: Entity, pos: TilePos, dir: u8) {
+    let turf = Dir::from_bits(dir).map_or(pos, |d| pos.step(d));
+    let recharge_power = power_of(world, e);
+    world.entity_mut(e).insert(MechBayPort {
+        console: None,
+        mech: None,
+        turf,
+        recharge_power,
+    });
+}
+
+/// `RefreshParts`: the capacitors' tiers; a port without a board never runs it and keeps the
+/// var's `0.025 * STANDARD_CELL_RATE`.
+fn power_of(world: &World, port: Entity) -> f64 {
+    let boardless = world
+        .get::<crate::stock_parts::ComponentParts>(port)
+        .is_none()
+        && world
+            .get::<ss13_mapload::DmMachine>(port)
+            .is_none_or(|m| m.circuit.is_empty());
+    if boardless {
+        return 0.025 * STANDARD_CELL_RATE;
+    }
+    f64::from(crate::stock_parts::ratings(world, port).sum(PartKind::Capacitor))
+        * 0.0125
+        * STANDARD_CELL_RATE
+}
+
+/// tg `mech_bay_recharge_port/RefreshParts` (from [`crate::stock_parts::refresh`]).
+pub fn refresh_parts(world: &mut World, machine: Entity) {
+    if world.get::<MechBayPort>(machine).is_none() {
+        return;
+    }
+    let power = power_of(world, machine);
+    if let Some(mut p) = world.get_mut::<MechBayPort>(machine) {
+        p.recharge_power = power;
+    }
+}
+
+fn dir_of(world: &World, e: Entity) -> u8 {
+    world
+        .get::<ss13_shared::Facing>(e)
+        .map(|f| f.0 as u8)
+        .or_else(|| world.get::<DmAtom>(e).map(|a| a.dir))
+        .unwrap_or(4)
+}
+
+/// A port or console built from a frame (`crate::machine_frame::setup_built`): its
+/// `Initialize`.
+pub fn setup_built(world: &mut World, machine: Entity) {
+    let Some(path) = world.get::<DmPower>(machine).map(|d| d.path.clone()) else {
+        return;
+    };
+    let Some(&pos) = world.get::<TilePos>(machine) else {
+        return;
+    };
+    if is_under(&path, PORT) {
+        let dir = dir_of(world, machine);
+        insert_port(world, machine, pos, dir);
+    } else if is_under(&path, CONSOLE) {
+        world.entity_mut(machine).insert(MechBayConsole::default());
+        reconnect(world, machine);
+    }
+}
+
+/// tg `mech_bay_recharge_port/wrench_act`: `default_change_direction_wrench` (clockwise, only
+/// with the panel open), then the charging tile follows. True when the click was its.
+pub fn wrench_act(world: &mut World, client: Entity, port: Entity) -> bool {
+    if world.get::<MechBayPort>(port).is_none() || !crate::construction::panel_open(world, port) {
+        return false;
+    }
+    let Some(dir) = Dir::from_bits(crate::atmos_machinery::turn_cw(dir_of(world, port))) else {
+        return false;
+    };
+    world.entity_mut(port).insert(ss13_shared::Facing(dir));
+    if let Some(&pos) = world.get::<TilePos>(port)
+        && let Some(mut p) = world.get_mut::<MechBayPort>(port)
+    {
+        p.turf = pos.step(dir);
+    }
+    let name = crate::examine::name_of(world, port);
+    crate::tools::tell(
+        world,
+        client,
+        ss13_shared::chat::Span::Notice,
+        format!("Вы поворачиваете {name}."),
+    );
+    true
+}
+
+/// `update_icon_state`: `recharge_port-o` with the panel open.
+fn port_looks(world: &mut World) {
+    let mut q = world.query_filtered::<(Entity, &crate::construction::PanelOpen), (
+        With<MechBayPort>,
+        Changed<crate::construction::PanelOpen>,
+    )>();
+    let ports: Vec<(Entity, bool)> = q.iter(world).map(|(e, p)| (e, p.0)).collect();
+    for (port, open) in ports {
+        let state = if open {
+            format!("{PORT_STATE}-o")
+        } else {
+            PORT_STATE.to_owned()
+        };
+        crate::obj_damage::set_icon_state(world, port, &state);
+    }
+}
+
+/// tg `mech_bay_recharge_port/examine`: the recharge power.
+// shortcut: shown at any range (tg: adjacent or a ghost), as the other status displays here.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    let Some(port) = world.get::<MechBayPort>(target) else {
+        return;
+    };
+    lines.push((
+        ss13_shared::chat::Span::Notice,
+        format!(
+            "The status display reads: Recharge power <b>{}</b>.",
+            crate::power::apc_ui::siunit(port.recharge_power, "W", 1)
+        ),
+    ));
 }
 
 fn port_on(world: &World, pos: TilePos) -> Option<Entity> {
@@ -132,6 +258,14 @@ fn port_on(world: &World, pos: TilePos) -> Option<Entity> {
 
 /// tg `mech_bay_power_console/reconnect`.
 pub fn reconnect(world: &mut World, console: Entity) {
+    // A port that is gone is no link (`mech_bay_recharge_port/Destroy`).
+    let stale = world
+        .get::<MechBayConsole>(console)
+        .and_then(|c| c.port)
+        .is_some_and(|p| world.get::<MechBayPort>(p).is_none());
+    if stale && let Some(mut c) = world.get_mut::<MechBayConsole>(console) {
+        c.port = None;
+    }
     if world
         .get::<MechBayConsole>(console)
         .is_none_or(|c| c.port.is_some())
@@ -159,7 +293,14 @@ pub fn reconnect(world: &mut World, console: Entity) {
     let Some(port) = port else {
         return;
     };
+    let gone = world
+        .get::<MechBayPort>(port)
+        .and_then(|p| p.console)
+        .is_some_and(|c| world.get::<MechBayConsole>(c).is_none());
     let mut state = world.get_mut::<MechBayPort>(port).expect("found above");
+    if gone {
+        state.console = None;
+    }
     if state.console.is_none() {
         state.console = Some(console);
         world
@@ -196,7 +337,15 @@ pub fn process_port(world: &mut World, port: Entity, dt: f64) {
     let Some(mut state) = world.get::<MechBayPort>(port).copied() else {
         return;
     };
-    if state.console.is_none() {
+    // A console that is gone is no link (`mech_bay_power_console/Destroy`).
+    if state
+        .console
+        .is_none_or(|c| world.get::<MechBayConsole>(c).is_none())
+    {
+        if state.console.is_some() {
+            state.console = None;
+            world.entity_mut(port).insert(state);
+        }
         return;
     }
     let mech = state
@@ -208,7 +357,7 @@ pub fn process_port(world: &mut World, port: Entity, dt: f64) {
         && let Some(mut c) = world.get::<ItemCell>(cell).map(|c| c.0)
         && c.used_charge() > 0.0
     {
-        let given = crate::power::charge_cell(world, port, RECHARGE_POWER * dt, &mut c, true);
+        let given = crate::power::charge_cell(world, port, state.recharge_power * dt, &mut c, true);
         if given > 0.0 {
             let active = world
                 .get::<DmPower>(port)

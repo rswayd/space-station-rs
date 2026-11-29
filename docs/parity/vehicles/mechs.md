@@ -31,7 +31,7 @@
 Мех с медицинским HUD, слипером, шприцемётом и лечебным лучом.
 
 - **Код:** [`/obj/vehicle/sealed/mecha/odysseus`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/vehicles/mecha/medical/odysseus.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично: `crates/ss13_game/src/mecha/` — Одиссей собирается по общим шагам и ездит с характеристиками из DM (`pivot_step`, свой `step_energy_drain`); медицинское оборудование — пункт «Оборудование меха: медицинское»; нет медицинского HUD пилота
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/mecha/` — Одиссей собирается по общим шагам и ездит с характеристиками из DM (`pivot_step`, свой `step_energy_drain`); пилот видит медицинский HUD (`TRAIT_MEDICAL_HUD`, `crates/ss13_game/src/mecha/core.rs` `pilot_medical_hud` → `crates/ss13_game/src/records/hud.rs`), пока он внутри; медицинское оборудование — пункт «Оборудование меха: медицинское»; HUD MMI-пилота — пункт «Базовый мех» (MMI-пилоты)
 
 ### Боевые мехи
 Гайгакс (ускорение), Дюранд (щит), Фазон (фазировка), Хонкер, Ретиценс (мим), Саванна-Иванов (двухместный, прыжок/ракеты), Мародёр/Серафим/Маулер (ОБР, Синдикат). Форк добавляет снаряжённые версии мехов ЦК/ОБР.
@@ -82,7 +82,7 @@
 Порт перезарядки ячейки меха и консоль питания мех-отсека.
 
 - **Код:** [`/obj/machinery/mech_bay_recharge_port`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/vehicles/mecha/mech_bay.dm#L1), [`/obj/machinery/computer/mech_bay_power_console`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/vehicles/mecha/mech_bay.dm#L94); tgui: [`MechBayPowerConsole.jsx`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/MechBayPowerConsole.jsx)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/mecha/bay.rs`: порт заряжает меха на тайле перед собой 625 Вт (только сеть), консоль связывается (`reconnect`, «Sync»), окно `MechBayPowerConsole`, экран `recharge_comp_on`; пол `recharge_floor` декоративный, как в tg; нет деталей выше tier 1, поворота ключом и разборки
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/mecha/bay.rs`: порт заряжает меха на тайле перед собой на `recharge_power` (`RefreshParts`: тиры конденсаторов × 0,0125 × `STANDARD_CELL_RATE`, 625 Вт со штатной платой; без платы — значение переменной), только из сети, 1% потерь; осмотр показывает мощность; консоль связывается (`reconnect`, «Sync»), окно `MechBayPowerConsole`, экран `recharge_comp_on`; оба собираются и разбираются как машины (`crates/ss13_game/src/machine_frame.rs`, семейство `MechBay`): отвёртка — панель (`recharge_port-o`), лом — разборка, ключ при открытой панели — поворот по часовой с переносом заряжаемой клетки; связь с уничтоженным портом/консолью сбрасывается; пол `recharge_floor` декоративный, как в tg. `// shortcut:` мощность видна при осмотре с любого расстояния
 
 ### Консоль контроля экзокостюмов и маячки
 Маячки слежения на мехах: консоль показывает их состояние, отправляет сообщения, ЭМИ-импульс; ИИ-маячок даёт управление ИИ.

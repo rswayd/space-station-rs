@@ -75,6 +75,7 @@ pub const BEACON_TRACKABLE: u32 = 1 << 14;
 pub const BEACON_CONTROLLABLE: u32 = 1 << 15;
 /// The Vim (`/obj/vehicle/sealed/mecha/vim`) and its `maximum_mob_size` (`MOB_SIZE_SMALL`).
 pub const VIM: &str = "/obj/vehicle/sealed/mecha/vim";
+pub const ODYSSEUS: &str = "/obj/vehicle/sealed/mecha/odysseus";
 const VIM_MAX_MOB_SIZE: u8 = 1;
 /// BandaStation `TG_SPEED` and the config's `RUN_DELAY` (`modified_move_delay`), deciseconds.
 const TG_SPEED: f32 = 1.5;
@@ -646,6 +647,20 @@ pub fn mouse_drop_receive(world: &mut World, actor: Actor, over: Entity, dragged
 }
 
 /// The mech is a Vim.
+/// `odysseus/moved_inside`: `TRAIT_MEDICAL_HUD` on the Odysseus' pilot, gone with
+/// `remove_occupant`.
+pub fn pilot_medical_hud(world: &World, mob: Entity) -> bool {
+    world
+        .get::<Pilot>(mob)
+        .and_then(|p| world.get::<Mech>(p.mech))
+        .is_some_and(|m| {
+            crate::obj_damage::is_under(
+                &world.resource::<MechaDb>().data.mechs[m.def].path,
+                ODYSSEUS,
+            )
+        })
+}
+
 pub fn is_vim(world: &World, mech: Entity) -> bool {
     world
         .get::<Mech>(mech)

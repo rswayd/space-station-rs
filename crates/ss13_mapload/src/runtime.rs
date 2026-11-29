@@ -1411,6 +1411,11 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // gun's dart.
     "/obj/item/mecha_diagnostic",
     "/obj/item/bot_assembly/vim",
+    // The mech bay's machines and boards, built and taken apart (`ss13_game::mecha::bay`).
+    "/obj/machinery/mech_bay_recharge_port",
+    "/obj/machinery/computer/mech_bay_power_console",
+    "/obj/item/circuitboard/machine/mech_recharger",
+    "/obj/item/circuitboard/computer/mech_bay_power_console",
     "/obj/projectile/bullet/dart/syringe",
     // The chemistry machines (`ss13_game::chem_machines`): the distillation apparatus' parts,
     // the debug beakers, the PANDEMIC's tubes.

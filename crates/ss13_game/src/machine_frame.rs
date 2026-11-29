@@ -148,9 +148,11 @@ pub enum Family {
     Experimentor,
     /// R&D servers (`crate::science::points`; the master server has no board).
     RdServer,
+    /// Mech bay recharge ports and power consoles (`crate::mecha::bay`).
+    MechBay,
 }
 
-const FAMILIES: [(&str, Family); 57] = [
+const FAMILIES: [(&str, Family); 59] = [
     (CELL_CHARGER, Family::Charger),
     (RECHARGER, Family::Charger),
     (crate::kitchen::MICROWAVE_ROOT, Family::Kitchen),
@@ -253,6 +255,8 @@ const FAMILIES: [(&str, Family); 57] = [
         Family::Experimentor,
     ),
     (crate::science::points::SERVER_ROOT, Family::RdServer),
+    (crate::mecha::bay::PORT, Family::MechBay),
+    (crate::mecha::bay::CONSOLE, Family::MechBay),
 ];
 
 /// The covered family of a machine type (`None`: not built or taken apart here).
@@ -620,6 +624,9 @@ fn machine_tool(
             true
         }
         ToolKind::Crowbar if computer => false,
+        ToolKind::Wrench if fam == Family::MechBay => {
+            crate::mecha::bay::wrench_act(world, client, machine)
+        }
         ToolKind::Crowbar
             if fam == Family::Vending
                 && crate::vending::custom::asks_before_crowbar(world, actor, machine) =>
@@ -1243,6 +1250,7 @@ pub fn setup_built(world: &mut World, machine: Entity) {
         Family::Bouldertech => crate::mining::boulders::setup(world, machine),
         Family::Experimentor => crate::science::experimentor::setup(world, machine),
         Family::RdServer => crate::science::points::setup_server(world, machine),
+        Family::MechBay => crate::mecha::bay::setup_built(world, machine),
     }
 }
 

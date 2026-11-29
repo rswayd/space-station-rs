@@ -292,6 +292,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::mining::examine_lines(world, target, &mut lines);
     crate::science::quantum_pad::examine_lines(world, target, &mut lines);
     crate::science::teleportation::teleporter::examine_lines(world, target, &mut lines);
+    crate::mecha::bay::examine_lines(world, target, &mut lines);
     crate::science::cell_lines::examine_lines(world, target, &mut lines);
     crate::science::server::examine_lines(world, examiner, target, &mut lines);
     crate::silicon::ai_slipper::examine_lines(world, target, &mut lines);
