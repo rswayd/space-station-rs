@@ -315,7 +315,8 @@ pub(super) fn disembowel(world: &mut World, victim: Entity) {
 
 /// `ultimate/on_finished_recipe`: ascended, CentCom's announcement, the shuttle; the Ash Lord's
 /// spells.
-// shortcut: no physiology (brute/burn halved), no environment immunity traits, no achievement.
+// shortcut: no physiology (brute/burn halved), no achievement. The paths' traits are
+// [`crate::antag::heretic::paths::grants`].
 pub(super) fn ascend(world: &mut World, mob: Entity, def: &'static KnowledgeDef) {
     if let Some(mut h) = world.get_mut::<Heretic>(mob) {
         h.ascended = true;

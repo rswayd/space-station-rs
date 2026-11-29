@@ -88,6 +88,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: HereticJo
         HereticJob::Drain { points } => finish_drain(world, mob, action, points),
         HereticJob::FireBlast => cast_fire_blast(world, mob),
         HereticJob::Squeeze => squeeze_medallion(world, mob, action),
+        HereticJob::Conduit => void::finish_conduit(world, mob, action),
     }
 }
 
@@ -103,6 +104,10 @@ pub fn interrupted(world: &mut World, mob: Entity, action: &DoAfter, job: Hereti
             if let Some(mut i) = world.get_mut::<Influence>(action.target) {
                 i.being_drained = false;
             }
+        }
+        HereticJob::Conduit => {
+            void::conduit_interrupted(world, action);
+            return;
         }
         HereticJob::FireBlast | HereticJob::Squeeze => return,
     }
@@ -288,6 +293,11 @@ pub(super) fn do_ritual(
     let Some(loc) = loc else {
         return;
     };
+    if !void::cold_check(world, client, def.path, loc) {
+        return;
+    }
+    void::prison_atoms(def.path, &mut atoms);
+    lantern::lantern_atoms(def.path, &mut atoms);
     if !snowflake_check(world, client, mob, def, &mut atoms) {
         return;
     }
@@ -359,6 +369,7 @@ pub(super) fn do_ritual(
     if !done {
         return;
     }
+    void::dump_closets(world, def.path, &matched.atoms);
     // `cleanup_atoms`: everything but the living goes.
     for &e in &matched.atoms {
         if def.kind == Kind::Ultimate && is_living(world, e) {

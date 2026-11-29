@@ -119,6 +119,8 @@ pub fn refresh(world: &mut World, mob: Entity) {
         speech.force_whisper |= quirks.has(crate::quirks::Quirk::SoftSpoken);
         pacifist |= quirks.has(crate::quirks::Quirk::Pacifist);
     }
+    // The heretic's void prison (`TRAIT_FORCE_WHISPER`).
+    speech.force_whisper |= crate::antag::heretic::server::imprisoned(world, mob);
     // `/datum/status_effect/pacify` (`crate::status_effects` calls this when it starts or ends).
     pacifist |= world
         .get::<crate::status_effects::StatusEffects>(mob)

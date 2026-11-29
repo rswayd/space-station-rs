@@ -104,6 +104,12 @@ const TYPES: &str = r##"{
         "name": "sickly blade", "force": 20 } },
     "/obj/item/melee/sickly_blade/ash": { "parent": "/obj/item/melee/sickly_blade",
         "declared_vars": { "name": "ashen blade" } },
+    "/obj/item/void_prison": { "parent": "/obj/item", "declared_vars": {
+        "name": "пустотная тюрьма" } },
+    "/obj/structure": { "parent": "/obj", "declared_vars": { "density": 1 } },
+    "/obj/structure/void_conduit": { "parent": "/obj/structure", "declared_vars": {
+        "name": "Поток Пустоты", "icon": { "resource": "icons/effects/effects.dmi" },
+        "icon_state": "void_conduit", "anchored": 1, "max_integrity": 150 } },
     "/obj/item/card": { "parent": "/obj/item" },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "slot_flags": 256 } },
@@ -222,6 +228,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/food/grown/flower/poppy",
         "/obj/item/melee/touch_attack/mansus_fist",
         "/obj/item/melee/sickly_blade/ash",
+        "/obj/item/void_prison",
+        "/obj/structure/void_conduit",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -676,6 +684,27 @@ fn heretic_drains_researches_sacrifices_and_ascends() {
     s.ritual(h, rune, "Ритуал Пепельного Лорда");
     s.run_until("ascended", |s| s.heretic(m).ascended);
     s.wait_chat(h, "Бойтесь пламени, ибо Пепельный Лорд");
+    // `ash_final` `traits_to_apply`: fire, explosions, air and heat no longer touch the Ash Lord.
+    {
+        use ss13_game::species::{Trait, has_trait};
+        let world = s.server.world();
+        for t in [
+            Trait::BombImmune,
+            Trait::NoBreath,
+            Trait::NoFire,
+            Trait::ResistCold,
+            Trait::ResistHeat,
+            Trait::ResistHighPressure,
+            Trait::ResistLowPressure,
+        ] {
+            assert!(has_trait(world, m, t), "{t:?}");
+        }
+    }
+    {
+        let world = s.server.world_mut();
+        ss13_game::fire::adjust_fire_stacks(world, m, 5.0);
+        assert!(!ss13_game::fire::ignite_mob(world, m), "TRAIT_NOFIRE");
+    }
     assert!(
         mobs[1..4].iter().all(|&b| !s.exists(b)),
         "the husks are consumed"
@@ -752,4 +781,82 @@ fn void_grasp_marks_and_chills() {
     assert!(trigger_path_mark(s.server.world_mut(), victim));
     assert!(s.server.world().get::<PathMark>(victim).is_none());
     assert_eq!(s.server.world().get::<VoidChill>(victim).unwrap().stacks, 5);
+}
+
+/// The Path of Void's prison and conduit: the smashed prison swallows the crewman next to the
+/// heretic (out of reach, no damage sticks), lets him out with a stack of chill after 10 s; a
+/// conduit's pulse chills the crew and shields the heretic from low pressure.
+#[test]
+fn void_prison_holds_and_conduit_pulses() {
+    use ss13_game::antag::heretic::paths::VoidChill;
+    use ss13_game::antag::heretic::server::{
+        VOID_PRISON, VoidConduit, VoidConduitBuff, VoidPrisoned, smash_prison, spawn_conduit,
+    };
+    use ss13_game::species::{Trait, has_trait};
+    let mut s = Station::start("void_prison");
+    let players: Vec<usize> = (0..3).map(|_| s.connect()).collect();
+    let h = players[0];
+    start_round(&mut s, &players, h);
+    let (m, victim) = (s.mob(h), s.mob(players[1]));
+    s.wait_window(h, AntagInfoHereticUi::NAME);
+    s.research(
+        h,
+        "/datum/heretic_knowledge/limited_amount/starting/base_void",
+        "start",
+    );
+    s.run_until("the path is taken", |s| {
+        s.heretic(m).route == Some("Путь Пустоты")
+    });
+    let z = s.get::<TilePos>(m).z;
+    s.put(m, TilePos::new(5, 5, z));
+    s.put(victim, TilePos::new(7, 5, z));
+    let bystander = s.mob(players[2]);
+    s.put(bystander, TilePos::new(12, 2, z));
+    let prison = s.spawn(VOID_PRISON, TilePos::new(5, 5, z));
+    {
+        let world = s.server.world_mut();
+        world
+            .entity_mut(prison)
+            .remove::<TilePos>()
+            .insert(CarriedBy(m));
+        let mut inv = world.get_mut::<Inventory>(m).unwrap();
+        let active = inv.active;
+        inv.hands[active] = Some(prison);
+        let client = world.get::<ss13_game::server::PlayerMob>(m).unwrap().client;
+        smash_prison(world, client, m, prison);
+    }
+    assert!(!s.exists(prison), "the prison is used up");
+    assert!(s.try_get::<VoidPrisoned>(m).is_none(), "not the heretic");
+    assert!(s.try_get::<VoidPrisoned>(victim).is_some());
+    s.run_until("inside the ball", |s| {
+        s.try_get::<ss13_game::closets::InCloset>(victim).is_some()
+    });
+    let brute = s.get::<Health>(victim).brute;
+    s.crit(victim, 50.0);
+    s.tick();
+    assert_eq!(s.get::<Health>(victim).brute, brute, "TRAIT_GODMODE");
+    s.run_until_for(12.0, "let out", |s| {
+        s.try_get::<VoidPrisoned>(victim).is_none()
+    });
+    assert!(s.try_get::<ss13_game::closets::InCloset>(victim).is_none());
+    assert_eq!(s.get::<VoidChill>(victim).stacks, 1);
+
+    // A conduit next to them: the first pulse lands on both within two seconds.
+    let conduit = spawn_conduit(s.server.world_mut(), TilePos::new(6, 4, z)).unwrap();
+    assert!(s.try_get::<VoidConduit>(conduit).is_some());
+    s.run_until_for(3.0, "the pulse reaches them", |s| {
+        s.try_get::<VoidConduitBuff>(m).is_some() && s.get::<VoidChill>(victim).stacks >= 2
+    });
+    assert!(has_trait(s.server.world(), m, Trait::ResistLowPressure));
+    assert!(s.try_get::<VoidConduitBuff>(victim).is_none());
+    // A minute later it closes.
+    {
+        let t = s.now();
+        s.server
+            .world_mut()
+            .get_mut::<VoidConduit>(conduit)
+            .unwrap()
+            .until = t;
+    }
+    s.run_until("the conduit closes", |s| !s.exists(conduit));
 }

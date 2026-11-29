@@ -32,7 +32,7 @@
 На время полёта шаттлу резервируется участок с тайлами гиперпространства нужного направления (`generate_transit_dock`); после прилёта резерв очищается, а выпавшие в транзит предметы и мобы выбрасываются.
 
 - **Код:** [`proc/generate_transit_dock()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/controllers/subsystem/shuttle.dm#L668), [`/obj/docking_port/stationary/transit`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/shuttle/stationary_port/port_types.dm#L39), [`/turf/open/space/transit`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/turfs/open/space/transit.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/shuttle.rs` (`make_transit`): один фиксированный космический уровень на раунд, без тайлов гиперпространства и выбрасывания упавших
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/shuttle.rs` (`make_transit`): один фиксированный космический уровень на раунд, без тайлов гиперпространства и выбрасывания упавших (сюда же `TRAIT_FREE_HYPERSPACE_MOVEMENT` вознесения Пустоты еретика, [../antagonists/heretic-paths.md](../antagonists/heretic-paths.md))
 
 ### Рябь перед посадкой
 За несколько секунд до прилёта на месте посадки появляются «ряби» (`ripple`), предупреждая, что здесь будет раздавлено всё.

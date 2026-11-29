@@ -115,6 +115,11 @@ pub struct FireStacks {
     lit_by_fire: bool,
 }
 
+/// The mob's light is its fire's (tg `/obj/effect/dummy/lighting_obj/moblight`).
+pub fn lit_by_fire(world: &World, mob: Entity) -> bool {
+    world.get::<FireStacks>(mob).is_some_and(|f| f.lit_by_fire)
+}
+
 /// tg `/datum/status_effect/fire_handler/wet_stacks` on a living mob (`stack_limit`
 /// [`MAX_FIRE_STACKS`]).
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -543,12 +548,15 @@ fn give_half(world: &mut World, from: Entity, to: Entity) {
     ignite_mob(world, to);
 }
 
-/// tg `ignite_mob` -> `ignite()`: with stacks and not burning yet.
+/// tg `ignite_mob` -> `ignite()`: with stacks and not burning yet, never with `TRAIT_NOFIRE`.
 pub fn ignite_mob(world: &mut World, mob: Entity) -> bool {
     let Some(fire) = world.get::<FireStacks>(mob) else {
         return false;
     };
     if fire.stacks <= 0.0 || fire.on_fire {
+        return false;
+    }
+    if crate::species::has_trait(world, mob, crate::species::Trait::NoFire) {
         return false;
     }
     world

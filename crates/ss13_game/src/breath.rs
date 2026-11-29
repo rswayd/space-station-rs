@@ -190,6 +190,8 @@ pub enum AlertCategory {
     /// and `knotted`; a click works on the laces.
     ShoesUntied,
     ShoesKnotted,
+    /// `/atom/movable/screen/alert/status_effect/void_prison` (`crate::antag::heretic`).
+    VoidPrison,
 }
 
 /// One thrown alert: its type's base `icon_state` and `severity` (0: none).
@@ -264,6 +266,13 @@ impl Alert {
                     "Завязанные узлом шнурки",
                     "Кто-то завязал шнурки на обуви вместе! Нажмите на уведомление или обувь, \
                      чтобы развязать узел.",
+                );
+            }
+            // tg draws the void ball over the `heretic_template` frame.
+            AlertCategory::VoidPrison => {
+                return (
+                    "Пустотная Тюрьма",
+                    "Зияющая Пустота окутывает твою бренную оболочку.",
                 );
             }
             AlertCategory::Discoordinated => {

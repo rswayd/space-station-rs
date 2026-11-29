@@ -191,7 +191,11 @@ pub fn worn_vision(world: &World, mob: Entity) -> WornVision {
         .get::<Inventory>(mob)
         .and_then(|i| i.eyes)
         .and_then(|item| world.get::<DmClothing>(item));
-    let color = glasses.and_then(|g| g.color_cutoffs).unwrap_or([0.0; 3]);
+    let mut color = glasses.and_then(|g| g.color_cutoffs).unwrap_or([0.0; 3]);
+    // The eyes' own `color_cutoffs` (the Void ascension's).
+    if let Some(eyes) = crate::antag::heretic::paths::eye_cutoffs(world, mob) {
+        color = [0, 1, 2].map(|i| color[i].max(eyes[i]));
+    }
     let mut cutoff = glasses.and_then(|g| g.lighting_cutoff).unwrap_or(0.0);
     let average = (color[0] + color[1] + color[2]) / 3.0;
     let mut sight = 0;

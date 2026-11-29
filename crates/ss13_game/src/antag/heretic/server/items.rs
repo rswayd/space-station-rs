@@ -546,7 +546,7 @@ pub(super) fn add_to_blood(world: &mut World, mob: Entity, path: &str, amount: f
 // ---------------------------------------------------------------------------------------------
 // Use in hand
 
-/// The crimson medallion, the brews and the ether used in hand.
+/// The crimson medallion, the brews, the ether and the void prison used in hand.
 pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity) -> bool {
     let Some(path) = path_of(world, item) else {
         return false;
@@ -576,6 +576,10 @@ pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity)
     }
     if knowledge::is_type(&path, POTION) {
         drink_potion(world, client, mob, item, &path);
+        return true;
+    }
+    if path == super::void::VOID_PRISON {
+        super::void::smash_prison(world, client, mob, item);
         return true;
     }
     if path == ETHER {

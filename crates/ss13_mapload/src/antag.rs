@@ -69,7 +69,7 @@ pub const CULT_RUNTIME_TYPES: [&str; 36] = [
 
 /// What the heretic makes at runtime (`ss13_game::antag::heretic`): influences, the rune, the
 /// Mansus grasp's hand and every ritual's results (`result_atoms`).
-pub const HERETIC_RUNTIME_TYPES: [&str; 82] = [
+pub const HERETIC_RUNTIME_TYPES: [&str; 83] = [
     "/obj/effect/heretic_influence",
     "/obj/effect/visible_heretic_influence",
     "/obj/effect/heretic_rune/big",
@@ -116,6 +116,7 @@ pub const HERETIC_RUNTIME_TYPES: [&str; 82] = [
     "/obj/item/void_prison",
     "/obj/item/wallframe/mirror/heretic",
     "/obj/structure/destructible/eldritch_crucible",
+    "/obj/structure/void_conduit",
     // Summons, foci, brews, paintings and what paintings give (`ss13_game::antag::heretic`).
     "/mob/living/basic/heretic_summon/raw_prophet",
     "/mob/living/basic/heretic_summon/stalker",

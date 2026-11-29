@@ -227,6 +227,7 @@ fn add_obj_state(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Command
         || crate::displaycase::breakable(&obj.path)
         || crate::spawners::breakable(&obj.path)
         || crate::antag::ashwalker::breakable(&obj.path)
+        || crate::antag::heretic::server::breakable(&obj.path)
         || crate::defenses::server::breakable(&obj.path)
         || is_under(&obj.path, crate::defenses::cameras::CAMERA_ROOT);
     if !breakable {

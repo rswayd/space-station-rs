@@ -299,6 +299,12 @@ fn step(world: &mut World, e: Entity, dt: f32) {
             {
                 continue;
             }
+            // The Void ascension's storm deflects it (`crate::antag::heretic`).
+            if world.get::<Health>(target).is_some()
+                && crate::antag::heretic::server::deflect_projectile(world, target, e, &mut p)
+            {
+                continue;
+            }
             if try_ricochet(world, &mut p, target, tile, prev) {
                 // It stays where it was, turned (tg: the bump happens from the turf before).
                 p.x = old_x;
