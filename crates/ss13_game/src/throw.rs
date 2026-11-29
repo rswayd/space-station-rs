@@ -803,6 +803,10 @@ fn hit_living(world: &mut World, item: Entity, thrown: &Thrown, mob: Entity) {
     let Some(at) = world.get::<TilePos>(mob).copied() else {
         return;
     };
+    // `COMSIG_ATOM_PREHITBY`: a mining mob's hide stops weak throws before any hit.
+    if crate::mobs::lavaland::blocks_throw(world, mob, item, dm.throwforce) {
+        return;
+    }
     let (victim, thing) = (name_of(world, mob), name_of(world, item));
     // tg `can_catch_item`: throw mode, hands free to act, the active hand empty.
     let catcher = world

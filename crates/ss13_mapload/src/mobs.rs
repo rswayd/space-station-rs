@@ -60,8 +60,17 @@ pub const MOB_RUNTIME_TYPES: [&str; 16] = [
 
 /// Lavaland fauna the game spawns by itself (`ss13_game::mobs::lavaland`): the cave population
 /// (tg `/datum/biome/lavaland/basalt` `fauna_types`), the legion's skulls and the legions they
-/// make of corpses, the hivelord's brood, the watchers' projectiles and the death drops.
-pub const LAVALAND_RUNTIME_TYPES: [&str; 24] = [
+/// make of corpses, the hivelord's brood, the watchers' projectiles, the death drops and the
+/// crusher trophies of `crusher_loot`.
+pub const LAVALAND_RUNTIME_TYPES: [&str; 32] = [
+    "/obj/projectile/basilisk_hot",
+    "/mob/living/basic/mining/tendril",
+    "/mob/living/basic/raptor/black",
+    "/obj/item/crusher_trophy/wolf_ear",
+    "/obj/item/crusher_trophy/bear_paw",
+    "/obj/item/crusher_trophy/ice_demon_cube",
+    "/obj/item/crusher_trophy/tail_spike",
+    "/obj/item/crusher_trophy/raptor_feather",
     "/mob/living/basic/mining/goliath",
     "/mob/living/basic/mining/goliath/ancient/immortal",
     "/mob/living/basic/mining/legion",

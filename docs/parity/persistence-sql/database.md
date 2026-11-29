@@ -42,7 +42,7 @@
 `SSblackbox`: статистика раунда (тэги, счётчики, вложенные списки) в таблицу `feedback`; запись смертей (`death`), манифеста, популяции.
 
 - **Код:** [`SUBSYSTEM_DEF(blackbox)`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/controllers/subsystem/blackbox.dm#L1), [`/datum/controller/subsystem/blackbox/proc/record_feedback()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/controllers/subsystem/blackbox.dm#L231)
-- **Статус в ss13-rs:** ❌ нет — БД нет
+- **Статус в ss13-rs:** ❌ нет — БД нет; сюда же счётчики убийств мобов (`/datum/element/mob_killed_tally`, `mobs_killed_mining` шахтёрской фауны — из [фауны Лаваленда](../mobs/basic-mobs-lavaland-icemoon.md))
 
 ### Опросы
 Опросы игроков в лобби (выбор, множественный, рейтинг, текст, IRV), админ-управление опросами.

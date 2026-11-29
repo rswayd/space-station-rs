@@ -551,6 +551,16 @@ pub fn expose_by(
     let Some(chem) = world.get_resource::<Chem>().map(|c| c.0.clone()) else {
         return;
     };
+    // `basilisk_overheat/on_splashed`: chilling reagents cool an overheated basilisk.
+    if methods & (TOUCH | VAPOR) != 0
+        && holder.reagents.iter().any(|r| {
+            crate::mobs::lavaland::basilisk::CHILLING
+                .iter()
+                .any(|p| chem.is_type(r.id, p))
+        })
+    {
+        crate::mobs::lavaland::basilisk::cool_down(world, target);
+    }
     let turf = world
         .get::<Turf>(target)
         .and_then(|_| world.get::<TilePos>(target).copied());

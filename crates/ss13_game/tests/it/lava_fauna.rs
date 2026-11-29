@@ -1,6 +1,6 @@
 //! Lavaland fauna on a fixture station (`ss13_game::mobs::lavaland`): a goliath digs its
 //! tentacles under a player and grabs them; a legion launches a skull that lands next to the
-//! player and bites.
+//! player and bites; a magmawing watcher's glare floors and ignites a player facing it.
 
 use std::path::{Path, PathBuf};
 
@@ -71,6 +71,14 @@ const TYPES: &str = r##"{
         "faction": { "expr": "list(FACTION_MINING)" },
         "ai_controller": { "path": "/datum/ai_controller/basic_controller/legion_brood" },
         "icon_state": "legion_head", "icon_living": "legion_head", "icon_dead": "legion_head" } },
+    "/mob/living/basic/mining/watcher": { "parent": "/mob/living/basic/mining",
+        "declared_vars": {
+        "name": "watcher", "maxHealth": 160, "health": 160, "speed": 3,
+        "melee_damage_lower": 15, "melee_damage_upper": 15,
+        "ai_controller": { "path": "/datum/ai_controller/basic_controller/watcher" },
+        "icon_state": "toy", "icon_living": "toy", "icon_dead": "toy" } },
+    "/mob/living/basic/mining/watcher/magmawing": { "parent": "/mob/living/basic/mining/watcher",
+        "declared_vars": { "name": "magmawing watcher", "maxHealth": 175, "health": 175 } },
     "/turf": { "parent": "/atom", "declared_vars": { "icon": { "resource": "t.dmi" } } },
     "/turf/open": { "parent": "/turf" },
     "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
@@ -131,6 +139,21 @@ wwwwwwwwwwww
 "}
 "##;
 
+/// `s` the player (2,3), `M` a magmawing watcher four tiles east (6,3).
+const WATCHER_MAP: &str = r##""w" = (/turf/closed/wall,/area/station/lava_test)
+"f" = (/turf/open/floor,/area/station/lava_test)
+"s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/station/lava_test)
+"M" = (/mob/living/basic/mining/watcher/magmawing,/turf/open/floor,/area/station/lava_test)
+
+(1,1,1) = {"
+wwwwwwwwwwww
+wffffffffffw
+wsfffMfffffw
+wffffffffffw
+wwwwwwwwwwww
+"}
+"##;
+
 fn fixture(test: &str, map: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("lava_fauna_fixture")
@@ -140,6 +163,7 @@ fn fixture(test: &str, map: &str) -> PathBuf {
         "/mob/living/basic/mining/goliath",
         "/mob/living/basic/mining/legion",
         "/mob/living/basic/mining/legion_brood",
+        "/mob/living/basic/mining/watcher/magmawing",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -220,4 +244,23 @@ fn a_legion_launches_a_skull_that_bites() {
     s.run_for(12.0);
     let left = s.mobs_of("/mob/living/basic/mining/legion_brood").len();
     assert!(left <= 3, "old skulls die off: {left}");
+}
+
+#[test]
+fn a_magmawing_glares_at_a_player_facing_it() {
+    let mut s = Station::start("magmawing", WATCHER_MAP);
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    let watcher = s.mobs_of("/mob/living/basic/mining/watcher/magmawing")[0];
+    // The player looks east, at the watcher.
+    s.0.server
+        .world_mut()
+        .entity_mut(me)
+        .insert(ss13_shared::Facing(ss13_shared::Dir::East));
+    // 5 s on the target, then 1.6 s of glow: paralyzed and alight.
+    s.run_until_for(15.0, "the glare floors the player", |s| {
+        ss13_game::status_effects::incapacitation(s.0.server.world(), me).incapacitated
+    });
+    let gaze = s.get::<ss13_game::mobs::lavaland::watcher::Watcher>(watcher);
+    assert!(gaze.glowing.is_none() && gaze.ready_at > 0.0, "on cooldown");
 }

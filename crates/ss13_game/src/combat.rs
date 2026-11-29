@@ -564,7 +564,13 @@ fn melee(
                         brute,
                     );
                     crate::botany::unique::on_item_attack(world, attacker, target, weapon_entity);
-                    crate::mining::crusher::after_attack(world, attacker, target, weapon_entity);
+                    crate::mining::crusher::after_attack(
+                        world,
+                        attacker,
+                        target,
+                        weapon_entity,
+                        force,
+                    );
                     crate::antag::zombie::after_attack(
                         world,
                         attacker,

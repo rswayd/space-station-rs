@@ -81,7 +81,7 @@ pub fn plan(tiles: &[TilePos], rng: &mut Rng) -> Vec<(TilePos, &'static str)> {
 
 /// After the map load: the bosses on the mining level, if one loaded.
 // Cost: once at startup, one pass over the turfs (65k on a 255x255 level).
-pub(super) fn place(world: &mut World) {
+pub(crate) fn place(world: &mut World) {
     let Some(z) = ss13_mapload::mining_z(world) else {
         return;
     };
