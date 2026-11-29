@@ -601,6 +601,9 @@ fn give_organs(
         for slot in Slot::ALL {
             if let Some(organ) = set.get(slot).and_then(|path| spawn_organ(world, path)) {
                 world.entity_mut(organ).insert(OrganOf(mob));
+                if slot == Slot::Brain {
+                    super::brain::inserted(world, organ);
+                }
                 // The tongue's `speechmod` (tg registers it in `on_mob_insert`).
                 if let Some(speech) = world
                     .get::<Organ>(organ)
@@ -669,6 +672,7 @@ pub fn insert(world: &mut World, organ: Entity, mob: Entity) -> bool {
 fn on_insert(world: &mut World, organ: Entity, mob: Entity, slot: Slot) {
     match slot {
         Slot::Brain => {
+            super::brain::inserted(world, organ);
             super::traumas::refresh(world, mob);
             super::brainmob::brain_inserted(world, organ, mob);
         }
@@ -790,6 +794,7 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
             }
         }
         Slot::Brain => {
+            super::brain::removed(world, organ);
             super::traumas::refresh(world, mob);
             if !special {
                 super::brainmob::brain_removed(world, organ, mob);

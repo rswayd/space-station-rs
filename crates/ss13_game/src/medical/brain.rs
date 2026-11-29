@@ -395,6 +395,69 @@ fn brain_looks(
     }
 }
 
+const LUSTROUS: &str = "/obj/item/organ/brain/lustrous";
+const ABDUCTOR: &str = "/obj/item/organ/brain/abductor";
+const PEANUT_BUTTER: &str = "/datum/reagent/consumable/peanut_butter";
+
+/// `/datum/mood_event/et_pieces`.
+const ET_PIECES: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "et_pieces",
+    description: "Ммм... Я люблю арахисовое масло...",
+    mood_change: 50.0,
+    timeout: 600.0,
+    hidden: false,
+};
+
+/// `brain/lustrous/on_mob_insert`: a lustrous brain brings the bluespace prophet trauma.
+pub(super) fn inserted(world: &mut World, brain: Entity) {
+    let lustrous = world
+        .get::<Organ>(brain)
+        .is_some_and(|o| is_under(&o.path, LUSTROUS));
+    if lustrous {
+        use super::traumas::{Kind, Resilience, gain};
+        gain(
+            world,
+            brain,
+            Kind::BluespaceProphet,
+            Some(Resilience::Absolute),
+        );
+    }
+}
+
+/// `brain/lustrous/on_mob_remove`: the trauma does not leave with it.
+pub(super) fn removed(world: &mut World, brain: Entity) {
+    let lustrous = world
+        .get::<Organ>(brain)
+        .is_some_and(|o| is_under(&o.path, LUSTROUS));
+    if lustrous {
+        super::traumas::remove_kind(world, brain, super::traumas::Kind::BluespaceProphet);
+    }
+}
+
+/// `brain/abductor/handle_peanut_butter`: a grey brain loves peanut butter.
+pub(super) fn metabolized(
+    world: &mut World,
+    chem: &ss13_reagents::Chemistry,
+    mob: Entity,
+    list: &[ss13_reagents::metabolism::Metabolized],
+    secs: f32,
+) {
+    let grey = organs::state(world, mob, Slot::Brain).is_some_and(|o| is_under(&o.path, ABDUCTOR));
+    if !grey {
+        return;
+    }
+    for m in list.iter().filter(|m| chem.is_type(m.id, PEANUT_BUTTER)) {
+        crate::mood::add_event(world, mob, "ET_pieces", &ET_PIECES);
+        crate::status_effects::set_timed(
+            world,
+            mob,
+            crate::status_effects::Timed::Drugginess,
+            15.0 * m.ratio * secs,
+            true,
+        );
+    }
+}
+
 /// The brain damage at which the `brain_damage` moodlet comes (and blinking goes out of step).
 const BRAIN_DAMAGE_ASYNC_BLINKING: f32 = 60.0;
 

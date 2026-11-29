@@ -2717,6 +2717,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     crate::species::bone_liver(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::taken_over(world, mob, &taken_over, seconds);
+    crate::medical::brain::metabolized(world, chem, mob, &metabolized, seconds);
     crate::drugs::stacked_effects(world, chem, mob, &metabolized, seconds);
     if let Some(liver) = liver_organ {
         if liver_damage > 0.0 {
