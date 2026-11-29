@@ -794,6 +794,10 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
             if !special {
                 super::brainmob::brain_removed(world, organ, mob);
             }
+            // `on_bodypart_remove`: `update_brain_color` of the brain now lying around.
+            if let Some(mut brain) = world.get_mut::<Organ>(organ) {
+                brain.set_changed();
+            }
         }
         _ => {}
     }
@@ -1178,6 +1182,7 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
     let mut rng = super::fork_rng(world);
     match slot {
         Slot::Brain => {
+            super::brain::damage_mood(world, mob, state.damage);
             if state.damage >= BRAIN_DAMAGE_DEATH {
                 tell_owner(
                     world,

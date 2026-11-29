@@ -2,9 +2,10 @@
 //! still in it, the mannitol hint, its size), mannitol poured on it from an open container
 //! (2 damage healed per unit, the solution used up in proportion), anything with force hitting
 //! it (it fails: "they're pretty fragile"), and a brain pushed into a carbon's empty head.
-// shortcut: no washing machine smoothing (`machine_wash`: the washer does not wash organs), no
-// damage colour filter (no filter on items); the brainmob of a bare brain takes no damage, so
-// "far too damaged" never comes up.
+// The `brain_damage` moodlet from 60 damage is [`damage_mood`].
+// The damage filter is a tint of the brain's colour ([`look`]).
+// shortcut: no out-of-step blinking from 60 damage (eyelid animation is the eyes'); the brainmob of a bare brain takes no damage, so "far
+// too damaged" never comes up. Washing a brain smooth is the washing machine's.
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -303,6 +304,7 @@ fn actor(c: &crate::click_handlers::ClickCtx, held: Entity) -> Actor {
 
 pub(super) fn build(app: &mut App) {
     use crate::click_handlers::{AddClickHandler, ClickPhase};
+    app.add_systems(Update, brain_looks);
     // tg `/obj/item/organ/brain/item_interaction` (`check_for_repair` before the skillchips),
     // `attackby` after them, and `attack` of a brain on a carbon's head.
     app.add_click_handler(ClickPhase::HeldOnTarget, 2625, |w, c| {
@@ -318,9 +320,132 @@ pub(super) fn build(app: &mut App) {
     });
 }
 
+/// `pick_list_replacements(BRAIN_DAMAGE_FILE, key)`: a random line of `key`, each `@pick(other)`
+/// replaced by a random line of `other`.
+pub fn pick_damage_line(rng: &mut crate::combat::CombatRng, key: &str) -> String {
+    let pick = |rng: &mut crate::combat::CombatRng, key: &str| -> String {
+        let Some((_, lines)) = super::brain_strings::TRAUMAS
+            .iter()
+            .find(|(k, _)| *k == key)
+        else {
+            return String::new();
+        };
+        if lines.is_empty() {
+            return String::new();
+        }
+        lines[rng.range(0, lines.len() as u32 - 1) as usize].to_owned()
+    };
+    let line = pick(rng, key);
+    let mut out = String::new();
+    let mut rest = line.as_str();
+    while let Some(start) = rest.find("@pick(") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + "@pick(".len()..];
+        let Some(end) = after.find(')') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        out.push_str(&pick(rng, &after[..end]));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `update_brain_color` and the `transform.Scale(brain_size)` of a brain lying around: greyer
+/// the more damaged (white to `#7f7f7f`), bigger or smaller by its type.
+pub fn look(organ: &Organ, atom: Option<&ss13_mapload::DmAtom>) -> (Option<[u8; 4]>, [f32; 2]) {
+    let size = brain_size(&organ.path);
+    let base = atom.and_then(|a| ss13_mapload::load::fold_color(a.color, a.alpha));
+    if organ.damage <= 0.0 {
+        return (base, [size, size]);
+    }
+    // `rgb_gradient(round(damage / maxHealth, 0.01), 0, "#ffffff", 1, "#7f7f7f")`.
+    let fraction = (organ.damage / organ.spec().max_health * 100.0).round() / 100.0;
+    let shade = 255.0 - 128.0 * fraction.clamp(0.0, 1.0);
+    let [r, g, b, a] = base.unwrap_or([255, 255, 255, 255]);
+    let tint = |c: u8| (f32::from(c) * shade / 255.0).round() as u8;
+    (Some([tint(r), tint(g), tint(b), a]), [size, size])
+}
+
+/// [`look`] of every brain lying around whose state changed.
+// Cost: only changed organs (brains out of a body decaying or being mended).
+fn brain_looks(
+    mut brains: Query<
+        (
+            &Organ,
+            &mut ss13_shared::Appearance,
+            Option<&ss13_mapload::DmAtom>,
+        ),
+        (Changed<Organ>, Without<OrganOf>),
+    >,
+) {
+    for (organ, mut appearance, atom) in &mut brains {
+        if organ.slot != Slot::Brain {
+            continue;
+        }
+        let (color, scale) = look(organ, atom);
+        if appearance.color != color {
+            appearance.color = color;
+        }
+        if appearance.scale != scale {
+            appearance.scale = scale;
+        }
+    }
+}
+
+/// The brain damage at which the `brain_damage` moodlet comes (and blinking goes out of step).
+const BRAIN_DAMAGE_ASYNC_BLINKING: f32 = 60.0;
+
+/// `/datum/mood_event/brain_damage`.
+const BRAIN_DAMAGE_MOOD: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "brain_damage",
+    description: "",
+    mood_change: -3.0,
+    timeout: 0.0,
+    hidden: false,
+};
+
+/// `brain/check_damage_thresholds`' moodlet, each `Life()` of the brain's owner: from 60 damage
+/// "Ээмээ бээ..." and a dumb line, gone below it.
+pub(super) fn damage_mood(world: &mut World, mob: Entity, damage: f32) {
+    let has = world
+        .get::<crate::mood::Mood>(mob)
+        .is_some_and(|m| m.get("brain_damage").is_some());
+    if damage >= BRAIN_DAMAGE_ASYNC_BLINKING && !has {
+        let line = pick_damage_line(&mut super::fork_rng(world), "brain_damage");
+        let mut mood = crate::mood::ActiveMood::new("brain_damage", &BRAIN_DAMAGE_MOOD);
+        mood.description = format!("Ээмээ бээ... {line}");
+        let now = world.resource::<Time>().elapsed_secs_f64();
+        if let Some(mut m) = world.get_mut::<crate::mood::Mood>(mob) {
+            m.add_instance(now, mood);
+        }
+    } else if damage < BRAIN_DAMAGE_ASYNC_BLINKING && has {
+        crate::mood::clear_event(world, mob, "brain_damage");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_brain_greys() {
+        let mut brain = Organ::new(Slot::Brain, "/obj/item/organ/brain/felinid");
+        assert_eq!(look(&brain, None), (None, [0.8, 0.8]));
+        brain.damage = organs::BRAIN_DAMAGE_DEATH;
+        assert_eq!(look(&brain, None).0, Some([127, 127, 127, 255]));
+    }
+
+    #[test]
+    fn dumb_lines_fill_in_their_picks() {
+        let mut rng = crate::combat::CombatRng(7);
+        for _ in 0..50 {
+            let line = pick_damage_line(&mut rng, "brain_damage");
+            assert!(!line.is_empty() && !line.contains("@pick("), "{line}");
+        }
+    }
 
     #[test]
     fn brain_types_differ_in_size_and_shade() {

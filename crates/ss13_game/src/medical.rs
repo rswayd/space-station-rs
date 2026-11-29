@@ -36,6 +36,7 @@ pub mod bioware;
 pub mod blood;
 pub mod bodyparts;
 pub mod brain;
+mod brain_strings;
 pub mod brainmob;
 pub mod cryo;
 pub mod cyberimps;
