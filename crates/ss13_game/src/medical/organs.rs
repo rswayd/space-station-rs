@@ -623,6 +623,24 @@ pub fn insert(world: &mut World, organ: Entity, mob: Entity) -> bool {
         return false;
     }
     if let Some(old) = self::organ(world, mob, slot) {
+        // `liver/before_organ_replacement`: a liver of the same type takes the job traits over.
+        let new_path = world.get::<Organ>(organ).map(|o| o.path.clone());
+        let same_type = world
+            .get::<Organ>(old)
+            .zip(new_path)
+            .is_some_and(|(o, new)| slot == Slot::Liver && is_under(&new, &o.path));
+        if same_type && let Some(traits) = world.get::<crate::jobs::LiverTraits>(old).cloned() {
+            let mut merged = world
+                .get::<crate::jobs::LiverTraits>(organ)
+                .cloned()
+                .unwrap_or_default();
+            for t in traits.0 {
+                if !merged.0.contains(&t) {
+                    merged.0.push(t);
+                }
+            }
+            world.entity_mut(organ).insert(merged);
+        }
         remove(world, old, true);
         if let Some(&pos) = world.get::<TilePos>(mob) {
             crate::storage::take_out(world, old, pos);
