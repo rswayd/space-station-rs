@@ -37,7 +37,7 @@ pub const FLORA: &str = "/obj/structure/flora";
 const TREE: &str = "/obj/structure/flora/tree";
 const STUMP: &str = "/obj/structure/flora/tree/stump";
 const XMAS_PRESENTS: &str = "/obj/structure/flora/tree/pine/xmas/presents";
-const ASH: &str = "/obj/structure/flora/ash";
+const ASH_FLORA: &str = "/obj/structure/flora/ash";
 const VOLCANO: &str = "/obj/structure/flora/rock/volcano";
 const LOG: &str = "/obj/item/grown/log/tree";
 const GRASS: &str = "/obj/item/food/grown/grass";
@@ -565,7 +565,7 @@ const ASH_KINDS: [(&str, FloraKind); 16] = [
             ..ASH_KIND
         },
     ),
-    (ASH, ASH_KIND),
+    (ASH_FLORA, ASH_KIND),
 ];
 
 /// The fire blossom's and the plasma flower's harvest messages.
@@ -587,7 +587,7 @@ pub fn kind_of(path: &str) -> Option<FloraKind> {
     if !is_under(path, FLORA) || is_under(path, VOLCANO) {
         return None;
     }
-    let table: &[(&str, FloraKind)] = if is_under(path, ASH) {
+    let table: &[(&str, FloraKind)] = if is_under(path, ASH_FLORA) {
         &ASH_KINDS
     } else {
         &KINDS
