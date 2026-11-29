@@ -318,6 +318,7 @@ pub fn record_attacker(world: &mut World, victim: Entity, attacker: Entity) {
     crate::mobs::pets::on_attacked(world, victim, attacker);
     crate::mobs::lavaland::on_attacked(world, victim, attacker);
     crate::mobs::illusion::on_attacked(world, victim);
+    crate::mobs::farm::on_attacked(world, victim);
     monkey::on_attacked(world, victim, attacker);
     let now = world.resource::<Time>().elapsed_secs_f64();
     let health = world.get::<crate::health::Health>(victim).cloned();

@@ -225,6 +225,33 @@ fn generic(path: &str) -> Option<Built> {
             ],
             1.0,
         )
+    } else if is("cow/moonicorn") {
+        // `farm_animals/cow/cow_moonicorn.bt.json`; `escape_captivity` is left out as for the
+        // goose.
+        selector(vec![
+            tip_reaction(),
+            par(
+                vec![
+                    selector(vec![
+                        decorator(
+                            Cond::KeySet(Key::CurrentTarget),
+                            false,
+                            Abort::Both,
+                            melee_combat(Strategy::Moonicorn),
+                        ),
+                        move_to_and_eat(),
+                        random_walk(25.0),
+                    ]),
+                    leaf(Behavior::AcquireCombatTarget {
+                        key: Key::CurrentTarget,
+                        strategy: Strategy::Moonicorn,
+                    }),
+                    find_food(),
+                    speech_loop_of(None),
+                ],
+                FIND_TARGET_RATE,
+            ),
+        ])
     } else if is("cow/wisdom") {
         // `farm_animals/cow/cow_wisdom.bt.json`: no food, `GLOB.wisdoms` lines.
         selector(vec![
@@ -1171,6 +1198,23 @@ pub fn pet_command_root() -> Node {
                             finish_on_arrival: false,
                         }),
                     ),
+                ),
+            ),
+            command(
+                PetCommand::Move,
+                // `pet_command_move_to.bt.json`: nothing pointed out yet, nothing to do.
+                decorator(
+                    Cond::KeySet(Key::PetTarget),
+                    false,
+                    Abort::Both,
+                    sequence(vec![
+                        leaf(Behavior::MoveToTarget {
+                            key: Key::PetTarget,
+                            dist: 0,
+                            finish_on_arrival: true,
+                        }),
+                        leaf(Behavior::Fauna(FaunaLeaf::ClearPetCommand)),
+                    ]),
                 ),
             ),
             command(

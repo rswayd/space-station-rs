@@ -363,11 +363,12 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
         facing.set_if_neq(ss13_shared::Facing(dir));
     }
     // `COMSIG_HOSTILE_PRE_ATTACKINGTARGET`: constructs repair constructs, illusions replicate,
-    // shove or spare their original, suicide frogs blow up.
+    // shove or spare their original, suicide frogs blow up, goats chomp plant mobs.
     if super::constructs::healing_touch(world, attacker, target)
         || super::illusion::on_preattack(world, attacker, target)
         || super::oneoffs::pre_melee(world, attacker, target)
         || super::jungle::pre_melee(world, attacker, target)
+        || super::farm::goat_pre_melee(world, attacker, target)
     {
         // A suicide frog is gone with its blast.
         if let Ok(mut e) = world.get_entity_mut(attacker) {
@@ -434,6 +435,7 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
     super::gorilla::after_melee(world, attacker, target);
     super::bees::after_melee(world, attacker, target);
     super::jungle::after_melee(world, attacker, target);
+    super::farm::after_melee(world, attacker, target);
     true
 }
 
