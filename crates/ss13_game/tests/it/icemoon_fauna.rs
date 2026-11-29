@@ -208,5 +208,6 @@ fn a_wolf_the_crusher_killed_drops_its_ear() {
     ss13_game::mobs::lavaland::add_crusher_damage(world, wolf, 1000.0);
     ss13_game::mobs::defense::hurt(world, wolf, DamageType::Brute, 10_000.0, None);
     s.run_until_for(2.0, "the wolf dies", |s| *s.get::<Stat>(wolf) == Stat::Dead);
-    assert_eq!(ears(&mut s), 1, "the trophy drops");
+    // `death` runs on the stat's change, the tick after.
+    s.run_until_for(2.0, "the trophy drops", |s| ears(s) == 1);
 }

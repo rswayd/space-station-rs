@@ -1602,7 +1602,7 @@ fn spews(world: &mut World) {
             spew.left = 0;
         } else {
             let mut rng = CombatRng(world.resource::<CombatRng>().0);
-            let mut pick = |dirs: &mut Vec<Option<Dir>>| {
+            let pick = |rng: &mut CombatRng, dirs: &mut Vec<Option<Dir>>| {
                 let i = rng.range(0, dirs.len() as u32 - 1) as usize;
                 dirs.swap_remove(i)
             };
@@ -1612,10 +1612,10 @@ fn spews(world: &mut World) {
             let tile = if drone && rng.chance(DRONE_FOCUS) {
                 at
             } else {
-                let dir = pick(&mut spew.dirs);
+                let dir = pick(&mut rng, &mut spew.dirs);
                 let mut tile = dir.map_or(at, |d| at.step(d));
                 if Some(tile) == world.get::<TilePos>(worm).copied() && !spew.dirs.is_empty() {
-                    let dir = pick(&mut spew.dirs);
+                    let dir = pick(&mut rng, &mut spew.dirs);
                     tile = dir.map_or(at, |d| at.step(d));
                 }
                 tile

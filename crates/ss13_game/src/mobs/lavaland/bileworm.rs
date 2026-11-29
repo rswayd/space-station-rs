@@ -591,6 +591,7 @@ mod tests {
     #[test]
     fn a_scared_or_crowded_worm_resurfaces() {
         let mut world = World::new();
+        world.init_resource::<Time>();
         let worm = world.spawn(TilePos::new(5, 5, 1)).id();
         let near = world.spawn(TilePos::new(7, 5, 1)).id();
         let far = world.spawn(TilePos::new(12, 5, 1)).id();
