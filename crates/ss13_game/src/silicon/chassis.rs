@@ -20,11 +20,14 @@
 //!   locked it, it overrides the lockdown itself after 10 minutes (`lockdown_override`).
 //! - Laws (`show_laws`): synced with the AI first when `lawupdate` is on, then the list and who
 //!   the cyborg's master is; shown on joining and whenever lawsync changes them.
-// shortcut: no wires (`/datum/wires/robot`), no screwdriver (wires, radio keys), no wrench
-// deconstruction, no welder or cable repair, hats, toner, headlamp, encryption keys,
-// defibrillator or RPED installation, no malf AI counter-emag and no AI shells; the lock and
-// cover messages are chat lines (tg balloon alerts), and the cover has no `ov-opencover`
-// overlay.
+//! - Repairs: a welder out of combat mode (or on oneself) fixes 30 brute in 0.5 s (5 s on
+//!   oneself) for 1 fuel (`welder_act`); a cable coil on the exposed wires 30 burn for 1 piece
+//!   (5 s on oneself); a flashlight on the open chassis replaces a broken headlamp.
+//! - An emag on a cyborg of a malfunctioning AI is "counteracted"; on an AI shell it resets
+//!   the model instead (`ResetModel`); with the wires exposed it does nothing.
+// shortcut: no screwdriver on the radio keys, no wrench deconstruction, hats, toner,
+// encryption keys, defibrillator or RPED installation; the lock and cover messages are chat
+// lines (tg balloon alerts), and the cover has no `ov-opencover` overlay.
 // shortcut: the zeroth law names the emagger with "they" (tg `p_they()` pronouns).
 
 use bevy::ecs::message::MessageCursor;
@@ -39,12 +42,13 @@ use super::laws::Laws;
 use super::{Silicon, Silicons};
 use crate::click::{ClickResolved, ResolveClicks};
 use crate::combat::{CombatMode, NextMove};
-use crate::health::Stat;
+use crate::construction::Job;
+use crate::health::{DamageType, Health, Stat};
 use crate::inventory::{IdCard, Inventory};
 use crate::mecha::core::ItemCell;
 use crate::server::PlayerMob;
 use crate::status_effects::Incap;
-use crate::tools::{Actor, ToolKind};
+use crate::tools::{Actor, DoAfter, ToolKind};
 
 /// `/obj/item/stock_parts/power_store/cell` and subtypes.
 pub const CELL: &str = "/obj/item/stock_parts/power_store/cell";
@@ -56,6 +60,16 @@ pub const EMAG_COOLDOWN_SECS: f64 = 10.0;
 pub const EMAG_STUN_SECS: f32 = 10.0;
 /// `lockdown_timer`: 10 minutes until the cyborg overrides a console's lockdown.
 pub const LOCKDOWN_OVERRIDE_SECS: f64 = 600.0;
+const CABLE_COIL: &str = "/obj/item/stack/cable_coil";
+const FLASHLIGHT: &str = "/obj/item/flashlight";
+/// "subtypes my behated": the EMP flashlight does not fix a headlamp.
+const EMP_FLASHLIGHT: &str = "/obj/item/flashlight/emp";
+/// `welder_act`/the cable coil on oneself: `5 SECONDS`, deciseconds.
+const SELF_REPAIR_DS: f32 = 50.0;
+/// `welder_act` on another cyborg: `0.5 SECONDS`.
+const WELD_REPAIR_DS: f32 = 5.0;
+/// `adjust_brute_loss(-30)`, `adjust_fire_loss(-30)`.
+const REPAIR_AMOUNT: f32 = 30.0;
 /// `/datum/ai_laws/syndicate_override` `id`.
 pub(crate) const SYNDICATE_LAWS: &str = "syndie";
 
@@ -248,6 +262,27 @@ pub fn item_interaction(world: &mut World, actor: Actor, item: Entity, borg: Ent
         crowbar_act(world, user, borg);
         return true;
     }
+    if crate::tools::tool_of(world, item).is_some_and(|(kind, _)| kind == ToolKind::Welder)
+        && (!combat || actor.mob == borg)
+    {
+        welder_act(world, actor, item, borg);
+        return true;
+    }
+    if world
+        .get::<DmItem>(item)
+        .is_some_and(|i| is_under(&i.path, CABLE_COIL))
+    {
+        cable_act(world, actor, item, borg);
+        return true;
+    }
+    if !combat
+        && world
+            .get::<DmItem>(item)
+            .is_some_and(|i| is_under(&i.path, FLASHLIGHT) && !is_under(&i.path, EMP_FLASHLIGHT))
+    {
+        repair_headlamp(world, actor, item, borg);
+        return true;
+    }
     if is_cell(world, item) && chassis.opened {
         insert_cell(world, user, borg, item);
         return true;
@@ -293,6 +328,145 @@ pub fn attack_hand(world: &mut World, actor: Actor, borg: Entity) -> bool {
         crate::tools::tell(world, actor.client, Span::Notice, "cell removed");
     }
     true
+}
+
+/// The end of a repair `do_after` on a cyborg.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChassisJob {
+    /// `welder_act`: 30 brute off.
+    Weld,
+    /// The cable coil of `item_interaction`: 30 burn off.
+    Cable,
+}
+
+fn wires_exposed(world: &World, borg: Entity) -> bool {
+    world
+        .get::<crate::construction::PanelOpen>(borg)
+        .is_some_and(|p| p.0)
+}
+
+/// tg robot `welder_act`: 0.5 s (5 s on oneself) and 1 fuel for 30 brute.
+fn welder_act(world: &mut World, actor: Actor, welder: Entity, borg: Entity) {
+    let t = now(world);
+    world
+        .entity_mut(actor.mob)
+        .insert(NextMove(t + crate::combat::CLICK_CD_MELEE));
+    if world.get::<Health>(borg).is_none_or(|h| h.brute <= 0.0) {
+        crate::balloon::balloon_alert(world, actor.mob, borg, "no dents to fix!");
+        return;
+    }
+    if !crate::tools::tool_usable(world, welder, 1, crate::tools::HIGH_TEMPERATURE_REQUIRED) {
+        let text = crate::tools::unusable_message(world, welder, 1);
+        crate::tools::tell(world, actor.client, Span::Warning, text);
+        return;
+    }
+    let delay = if actor.mob == borg {
+        crate::balloon::balloon_alert(world, actor.mob, borg, "repairing self...");
+        SELF_REPAIR_DS
+    } else {
+        WELD_REPAIR_DS
+    };
+    let actor = Actor {
+        item: Some(welder),
+        ..actor
+    };
+    crate::tools::use_tool(world, actor, borg, delay, 1, Job::Cyborg(ChassisJob::Weld));
+}
+
+/// tg robot `item_interaction` with a cable coil: the wires exposed, 5 s on oneself, 1 cable
+/// for 30 burn.
+fn cable_act(world: &mut World, actor: Actor, coil: Entity, borg: Entity) {
+    if !wires_exposed(world, borg) {
+        crate::balloon::balloon_alert(world, actor.mob, borg, "expose the wires first!");
+        return;
+    }
+    if world.get::<Health>(borg).is_none_or(|h| h.burn <= 0.0) {
+        crate::balloon::balloon_alert(world, actor.mob, borg, "wires are fine!");
+        return;
+    }
+    let delay = if actor.mob == borg {
+        crate::balloon::balloon_alert(world, actor.mob, borg, "repairing self...");
+        SELF_REPAIR_DS
+    } else {
+        0.0
+    };
+    let actor = Actor {
+        item: Some(coil),
+        ..actor
+    };
+    crate::tools::do_after(world, actor, borg, delay, 1, Job::Cyborg(ChassisJob::Cable));
+}
+
+/// The end of a [`ChassisJob`]: the tool is used up then (tg `use_tool`, `coil.use(1)`).
+pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: ChassisJob) {
+    let borg = action.target;
+    if world.get::<Chassis>(borg).is_none() {
+        return;
+    }
+    if let Some(item) = action.item
+        && !crate::tools::consume(world, item, action.amount)
+    {
+        if job == ChassisJob::Cable {
+            crate::balloon::balloon_alert(world, mob, borg, "not enough cable!");
+        }
+        return;
+    }
+    let (kind, text, own) = match job {
+        ChassisJob::Weld => (DamageType::Brute, "dents fixed", "dents"),
+        ChassisJob::Cable => (DamageType::Burn, "wires repaired", "burnt wires"),
+    };
+    if let Some(mut health) = world.get_mut::<Health>(borg) {
+        health.adjust(kind, -REPAIR_AMOUNT);
+    }
+    if job == ChassisJob::Cable {
+        if let Some(&pos) = world.get::<ss13_shared::TilePos>(borg) {
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(pos, "sound/items/deconstruct.ogg", 50.0, true),
+            );
+        }
+        let t = now(world);
+        world
+            .entity_mut(mob)
+            .insert(NextMove(t + crate::combat::CLICK_CD_MELEE));
+    } else {
+        crate::forensics::server::add_fingerprint(world, borg, mob, false);
+    }
+    crate::balloon::balloon_alert(world, mob, borg, text);
+    let (user, name) = (name_of(world, mob), name_of(world, borg));
+    crate::medical::visible(
+        world,
+        mob,
+        &format!("You fix some of the {own} on {name}."),
+        &format!("{user} fixes some of the {own} on {name}."),
+        Span::Notice,
+    );
+}
+
+/// tg robot `item_interaction` with a flashlight: it replaces a broken headlamp.
+fn repair_headlamp(world: &mut World, actor: Actor, flashlight: Entity, borg: Entity) {
+    let text = if !world.get::<Chassis>(borg).is_some_and(|c| c.opened) {
+        "open the chassis cover first!"
+    } else if world
+        .get::<super::cyborg::Headlamp>(borg)
+        .is_none_or(|l| l.functional)
+    {
+        "headlamp already functional!"
+    } else {
+        if let Some(mut lamp) = world.get_mut::<super::cyborg::Headlamp>(borg) {
+            lamp.functional = true;
+        }
+        if let Some(mut inventory) = world.get_mut::<Inventory>(actor.mob) {
+            for hand in &mut inventory.hands {
+                if *hand == Some(flashlight) {
+                    *hand = None;
+                }
+            }
+        }
+        world.entity_mut(flashlight).despawn();
+        "headlamp repaired"
+    };
+    crate::balloon::balloon_alert(world, actor.mob, borg, text);
 }
 
 /// tg `crowbar_act`.
@@ -394,15 +568,67 @@ pub fn emag_act(world: &mut World, actor: Actor, borg: Entity) -> bool {
             c.locked = false;
         }
         crate::tools::tell(world, user, Span::Notice, "cover lock destroyed");
+        // A warning to traitors that emagging AI shells does not slave them.
+        if world.get::<super::ai_shell::AiShell>(borg).is_some() {
+            crate::tools::tell(world, user, Span::Notice, "shells cannot be subverted!");
+            crate::tools::tell(
+                world,
+                user,
+                Span::BoldWarning,
+                format!(
+                    "{} seems to be controlled remotely! Emagging the interface may not work as \
+                     expected.",
+                    name_of(world, borg)
+                ),
+            );
+        }
         return true;
     }
     let t = now(world);
     if t < chassis.emag_ready_at {
         return false;
     }
+    if wires_exposed(world, borg) {
+        // tg's own typo.
+        crate::tools::tell(world, user, Span::Warning, "expose the fires first!");
+        return false;
+    }
     crate::tools::tell(world, user, Span::Notice, "interface hacked");
     if let Some(mut c) = world.get_mut::<Chassis>(borg) {
         c.emag_ready_at = t + EMAG_COOLDOWN_SECS;
+    }
+    let ai = world.get::<Cyborg>(borg).and_then(|c| c.connected_ai);
+    if let Some(ai) = ai.filter(|&ai| world.get::<super::malf::MalfAi>(ai).is_some()) {
+        tell_mob(
+            world,
+            borg,
+            Span::Danger,
+            "ALERT: Foreign software execution prevented.",
+        );
+        crate::modpc::silicon::logevent(
+            world,
+            borg,
+            "ALERT: Foreign software execution prevented.",
+        );
+        let text = format!(
+            "ALERT: Cyborg unit [{}] successfully defended against subversion.",
+            name_of(world, borg)
+        );
+        tell_ai(world, ai, Span::Danger, text);
+        return true;
+    }
+    if world.get::<super::ai_shell::AiShell>(borg).is_some() {
+        crate::tools::tell(
+            world,
+            user,
+            Span::Danger,
+            format!(
+                "{} is remotely controlled! Your emag attempt has triggered a system reset instead!",
+                name_of(world, borg)
+            ),
+        );
+        super::cyborg::reset_model(world, borg);
+        return true;
     }
     set_emagged(world, borg, true);
     crate::status_effects::apply(world, borg, Incap::Paralyze, EMAG_STUN_SECS);
@@ -758,6 +984,36 @@ mod tests {
             connected_ai,
             lawupdate: true,
         }
+    }
+
+    #[test]
+    fn cable_rewires_thirty_burn_and_uses_one_piece() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let user = world.spawn_empty().id();
+        let mut health = Health::default();
+        health.adjust(DamageType::Burn, 40.0);
+        let borg = world.spawn((Chassis::default(), health)).id();
+        let coil = world.spawn(crate::tools::Stack { amount: 2 }).id();
+        let action = DoAfter {
+            client: user,
+            target: borg,
+            target_pos: ss13_shared::TilePos::new(1, 1, 1),
+            user_pos: ss13_shared::TilePos::new(1, 1, 1),
+            item: Some(coil),
+            amount: 1,
+            ends_at: 0.0,
+            job: Job::Cyborg(ChassisJob::Cable),
+        };
+        complete(&mut world, user, &action, ChassisJob::Cable);
+        let burn = world.get::<Health>(borg).unwrap().burn;
+        assert!((burn - 10.0).abs() < 0.1, "{burn}");
+        assert_eq!(crate::tools::stack_amount(&world, coil), 1);
+        // The last piece goes too; then there is none left to use.
+        complete(&mut world, user, &action, ChassisJob::Cable);
+        assert!(world.get_entity(coil).is_err());
+        complete(&mut world, user, &action, ChassisJob::Cable);
+        assert_eq!(world.get::<Health>(borg).unwrap().burn, 0.0);
     }
 
     #[test]

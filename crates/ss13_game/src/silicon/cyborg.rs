@@ -17,10 +17,25 @@
 //! - Cutting the reset-model wire resets the cyborg ([`reset_model`], `ResetModel`): modules
 //!   back, what its bags hold on the floor, boards dropped, the default model and the choice
 //!   again; a model is refused while that wire is cut or the cyborg is locked down.
-//! - The cell (tg `handle_robot_cell`): every second `BORG_MINIMUM_POWER_CONSUMPTION` while
-//!   conscious; at 1% of a standard cell the modules drop back into the model, at 0 the cyborg
-//!   is in low power mode (no modules) until charged. Silicon access opens every door
-//!   (`allowed()` is TRUE for silicons): an internal ID with every job's access.
+//! - The cell (tg `handle_robot_cell`): every second the lamp's 5 W per intensity, at least
+//!   `BORG_MINIMUM_POWER_CONSUMPTION`, while awake; at 1% of a standard cell the modules drop
+//!   back into the model, at 0 the cyborg is in low power mode (no modules, the lamp off) until
+//!   charged. The player has tg's `ALERT_CHARGE` (`lowcell` 1-3, `emptycell`, `nocell`).
+//!   Silicon access opens every door (`allowed()` is TRUE for silicons): an internal ID with
+//!   every job's access.
+//! - The headlamp ([`Headlamp`], tg `toggle_headlamp`): the "headlamp" button switches it while
+//!   it works and the cyborg is awake, powered and not an empty shell; white at
+//!   `lamp_intensity` 3. Death and low power switch it off; a light eater smashes a lit one
+//!   (`on_light_eater`), a flashlight on the open chassis replaces it (`super::chassis`). The
+//!   cyborgs of an AI running its doomsday device shine red (`lamp_doom`), dimly while off.
+//! - Damage (tg `updatehealth`): slot 3 breaks at 50% health, 2 at 0, 1 (all modules) at -50%
+//!   with an alarm, the module in it back into the model ([`break_slot`]); healing past those
+//!   marks repairs them ([`repair_slot`]). Death (tg robot `death`) logs "FATAL -- SYSTEM HALT",
+//!   unlocks the cover, puts the modules back and the lamp out.
+//! - Model traits: the engineering and saboteur models negate gravity
+//!   (`crate::spacemove::negates_gravity`; `TRAIT_PUSHIMMUNE` is `crate::bump`), the engineering
+//!   and mining ones get "Toggle Meson Vision" (`borg_meson`: the player sees turfs through
+//!   walls).
 //! - The recharging station: a click with an empty hand opens or closes it (tg `toggle_open`);
 //!   closing takes the cyborg on its tile in, and while closed and powered it charges the cell
 //!   by tg's `recharge_speed` (`5e-3 * capacitor tiers * cell maxcharge`; a mapped one has two
@@ -29,9 +44,9 @@
 //! - A cyborg built around an MMI or a posibrain (`super::mmi`) starts the same way
 //!   ([`spawn_borg`], [`activate`]).
 // shortcut: no cyborg HUD (the human slots are shown; only the hands and the back slot work;
-// the third module slot shares the right hand's cell, see `ModuleSlots`), no broken slots
-// (`break_cyborg_slot`), no lamp, ion thrusters, transform flick or smoke, tipping,
-// model traits or actions (`borg_meson`, auto-wash); the syndicate models have no thermal
+// the third module slot shares the right hand's cell, see `ModuleSlots`; the lamp and the
+// tablet are action buttons), no eye lights overlay, ion thrusters, transform flick or
+// smoke, tipping, auto-wash, meson colour cutoff; the syndicate models have no thermal
 // vision, chameleon projector, syndicate access or factions; consumables but the flashes are
 // not respawned at the station (nor their 0.5% of the charge drawn, which tg takes only when
 // something was restocked).
@@ -41,7 +56,7 @@ use bevy::prelude::*;
 use ss13_mapload::silicon::{BorgSkin, ROBOT_SYNDICATE_CELL, ROBOT_TYPE, RobotModel};
 use ss13_mapload::{DmObj, IconIndex};
 use ss13_shared::chat::Span;
-use ss13_shared::{Appearance, IconStateId, TilePos};
+use ss13_shared::{Appearance, IconStateId, LightSource, Optics, TilePos};
 use ss13_tgui::prompt::{PromptAnswer, PromptAnswered};
 use ss13_tgui::server::{OpenUi, UiActed, UiSystems};
 use ss13_world::Mover;
@@ -50,8 +65,9 @@ use super::ai::AiCore;
 use super::laws::{Laws, round_default};
 use super::ui::ListInputStatic;
 use super::{ListInput, ListInputWindow, Silicon, Silicons, attach_client, give_radio, notice};
+use crate::breath::{AlertCategory, Alerts};
 use crate::click::{ClickResolved, ResolveClicks};
-use crate::health::{HealthSystems, Stat, living_bundle};
+use crate::health::{Health, HealthSystems, Stat, living_bundle};
 use crate::hud::HudData;
 use crate::inventory::{CarriedBy, IdCard, Inventory};
 use crate::jobs::{Jobs, PlayerJob};
@@ -66,6 +82,8 @@ pub const STANDARD_CELL_CHARGE: f64 = 10_000.0;
 pub const HIGH_CELL_CHARGE: f64 = STANDARD_CELL_CHARGE * 10.0;
 /// tg `BORG_MINIMUM_POWER_CONSUMPTION`, watts.
 pub const BORG_MINIMUM_POWER_CONSUMPTION: f64 = 1.0;
+/// tg `BORG_LAMP_POWER_CONSUMPTION`, watts per `lamp_intensity`.
+pub const BORG_LAMP_POWER_CONSUMPTION: f64 = 5.0;
 /// tg `recharge_speed` of a stock station: `5e-3 * 2 capacitors * high cell maxcharge`.
 pub const RECHARGE_SPEED: f64 = 5e-3 * 2.0 * HIGH_CELL_CHARGE;
 const ROBOTS_DMI: &str = "icons/mob/silicon/robots.dmi";
@@ -177,6 +195,8 @@ impl Plugin for CyborgPlugin {
                     (cell_drain, charge_occupants, station_looks)
                         .chain()
                         .after(station_clicks),
+                    (headlamp_lights, cell_alerts, borg_sight).after(cell_drain),
+                    (slot_damage, cyborg_deaths).after(HealthSystems),
                     sync_laws.after(HealthSystems),
                 ),
             )
@@ -357,9 +377,17 @@ pub(crate) fn spawn_borg(world: &mut World, pos: TilePos, braintype: &str) -> Op
         ModuleSlots::default(),
         ListInput(choices),
     ));
+    let health = world.get::<Health>(borg).map_or(0.0, Health::health);
     world.entity_mut(borg).insert((
         super::alarms::AlertListener::silicon(false),
         super::alarms::AlarmQueue::default(),
+        Headlamp::default(),
+        SlotDamage {
+            disabled: 0,
+            previous_health: health,
+        },
+        Alerts::default(),
+        crate::hud::AlertHudData::default(),
     ));
     super::chassis::setup(world, borg);
     crate::modpc::silicon::logevent(world, borg, "System brought online.");
@@ -797,6 +825,15 @@ pub fn transform_to(world: &mut World, borg: Entity, index: usize, model: &Robot
         cyborg.model = Some(index);
         cyborg.model_item = item;
     }
+    if MESON_MODELS.contains(&model.path.as_str()) {
+        super::malf_modules::add_button(
+            world,
+            borg,
+            MESON_BUTTON,
+            "Toggle Meson Vision",
+            ("icons/mob/actions/actions_mecha.dmi", "meson"),
+        );
+    }
     if world
         .get::<super::chassis::Chassis>(borg)
         .is_some_and(|c| c.emagged)
@@ -817,6 +854,9 @@ fn remove_model_item(world: &mut World, borg: Entity) {
         inventory.back = None;
     }
     world.entity_mut(old).despawn();
+    // The model's actions go with it (`borg_meson/Remove`).
+    super::malf_modules::remove_button(world, borg, MESON_BUTTON);
+    world.entity_mut(borg).remove::<MesonVision>();
 }
 
 /// tg `designation`: the current model's name, "Default" before one is chosen.
@@ -951,7 +991,17 @@ pub fn activate_module(world: &mut World, borg: Entity, module: Entity) -> bool 
         );
         return false;
     }
-    let Some(free) = items.iter().position(Option::is_none) else {
+    let disabled = world.get::<SlotDamage>(borg).map_or(0, |d| d.disabled);
+    if disabled & MODULE_ALL_DISABLED != 0 {
+        super::chassis::tell_mob(world, borg, Span::Warning, "All modules are disabled!");
+        return false;
+    }
+    // `is_invalid_module_number(first_free_slot)`: a broken slot counts as no slot.
+    let Some(free) = items
+        .iter()
+        .position(Option::is_none)
+        .filter(|&free| free < usable_slots(disabled))
+    else {
         super::chassis::tell_mob(world, borg, Span::Warning, "Deactivate a module first!");
         return false;
     };
@@ -1112,15 +1162,23 @@ pub enum CyborgAction {
     EmptyHandClick,
 }
 
-/// tg `handle_robot_cell` -> `use_energy`, per second of the tick.
+/// tg `handle_robot_cell` -> `use_energy`, per second of the tick: the lamp's
+/// `lamp_power_consumption × lamp_intensity` or at least `BORG_MINIMUM_POWER_CONSUMPTION`, not
+/// while knocked out; an empty cell turns the lamp off.
 fn cell_drain(
     time: Res<Time>,
-    mut borgs: Query<(Entity, &mut Cyborg, &Stat)>,
-    mut stow: Local<Vec<Entity>>,
+    mut borgs: Query<(
+        Entity,
+        &mut Cyborg,
+        &Stat,
+        Option<&Headlamp>,
+        Option<&crate::status_effects::Incapacitation>,
+    )>,
+    mut stow: Local<Vec<(Entity, bool)>>,
     mut commands: Commands,
 ) {
     let dt = time.delta_secs_f64();
-    for (borg, mut cyborg, stat) in &mut borgs {
+    for (borg, mut cyborg, stat, lamp, knocked_out) in &mut borgs {
         if *stat == Stat::Dead {
             continue;
         }
@@ -1133,18 +1191,480 @@ fn cell_drain(
         if *stat != Stat::Conscious {
             continue;
         }
+        if knocked_out.is_some_and(|i| i.knocked_out) {
+            continue;
+        }
         if cyborg.charge > 0.0 {
             if cyborg.charge <= 0.01 * STANDARD_CELL_CHARGE {
-                stow.push(borg);
+                stow.push((borg, false));
             }
-            cyborg.charge = (cyborg.charge - BORG_MINIMUM_POWER_CONSUMPTION * dt).max(0.0);
+            let lamp = lamp.map_or(0.0, |l| {
+                if l.enabled {
+                    BORG_LAMP_POWER_CONSUMPTION * f64::from(l.intensity)
+                } else {
+                    0.0
+                }
+            });
+            let used = (lamp * dt).max(BORG_MINIMUM_POWER_CONSUMPTION * dt);
+            cyborg.charge = (cyborg.charge - used).max(0.0);
         } else {
-            stow.push(borg);
+            stow.push((borg, true));
             cyborg.low_power = true;
         }
     }
-    for borg in stow.drain(..) {
-        commands.queue(move |world: &mut World| stow_held(world, borg, false));
+    for (borg, lamp_off) in stow.drain(..) {
+        commands.queue(move |world: &mut World| {
+            stow_held(world, borg, false);
+            if lamp_off {
+                toggle_headlamp(world, borg, true);
+            }
+        });
+    }
+}
+
+/// tg `lamp_enabled`, `lamp_functional` and `lamp_intensity` (`toggle_headlamp`), with the
+/// light this put on the cyborg's [`Optics`] (another light there is left alone).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Headlamp {
+    pub enabled: bool,
+    pub functional: bool,
+    pub intensity: u8,
+    shown: Option<LightSource>,
+}
+
+impl Default for Headlamp {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            functional: true,
+            intensity: 3,
+            shown: None,
+        }
+    }
+}
+
+/// tg `toggle_headlamp(turn_off)`: it switches on only when it works and the cyborg is awake,
+/// powered and not an empty shell; anything else switches it off.
+pub fn toggle_headlamp(world: &mut World, borg: Entity, turn_off: bool) {
+    let Some(lamp) = world.get::<Headlamp>(borg).copied() else {
+        return;
+    };
+    let awake = world.get::<Stat>(borg) == Some(&Stat::Conscious)
+        && !crate::status_effects::incapacitation(world, borg).knocked_out;
+    let low_power = world.get::<Cyborg>(borg).is_some_and(|c| c.low_power);
+    let empty_shell = world
+        .get::<super::ai_shell::AiShell>(borg)
+        .is_some_and(|s| s.mainframe.is_none());
+    let on = !(turn_off || lamp.enabled || !lamp.functional || !awake || low_power || empty_shell);
+    if let Some(mut lamp) = world.get_mut::<Headlamp>(borg) {
+        lamp.enabled = on;
+    }
+    super::ai_hud::refresh_lamp_button(world, borg, on);
+}
+
+/// tg `smash_headlamp`.
+pub fn smash_headlamp(world: &mut World, borg: Entity) {
+    let Some(mut lamp) = world.get_mut::<Headlamp>(borg) else {
+        return;
+    };
+    if !lamp.functional {
+        return;
+    }
+    lamp.functional = false;
+    if let Some(&pos) = world.get::<TilePos>(borg) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, "sound/effects/footstep/glass_step.ogg", 50.0, false),
+        );
+    }
+    toggle_headlamp(world, borg, true);
+    super::chassis::tell_mob(
+        world,
+        borg,
+        Span::Danger,
+        "Your headlamp is broken! You'll need a human to help replace it.",
+    );
+}
+
+/// tg robot `on_light_eater` (`COMPONENT_BLOCK_LIGHT_EATER`): a lit headlamp is smashed and
+/// nothing else of a cyborg is eaten. True for a cyborg.
+pub fn on_light_eater(world: &mut World, food: Entity) -> bool {
+    let Some(lamp) = world.get::<Headlamp>(food).copied() else {
+        return false;
+    };
+    if lamp.enabled {
+        smash_headlamp(world, food);
+    }
+    true
+}
+
+/// tg `MINIMUM_USEFUL_LIGHT_RANGE`.
+const MINIMUM_USEFUL_LIGHT_RANGE: f32 = 1.4;
+
+/// The headlamp's light (tg `toggle_headlamp`'s `set_light_*`): white at `lamp_intensity`
+/// while on; a doomsday AI's cyborgs (`lamp_doom`) shine red, and while off still at range 1
+/// unless the lamp is broken or the cyborg dead.
+fn lamp_light(lamp: &Headlamp, doom: bool, dead: bool) -> Option<LightSource> {
+    let range = if lamp.enabled {
+        f32::from(lamp.intensity).max(MINIMUM_USEFUL_LIGHT_RANGE)
+    } else if lamp.functional && !dead && doom {
+        1.0
+    } else {
+        return None;
+    };
+    Some(LightSource {
+        range,
+        power: 1.0,
+        color: if doom || !lamp.enabled {
+            [0xFF, 0, 0]
+        } else {
+            [0xFF, 0xFF, 0xFF]
+        },
+        height: 1.0,
+        angle: 360,
+        dir: ss13_shared::Dir::South,
+        offset: [0, 0],
+    })
+}
+
+/// The headlamp's light follows its state and the connected AI's doomsday device.
+// Cost: per tick one pass over the cyborgs; the light is written only when it changes.
+fn headlamp_lights(
+    mut borgs: Query<(Entity, &Cyborg, &Stat, &mut Headlamp, Option<&mut Optics>)>,
+    dooms: Query<(), With<super::malf_doomsday::Doomsday>>,
+    mut commands: Commands,
+) {
+    for (borg, cyborg, stat, mut lamp, optics) in &mut borgs {
+        let doom = cyborg.connected_ai.is_some_and(|ai| dooms.contains(ai));
+        let want = lamp_light(&lamp, doom, *stat == Stat::Dead);
+        let shown = lamp.shown;
+        match optics {
+            Some(mut optics) => {
+                if optics.light == want {
+                    if shown != want {
+                        lamp.shown = want;
+                    }
+                } else if optics.light.is_none() || optics.light == shown {
+                    optics.light = want;
+                    lamp.shown = want;
+                }
+            }
+            None if want.is_some() => {
+                commands.entity(borg).insert(Optics {
+                    light: want,
+                    ..default()
+                });
+                lamp.shown = want;
+            }
+            None => {}
+        }
+    }
+}
+
+/// tg `disabled_modules` and `previous_health` (`updatehealth`, `break_cyborg_slot`).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct SlotDamage {
+    pub disabled: u8,
+    pub previous_health: f32,
+}
+
+/// tg `BORG_MODULE_ALL_DISABLED`, `BORG_MODULE_TWO_DISABLED`, `BORG_MODULE_THREE_DISABLED`.
+pub const MODULE_ALL_DISABLED: u8 = 1;
+pub const MODULE_TWO_DISABLED: u8 = 2;
+pub const MODULE_THREE_DISABLED: u8 = 4;
+
+/// tg `is_invalid_module_number(n)`: the slots 1 to this one are usable.
+pub fn usable_slots(disabled: u8) -> usize {
+    if disabled & MODULE_ALL_DISABLED != 0 {
+        0
+    } else if disabled & MODULE_TWO_DISABLED != 0 {
+        1
+    } else if disabled & MODULE_THREE_DISABLED != 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// tg `updatehealth`: the slots (1 to 3) that break as health falls to 50%, 0 and -50%, or
+/// come back as it rises to them.
+pub fn slot_changes(percent: f32, losing: bool) -> Vec<u8> {
+    let marks = [(3, 0.5), (2, 0.0), (1, -0.5)];
+    marks
+        .into_iter()
+        .filter(|&(_, mark)| {
+            if losing {
+                percent <= mark
+            } else {
+                percent >= mark
+            }
+        })
+        .map(|(slot, _)| slot)
+        .collect()
+}
+
+fn slot_bit(slot: u8) -> u8 {
+    match slot {
+        1 => MODULE_ALL_DISABLED,
+        2 => MODULE_TWO_DISABLED,
+        _ => MODULE_THREE_DISABLED,
+    }
+}
+
+/// tg `break_cyborg_slot(module_num)`: the module out in it goes back, an alarm. False when it
+/// was broken already.
+pub fn break_slot(world: &mut World, borg: Entity, slot: u8) -> bool {
+    let bit = slot_bit(slot);
+    if world
+        .get::<SlotDamage>(borg)
+        .is_none_or(|d| d.disabled & bit != 0)
+    {
+        return false;
+    }
+    stow_slot(world, borg, usize::from(slot - 1));
+    if let Some(mut damage) = world.get_mut::<SlotDamage>(borg) {
+        damage.disabled |= bit;
+    }
+    let (alarm, volume) = if slot == 1 {
+        ("CRITICAL ERROR: ALL modules OFFLINE.".to_owned(), 75.0)
+    } else {
+        (
+            format!("SYSTEM ERROR: Module {slot} OFFLINE."),
+            if slot == 2 { 60.0 } else { 50.0 },
+        )
+    };
+    if let Some(&pos) = world.get::<TilePos>(borg) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, "sound/machines/warning-buzzer.ogg", volume, true),
+        );
+    }
+    let name = super::chassis::name_of(world, borg);
+    crate::medical::visible(
+        world,
+        borg,
+        "",
+        &format!("{name} sounds an alarm! \"{alarm}\""),
+        Span::Warning,
+    );
+    super::chassis::tell_mob(world, borg, Span::Danger, alarm);
+    true
+}
+
+/// tg `repair_cyborg_slot(module_num)`.
+pub fn repair_slot(world: &mut World, borg: Entity, slot: u8) -> bool {
+    let bit = slot_bit(slot);
+    let Some(mut damage) = world.get_mut::<SlotDamage>(borg) else {
+        return false;
+    };
+    if damage.disabled & bit == 0 {
+        return false;
+    }
+    damage.disabled &= !bit;
+    super::chassis::tell_mob(
+        world,
+        borg,
+        Span::Notice,
+        format!("ERROR CLEARED: Module {slot} back online."),
+    );
+    true
+}
+
+/// The module out in slot `slot` (0..3) goes back into the model (tg `deactivate_module`).
+fn stow_slot(world: &mut World, borg: Entity, slot: usize) {
+    let (Some(model), Some(inventory), Some(&slots)) = (
+        world.get::<Cyborg>(borg).and_then(|c| c.model_item),
+        world.get::<Inventory>(borg),
+        world.get::<ModuleSlots>(borg),
+    ) else {
+        return;
+    };
+    let Some(item) = slot_items(inventory, slots)[slot] else {
+        return;
+    };
+    if let Some(mut inventory) = world.get_mut::<Inventory>(borg) {
+        for hand in &mut inventory.hands {
+            if *hand == Some(item) {
+                *hand = None;
+            }
+        }
+    }
+    if let Some(mut slots) = world.get_mut::<ModuleSlots>(borg)
+        && slots.spare == Some(item)
+    {
+        slots.spare = None;
+    }
+    crate::storage::put_inside(world, item, model);
+}
+
+/// tg robot `updatehealth`: slots break as the cyborg loses health and are fixed as it heals.
+fn slot_damage(
+    mut borgs: Query<(Entity, &Health, &mut SlotDamage), (With<Cyborg>, Changed<Health>)>,
+    mut commands: Commands,
+) {
+    for (borg, health, mut damage) in &mut borgs {
+        let hp = health.health();
+        if hp == damage.previous_health {
+            continue;
+        }
+        let losing = hp < damage.previous_health;
+        damage.previous_health = hp;
+        let slots = slot_changes(hp / health.max.max(1.0), losing);
+        if slots.is_empty() {
+            continue;
+        }
+        commands.queue(move |world: &mut World| {
+            for slot in slots {
+                if losing {
+                    break_slot(world, borg, slot);
+                } else {
+                    repair_slot(world, borg, slot);
+                }
+            }
+        });
+    }
+}
+
+/// Marks a cyborg whose `death()` ran.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Halted;
+
+/// tg robot `death()`: the journal's "FATAL -- SYSTEM HALT", the cover unlocks, the headlamp
+/// goes off and the modules go back.
+fn cyborg_deaths(
+    borgs: Query<(Entity, &Stat, Has<Halted>), (With<Cyborg>, Changed<Stat>)>,
+    mut commands: Commands,
+) {
+    for (borg, stat, halted) in &borgs {
+        if *stat != Stat::Dead {
+            if halted {
+                commands.entity(borg).remove::<Halted>();
+            }
+            continue;
+        }
+        if halted {
+            continue;
+        }
+        commands.queue(move |world: &mut World| {
+            if world.get_entity(borg).is_err() {
+                return;
+            }
+            world.entity_mut(borg).insert(Halted);
+            crate::modpc::silicon::append_log(world, borg, "FATAL -- SYSTEM HALT");
+            if let Some(mut chassis) = world.get_mut::<super::chassis::Chassis>(borg) {
+                chassis.locked = false;
+            }
+            toggle_headlamp(world, borg, true);
+            stow_held(world, borg, false);
+        });
+    }
+}
+
+/// tg `ALERT_CHARGE` of `update_cell_hud_icon`: `lowcell` by the fraction left, `emptycell`,
+/// `nocell`.
+pub fn charge_alert(has_cell: bool, charge: f64, max: f64) -> Option<(&'static str, u8)> {
+    if !has_cell {
+        return Some(("no_cell", 0));
+    }
+    let fraction = if max > 0.0 { charge / max } else { 0.0 };
+    match fraction {
+        f if f >= 0.75 => None,
+        f if f >= 0.5 => Some(("low_cell", 1)),
+        f if f >= 0.25 => Some(("low_cell", 2)),
+        f if f >= 0.01 => Some(("low_cell", 3)),
+        _ => Some(("empty_cell", 0)),
+    }
+}
+
+/// tg `handle_robot_hud_updates` -> `update_cell_hud_icon`, for a cyborg with a player.
+fn cell_alerts(
+    mut borgs: Query<
+        (&Cyborg, &super::chassis::Chassis, &mut Alerts),
+        With<crate::server::PlayerMob>,
+    >,
+) {
+    for (cyborg, chassis, mut alerts) in &mut borgs {
+        let want = charge_alert(chassis.cell.is_some(), cyborg.charge, cyborg.max_charge);
+        let shown = alerts
+            .get(AlertCategory::Charge)
+            .map(|a| (a.state, a.severity));
+        if shown == want {
+            continue;
+        }
+        match want {
+            Some((state, severity)) => alerts.throw(AlertCategory::Charge, state, severity),
+            None => alerts.clear(AlertCategory::Charge),
+        }
+    }
+}
+
+/// The engineering and saboteur models' `model_traits` hold `TRAIT_NEGATES_GRAVITY`
+/// (`crate::spacemove::negates_gravity`).
+pub fn model_negates_gravity(world: &World, borg: Entity) -> bool {
+    model_path(world, borg).is_some_and(|p| GRAVITY_NEGATING_MODELS.contains(&p))
+}
+
+const GRAVITY_NEGATING_MODELS: [&str; 2] = [
+    "/obj/item/robot_model/engineering",
+    "/obj/item/robot_model/saboteur",
+];
+/// The models granting `/datum/action/cooldown/borg_meson` (`be_transformed_to`).
+const MESON_MODELS: [&str; 2] = [
+    "/obj/item/robot_model/engineering",
+    "/obj/item/robot_model/miner",
+];
+/// The meson action's button id.
+pub(crate) const MESON_BUTTON: &str = "borg_meson";
+
+fn model_path(world: &World, borg: Entity) -> Option<&str> {
+    let index = world.get::<Cyborg>(borg)?.model?;
+    world
+        .get_resource::<Silicons>()?
+        .0
+        .models
+        .get(index)
+        .map(|m| m.path.as_str())
+}
+
+/// `/datum/action/cooldown/borg_meson` toggled on: `TRAIT_MESON_VISION`.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MesonVision;
+
+/// `borg_meson/Activate`.
+pub fn toggle_meson(world: &mut World, borg: Entity) {
+    if world.get::<MesonVision>(borg).is_some() {
+        world.entity_mut(borg).remove::<MesonVision>();
+    } else {
+        world.entity_mut(borg).insert(MesonVision);
+    }
+}
+
+/// The player's sight follows the meson vision (tg `update_sight` with `TRAIT_MESON_VISION`:
+/// `SEE_TURFS`).
+// Cost: per tick one component read per cyborg with a player.
+fn borg_sight(
+    borgs: Query<(&crate::server::PlayerMob, Has<MesonVision>, &Stat), With<Cyborg>>,
+    sights: Query<&ss13_net::server::Sight>,
+    mut commands: Commands,
+) {
+    for (player, meson, stat) in &borgs {
+        let want = if meson && *stat != Stat::Dead {
+            ss13_net::server::Sight::SEE_TURFS
+        } else {
+            0
+        };
+        if sights.get(player.client).map_or(0, |s| s.0) == want {
+            continue;
+        }
+        if want == 0 {
+            commands
+                .entity(player.client)
+                .try_remove::<ss13_net::server::Sight>();
+        } else {
+            commands
+                .entity(player.client)
+                .try_insert(ss13_net::server::Sight(want));
+        }
     }
 }
 
@@ -1408,6 +1928,115 @@ mod tests {
         world.get_mut::<ModuleSlots>(borg).unwrap().spare = Some(two);
         world.despawn(two);
         assert_eq!(world.get::<ModuleSlots>(borg).unwrap().spare, None);
+    }
+
+    #[test]
+    fn slots_break_at_half_zero_and_minus_half_health() {
+        assert_eq!(slot_changes(0.6, true), Vec::<u8>::new());
+        assert_eq!(slot_changes(0.5, true), [3]);
+        assert_eq!(slot_changes(-0.2, true), [3, 2]);
+        assert_eq!(slot_changes(-0.5, true), [3, 2, 1]);
+        assert_eq!(slot_changes(0.0, false), [2, 1]);
+        assert_eq!(slot_changes(-0.6, false), Vec::<u8>::new());
+        assert_eq!(usable_slots(0), 3);
+        assert_eq!(usable_slots(MODULE_THREE_DISABLED), 2);
+        assert_eq!(usable_slots(MODULE_THREE_DISABLED | MODULE_TWO_DISABLED), 1);
+        assert_eq!(usable_slots(MODULE_ALL_DISABLED), 0);
+    }
+
+    #[test]
+    fn a_broken_slot_gives_its_module_back_and_takes_none() {
+        let mut world = World::new();
+        let borg = test_borg(&mut world);
+        let model = world.spawn_empty().id();
+        world.get_mut::<Cyborg>(borg).unwrap().model_item = Some(model);
+        world.entity_mut(borg).insert(SlotDamage {
+            disabled: 0,
+            previous_health: 100.0,
+        });
+        let modules: [Entity; 3] = std::array::from_fn(|_| world.spawn(RobotModule).id());
+        for module in modules {
+            assert!(activate_module(&mut world, borg, module));
+        }
+        assert!(break_slot(&mut world, borg, 3));
+        assert!(!break_slot(&mut world, borg, 3), "broken once");
+        assert_eq!(world.get::<ModuleSlots>(borg).unwrap().spare, None);
+        assert_eq!(world.get::<StoredIn>(modules[2]).map(|s| s.0), Some(model));
+        assert!(
+            !activate_module(&mut world, borg, modules[2]),
+            "slot 3 is gone"
+        );
+        assert!(repair_slot(&mut world, borg, 3));
+        assert!(activate_module(&mut world, borg, modules[2]));
+        assert!(break_slot(&mut world, borg, 1));
+        assert_eq!(world.get::<Inventory>(borg).unwrap().hands[0], None);
+        assert!(
+            !activate_module(&mut world, borg, modules[0]),
+            "all modules are disabled"
+        );
+    }
+
+    #[test]
+    fn charge_alerts_follow_tg_thresholds() {
+        assert_eq!(charge_alert(false, 0.0, 0.0), Some(("no_cell", 0)));
+        assert_eq!(charge_alert(true, 80.0, 100.0), None);
+        assert_eq!(charge_alert(true, 75.0, 100.0), None);
+        assert_eq!(charge_alert(true, 60.0, 100.0), Some(("low_cell", 1)));
+        assert_eq!(charge_alert(true, 30.0, 100.0), Some(("low_cell", 2)));
+        assert_eq!(charge_alert(true, 1.0, 100.0), Some(("low_cell", 3)));
+        assert_eq!(charge_alert(true, 0.5, 100.0), Some(("empty_cell", 0)));
+    }
+
+    #[test]
+    fn the_headlamp_lights_only_when_it_can() {
+        let mut world = World::new();
+        let borg = test_borg(&mut world);
+        world
+            .entity_mut(borg)
+            .insert((Headlamp::default(), Stat::Conscious));
+        toggle_headlamp(&mut world, borg, false);
+        assert!(world.get::<Headlamp>(borg).unwrap().enabled);
+        let lamp = *world.get::<Headlamp>(borg).unwrap();
+        let light = lamp_light(&lamp, false, false).unwrap();
+        assert_eq!((light.range, light.color), (3.0, [0xFF, 0xFF, 0xFF]));
+        toggle_headlamp(&mut world, borg, false);
+        assert!(!world.get::<Headlamp>(borg).unwrap().enabled, "toggled off");
+        // Low power, a broken lamp: it stays off.
+        world.get_mut::<Cyborg>(borg).unwrap().low_power = true;
+        toggle_headlamp(&mut world, borg, false);
+        assert!(!world.get::<Headlamp>(borg).unwrap().enabled);
+        world.get_mut::<Cyborg>(borg).unwrap().low_power = false;
+        smash_headlamp(&mut world, borg);
+        toggle_headlamp(&mut world, borg, false);
+        assert!(!world.get::<Headlamp>(borg).unwrap().enabled);
+        // Off: no light, unless the AI's doomsday device runs (red, range 1).
+        let off = Headlamp::default();
+        assert_eq!(lamp_light(&off, false, false), None);
+        let doom = lamp_light(&off, true, false).unwrap();
+        assert_eq!((doom.range, doom.color), (1.0, [0xFF, 0, 0]));
+        assert_eq!(lamp_light(&off, true, true), None, "not when dead");
+    }
+
+    #[test]
+    fn the_lamp_drains_the_cell_by_its_intensity() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let borg = test_borg(&mut world);
+        world.entity_mut(borg).insert((
+            Stat::Conscious,
+            Headlamp {
+                enabled: true,
+                ..default()
+            },
+        ));
+        world.get_mut::<Cyborg>(borg).unwrap().charge = 1000.0;
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(1));
+        world.run_system_once(cell_drain).unwrap();
+        let charge = world.get::<Cyborg>(borg).unwrap().charge;
+        assert!((charge - 985.0).abs() < 1e-6, "5 W x 3: {charge}");
     }
 
     #[test]

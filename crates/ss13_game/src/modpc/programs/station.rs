@@ -703,7 +703,7 @@ pub fn parse(action: &str, params: &UiParams) -> Option<Result<StationAct, UiRej
     if let Some(act) = crate::science::scipaper::parse(action, params) {
         return Some(act.map(StationAct::Paper));
     }
-    if let Some(act) = super::robotact::parse(action) {
+    if let Some(act) = super::robotact::parse(action, params) {
         return Some(Ok(StationAct::Robotact(act)));
     }
     if let Some(act) = super::contractor::parse(action, params) {

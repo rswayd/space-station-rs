@@ -15,7 +15,7 @@
 //!   mob on the station levels is dusted, the world is told, the station counts as nuked and the
 //!   round ends.
 // shortcut: no cinematic, ghost notification,
-// red circuit floors (`add_nuke_threat`), cyborg doom lamps, pinpointer tracking or countdown
+// red circuit floors (`add_nuke_threat`), pinpointer tracking or countdown
 // maptext; mobs inside closets or other containers (no tile) are not dusted.
 
 use bevy::ecs::message::MessageCursor;

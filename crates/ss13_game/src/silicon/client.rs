@@ -710,7 +710,10 @@ impl ClientUi for RoboticsConsoleUi {
                 Children [ Text("No cyborg units detected within access parameters") ]
             }))]
         } else {
-            data.cyborgs.iter().map(cyborg_section).collect()
+            data.cyborgs
+                .iter()
+                .map(|borg| cyborg_section(borg, data.can_hack, data.can_detonate))
+                .collect()
         };
         bsn! {
             @WindowContent
@@ -742,18 +745,40 @@ pub fn cyborg_charge(charge: Option<u32>) -> (UiColor, String) {
     }
 }
 
-fn cyborg_section(borg: &RoboticsCyborg) -> Box<dyn SceneList> {
+fn cyborg_section(borg: &RoboticsCyborg, can_hack: bool, can_detonate: bool) -> Box<dyn SceneList> {
     let (icon, label, color) = if borg.locked_down {
         ("unlock", "Release", UiColor::Good)
     } else {
         ("lock", "Lockdown", UiColor::Default)
     };
     let params = ActParams(vec![("ref".to_owned(), borg.borg_ref.clone())]);
-    let buttons: Box<dyn SceneList> = Box::new(EntityScene(bsn! {
+    let (hack_params, detonate_params) = (params.clone(), params.clone());
+    let mut list: Vec<Box<dyn SceneList>> = Vec::new();
+    if can_hack && !borg.emagged {
+        list.push(Box::new(EntityScene(bsn! {
+            @ss13_ui_kit::Button { @icon: "terminal", @content: "Hack" }
+            ss13_ui_kit::Button { color: UiColor::Bad }
+            Act({MAGBOT.to_owned()})
+            hack_params
+        })));
+    }
+    list.push(Box::new(EntityScene(bsn! {
         @ss13_ui_kit::Button { @icon: icon, @content: label }
         ss13_ui_kit::Button { color: color }
         Act({STOPBOT.to_owned()})
         params
+    })));
+    if can_detonate {
+        list.push(Box::new(EntityScene(bsn! {
+            @ss13_ui_kit::Button { @icon: "bomb", @content: "Detonate" }
+            ss13_ui_kit::Button { color: UiColor::Bad }
+            Act({KILLBOT.to_owned()})
+            detonate_params
+        })));
+    }
+    let buttons: Box<dyn SceneList> = Box::new(EntityScene(bsn! {
+        Node { column_gap: px(4) }
+        Children [ {list} ]
     }));
     let (status_color, status) = cyborg_status(borg);
     let (charge_color, charge) = cyborg_charge(borg.charge);

@@ -881,6 +881,10 @@ fn item_interaction(world: &mut World, ctx: &ClickCtx) -> bool {
 
 /// `eat_lights(food, eater)`: every light of `food` goes out; true when one did.
 pub fn eat_lights(world: &mut World, eater: Entity, food: Entity) -> bool {
+    // `COMSIG_LIGHT_EATER_ACT`: a cyborg's headlamp is smashed instead.
+    if crate::silicon::cyborg::on_light_eater(world, food) {
+        return false;
+    }
     let mut ate = false;
     // `/obj/machinery/light/on_light_eater`: the tube breaks.
     if world.get::<crate::power::LightFixture>(food).is_some() {

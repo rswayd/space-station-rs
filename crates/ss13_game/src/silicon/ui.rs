@@ -181,15 +181,22 @@ pub struct RoboticsCyborg {
     pub borg_ref: String,
 }
 
-/// `ui_data`: `cyborgs` (tg's `can_hack`, `can_detonate` and `drones` are not sent: no malf
-/// AI, no drones here).
+/// `ui_data`: `cyborgs`, `can_hack` and `can_detonate` (tg's `drones` are not sent).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoboticsConsoleData {
     pub cyborgs: Vec<RoboticsCyborg>,
+    /// A malfunctioning AI (`hack_software`): its cyborgs not emagged have "Hack".
+    pub can_hack: bool,
+    /// A malfunctioning AI (`malf_picker`): its cyborgs have "Detonate".
+    pub can_detonate: bool,
 }
 
 /// `act('stopbot', { ref })`.
 pub const STOPBOT: &str = "stopbot";
+/// `act('killbot', { ref })`.
+pub const KILLBOT: &str = "killbot";
+/// `act('magbot', { ref })`.
+pub const MAGBOT: &str = "magbot";
 
 /// tg `AiRestorer`: the AI system integrity restorer (`/obj/machinery/computer/aifixer`).
 pub struct AiRestorerUi;
