@@ -1,5 +1,6 @@
 //! Smaller mining devices (server), after tg `code/modules/mining/equipment/`: the lazarus
-//! injector (`lazarus_injector.dm`) and the vent pointer (`vent_pointer.dm`).
+//! injector (`lazarus_injector.dm`), the vent pointer (`vent_pointer.dm`) and the Kheiral cuffs
+//! (`kheiral_cuffs.dm`).
 //!
 //! - A loaded injector used on a dead basic mob of organic sentience (`SENTIENCE_ORGANIC`: not
 //!   megafauna, bots or humanoids) revives it fully (`revive(HEAL_ALL)`), adds the neutral
@@ -12,7 +13,14 @@
 //!   0.2 s, `SSfastprocess`) it locks onto the nearest ore vent on its level that is neither
 //!   discovered nor tapped (keeping its last one when there is none) and points at it: "direct"
 //!   within 8 tiles, close up to 12, medium from 14 to 20, far beyond.
-// shortcut: no wormhole jaunter, grappling gun or kheiral cuffs yet.
+//! - Kheiral cuffs on the wrist (the gloves slot, or pinned to the worn jumpsuit) click shut
+//!   (`handcuffs.ogg`) and, off the station's levels, become a GPS signal
+//!   "*<ID name>'s Kheiral Link" ("gps activated"); back on the station or off the wrist the
+//!   signal goes ("gps de-activated"). Examined, they tell the signal is on.
+// shortcut: no wormhole jaunter or grappling gun yet; the cuffs have no emissive glow and their
+// multi-level suit sensors (`TRAIT_MULTIZ_SUIT_SENSORS`) belong to the crew monitor
+// (`crate::clothing::sensors`); the wrist and level are checked twice a second instead of on
+// `equipped`/`dropped`/`COMSIG_MOVABLE_Z_CHANGED`.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -48,6 +56,17 @@ const VENT_MINIMUM_RANGE: f64 = 8.0;
 const VENT_CLOSE_RANGE: i32 = 12;
 const VENT_MEDIUM_RANGE: i32 = 20;
 
+const KHEIRAL_CUFFS: &str = "/obj/item/clothing/accessory/kheiral_cuffs";
+const CUFFS_SOUND: &str = "sound/items/weapons/handcuffs.ogg";
+const CUFFS_SECS: f64 = 0.5;
+
+/// Kheiral cuffs: `on_wrist` and `gps_enabled`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KheiralCuffs {
+    pub on_wrist: bool,
+    pub gps_enabled: bool,
+}
+
 /// A vent pointer's `active` and `target`.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VentPointer {
@@ -64,6 +83,7 @@ impl Plugin for DevicesPlugin {
             (
                 injector_emps.in_set(crate::emp::EmpSystems::Effects),
                 tick_vent_pointers.run_if(any_with_component::<VentPointer>),
+                tick_kheiral_cuffs.run_if(any_with_component::<KheiralCuffs>),
             ),
         );
     }
@@ -86,6 +106,14 @@ fn on_item_added(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Comm
         commands
             .entity(add.entity)
             .insert_if_new(VentPointer::default());
+    }
+    if items
+        .get(add.entity)
+        .is_ok_and(|i| is_under(&i.path, KHEIRAL_CUFFS))
+    {
+        commands
+            .entity(add.entity)
+            .insert_if_new(KheiralCuffs::default());
     }
 }
 
@@ -270,6 +298,79 @@ fn tick_vent_pointers(world: &mut World, mut next: Local<f64>) {
     }
 }
 
+/// Who wears `cuffs` on the wrist: in the gloves slot, or pinned to the worn jumpsuit.
+fn wrist_of(world: &World, cuffs: Entity) -> Option<Entity> {
+    use crate::inventory::{CarriedBy, Inventory};
+    if let Some(&CarriedBy(mob)) = world.get::<CarriedBy>(cuffs) {
+        return world
+            .get::<Inventory>(mob)
+            .is_some_and(|i| i.gloves == Some(cuffs))
+            .then_some(mob);
+    }
+    let suit = world
+        .get::<crate::clothing::accessories::AccessoryOf>(cuffs)?
+        .0;
+    let &CarriedBy(mob) = world.get::<CarriedBy>(suit)?;
+    world
+        .get::<Inventory>(mob)
+        .is_some_and(|i| i.uniform == Some(suit))
+        .then_some(mob)
+}
+
+/// `equipped`/`dropped` and `check_z` of the cuffs: the click, then
+/// `connect_kheiral_network`/`remove_kheiral_network`.
+/// Cost: twice a second, one pass over the cuffs (a handful).
+fn tick_kheiral_cuffs(world: &mut World, mut next: Local<f64>) {
+    let now = crate::tools::now(world);
+    if now < *next {
+        return;
+    }
+    *next = now + CUFFS_SECS;
+    let all: Vec<(Entity, KheiralCuffs)> = world
+        .query::<(Entity, &KheiralCuffs)>()
+        .iter(world)
+        .map(|(e, c)| (e, *c))
+        .collect();
+    let station = crate::events::controller::station_levels(world);
+    for (cuffs, state) in all {
+        let wearer = wrist_of(world, cuffs);
+        let pos = crate::explosions::turf_of(world, cuffs);
+        let far = pos.is_some_and(|p| !station.contains(&p.z));
+        let mut new = state;
+        new.on_wrist = wearer.is_some();
+        if new.on_wrist != state.on_wrist
+            && let Some(pos) = pos
+        {
+            playsound(world, PlaySound::new(pos, CUFFS_SOUND, 30.0, true));
+        }
+        let want_gps = new.on_wrist && far;
+        if want_gps && !state.gps_enabled {
+            let mob = wearer.expect("on the wrist");
+            let name =
+                crate::clothing::cover::id_name(world, mob).unwrap_or_else(|| "Unknown".to_owned());
+            world
+                .entity_mut(cuffs)
+                .insert(crate::devices::gps::Gps::fixed(&format!(
+                    "*{name}'s Kheiral Link"
+                )));
+            crate::balloon::balloon_alert(world, mob, cuffs, "gps activated");
+            new.gps_enabled = true;
+        } else if !want_gps && state.gps_enabled {
+            world.entity_mut(cuffs).remove::<crate::devices::gps::Gps>();
+            // The balloon goes to whoever still has them (`remove_kheiral_network(loc)`).
+            let holder =
+                wearer.or_else(|| world.get::<crate::inventory::CarriedBy>(cuffs).map(|c| c.0));
+            if let Some(mob) = holder {
+                crate::balloon::balloon_alert(world, mob, cuffs, "gps de-activated");
+            }
+            new.gps_enabled = false;
+        }
+        if new != state {
+            world.entity_mut(cuffs).insert(new);
+        }
+    }
+}
+
 /// `lazarus_injector/emp_act`.
 fn injector_emps(world: &mut World, mut cursor: Local<MessageCursor<crate::emp::EmpAct>>) {
     for ev in crate::emp::emp_acts(world, &mut cursor) {
@@ -284,6 +385,12 @@ fn injector_emps(world: &mut World, mut cursor: Local<MessageCursor<crate::emp::
 
 /// `lazarus_injector/examine`; the vent pointer's `pinpointer/examine`.
 pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<Line>) {
+    if world
+        .get::<KheiralCuffs>(target)
+        .is_some_and(|c| c.gps_enabled)
+    {
+        lines.push((Span::Notice, "The cuff's GPS signal is on.".to_owned()));
+    }
     if let Some(&VentPointer {
         target: Some(vent), ..
     }) = world.get::<VentPointer>(target)
