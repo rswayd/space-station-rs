@@ -439,6 +439,26 @@ pub(crate) fn on_tile_pos_insert(mut world: DeferredWorld, ctx: HookContext) {
     world
         .resource_mut::<SpatialIndex>()
         .insert(ctx.entity, pos, dense, border);
+    // Not a spawn: BYOND calls `Entered` on a `forceMove`, not on `new` (`mapload` included).
+    let spawned_now = world
+        .entities()
+        .entity_get_spawn_or_despawn_tick(ctx.entity)
+        == Some(world.read_change_tick());
+    let Some(mut relocations) = world.get_resource_mut::<Relocations>() else {
+        return;
+    };
+    if relocations.stepping == Some(ctx.entity) {
+        return;
+    }
+    let from = relocations.take(ctx.entity);
+    if from.is_none() && spawned_now {
+        return;
+    }
+    world.write_message(Relocated {
+        entity: ctx.entity,
+        from,
+        to: pos,
+    });
 }
 
 /// Runs on replace, remove and despawn, with the old value still readable.
@@ -447,6 +467,46 @@ pub(crate) fn on_tile_pos_discard(mut world: DeferredWorld, ctx: HookContext) {
         .get::<TilePos>(ctx.entity)
         .expect("discard hook runs before the component is dropped");
     world.resource_mut::<SpatialIndex>().remove(ctx.entity, pos);
+    if let Some(mut relocations) = world.get_resource_mut::<Relocations>()
+        && relocations.stepping != Some(ctx.entity)
+    {
+        relocations.leaving.push((ctx.entity, pos));
+    }
+}
+
+/// After the discard hook of a removal or despawn: no insert follows, nothing to pair.
+pub(crate) fn on_tile_pos_remove(mut world: DeferredWorld, ctx: HookContext) {
+    if let Some(mut relocations) = world.get_resource_mut::<Relocations>() {
+        relocations.take(ctx.entity);
+    }
+}
+
+/// An entity put on a tile other than by a step: `TilePos` replaced (a teleport, a throw
+/// landing) or given back (dropped from a hand, out of a locker); BYOND's `Entered`/`Exited` of
+/// a `forceMove`. Not written for a spawn, nor for a step, which writes
+/// [`Moved`](crate::Moved). Server only ([`crate::WorldPlugin`]).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Relocated {
+    pub entity: Entity,
+    /// The tile it left, when it had one just before.
+    pub from: Option<TilePos>,
+    pub to: TilePos,
+}
+
+/// Pairs the discard and insert hooks of one `TilePos` replace into a [`Relocated`].
+#[derive(Resource, Default)]
+pub(crate) struct Relocations {
+    /// Discarded positions whose insert has not run yet: at most a few at once.
+    leaving: Vec<(Entity, TilePos)>,
+    /// The entity a step is moving: its replace is a [`Moved`](crate::Moved), not a relocation.
+    pub(crate) stepping: Option<Entity>,
+}
+
+impl Relocations {
+    fn take(&mut self, entity: Entity) -> Option<TilePos> {
+        let at = self.leaving.iter().position(|&(e, _)| e == entity)?;
+        Some(self.leaving.swap_remove(at).1)
+    }
 }
 
 pub(crate) fn on_density_insert(world: DeferredWorld, ctx: HookContext) {

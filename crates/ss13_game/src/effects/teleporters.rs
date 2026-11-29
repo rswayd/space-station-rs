@@ -30,7 +30,7 @@ use ss13_mapload::triggers::{
 };
 use ss13_shared::TilePos;
 use ss13_shared::chat::Span;
-use ss13_world::{Bumped, Moved, SpatialIndex};
+use ss13_world::{Bumped, Moved, Relocated, SpatialIndex};
 
 use crate::health::Health;
 use crate::obj_damage::is_under;
@@ -135,14 +135,24 @@ fn rand_between(world: &mut World, a: f32, b: f32) -> f32 {
 }
 
 /// `on_entered` of the step triggers for every step.
-pub(super) fn step_on_triggers(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
-    let moved: Vec<Moved> = cursor
+pub(super) fn step_on_triggers(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<Moved>>,
+    mut relocated: Local<MessageCursor<Relocated>>,
+) {
+    // A step or a `forceMove` (`Entered` either way).
+    let arrived: Vec<(Entity, TilePos)> = cursor
         .read(world.resource::<Messages<Moved>>())
-        .copied()
+        .map(|m| (m.entity, m.to))
+        .chain(
+            relocated
+                .read(world.resource::<Messages<Relocated>>())
+                .map(|r| (r.entity, r.to)),
+        )
         .collect();
-    for m in moved {
-        for trigger in on_tile_under(world, m.to, STEP_TRIGGER_ROOT) {
-            entered(world, trigger, m.entity);
+    for (who, to) in arrived {
+        for trigger in on_tile_under(world, to, STEP_TRIGGER_ROOT) {
+            entered(world, trigger, who);
         }
     }
 }

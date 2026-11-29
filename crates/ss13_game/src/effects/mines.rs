@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use ss13_mapload::{DmItem, DmObj, DmTrigger, EmbedData, ProjectileData};
 use ss13_shared::chat::Span;
 use ss13_shared::{Dir, TilePos};
-use ss13_world::{Border, Moved};
+use ss13_world::{Border, Moved, Relocated};
 
 use crate::health::Health;
 use crate::obj_damage::is_under;
@@ -250,19 +250,57 @@ fn border_dir(world: &World, who: Entity) -> Option<u8> {
 }
 
 /// `on_entered` and `on_exited` of the mines for every step.
-pub(super) fn step_on_mines(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
+pub(super) fn step_on_mines(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<Moved>>,
+    mut relocated: Local<MessageCursor<Relocated>>,
+) {
     let moved: Vec<Moved> = cursor
         .read(world.resource::<Messages<Moved>>())
         .copied()
         .collect();
     for m in moved {
         for mine in mines_on(world, m.from) {
-            exited(world, mine, m.entity, m.dir);
+            exited(world, mine, m.entity, Some(m.dir));
         }
         for mine in mines_on(world, m.to) {
-            entered(world, mine, m.entity, m.dir);
+            entered(world, mine, m.entity, Some(m.dir));
         }
     }
+    // `forceMove`: `Exited` without a direction, `Entered` from `old_loc`.
+    let relocated: Vec<Relocated> = relocated
+        .read(world.resource::<Messages<Relocated>>())
+        .copied()
+        .collect();
+    for r in relocated {
+        if let Some(from) = r.from {
+            for mine in mines_on(world, from) {
+                exited(world, mine, r.entity, None);
+            }
+        }
+        let dir = r.from.and_then(|from| get_dir(from, r.to));
+        for mine in mines_on(world, r.to) {
+            entered(world, mine, r.entity, dir);
+        }
+    }
+}
+
+/// BYOND `get_dir` between two tiles of one z-level; `None` for the same tile or another level.
+fn get_dir(from: TilePos, to: TilePos) -> Option<Dir> {
+    if from.z != to.z {
+        return None;
+    }
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let bits = match dy.signum() {
+        1 => Dir::North as u8,
+        -1 => Dir::South as u8,
+        _ => 0,
+    } | match dx.signum() {
+        1 => Dir::East as u8,
+        -1 => Dir::West as u8,
+        _ => 0,
+    };
+    Dir::from_bits(bits)
 }
 
 fn click(world: &mut World, pos: TilePos) {
@@ -275,7 +313,7 @@ fn click(world: &mut World, pos: TilePos) {
 
 /// `on_entered`: the first one on the plate presses it; a border object facing the way it
 /// came passes over it and sets it off once its move is done.
-fn entered(world: &mut World, mine: Entity, who: Entity, dir: Dir) {
+fn entered(world: &mut World, mine: Entity, who: Entity, dir: Option<Dir>) {
     if world.get_entity(mine).is_err() || plate(world, mine).is_some() {
         return;
     }
@@ -286,7 +324,7 @@ fn entered(world: &mut World, mine: Entity, who: Entity, dir: Dir) {
         return;
     };
     let border = border_dir(world, who);
-    if border.is_some_and(|d| d != dir as u8) {
+    if border.is_some_and(|d| Some(d) != dir.map(|d| d as u8)) {
         // It did not actually touch the mine.
         return;
     }
@@ -300,7 +338,7 @@ fn entered(world: &mut World, mine: Entity, who: Entity, dir: Dir) {
 
 /// `on_exited`: the one on the plate (or anyone, if nobody pressed it) stepping off sets it off;
 /// a border object leaving with its back to the move passed over it.
-fn exited(world: &mut World, mine: Entity, who: Entity, dir: Dir) {
+fn exited(world: &mut World, mine: Entity, who: Entity, dir: Option<Dir>) {
     if world.get_entity(mine).is_err() {
         return;
     }
@@ -313,7 +351,7 @@ fn exited(world: &mut World, mine: Entity, who: Entity, dir: Dir) {
         && let Some(facing) = border_dir(world, who)
     {
         // `gone.dir == REVERSE_DIR(direction)`.
-        if facing == dir.reverse() as u8
+        if dir.is_some_and(|d| facing == d.reverse() as u8)
             && let Some(&pos) = world.get::<TilePos>(mine)
         {
             click(world, pos);

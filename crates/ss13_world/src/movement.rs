@@ -313,9 +313,11 @@ fn step(world: &mut World, entity: Entity, dir: Dir, diagonal: bool) -> bool {
         return false;
     }
     // Replaces through the component hooks, which move the entity in the index.
+    set_stepping(world, Some(entity));
     world
         .modify_component(entity, |pos: &mut TilePos| *pos = to)
         .ok();
+    set_stepping(world, None);
     world.write_message(Moved {
         entity,
         from,
@@ -323,6 +325,12 @@ fn step(world: &mut World, entity: Entity, dir: Dir, diagonal: bool) -> bool {
         dir,
     });
     true
+}
+
+fn set_stepping(world: &mut World, entity: Option<Entity>) {
+    if let Some(mut r) = world.get_resource_mut::<crate::index::Relocations>() {
+        r.stepping = entity;
+    }
 }
 
 /// Turns only entities that already have `Facing`: things without it (e.g. pushed crates

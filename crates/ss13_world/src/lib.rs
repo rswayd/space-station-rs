@@ -7,7 +7,7 @@ pub mod index;
 pub mod map_init;
 pub mod movement;
 
-pub use index::{CHUNK_SIZE, ChunkPos, LevelError, SpatialIndex};
+pub use index::{CHUNK_SIZE, ChunkPos, LevelError, Relocated, SpatialIndex};
 pub use map_init::{
     MapInit, MapInitLate, MapInitPass, Mapped, begin_map_init, map_init_open, run_map_init,
 };
@@ -39,8 +39,10 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(SpatialIndexPlugin)
+            .init_resource::<index::Relocations>()
             .add_message::<MoveRequest>()
             .add_message::<Moved>()
+            .add_message::<Relocated>()
             .add_message::<Bumped>()
             // After the station loaded (`PreStartup`) and the data loaders ran (`Startup`).
             .add_systems(PostStartup, run_map_init)
@@ -66,6 +68,7 @@ impl Plugin for SpatialIndexPlugin {
             .register_component_hooks::<TilePos>()
             .try_on_insert(index::on_tile_pos_insert)
             .and_then(|h| h.try_on_discard(index::on_tile_pos_discard))
+            .and_then(|h| h.try_on_remove(index::on_tile_pos_remove))
             .expect("TilePos hooks are owned by ss13_world");
     }
 }
@@ -380,6 +383,56 @@ mod tests {
         assert_eq!(ChunkPos::of(TilePos::new(17, 17, 1)), top_right);
         assert_eq!(index.in_chunk(top_right).collect::<Vec<_>>(), [far]);
         assert_eq!(index.in_chunk(ChunkPos { x: 2, y: 0, z: 1 }).count(), 0);
+    }
+
+    #[derive(Resource, Default)]
+    struct RelocatedLog(Vec<Relocated>);
+
+    fn log_relocated(mut reader: MessageReader<Relocated>, mut log: ResMut<RelocatedLog>) {
+        log.0.extend(reader.read());
+    }
+
+    #[test]
+    fn relocations_are_reported_but_spawns_and_steps_are_not() {
+        let mut app = app();
+        app.init_resource::<RelocatedLog>()
+            .add_systems(Last, log_relocated);
+        let relocated = |app: &mut App| {
+            app.update();
+            std::mem::take(&mut app.world_mut().resource_mut::<RelocatedLog>().0)
+        };
+        let m = mover(&mut app, 5, 5, 0.0);
+        assert_eq!(relocated(&mut app), [], "a spawn");
+        app.world_mut().write_message(MoveRequest {
+            entity: m,
+            dir: Dir::East,
+        });
+        assert_eq!(relocated(&mut app), [], "a step");
+        let at = |x| TilePos::new(x, 5, 1);
+        app.world_mut().entity_mut(m).insert(at(10));
+        assert_eq!(
+            relocated(&mut app),
+            [Relocated {
+                entity: m,
+                from: Some(at(6)),
+                to: at(10)
+            }],
+            "a teleport"
+        );
+        app.world_mut().entity_mut(m).remove::<TilePos>();
+        assert_eq!(relocated(&mut app), [], "picked up");
+        app.world_mut().entity_mut(m).insert(at(3));
+        assert_eq!(
+            relocated(&mut app),
+            [Relocated {
+                entity: m,
+                from: None,
+                to: at(3)
+            }],
+            "dropped"
+        );
+        app.world_mut().despawn(m);
+        assert_eq!(relocated(&mut app), []);
     }
 
     #[test]

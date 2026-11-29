@@ -150,6 +150,18 @@ fn stepping_off_the_pressed_plate_sets_it_off() {
 }
 
 #[test]
+fn a_teleport_onto_the_mine_presses_its_plate() {
+    let mut app = fixture("teleport_on");
+    let at = TilePos::new(3, 1, 1);
+    let mine = mine_at(&app, at).expect("the mapped mine");
+    let w = walker(&mut app, TilePos::new(7, 3, 1));
+    app.update();
+    app.world_mut().entity_mut(w).insert(at);
+    app.update();
+    assert_eq!(app.world().get::<MinePlate>(mine), Some(&MinePlate(w)));
+}
+
+#[test]
 fn a_window_pane_facing_its_move_passes_over_and_sets_it_off() {
     let mut app = fixture("border");
     let at = TilePos::new(3, 3, 1);
