@@ -12,8 +12,10 @@
 //! - `printBeacon` (500 from the cargo budget, every 10 s) prints a beacon linked to the console;
 //!   a beacon used on a console links to it (unlinking the old pair). A beacon is usable on a
 //!   tile or in someone's hands, not inside a bag.
-// shortcut: no bluespace pod disk, beacon overlays and sounds, alt-click
-// unlinking, silicon access or `special_pod` packs; goodies are refused even when emagged.
+//! - The beacon's lights (linked, ready, launch) and beeps follow `update_status`; alt-click
+//!   unlinks it. The bluespace pod disk goes inside; BandaStation's packs all fly the
+//!   teleporter (`special_pod`), so it changes no delivery.
+// shortcut: goodies are refused even when emagged (tg ships them in the pod without a crate).
 
 use std::sync::Arc;
 
@@ -63,6 +65,9 @@ pub struct ExpressConsole {
     pub using_beacon: bool,
     /// `contraband`: the emag or a board set to the broad spectrum.
     pub contraband: bool,
+    /// `pod_type` is the bluespace pod (the disk is inside). Every BandaStation pack has the
+    /// teleporter as its `special_pod`, so deliveries look the same.
+    pub bluespace_pod: bool,
     pub emagged: bool,
     next_order: f64,
     next_print: f64,
@@ -76,10 +81,161 @@ pub struct ExpressConsole {
     print_left: u32,
 }
 
-/// A supply pod beacon's console (`express_console`).
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A supply pod beacon's console (`express_console`) and lights (`ready`, `launched`: until
+/// when).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct PodBeacon {
     pub console: Option<Entity>,
+    pub ready: bool,
+    pub launched_until: Option<f64>,
+}
+
+/// `update_status(consoleStatus)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeaconStatus {
+    Linked,
+    Ready,
+    Launch,
+    Unlink,
+    Unready,
+}
+
+/// `end_launch` after `addtimer(..., 33)`.
+const BEACON_LAUNCH_SECS: f64 = 3.3;
+const BEACON_LINKED_SOUND: &str = "sound/machines/beep/twobeep.ogg";
+const BEACON_LAUNCH_SOUNDS: [&str; 2] = [
+    "sound/machines/beep/triple_beep.ogg",
+    "sound/machines/warning-buzzer.ogg",
+];
+const BEACON_UNLINK_SOUND: &str = "sound/machines/synth/synth_no.ogg";
+const BLUESPACE_POD_DISK: &str = "/obj/item/disk/cargo/bluespace_pod";
+
+fn beacon_sound(world: &mut World, beacon: Entity, sound: &str) {
+    if let Some(pos) = beacon_tile(world, beacon) {
+        crate::sound::playsound(world, crate::sound::PlaySound::new(pos, sound, 50.0, false));
+    }
+}
+
+/// `supplypod_beacon/update_status` and `update_overlays`: launched green, ready yellow, linked
+/// orange.
+pub fn update_status(world: &mut World, beacon: Entity, status: Option<BeaconStatus>) {
+    let Some(mut state) = world.get::<PodBeacon>(beacon).copied() else {
+        return;
+    };
+    match status {
+        Some(BeaconStatus::Linked) => beacon_sound(world, beacon, BEACON_LINKED_SOUND),
+        Some(BeaconStatus::Ready) => state.ready = true,
+        Some(BeaconStatus::Launch) => {
+            state.launched_until = Some(now(world) + BEACON_LAUNCH_SECS);
+            for sound in BEACON_LAUNCH_SOUNDS {
+                beacon_sound(world, beacon, sound);
+            }
+        }
+        Some(BeaconStatus::Unlink) => beacon_sound(world, beacon, BEACON_UNLINK_SOUND),
+        Some(BeaconStatus::Unready) => state.ready = false,
+        None => {}
+    }
+    world.entity_mut(beacon).insert(state);
+    let light = if state.launched_until.is_some() {
+        Some("sp_green")
+    } else if state.ready {
+        Some("sp_yellow")
+    } else if state.console.is_some() {
+        Some("sp_orange")
+    } else {
+        None
+    };
+    let icon = world
+        .get::<ss13_mapload::DmAtom>(beacon)
+        .map(|a| a.icon.clone())
+        .unwrap_or_default();
+    let overlay = light.and_then(|state| {
+        world
+            .get_resource::<ss13_mapload::IconIndex>()?
+            .get(&icon, state)
+    });
+    if let Some(mut look) = world.get_mut::<ss13_shared::Appearance>(beacon) {
+        let overlays: Vec<ss13_shared::Overlay> =
+            overlay.into_iter().map(ss13_shared::Overlay::new).collect();
+        if look.overlays != overlays {
+            look.overlays = overlays;
+        }
+    }
+}
+
+/// `supplypod_beacon/unlink_console`.
+pub fn unlink_console(world: &mut World, beacon: Entity) {
+    let console = world.get::<PodBeacon>(beacon).and_then(|b| b.console);
+    if let Some(console) = console
+        && let Some(mut c) = world.get_mut::<ExpressConsole>(console)
+        && c.beacon == Some(beacon)
+    {
+        c.beacon = None;
+    }
+    if let Some(mut b) = world.get_mut::<PodBeacon>(beacon) {
+        b.console = None;
+    }
+    update_status(world, beacon, Some(BeaconStatus::Unlink));
+    update_status(world, beacon, Some(BeaconStatus::Unready));
+}
+
+/// `supplypod_beacon/click_alt`: unlinks it.
+fn beacon_alt_clicks(world: &mut World, mut cursor: Local<MessageCursor<crate::click::AltClick>>) {
+    let clicks: Vec<crate::click::AltClick> = cursor
+        .read(world.resource::<Messages<crate::click::AltClick>>())
+        .copied()
+        .collect();
+    for click in clicks {
+        if click.loot_only || click.secondary || !click.reach {
+            continue;
+        }
+        let Some(beacon) = world.get::<PodBeacon>(click.target).copied() else {
+            continue;
+        };
+        if beacon.console.is_none() {
+            tell(
+                world,
+                click.client,
+                Span::Warning,
+                "There is no linked console.",
+            );
+            continue;
+        }
+        unlink_console(world, click.target);
+    }
+}
+
+/// The launch light goes out (`end_launch`).
+fn beacon_lights(world: &mut World) {
+    let t = now(world);
+    let mut q = world.query::<(Entity, &PodBeacon)>();
+    let done: Vec<Entity> = q
+        .iter(world)
+        .filter(|(_, b)| b.launched_until.is_some_and(|u| u <= t))
+        .map(|(e, _)| e)
+        .collect();
+    for beacon in done {
+        if let Some(mut b) = world.get_mut::<PodBeacon>(beacon) {
+            b.launched_until = None;
+        }
+        update_status(world, beacon, None);
+    }
+}
+
+/// `express/Destroy`: its beacon is unlinked.
+fn console_removed(
+    remove: On<Remove<ExpressConsole>>,
+    consoles: Query<&ExpressConsole>,
+    mut commands: Commands,
+) {
+    let Some(beacon) = consoles.get(remove.entity).ok().and_then(|c| c.beacon) else {
+        return;
+    };
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(beacon).is_ok() {
+            unlink_console(world, beacon);
+        }
+    });
 }
 
 /// `printed_beacons` and the emagged landing rolls.
@@ -121,8 +277,11 @@ impl Plugin for ExpressPlugin {
                 (
                     refresh.run_if(any_with_component::<ExpressConsole>),
                     acts.in_set(UiSystems::Handle),
+                    beacon_alt_clicks.run_if(any_with_component::<PodBeacon>),
+                    beacon_lights.run_if(any_with_component::<PodBeacon>),
                 ),
-            );
+            )
+            .add_observer(console_removed);
     }
 }
 
@@ -171,6 +330,7 @@ pub fn setup(world: &mut World, e: Entity) {
         beacon: None,
         using_beacon: false,
         contraband: board.contraband,
+        bluespace_pod: false,
         emagged: board.emagged,
         next_order: 0.0,
         next_print: 0.0,
@@ -358,6 +518,32 @@ pub fn item_interaction(
         tell(world, client, Span::Notice, text);
         return true;
     }
+    if world
+        .get::<ss13_mapload::DmItem>(held)
+        .is_some_and(|i| i.path == BLUESPACE_POD_DISK)
+    {
+        if console.bluespace_pod {
+            crate::balloon::balloon_alert(world, mob, e, "already upgraded!");
+            return true;
+        }
+        crate::storage::put_inside(world, held, e);
+        if let Some(mut inventory) = world.get_mut::<Inventory>(mob) {
+            for hand in inventory.hands.iter_mut() {
+                if *hand == Some(held) {
+                    *hand = None;
+                }
+            }
+        }
+        if let Some(mut c) = world.get_mut::<ExpressConsole>(e) {
+            c.bluespace_pod = true;
+        }
+        let text = format!(
+            "You insert the disk into {}, allowing for advanced supply delivery vehicles.",
+            name_of(world, e)
+        );
+        tell(world, client, Span::Notice, text);
+        return true;
+    }
     if world.get::<PodBeacon>(held).is_some() {
         if world.get::<PodBeacon>(held).and_then(|b| b.console) == Some(e) {
             let text = format!(
@@ -381,9 +567,9 @@ pub fn link(world: &mut World, beacon: Entity, console: Entity) {
     let old_beacon = world.get::<ExpressConsole>(console).and_then(|c| c.beacon);
     if let Some(old) = old_beacon
         && old != beacon
-        && let Some(mut b) = world.get_mut::<PodBeacon>(old)
+        && world.get::<PodBeacon>(old).is_some()
     {
-        b.console = None;
+        unlink_console(world, old);
     }
     let old_console = world.get::<PodBeacon>(beacon).and_then(|b| b.console);
     if let Some(old) = old_console
@@ -391,11 +577,21 @@ pub fn link(world: &mut World, beacon: Entity, console: Entity) {
     {
         c.beacon = None;
     }
+    let state = world.get::<PodBeacon>(beacon).copied().unwrap_or_default();
     world.entity_mut(beacon).insert(PodBeacon {
         console: Some(console),
+        ..state
     });
-    if let Some(mut c) = world.get_mut::<ExpressConsole>(console) {
-        c.beacon = Some(beacon);
+    let using_beacon = match world.get_mut::<ExpressConsole>(console) {
+        Some(mut c) => {
+            c.beacon = Some(beacon);
+            c.using_beacon
+        }
+        None => false,
+    };
+    update_status(world, beacon, Some(BeaconStatus::Linked));
+    if using_beacon {
+        update_status(world, beacon, Some(BeaconStatus::Ready));
     }
 }
 
@@ -561,9 +757,11 @@ fn add(world: &mut World, console: Entity, actor: Entity, id: &str) {
         return;
     }
     let landing = if state.using_beacon {
-        let Some(pos) = state.beacon.and_then(|b| beacon_tile(world, b)) else {
+        let Some((beacon, pos)) = state.beacon.and_then(|b| Some((b, beacon_tile(world, b)?)))
+        else {
             return;
         };
+        update_status(world, beacon, Some(BeaconStatus::Launch));
         pos
     } else {
         let area = crate::shuttle::area_named(world, LANDING_ZONE).or_else(|| {
@@ -615,10 +813,16 @@ fn acts(world: &mut World, mut cursor: Local<MessageCursor<UiActed<CargoExpressU
                 if let Some(mut c) = world.get_mut::<ExpressConsole>(console) {
                     c.using_beacon = false;
                 }
+                if let Some(beacon) = state.beacon {
+                    update_status(world, beacon, Some(BeaconStatus::Unready));
+                }
             }
             ExpressAct::LzBeacon => {
                 if let Some(mut c) = world.get_mut::<ExpressConsole>(console) {
                     c.using_beacon = true;
+                }
+                if let Some(beacon) = state.beacon {
+                    update_status(world, beacon, Some(BeaconStatus::Ready));
                 }
             }
             ExpressAct::PrintBeacon => print_beacon(world, console),
@@ -675,6 +879,7 @@ mod tests {
             beacon: None,
             using_beacon: false,
             contraband: false,
+            bluespace_pod: false,
             emagged: false,
             next_order: 0.0,
             next_print: 0.0,
