@@ -135,20 +135,25 @@ fn drags(
     mut limits: Local<EntityHashMap<(u64, u32)>>,
 ) {
     let second = world.resource::<Time>().elapsed_secs_f64() as u64;
-    let drags: Vec<(Entity, DragEnd, DragEnd)> = intents
+    let drags: Vec<(Entity, DragEnd, DragEnd, Option<[i8; 2]>)> = intents
         .read(world.resource::<Messages<IntentReceived>>())
         .filter_map(|i| match i.intent {
-            ClientIntent::Drag { from, to, .. } => Some((i.client, from, to)),
+            ClientIntent::Drag {
+                from,
+                to,
+                modifiers,
+                ..
+            } => Some((i.client, from, to, modifiers.pixel)),
             _ => None,
         })
         .collect();
     limits.retain(|_, (s, _)| *s == second);
-    for (client, from, to) in drags {
+    for (client, from, to, pixel) in drags {
         let (s, count) = limits.entry(client).or_insert((second, 0));
         *s = second;
         *count += 1;
         if *count <= SECOND_CLICK_LIMIT {
-            drag(world, client, from, to);
+            drag(world, client, from, to, pixel);
         }
     }
 }
@@ -195,7 +200,9 @@ fn resolve(world: &World, client: Entity, mob: Entity, end: DragEnd) -> Option<E
     }
 }
 
-fn drag(world: &mut World, client: Entity, from: DragEnd, to: DragEnd) {
+/// `pixel`: where on the drop target's tile the drag ended (untrusted, clamped to the tile).
+fn drag(world: &mut World, client: Entity, from: DragEnd, to: DragEnd, pixel: Option<[i8; 2]>) {
+    let pixel = pixel.map(|p| p.map(|v| v.clamp(-16, 16)));
     let Some(mob) = dragger(world, client) else {
         return;
     };
@@ -269,7 +276,7 @@ fn drag(world: &mut World, client: Entity, from: DragEnd, to: DragEnd) {
     }
     // 2. `COMSIG_MOUSEDROPPED_ONTO` of the target: climbing onto a table or rack.
     if let (End::World(over), End::World(_)) = (to, from)
-        && crate::tables::mousedropped_onto(world, actor, over, dragged)
+        && crate::tables::mousedropped_onto(world, actor, over, dragged, pixel)
     {
         return;
     }

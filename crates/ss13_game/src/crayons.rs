@@ -1194,8 +1194,12 @@ fn paint_obj(
         return;
     }
     let art = world.get::<CrayonArt>(target).map(|a| a.drawing.clone());
-    // `ALLOW_DARK_PAINTS_1` is set on crayon decals only.
-    if paints && right && is_dark(crayon.color) && art.is_none() {
+    // `ALLOW_DARK_PAINTS_1`: crayon decals and windows.
+    let dark_allowed = art.is_some()
+        || world
+            .get::<DmObj>(target)
+            .is_some_and(|o| is_under(&o.path, crate::obj_damage::WINDOW));
+    if paints && right && is_dark(crayon.color) && !dark_allowed {
         tell(
             world,
             client,
@@ -1206,6 +1210,10 @@ fn paint_obj(
     }
     if paints && let Some(mut a) = world.get_mut::<Appearance>(target) {
         a.color = Some(crayon.color);
+    }
+    // `COMSIG_OBJ_PAINTED` of a window (`actually_paints` only).
+    if paints {
+        crate::window_structures::on_painted(world, target, is_dark(crayon.color));
     }
     // `crayon/on_painted`: a decal costs its stencil.
     let cost = art.as_deref().map_or(2.0, |a| {

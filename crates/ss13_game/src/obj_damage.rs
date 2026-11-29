@@ -58,7 +58,6 @@ const STATIONARY_TANK: &str = "/obj/machinery/atmospherics/components/tank";
 /// `/obj/structure/frame`: machine and computer frames (`crate::machine_frame`).
 const FRAME: &str = "/obj/structure/frame";
 const VENT_PUMP: &str = "/obj/machinery/atmospherics/components/unary/vent_pump";
-const SHARD: &str = "/obj/item/shard";
 const VENDING: &str = "/obj/machinery/vending";
 /// BandaStation's sledgehammers (`modular_bandastation/weapon/code/melee/sledgehammer.dm`).
 const SLEDGEHAMMER: &str = "/obj/item/sledgehammer";
@@ -750,6 +749,10 @@ fn refresh_look(world: &mut World, target: Entity) {
     ) else {
         return;
     };
+    if is_under(&obj.path, WINDOW) {
+        crate::window_structures::refresh(world, target);
+        return;
+    }
     if !is_under(&obj.path, GRILLE) {
         return;
     }
@@ -800,14 +803,14 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         // Its gas and parts are out; a tank's group keeps the shared air.
     } else if is_under(&obj.path, WINDOW) {
         if !disassembled {
-            // `spawn_debris`: glass shards, rods of the reinforcement.
-            let shards = if obj.fulltile { 2 } else { 1 };
-            for _ in 0..shards {
-                crate::construction::spawn_obj(world, SHARD, pos);
-            }
-            if obj.reinf {
-                crate::construction::spawn_stack(world, RODS, pos, shards);
-            }
+            // `break_sound`, `spawn_debris`.
+            let sound = if is_under(&obj.path, "/obj/structure/window/paperframe") {
+                "sound/items/poster/poster_ripped.ogg"
+            } else {
+                "shatter"
+            };
+            crate::sound::playsound(world, crate::sound::PlaySound::new(pos, sound, 70.0, true));
+            crate::window_structures::spawn_debris(world, &obj, pos);
         }
     } else if is_under(&obj.path, GRILLE) {
         let amount = if broken { 1 } else { obj.rods_amount.max(1) };
@@ -832,6 +835,16 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         crate::machine_frame::frame_deconstruct(world, target, pos, disassembled);
     } else if is_under(&obj.path, crate::explosions::ex_act::LATTICE) {
         crate::explosions::ex_act::lattice_debris(world, &obj.path, pos);
+        // `catwalk/atom_deconstruct`: the cables laid on it go too.
+        if is_under(&obj.path, "/obj/structure/lattice/catwalk") {
+            let cables: Vec<Entity> = (world.resource::<SpatialIndex>().on_tile(pos).iter())
+                .copied()
+                .filter(|&e| world.get::<ss13_mapload::DmCable>(e).is_some())
+                .collect();
+            for cable in cables {
+                crate::power::cable_coil::deconstruct(world, cable, pos);
+            }
+        }
     } else if crate::furniture::deconstruct(world, target, &obj, pos)
         || crate::plumbing::deconstruct(world, target, &obj, pos)
         || crate::decor::deconstruct(world, target, &obj, pos, disassembled)
@@ -846,6 +859,7 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         || (!disassembled && crate::defenses::cameras::destroyed(world, target, pos))
         || crate::cars::destroyed(world, target, pos)
         || crate::silicon::ai_core::deconstruct(world, target, &obj, pos)
+        || crate::window_structures::deconstruct(world, &obj, pos)
     {
         // A chair's, bed's, bathroom fixture's, decor's or flora's debris is out.
     }

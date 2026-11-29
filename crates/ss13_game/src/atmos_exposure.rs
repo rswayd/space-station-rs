@@ -72,6 +72,10 @@ impl Sensitive {
         }
         let obj = world.get::<DmObj>(e)?;
         let path = obj.path.as_str();
+        // `/obj/structure/window/plasma/Initialize`: `RemoveElement(atmos_sensitive)`.
+        if is_under(path, "/obj/structure/window/plasma") {
+            return None;
+        }
         Some(if is_under(path, "/obj/structure/window") {
             Self::Window {
                 heat_resistance: f64::from(obj.heat_resistance),

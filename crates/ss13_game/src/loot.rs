@@ -212,6 +212,11 @@ fn alt_clicks(world: &mut World, mut clicks: Local<MessageCursor<AltClick>>) {
                     click.client,
                     click.mob,
                     click.target,
+                ) || crate::window_structures::click_alt(
+                    world,
+                    click.client,
+                    click.target,
+                    true,
                 );
             }
             continue;
@@ -262,6 +267,7 @@ fn click_alt(world: &mut World, client: Entity, mob: Entity, target: Entity) -> 
         || crate::medical::pods::click_alt(world, client, mob, target)
         || crate::cargo::money::click_alt(world, client, mob, target)
         || crate::chem_machines::click_alt(world, client, mob, target)
+        || crate::window_structures::click_alt(world, client, target, false)
 }
 
 /// `try_open_loot_panel_on` -> `/datum/lootpanel/open(get_turf(target))`.

@@ -461,7 +461,9 @@ pub fn wash(world: &mut World, target: Entity, clean_types: u32) -> bool {
         | crate::radiation::clean_act(world, target, clean_types)
         // `/mob/living/carbon/human/wash`: an uncovered mouth loses its lipstick.
         | crate::service::barber::clean_lips(world, target)
-        | crate::stickers::clean_act(world, target);
+        | crate::stickers::clean_act(world, target)
+        // `window/wash`: its own opacity back.
+        | crate::window_structures::wash(world, target, clean_types);
     match world.get::<Cleanable>(target) {
         Some(c)
             if c.clean_type & clean_types != 0
@@ -939,6 +941,10 @@ fn slip_on_entered(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
         else {
             continue;
         };
+        // A tg platform's `give_turf_traits`: `TRAIT_TURF_IGNORE_SLIPPERY`.
+        if crate::tables::platform_on(world, m.to) {
+            continue;
+        }
         // Active MOD magboots (`TRAIT_NO_SLIP_WATER`, `TRAIT_NO_SLIP_ICE`), the MOD anti-slip
         // module, worn `clothing_traits` (`crate::clothing::traits`).
         if crate::modsuit::modules::resists_slip(world, m.entity, slip.1, slip.0)

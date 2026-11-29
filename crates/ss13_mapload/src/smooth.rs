@@ -192,6 +192,11 @@ pub fn smooth_all(world: &mut World, icons: &IconIndex) -> SmoothStats {
 
 /// Resmooths the atoms on `pos` and its 8 neighbors (their junctions depend on `pos`).
 /// Needs [`IconIndex`] (inserted by [`crate::fidelity::apply`]).
+/// On an atom whose first overlay is its BandaStation window edge (`DmLook::edge_icon`):
+/// resmoothing replaces that one and keeps the overlays after it.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct EdgeOverlay;
+
 pub fn resmooth_around(world: &mut World, pos: TilePos) {
     resmooth_tiles(world, &[pos]);
 }
@@ -271,17 +276,34 @@ fn smooth_entities(
     }
     for (e, id, edge) in updates {
         let mut entity = world.entity_mut(e);
-        let overlays: Vec<Overlay> = edge.into_iter().collect();
+        let edged = entity.contains::<EdgeOverlay>();
+        let overlays: Vec<Overlay> = edge.iter().cloned().collect();
         if let Some(mut appearance) = entity.get_mut::<Appearance>() {
             if appearance.icon_state != id {
                 appearance.icon_state = id;
             }
-            if !overlays.is_empty() && appearance.overlays != overlays {
-                appearance.overlays = overlays;
+            match edge {
+                // Once edged, only the edge is replaced: what the game drew after it (a
+                // window's cracks, fire) stays.
+                Some(edge) if edged && !appearance.overlays.is_empty() => {
+                    if appearance.overlays[0] != edge {
+                        appearance.overlays[0] = edge;
+                    }
+                }
+                Some(_) => {
+                    if appearance.overlays != overlays {
+                        appearance.overlays = overlays;
+                    }
+                    entity.insert(EdgeOverlay);
+                }
+                None => {}
             }
             continue;
         }
         // The unsmoothed state did not exist: the entity was spawned undrawn.
+        if edge.is_some() {
+            entity.insert(EdgeOverlay);
+        }
         let atom = entity.get::<DmAtom>().expect("checked above").clone();
         entity.insert(Appearance {
             icon_state: id,
