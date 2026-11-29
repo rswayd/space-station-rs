@@ -17,8 +17,8 @@
 //!   onion leaves a puff of its reagents as smoke ([`used_for_processing`]); a chaplain loves
 //!   holymelons ([`check_liked`]).
 //! - Seedling seeds harvest into a seedling mob befriending the harvester ([`harvest_mob`]).
-// The apple's throw effects on medical and scientist livers are `crate::medical::liver`'s.
-// shortcut: no gravity insight on z-falls (no multi-z).
+// The apple's throw and fall effects on medical and scientist livers are
+// `crate::medical::liver`'s.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;

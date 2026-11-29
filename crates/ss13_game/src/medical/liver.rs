@@ -639,6 +639,28 @@ pub fn apple_hit(world: &mut World, apple: Entity, hit: Entity, thrower: Option<
     }
 }
 
+/// `apple/onZImpact`: an apple falling onto a turf with a human may remind a scientist (40%).
+pub fn apple_z_impact(world: &mut World, apple: Entity, at: ss13_shared::TilePos) {
+    let is_apple = crate::construction::path_of(world, apple).is_some_and(|p| is_under(&p, APPLE));
+    if !is_apple {
+        return;
+    }
+    // `locate(/mob/living/carbon/human) in impacted_turf`: the first one.
+    let human = world
+        .resource::<ss13_world::SpatialIndex>()
+        .on_tile(at)
+        .iter()
+        .copied()
+        .find(|&e| world.get::<crate::human::HumanLook>(e).is_some());
+    let Some(human) = human else {
+        return;
+    };
+    if has(world, human, SCIENTIST_LIVER) && world.get_resource_or_init::<CombatRng>().chance(40.0)
+    {
+        gravity_reminder(world, human);
+    }
+}
+
 /// `apple/gravity_reminder`: a chime and an important insight.
 fn gravity_reminder(world: &mut World, mob: Entity) {
     if let Some(&at) = world.get::<ss13_shared::TilePos>(mob) {

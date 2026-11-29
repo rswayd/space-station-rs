@@ -22,11 +22,12 @@
 //! `super::liver`; the stomach's disgust and nausea `super::stomach`; appendicitis
 //! `super::appendix`. A failing liver throws up, knocks out and drowses through its stages.
 // Skillchips ride in the brain (`crate::skillchips`).
-// shortcut: no organ traits,
-// actions or status effects, no eating organs, no blood DNA, no organ cell lines; eyes
+// Organ traits are `crate::species::organ_traits`.
+// shortcut: no organ actions or status effects, no eating organs, no blood DNA, no organ cell
+// lines; eyes
 // give sight through `crate::vision` (blind when missing or failing, nearsighted when damaged),
-// without night vision, tint or flash protection of their own; species organ variants beyond the
-// human set keep the standard numbers.
+// with their own flash protection but without night vision or tint; species organ variants keep
+// the standard health numbers.
 
 use bevy::prelude::*;
 use ss13_mapload::DmItem;

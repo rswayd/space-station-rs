@@ -12,7 +12,7 @@
 
 - **Код:** [`/obj/item/claymore`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/weaponry/melee/claymore.dm#L1), [`/obj/item/katana`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/weaponry/melee/katana.dm#L1), [`/obj/item/melee/sabre`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/weaponry/melee/sabre.dm#L1), [`/obj/item/highfrequencyblade`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/weaponry/melee/high_frequency_blade.dm#L1)
 - **BandaStation:** [`modular_bandastation/weapon/code/melee/vibroblade.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/weapon/code/melee/vibroblade.dm#L1) — виброклинки, `tsf_katana.dm`, `centcom/` (рапиры, легендарные сабли, бита ЦК)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/combat.rs`: удар по `force`; нет блоков/парирования, остроты, ножен, особых способностей
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/combat.rs`: удар по `force`; нет блоков/парирования, остроты, ножен, особых способностей; перенесено из medical/organs.md: `bane` сабли капитана против печени ассистента (×1.35 урона, крик; `crate::jobs::liver_has_trait(…, "maintenance_metabolism")`)
 
 ### Энергетическое оружие ближнего боя
 Энергомеч (включается, отражает лазеры, блокирует), двойной энергомеч (двуручный, крутится), энергетический топор, пиратский меч, клинок-рука (генокрад), световой клинок.

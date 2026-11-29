@@ -43,7 +43,7 @@
 ~236 алкогольных напитков и коктейлей: `boozepwr` даёт опьянение, у многих — особые эффекты (лечение, урон, светимость, боевые бонусы для профессий).
 
 - **Код:** [`/datum/reagent/consumable/ethanol`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/reagents/chemistry/reagents/drinks/alcohol_reagents.dm#L4), [`/datum/reagent/consumable/ethanol/beer`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/reagents/chemistry/reagents/drinks/alcohol_reagents.dm#L112), [`alcohol_reagents.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/reagents/chemistry/reagents/drinks/alcohol_reagents.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_reagents/src/metabolism.rs`: опьянение от `boozepwr` и toxin-урон; нет стадий опьянения с эффектами и особых эффектов коктейлей
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_reagents/src/metabolism.rs`: опьянение от `boozepwr` и toxin-урон; нет стадий опьянения с эффектами и особых эффектов коктейлей; перенесено из medical/organs.md: Ice Grave (холод, `ice_block_talisman`; печень коронера его не замечает, `crate::medical::liver::CORONER_METABOLISM`)
 
 ### Пиротехника
 Нитроглицерин, чёрный порох, термит, CLF3, напалм, теслиум, вспышечный и дымовой порошок, стабилизатор, фосфор, криостилан.

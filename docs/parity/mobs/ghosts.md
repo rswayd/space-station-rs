@@ -56,7 +56,7 @@
 
 - **Код:** [`observer_say.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/dead/observer/observer_say.dm#L1)
 - **BandaStation:** [`code/modules/mob/dead/observer/observer_say.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/dead/observer/observer_say.dm#L59) — правки форка в речи призраков
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_chat/src/server.rs` (`say_dead`): мёртвый чат для мёртвых и призраков; нет слышимости живых и радио призраками
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_chat/src/server.rs` (`say_dead`): мёртвый чат для мёртвых и призраков; нет слышимости живых и радио призраками; перенесено из medical/organs.md: `TRAIT_GOOD_HEARING` призрака (шёпот целиком на всём радиусе; `ss13_chat::server::GoodHearing`)
 
 ### Респаун
 Глагол «Respawn» возвращает наблюдателя в лобби, если сервер разрешает респаун по конфигу.
