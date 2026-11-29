@@ -10,8 +10,6 @@
 // `super::experiments`); of the six nodes with `required_experiments` only medbay_equip_adv
 // (haloperidol scan) is gated, the others (cyber_organs_upgraded, explosives, fishing_equip_adv,
 // mech_combat, selection) unlock on points and prerequisites alone.
-// shortcut: no node boosts (`boost_techweb_node`, toxins papers) or
-// research announcements over the radio (`announce_channels`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -201,6 +199,9 @@ pub struct Techweb {
     pub published_papers: super::scipaper::PublishedPapers,
     /// `scientific_cooperation`: partner type -> cooperation.
     pub scientific_cooperation: BTreeMap<String, f64>,
+    /// `node_added` of non-starter nodes and their `research_source`, waiting for
+    /// `on_station_research`'s radio announcement (`super::console::announce_research`).
+    pub announcements: Vec<(usize, Option<Entity>)>,
 }
 
 /// tg `FLOOR(x, 0.1)`.
@@ -371,6 +372,18 @@ impl Techweb {
         force: bool,
         auto_adjust_cost: bool,
     ) -> bool {
+        self.research_node_from(db, node, force, auto_adjust_cost, None)
+    }
+
+    /// [`Self::research_node`] with its `research_source` (an R&D console).
+    pub fn research_node_from(
+        &mut self,
+        db: &ResearchDb,
+        node: usize,
+        force: bool,
+        auto_adjust_cost: bool,
+        source: Option<Entity>,
+    ) -> bool {
         self.update_node_status(db, node);
         if !force
             && (!self.available.contains(&node)
@@ -386,6 +399,10 @@ impl Techweb {
                 .map(|(t, n)| (t, -n))
                 .collect();
             self.adjust_multiple_points(db, &cost);
+        }
+        // `node_added` -> `on_station_research`: starting nodes are never announced.
+        if db.nodes[node].flags & node_flags::STARTER == 0 {
+            self.announcements.push((node, source));
         }
         self.researched.insert(node);
         // Track any experiments we skipped relating to this.

@@ -20,11 +20,12 @@
 //!   `37.5 sheets * matter bin tiers`.
 //!
 //! Cost: lathes are scanned once at startup; a print is one timer per lathe that is printing.
+//! Departmental lathes wear their department's stripe (`update_overlays`); their payment
+//! component costs nothing in tg either (`AddComponent(/datum/component/payment, 0, ...)`).
 // shortcut: no silo holds, bans, logs or the silo's own window; no material insertion energy,
-// animations, department stripes, drop direction (`mouse_drop_dragged`), wires,
-// deconstruction (a screwdriver opens the panel for the RPED only), design materials transferred to the printed item, the
-// payment component (departmental lathes are free), or designs whose materials are material
-// classes (`/datum/material_requirement`), which are not offered.
+// animations, drop direction (`mouse_drop_dragged`), deconstruction (a screwdriver opens the
+// panel for the RPED only), design materials transferred to the printed item, or designs whose
+// materials are material classes (`/datum/material_requirement`), which are not offered.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,6 +75,7 @@ fn component_printer_def() -> LatheDef {
         servos: 2,
         matter_bins: 2,
         payment_department: String::new(),
+        stripe_color: String::new(),
     }
 }
 
@@ -386,6 +388,49 @@ pub(crate) fn material_infos(db: &ResearchDb, icons: Option<&ResearchIcons>) -> 
         .collect()
 }
 
+/// tg `/obj/machinery/rnd/production/update_overlays`: a departmental lathe's stripe in its
+/// `stripe_color` (`_t` with the panel open).
+pub(crate) fn update_overlays(world: &mut World, e: Entity) {
+    let Some(color) = world
+        .get::<Lathe>(e)
+        .and_then(|l| parse_color(&l.def.stripe_color))
+    else {
+        return;
+    };
+    let Some(icon) = world.get::<ss13_mapload::DmAtom>(e).map(|a| a.icon.clone()) else {
+        return;
+    };
+    let Some(index) = world.get_resource::<ss13_mapload::IconIndex>() else {
+        return;
+    };
+    let (shut, open) = (
+        index.get(&icon, "protolathe_stripe"),
+        index.get(&icon, "protolathe_stripe_t"),
+    );
+    let state = if crate::construction::panel_open(world, e) {
+        open
+    } else {
+        shut
+    };
+    let Some(mut appearance) = world.get_mut::<ss13_shared::Appearance>(e) else {
+        return;
+    };
+    let mut overlays: Vec<ss13_shared::Overlay> = appearance
+        .overlays
+        .iter()
+        .filter(|o| Some(o.icon_state) != shut && Some(o.icon_state) != open)
+        .cloned()
+        .collect();
+    if let Some(id) = state {
+        let mut stripe = ss13_shared::Overlay::new(id);
+        stripe.color = Some(color);
+        overlays.push(stripe);
+    }
+    if appearance.overlays != overlays {
+        appearance.overlays = overlays;
+    }
+}
+
 pub(crate) fn parse_color(hex: &str) -> Option<[u8; 4]> {
     let hex = hex.strip_prefix('#')?;
     if hex.len() != 6 {
@@ -476,6 +521,7 @@ fn setup_lathes(world: &mut World) {
         if let Some(store) = local {
             entity.insert(store);
         }
+        update_overlays(world, e);
     }
 }
 

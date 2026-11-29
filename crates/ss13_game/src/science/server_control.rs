@@ -8,9 +8,9 @@
 //! (`lock_console`) needs research director access (`req_access = list(ACCESS_RD)`).
 //!
 //! Servers and consoles are referenced by their index in entity order, the same in `ui_data`
-//! and in the acts.
-// shortcut: no emag (the access check always applies) or multitool relinking: the console is
-// always linked to the station techweb.
+//! and in the acts. An emagged console (`emag_act`) skips the access check. A multitool with a
+//! techweb in its buffer (a server's, `super::server`) links the console to it: the station has
+//! one techweb, so only the message changes.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
@@ -41,7 +41,10 @@ const ACCESS_RD: &str = "rd";
 
 /// An R&D server control console.
 #[derive(Component, Clone, Copy, Debug, Default)]
-pub struct ServerControl;
+pub struct ServerControl {
+    /// `obj_flags & EMAGGED`.
+    pub emagged: bool,
+}
 
 pub struct ServerControlPlugin;
 
@@ -77,10 +80,10 @@ fn setup_server_controls(world: &mut World) {
 
 /// A server control console's state (map load and `crate::machine_frame`).
 pub(crate) fn setup(world: &mut World, e: Entity) {
-    world.entity_mut(e).insert(ServerControl);
+    world.entity_mut(e).insert(ServerControl::default());
 }
 
-/// tg `get_status_text`.
+/// tg `get_status_text` (the master server's: a missing hard drive).
 pub fn status_text(server: &ResearchServer, unpowered: bool, emped: bool) -> &'static str {
     if emped {
         "O&F@I*$ - R3*&O$T R@U!R%D"
@@ -88,9 +91,31 @@ pub fn status_text(server: &ResearchServer, unpowered: bool, emped: bool) -> &'s
         "Offline - Server Unpowered"
     } else if server.research_disabled {
         "Offline - Server Control Disabled"
+    } else if server.hdd_missing {
+        "Nominal - Hard Drive Missing"
     } else {
         "Nominal"
     }
+}
+
+/// tg `/obj/machinery/computer/rdservercontrol/emag_act`.
+pub fn emag_act(world: &mut World, client: Entity, console: Entity) -> bool {
+    let Some(mut c) = world.get_mut::<ServerControl>(console) else {
+        return false;
+    };
+    if c.emagged {
+        return false;
+    }
+    c.emagged = true;
+    if let Some(&pos) = world.get::<TilePos>(console) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, "sparks", 75.0, true)
+                .extrarange(crate::sound::SHORT_RANGE_SOUND_EXTRARANGE),
+        );
+    }
+    tell(world, client, Span::Notice, "console emagged");
+    true
 }
 
 fn plain(name: &str) -> &str {
@@ -250,15 +275,22 @@ fn server_control_acts(
         .map(|a| (a.client, a.actor, a.source, a.act.clone()))
         .collect();
     for (client, actor, console, act) in pending {
-        if world.get::<Unpowered>(console).is_some()
-            || world.get::<ServerControl>(console).is_none()
-        {
+        if world.get::<Unpowered>(console).is_some() {
             continue;
         }
+        let Some(&ServerControl { emagged }) = world.get::<ServerControl>(console) else {
+            continue;
+        };
         // `allowed(usr)`.
         let (access, _) = id_access(world, actor);
-        if !check_access(&[ACCESS_RD.to_owned()], &[], &access) {
+        if !emagged && !check_access(&[ACCESS_RD.to_owned()], &[], &access) {
             tell(world, client, Span::Warning, "в доступе отказано!");
+            if let Some(&pos) = world.get::<TilePos>(console) {
+                crate::sound::playsound(
+                    world,
+                    crate::sound::PlaySound::new(pos, "sound/machines/click.ogg", 20.0, true),
+                );
+            }
             continue;
         }
         match act {

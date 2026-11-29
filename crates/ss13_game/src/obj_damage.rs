@@ -842,6 +842,7 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
     if machine {
         crate::machine_frame::on_deconstruction(world, target, pos, disassembled);
     }
+    crate::science::server::on_deconstruction(world, target);
     crate::power::shields::on_destroy(world, target);
     crate::eng_machines::atmos_shield::on_destroy(world, target);
     crate::eng_machines::modular_shield::on_destroy(world, target);

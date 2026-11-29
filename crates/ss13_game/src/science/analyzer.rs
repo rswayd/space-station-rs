@@ -1,13 +1,18 @@
 //! The destructive analyzer (server), after tg `/obj/machinery/rnd/destructive_analyzer`
 //! (`destructive_analyzer.dm`) with tgui's `DestructiveAnalyzer` window.
 //!
-//! A click with an item out of combat mode loads it (1 s busy); a click with an empty hand opens
-//! the window. `deconstruct` destroys the item and everything inside it (2.4 s busy, 250 J):
-//! without a node, each destroyed type in `SSresearch.techweb_point_items` gives its points once
-//! per techweb (`deconstructed_items`); with a node the item's type is one of the node's
-//! `required_items_to_unlock`, the node is unhidden. `eject_item` drops the item.
-// shortcut: no alt-click unload, wires, panel or emag insertion; items carry no
-// `resistance_flags` here, so only objects with `INDESTRUCTIBLE` in theirs are refused.
+//! A left click with any item out of combat mode loads it (1 s busy) before the item's own use
+//! (`base_item_interaction`), when the machine takes items (`is_insertion_ready`: panel shut,
+//! belts not disabled by the wires, not busy, broken or unpowered, nothing loaded); otherwise the
+//! reason is told and the click goes on to the tools, a left-click screwdriver blocked
+//! (`tool_blocker`: the panel opens with a right click). A click with an empty hand opens the
+//! window, an alt-click unloads the item. `deconstruct` destroys the item and everything inside
+//! it (2.4 s busy, 250 J): without a node, each destroyed type in
+//! `SSresearch.techweb_point_items` gives its points once per techweb (`deconstructed_items`);
+//! with a node the item's type is one of the node's `required_items_to_unlock`, the node is
+//! unhidden. `eject_item` drops the item. The window marks an `INDESTRUCTIBLE` item.
+// Not tg: tg's `destroy_item_individual` ignores `gain_research_points` and gives the points of a
+// node deconstruction too; here a node deconstruction gives none, as its argument says.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
@@ -185,7 +190,8 @@ impl ServerUi for DestructiveAnalyzerUi {
             icon_state: a.icon_state,
             color: a.color,
         });
-        data.indestructible = obj.is_none_or(|o| o.resistance_flags & INDESTRUCTIBLE == 0);
+        let flags = item.resistance_flags | obj.map_or(0, |o| o.resistance_flags);
+        data.indestructible = flags & INDESTRUCTIBLE == 0;
         data.already_deconstructed = web.deconstructed_items.contains(&item.path);
         data.recoverable_points = db
             .point_items
@@ -257,6 +263,15 @@ fn unload(world: &mut World, analyzer: Entity) -> bool {
     let Some(&pos) = world.get::<TilePos>(analyzer) else {
         return false;
     };
+    crate::sound::playsound(
+        world,
+        crate::sound::PlaySound::new(
+            pos,
+            "sound/machines/terminal/terminal_insert_disc.ogg",
+            30.0,
+            false,
+        ),
+    );
     if world.get_entity(item).is_ok() {
         take_out(world, item, pos);
         crate::construction::tile_changed(world, pos);
@@ -264,6 +279,26 @@ fn unload(world: &mut World, analyzer: Entity) -> bool {
     if let Some(mut a) = world.get_mut::<Analyzer>(analyzer) {
         a.loaded = None;
     }
+    update_icon_state(world, analyzer);
+    true
+}
+
+/// tg `update_icon_state`: `d_analyzer_l` while loaded.
+// shortcut: no open panel sprite (`_t`); add with the machines' panel sprites.
+fn update_icon_state(world: &mut World, analyzer: Entity) {
+    let loaded = world
+        .get::<Analyzer>(analyzer)
+        .is_some_and(|a| a.loaded.is_some());
+    let state = if loaded { "d_analyzer_l" } else { "d_analyzer" };
+    crate::obj_damage::set_icon_state(world, analyzer, state);
+}
+
+/// tg `click_alt`: unloads the item. True on an analyzer (the alt-click is always its own).
+pub fn click_alt(world: &mut World, target: Entity) -> bool {
+    if world.get::<Analyzer>(target).is_none() {
+        return false;
+    }
+    unload(world, target);
     true
 }
 
@@ -322,6 +357,8 @@ pub fn deconstruct(world: &mut World, analyzer: Entity, node: Option<&str>) -> b
         a.loaded = None;
         a.busy_until = until;
     }
+    update_icon_state(world, analyzer);
+    crate::animation::flick(world, analyzer, "d_analyzer_process");
     if let Some(node) = node {
         world.resource_scope(|world, mut web: Mut<Techweb>| {
             web.unhide_node(world.resource::<ResearchDb>(), node);
@@ -330,33 +367,75 @@ pub fn deconstruct(world: &mut World, analyzer: Entity, node: Option<&str>) -> b
     true
 }
 
-/// tg `base_item_interaction`: loads the held item. True when the click was the analyzer's.
-pub fn item_interaction(
+/// tg `/obj/machinery/rnd/proc/is_insertion_ready`: why `machine` takes no item now, if it does
+/// not (the destructive analyzer and the experimentor).
+pub fn insertion_refusal(
+    world: &World,
+    machine: Entity,
+    busy: bool,
+    loaded: bool,
+) -> Option<&'static str> {
+    if crate::construction::panel_open(world, machine) {
+        Some("panel open!")
+    } else if crate::device_wires::rnd_disabled(world, machine) {
+        Some("belts disabled!")
+    } else if busy {
+        Some("still busy!")
+    } else if world
+        .get::<crate::obj_damage::Integrity>(machine)
+        .is_some_and(|i| i.broken)
+    {
+        Some("machine broken!")
+    } else if world.get::<Unpowered>(machine).is_some() {
+        Some("no power!")
+    } else if loaded {
+        Some("item already loaded!")
+    } else {
+        None
+    }
+}
+
+/// tg `base_item_interaction`: a left click out of combat mode loads the held item. True when
+/// the click was the analyzer's.
+pub fn base_item_interaction(
     world: &mut World,
     client: Entity,
     mob: Entity,
     held: Entity,
     target: Entity,
+    right: bool,
 ) -> bool {
     let Some(state) = world.get::<Analyzer>(target).copied() else {
         return false;
     };
-    if world.get::<CombatMode>(mob).is_some_and(|c| c.0) {
+    if right || world.get::<CombatMode>(mob).is_some_and(|c| c.0) {
         return false;
     }
-    // `is_insertion_ready`.
-    let refusal = if now(world) < state.busy_until {
-        Some("still busy!")
-    } else if world.get::<Unpowered>(target).is_some() {
-        Some("no power!")
-    } else if state.loaded.is_some() {
-        Some("item already loaded!")
-    } else {
-        None
-    };
-    if let Some(text) = refusal {
+    let busy = now(world) < state.busy_until;
+    if let Some(text) = insertion_refusal(world, target, busy, state.loaded.is_some()) {
         tell(world, client, Span::Warning, text);
+        // `tool_blocker`: the left-click screwdriver does nothing; other tools go on.
+        return crate::tools::tool_of(world, held)
+            .is_some_and(|(k, _)| k == crate::tools::ToolKind::Screwdriver);
+    }
+    if crate::inventory::no_drop(world, held) {
+        let name = crate::examine::name_of(world, held);
+        tell(
+            world,
+            client,
+            Span::Warning,
+            format!(
+                "The {name} is stuck to your hand, you cannot put it in the destructive analyzer!"
+            ),
+        );
         return true;
+    }
+    if let Some(mut inventory) = world.get_mut::<Inventory>(mob) {
+        for hand in inventory.hands.iter_mut() {
+            if *hand == Some(held) {
+                *hand = None;
+            }
+        }
     }
     let name = world
         .get::<DmName>(held)
@@ -364,11 +443,14 @@ pub fn item_interaction(
         .unwrap_or_default();
     world.entity_mut(held).remove::<CarriedBy>();
     put_inside(world, held, target);
+    crate::inventory::refresh_look(world, mob);
     let until = now(world) + LOAD_SECS;
     if let Some(mut a) = world.get_mut::<Analyzer>(target) {
         a.loaded = Some(held);
         a.busy_until = until;
     }
+    update_icon_state(world, target);
+    crate::animation::flick(world, target, "d_analyzer_la");
     tell(
         world,
         client,

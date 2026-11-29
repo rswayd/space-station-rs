@@ -408,6 +408,7 @@
 //! | 271 | `power::turbine::item_interaction` (turbine tools and parts, sheets on a part, a multitool on the console) |
 //! | 277 | `science::gizmo` (a gizmo spawned after map load gets its puzzle; never takes the click) |
 //! | 281 | `power::smes_portable::item_interaction` (a portable SMES bank's wrench; a connector with a bank refuses wrench, screwdriver and crowbar) |
+//! | 282 | `science::server::held_on_target` (destructive analyzer insertion, the master server's hatch, R&D multitool links) |
 //! | 289 | `machine_wires::held_on_target` (panel screwdrivers of machines, cyborgs, mechs and radios; wire tools on an open panel, MOD or radio) |
 //! | 291 | `transit_tubes::held_on_target` (wrench and crowbar on tubes, stations, pods and unattached tubes) |
 //! | 299 | `cars::emag` (an emag on a clown car) |

@@ -249,6 +249,7 @@ fn click_alt(world: &mut World, client: Entity, mob: Entity, target: Entity) -> 
         || crate::recycling::click_alt(world, client, mob, target)
         || crate::eng_machines::manufactorio::rotate(world, target)
         || crate::science::ordnance_machines::click_alt(world, client, target)
+        || crate::science::analyzer::click_alt(world, target)
         || crate::vehicles::click_alt(world, client, mob, target)
         || crate::ventcrawl::click_alt(world, client, mob, target)
         || crate::radiation::geiger_alt_click(world, client, target)
