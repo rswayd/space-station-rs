@@ -15,8 +15,8 @@
 //!   once they were said, dies of oxygen damage down to the death threshold. A whisper from hard
 //!   crit is cut by the health left and makes the mob succumb itself (`ss13_chat`'s
 //!   [`LastWords`], tg `succumbed` in `/mob/living/say`).
-// shortcut: no `TRAIT_NODEATH`/`TRAIT_SUCCUMB_OVERRIDE` sources are ported (memento mori,
-// penthrite, voidwalker), so every crit mob may succumb; synthflesh and rezadone do not unhusk
+// shortcut: no `TRAIT_SUCCUMB_OVERRIDE` (a zombie's alert-only succumb, `crate::antag::zombie`);
+// synthflesh and rezadone do not unhusk
 // (reagent `expose_mob` is not ported, `crate::chem`); no `persistent_client` time of death (no
 // respawn timer).
 
@@ -104,6 +104,12 @@ pub fn can_succumb(stat: Stat) -> bool {
     matches!(stat, Stat::SoftCrit | Stat::HardCrit)
 }
 
+/// tg `CAN_SUCCUMB` of a mob: crit and no `TRAIT_NODEATH`.
+pub fn may_succumb(world: &World, mob: Entity) -> bool {
+    world.get::<Stat>(mob).is_some_and(|s| can_succumb(*s))
+        && !world.get::<Health>(mob).is_some_and(|h| h.mods.no_death)
+}
+
 /// tg `updatehealth`: a dead carbon is husked by burns past `maxHealth` + the chest's
 /// `max_damage`.
 pub fn burns_husk(health: &Health) -> bool {
@@ -113,12 +119,21 @@ pub fn burns_husk(health: &Health) -> bool {
 /// The time of death and the succumb alert follow the stat (`death()`, `revive()`,
 /// `update_succumb_action` of `set_stat`).
 fn track_death(
-    mut mobs: Query<(Entity, &Stat, Has<TimeOfDeath>, Option<&mut Alerts>), Changed<Stat>>,
+    mut mobs: Query<
+        (
+            Entity,
+            &Stat,
+            Option<&Health>,
+            Has<TimeOfDeath>,
+            Option<&mut Alerts>,
+        ),
+        Or<(Changed<Stat>, Changed<Health>)>,
+    >,
     time: Res<Time>,
     mut commands: Commands,
 ) {
     let now = time.elapsed_secs_f64();
-    for (mob, stat, dated, alerts) in &mut mobs {
+    for (mob, stat, health, dated, alerts) in &mut mobs {
         let dead = *stat == Stat::Dead;
         if dead && !dated {
             commands.entity(mob).try_insert(TimeOfDeath(now));
@@ -127,9 +142,10 @@ fn track_death(
         }
         if let Some(mut alerts) = alerts {
             let shown = alerts.get(AlertCategory::Succumb).is_some();
-            if can_succumb(*stat) && !shown {
+            let can = can_succumb(*stat) && !health.is_some_and(|h| h.mods.no_death);
+            if can && !shown {
                 alerts.throw(AlertCategory::Succumb, "template", 0);
-            } else if !can_succumb(*stat) && shown {
+            } else if !can && shown {
                 alerts.clear(AlertCategory::Succumb);
             }
         }
@@ -226,7 +242,7 @@ pub fn succumb(world: &mut World, mob: Entity, whispered: bool) {
     ) else {
         return;
     };
-    if !can_succumb(stat) {
+    if !can_succumb(stat) || health.mods.no_death {
         if let Some(client) = client {
             tell(
                 world,
@@ -267,7 +283,7 @@ fn succumb_clicks(world: &mut World, mut acts: Local<MessageCursor<UiActed<Alert
             continue;
         }
         // Checked again with the answer (`succumb`).
-        if !world.get::<Stat>(actor).is_some_and(|s| can_succumb(*s)) {
+        if !may_succumb(world, actor) {
             continue;
         }
         let Some(client) = world.get::<PlayerMob>(actor).map(|p| p.client) else {
@@ -308,7 +324,7 @@ fn succumb_answers(world: &mut World, mut answers: Local<MessageCursor<PromptAns
         };
         // The player may have left the body or recovered while typing.
         if world.get::<PlayerMob>(actor).map(|p| p.client) != Some(client)
-            || !world.get::<Stat>(actor).is_some_and(|s| can_succumb(*s))
+            || !may_succumb(world, actor)
         {
             continue;
         }
@@ -355,7 +371,7 @@ fn succumb_after_words(world: &mut World) {
             continue;
         }
         world.entity_mut(mob).remove::<SuccumbAfterWords>();
-        if world.get::<Stat>(mob).is_some_and(|s| can_succumb(*s)) {
+        if may_succumb(world, mob) {
             succumb(world, mob, true);
         }
     }

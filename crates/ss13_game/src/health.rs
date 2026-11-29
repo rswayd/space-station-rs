@@ -480,23 +480,34 @@ pub fn update_stat(health: &Health, stat: &mut Stat) -> Option<Stat> {
     let new = match health.basic {
         Some(_) if health.health() <= 0.0 => Stat::Dead,
         Some(_) => Stat::Conscious,
-        // `TRAIT_NOSOFTCRIT`: conscious until hard crit.
-        // `TRAIT_NOHARDCRIT`: no hard crit, the soft crit check instead.
-        None => match Stat::for_health(health.health()) {
-            Stat::Dead if health.mods.no_death => {
-                if health.mods.no_hardcrit {
-                    Stat::SoftCrit
-                } else {
-                    Stat::HardCrit
-                }
+        // `TRAIT_NODEATH`, `TRAIT_NOHARDCRIT` and `TRAIT_NOSOFTCRIT` each skip their own
+        // threshold: the next one down is checked instead.
+        None => {
+            let (h, m) = (health.health(), health.mods);
+            if h <= HEALTH_THRESHOLD_DEAD && !m.no_death {
+                Stat::Dead
+            } else if h <= HEALTH_THRESHOLD_FULLCRIT && !m.no_hardcrit {
+                Stat::HardCrit
+            } else if h <= HEALTH_THRESHOLD_CRIT && !m.no_softcrit {
+                Stat::SoftCrit
+            } else {
+                Stat::Conscious
             }
-            Stat::HardCrit if !health.mods.no_hardcrit => Stat::HardCrit,
-            Stat::HardCrit | Stat::SoftCrit if !health.mods.no_softcrit => Stat::SoftCrit,
-            Stat::HardCrit | Stat::SoftCrit => Stat::Conscious,
-            stat => stat,
-        },
+        }
     };
     (new != *stat).then(|| std::mem::replace(stat, new))
+}
+
+/// tg `update_stat` on a gained or lost `TRAIT_NOSOFTCRIT`/`TRAIT_NOHARDCRIT`/`TRAIT_NODEATH`
+/// (`init_signals.dm`): the stat follows the new [`BodyMods`] at once, not at the next damage.
+pub fn restat(world: &mut World, mob: Entity) {
+    let (Some(health), Some(&old)) = (world.get::<Health>(mob), world.get::<Stat>(mob)) else {
+        return;
+    };
+    let mut stat = old;
+    if update_stat(health, &mut stat).is_some() {
+        world.entity_mut(mob).insert(stat);
+    }
 }
 
 /// tg `TRAIT_DEATHCOMA` with `TRAIT_FAKEDEATH` (a changeling's regenerative stasis): the mob
@@ -1245,6 +1256,36 @@ mod tests {
         assert_eq!(hurt(100.0).1, Stat::SoftCrit);
         assert_eq!(hurt(130.0).1, Stat::HardCrit);
         assert_eq!(hurt(200.0).1, Stat::Dead);
+    }
+
+    #[test]
+    fn crit_traits_skip_their_own_threshold() {
+        let mut health = Health::default();
+        health.adjust(DamageType::Oxy, 250.0);
+        let stat_with = |mods: BodyMods| {
+            let mut health = health.clone();
+            health.mods = mods;
+            let mut stat = Stat::Conscious;
+            update_stat(&health, &mut stat);
+            stat
+        };
+        let mut mods = BodyMods {
+            no_death: true,
+            ..BodyMods::default()
+        };
+        assert_eq!(stat_with(mods), Stat::HardCrit);
+        mods.no_hardcrit = true;
+        assert_eq!(stat_with(mods), Stat::SoftCrit);
+        mods.no_softcrit = true;
+        assert_eq!(stat_with(mods), Stat::Conscious);
+        // Losing `TRAIT_NODEATH` kills at once.
+        let mut world = World::new();
+        let mut held = health.clone();
+        held.mods.no_death = true;
+        let mob = world.spawn((held, Stat::HardCrit)).id();
+        world.get_mut::<Health>(mob).unwrap().mods.no_death = false;
+        restat(&mut world, mob);
+        assert_eq!(world.get::<Stat>(mob), Some(&Stat::Dead));
     }
 
     #[test]

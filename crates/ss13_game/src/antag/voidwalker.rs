@@ -607,6 +607,7 @@ fn chomped_tick(world: &mut World) {
         if ours && let Some(mut health) = world.get_mut::<Health>(mob) {
             health.mods.no_death = false;
         }
+        crate::health::restat(world, mob);
     }
 }
 

@@ -108,6 +108,8 @@ pub enum RestraintJob {
     Break { cuffs: Entity },
     /// The actor cuts the target's `cuffs` with the held cutter (cuffsnapping).
     Snap { cuffs: Entity },
+    /// The restrained actor unbuckles itself (carbon `resist_buckle`).
+    Unbuckle,
 }
 
 pub struct RestraintsPlugin;
@@ -547,6 +549,14 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: Restraint
             }
         }
         RestraintJob::Break { cuffs } => break_restraint(world, mob, cuffs, action.user_pos),
+        RestraintJob::Unbuckle => {
+            let actor = Actor {
+                client: action.client,
+                mob,
+                item: None,
+            };
+            crate::medical::surgery::unbuckle(world, actor, mob);
+        }
         RestraintJob::Resist { cuffs } => {
             if world.get::<Handcuffed>(mob) != Some(&Handcuffed(cuffs)) {
                 return;
@@ -688,6 +698,58 @@ fn used_zipties(world: &mut World, cuffs: Entity) {
     });
     if let (Some(state), Some(mut appearance)) = (state, world.get_mut::<Appearance>(cuffs)) {
         appearance.icon_state = state;
+    }
+}
+
+/// tg carbon `resist_buckle` of a restrained mob: a `do_after` on itself of its cuffs'
+/// `breakouttime` (a minute without cuffs: a straight jacket), then `user_unbuckle_mob`.
+pub fn resist_buckle(world: &mut World, client: Entity, mob: Entity) {
+    if world.get::<DoAfter>(mob).is_some() {
+        return;
+    }
+    let buckle_cd = world
+        .get::<Handcuffed>(mob)
+        .and_then(|c| world.get::<DmHandcuffs>(c.0))
+        .map_or(600.0, |c| c.breakouttime);
+    let actor = Actor {
+        client,
+        mob,
+        item: None,
+    };
+    let job = crate::construction::Job::Restraints(RestraintJob::Unbuckle);
+    if !do_after(world, actor, mob, buckle_cd, 0, job) {
+        return;
+    }
+    let Some(&at) = world.get::<TilePos>(mob) else {
+        return;
+    };
+    let user = name_of(world, mob);
+    show(
+        world,
+        at,
+        DEFAULT_MESSAGE_RANGE,
+        ChatChannel::Combat,
+        (Span::Warning, format!("{user} пытается отстегнуть себя!")),
+        &[(
+            mob,
+            Span::Notice,
+            format!(
+                "Вы пытаетесь отстегнуть себя... (Это займет примерно {}, и вы должны стоять на месте.)",
+                display_time(buckle_cd / 10.0)
+            ),
+        )],
+    );
+}
+
+/// The interrupted [`resist_buckle`]: "you failed" while still buckled.
+pub fn unbuckle_interrupted(world: &mut World, mob: Entity, client: Entity) {
+    if world.get::<crate::medical::surgery::Buckled>(mob).is_some() {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Вам не удалось отстегнуть себя!",
+        );
     }
 }
 
@@ -834,6 +896,35 @@ pub fn display_time(secs: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cuffed_mob_unbuckles_itself_after_the_breakout_time() {
+        use bevy::ecs::message::Messages;
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.init_resource::<ss13_world::SpatialIndex>();
+        world.init_resource::<Messages<ss13_net::chat::server::SendChat>>();
+        let client = world.spawn_empty().id();
+        let cuffs = world
+            .spawn(DmHandcuffs {
+                breakouttime: 300.0,
+                ..default()
+            })
+            .id();
+        let mob = world.spawn((TilePos::new(1, 1, 0), Handcuffed(cuffs))).id();
+        resist_buckle(&mut world, client, mob);
+        let action = world.get::<DoAfter>(mob).expect("a do_after on itself");
+        assert_eq!(action.target, mob);
+        assert!((action.ends_at - 30.0).abs() < 1e-6, "{}", action.ends_at);
+        assert_eq!(
+            action.job,
+            crate::construction::Job::Restraints(RestraintJob::Unbuckle)
+        );
+        // Without cuffs (a straight jacket): a minute.
+        world.entity_mut(mob).remove::<(DoAfter, Handcuffed)>();
+        resist_buckle(&mut world, client, mob);
+        assert!((world.get::<DoAfter>(mob).unwrap().ends_at - 60.0).abs() < 1e-6);
+    }
 
     #[test]
     fn display_time_reads_like_dm() {
