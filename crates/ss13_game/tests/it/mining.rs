@@ -726,33 +726,19 @@ fn modkits_cards_vouchers_gibtonite_ore_and_stacking() {
         console
     ));
     // The console is out of reach from the spawn: nothing yet.
-    assert!(!redeem(
-        s.server.world_mut(),
-        client,
-        mob,
-        voucher,
-        console,
-        0
-    ));
+    assert!(!redeem(s.server.world_mut(), mob, voucher, console, 0));
     // Next to it (7,3).
     s.server
         .world_mut()
         .entity_mut(mob)
         .insert(TilePos::new(7, 3, 1));
     s.run_for(0.2);
-    assert!(redeem(
-        s.server.world_mut(),
-        client,
-        mob,
-        voucher,
-        console,
-        0
-    ));
+    assert!(redeem(s.server.world_mut(), mob, voucher, console, 0));
     assert!(s.server.world().get_entity(voucher).is_err());
     assert!(s.item(CONSOLE, "/obj/item/pickaxe").is_some());
     assert!(s.item(CONSOLE, "/obj/item/mining_scanner").is_some());
     assert!(
-        !redeem(s.server.world_mut(), client, mob, voucher, console, 0),
+        !redeem(s.server.world_mut(), mob, voucher, console, 0),
         "used up"
     );
     // Back, away from the gibtonite blast below.

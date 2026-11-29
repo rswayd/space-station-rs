@@ -137,6 +137,9 @@ pub struct VoucherSet {
     pub description: String,
     /// `set_items` that exist as types.
     pub items: Vec<String>,
+    /// `icon`, `icon_state`: its radial menu choice.
+    pub icon: String,
+    pub icon_state: String,
 }
 
 /// `/obj/machinery/computer/order_console` vars and its catalogue.
@@ -342,6 +345,8 @@ pub fn voucher_sets(types: &DmTypes, root: &str) -> Vec<VoucherSet> {
             (!name.is_empty() && !items.is_empty()).then(|| VoucherSet {
                 name,
                 description: string(types.resolved(p, "description")),
+                icon: string(types.resolved(p, "icon")),
+                icon_state: string(types.resolved(p, "icon_state")),
                 items,
             })
         })

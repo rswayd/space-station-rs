@@ -3,9 +3,9 @@
 //! `/datum/element/voucher_redeemer` with the mining console's `/datum/voucher_set/mining`
 //! sets ([`ss13_mapload::DmOrderConsole::vouchers`]).
 //!
-//! - A voucher used on the mining equipment order console asks which set to take (tg's radial
-//!   menu, here a list); the chosen set's items appear on the console's tile and the voucher is
-//!   used up. The choice counts only while the user still holds the voucher, is conscious and
+//! - A voucher used on the mining equipment order console asks which set to take (a radial
+//!   menu of the sets' icons); the chosen set's items appear on the console's tile, the console
+//!   says "redeemed <set>" in a balloon and the voucher is used up. The choice counts only while the user still holds the voucher, is conscious and
 //!   not incapacitated, and the console is within reach.
 //! - An ID swiped over the point card asks the direction ("Transfer Card → ID" or
 //!   "ID → Transfer Card"), then the amount; at most what the source has moves between the
@@ -120,23 +120,26 @@ fn redeem_voucher(
     if sets.is_empty() {
         return false;
     }
-    let items = sets.iter().map(|s| s.name.clone()).collect();
-    let prompt = ask_world(
-        world,
-        Ask::new(
-            client,
-            mob,
-            "Mining Voucher",
-            "Redeem a set",
-            PromptKind::List {
-                items,
-                default: None,
-            },
-        ),
-    );
-    world
-        .entity_mut(prompt)
-        .insert(VoucherPrompt { voucher, console });
+    let choices = sets
+        .iter()
+        .map(|s| ss13_tgui::prompt::RadialChoice {
+            name: s.name.clone(),
+            icon: crate::radial::icon_of(world, &s.icon, &s.icon_state),
+        })
+        .collect();
+    let menu = crate::radial::RadialMenu {
+        client,
+        actor: mob,
+        anchor: console,
+        title: "Mining Voucher".to_owned(),
+        choices,
+        require_near: true,
+    };
+    if let Some(prompt) = crate::radial::show(world, menu) {
+        world
+            .entity_mut(prompt)
+            .insert(VoucherPrompt { voucher, console });
+    }
     true
 }
 
@@ -190,7 +193,7 @@ fn answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswered>>) 
     for (prompt, client, actor, answer) in answered {
         if let Some(v) = world.get::<VoucherPrompt>(prompt).copied() {
             if let Some(PromptAnswer::Item(i)) = answer {
-                redeem(world, client, actor, v.voucher, v.console, i);
+                redeem(world, actor, v.voucher, v.console, i);
             }
             continue;
         }
@@ -218,7 +221,6 @@ fn answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswered>>) 
 /// when redeemed.
 pub fn redeem(
     world: &mut World,
-    client: Entity,
     actor: Entity,
     voucher: Entity,
     console: Entity,
@@ -252,11 +254,11 @@ pub fn redeem(
         world,
         PlaySound::new(pos, "sound/machines/card_slide.ogg", 33.0, true),
     );
-    tell(
+    crate::balloon::balloon_alert(
         world,
-        client,
-        Span::Notice,
-        format!("redeemed {}", set.name.to_lowercase()),
+        actor,
+        console,
+        &format!("redeemed {}", set.name.to_lowercase()),
     );
     info!("{actor:?} redeemed the mining voucher set {}", set.name);
     world.despawn(voucher);
