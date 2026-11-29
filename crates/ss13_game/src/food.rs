@@ -1300,6 +1300,8 @@ mod tests {
             toxpwr: 0.0,
             health_required: 0.0,
             liver_tolerance_multiplier: 0.0,
+            liver_damage_multiplier: 1.0,
+            silent_toxin: false,
             boozepwr: 0.0,
             brute_heal: 0.0,
             nutriment_factor: 15.0,

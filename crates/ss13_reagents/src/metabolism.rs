@@ -110,6 +110,21 @@ pub trait Body {
     fn reagent_tick(&mut self, _path: &str, _rate: f32, _overdosed: bool) -> Option<f32> {
         None
     }
+    /// The liver's `toxTolerance`: units of a toxin it filters out at full health.
+    fn liver_tox_tolerance(&self) -> f32 {
+        LIVER_DEFAULT_TOX_TOLERANCE
+    }
+    /// The liver's `liver_resistance`: toxin damage to it is divided by this.
+    fn liver_resistance(&self) -> f32 {
+        1.0
+    }
+    /// Toxins damage the liver: not a robotic one (toxins only affect `ORGAN_ORGANIC`), not a
+    /// body with `TRAIT_TOXINLOVER` or `TRAIT_TOXIMMUNE`.
+    fn toxins_hurt_liver(&self) -> bool {
+        true
+    }
+    /// Every toxin the liver suffered this tick was a `silent_toxin`: no pain message.
+    fn toxins_silent(&mut self) {}
     /// Whether a consumable of `path` feeds this body (a golem's liver zeroes the
     /// `nutriment_factor` of all but minerals).
     fn digests(&self, _path: &str) -> bool {
@@ -303,8 +318,6 @@ pub fn metabolize(
 /// [`metabolize`] with `liver`: its tolerance scales with its health, toxins damage it
 /// (`(amount / 15) * toxpwr` a second, at most [`MAX_TOXIN_LIVER_DAMAGE`]); without one only
 /// `self_consuming` reagents metabolize. Returns the liver damage of this tick.
-// shortcut: every toxin has `liver_damage_multiplier` 1 and is painful (`silent_toxin`), and
-// none skips a liver type (`affected_organ_flags`); the generated data lacks those vars.
 pub fn metabolize_with(
     chem: &Chemistry,
     holder: &mut Holder,
@@ -317,10 +330,12 @@ pub fn metabolize_with(
     holder.expose_temperature(chem, body_temperature, 0.25);
     let dead = body.dead();
     let (liverless, tolerance) = match liver {
-        Liver::Working { health } => (false, LIVER_DEFAULT_TOX_TOLERANCE * health),
+        Liver::Working { health } => (false, body.liver_tox_tolerance() * health),
         Liver::Liverless => (true, 0.0),
     };
     let mut liver_damage = 0.0;
+    // `provide_pain_message`: `Some(true)` while every toxin so far was silent.
+    let mut silent = None;
     // tg iterates the live list; reagents removed by an effect are skipped.
     let order: Vec<ReagentId> = holder.reagents.iter().map(|r| r.id).collect();
     for id in order {
@@ -343,10 +358,17 @@ pub fn metabolize_with(
             continue;
         }
         metabolize_reagent(chem, holder, i, body, body_temperature, seconds, dead);
-        if is_toxin && !liverless && !dead {
+        if is_toxin && !liverless && !dead && body.toxins_hurt_liver() {
             // "a 15u syringe is a nice baseline to scale lethality by".
-            liver_damage += (amount / 15.0) * def.toxpwr;
+            liver_damage += (amount / 15.0) * def.toxpwr * def.liver_damage_multiplier
+                / body.liver_resistance();
+            if silent != Some(false) {
+                silent = Some(def.silent_toxin);
+            }
         }
+    }
+    if silent == Some(true) {
+        body.toxins_silent();
     }
     (liver_damage * seconds).min(MAX_TOXIN_LIVER_DAMAGE * seconds)
 }

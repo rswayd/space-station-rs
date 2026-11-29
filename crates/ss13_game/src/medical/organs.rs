@@ -1144,7 +1144,7 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
 
 /// `organ_failure` of the failing liver (the other modelled organs have none).
 fn organ_failure(world: &mut World, mob: Entity, slot: Slot, failure_time: f32, secs: f32) {
-    if slot != Slot::Liver {
+    if slot != Slot::Liver || super::liver::stable(world, mob) {
         return;
     }
     let stage = failure_time / LIVER_FAILURE_STAGE_SECONDS;

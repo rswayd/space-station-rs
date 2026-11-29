@@ -126,6 +126,7 @@ const PLASMAMAN_LIVER: &str = "/obj/item/organ/liver/bone/plasmaman";
 const SNAIL_LIVER: &str = "/obj/item/organ/liver/snail";
 const POD_LIVER: &str = "/obj/item/organ/liver/pod";
 const GOLEM_LIVER: &str = "/obj/item/organ/liver/golem";
+const HIGADRITE: &str = "/datum/reagent/medicine/higadrite";
 const BONE_HURTING_JUICE: &str = "/datum/reagent/toxin/bonehurtingjuice";
 const SALT: &str = "/datum/reagent/consumable/salt";
 const GUNPOWDER: &str = "/datum/reagent/gunpowder";
@@ -165,6 +166,36 @@ pub fn alcohol_tolerance(path: &str) -> f32 {
         .iter()
         .find(|(root, _)| is_under(path, root))
         .map_or(ALCOHOL_RATE, |&(_, t)| t)
+}
+
+/// A liver type's `toxTolerance` and `liver_resistance`.
+pub fn toxin_handling(path: &str) -> (f32, f32) {
+    const DEFAULT: f32 = ss13_reagents::metabolism::LIVER_DEFAULT_TOX_TOLERANCE;
+    const TABLE: [(&str, f32, f32); 8] = [
+        ("/obj/item/organ/liver/alien", 15.0, 0.333),
+        ("/obj/item/organ/liver/cybernetic/tier2", 5.0, 1.2),
+        ("/obj/item/organ/liver/cybernetic/tier3", 10.0, 1.5),
+        ("/obj/item/organ/liver/cybernetic/surplus", 1.0, 0.75),
+        ("/obj/item/organ/liver/cybernetic", 2.0, 0.9),
+        ("/obj/item/organ/liver/evolved", 6.0, 1.5),
+        ("/obj/item/organ/liver/bloody", DEFAULT + 1.0, 1.1),
+        ("/obj/item/organ/liver/fish", DEFAULT, 1.5),
+    ];
+    TABLE
+        .iter()
+        .find(|(root, ..)| is_under(path, root))
+        .map_or((DEFAULT, 1.0), |&(_, tolerance, resistance)| {
+            (tolerance, resistance)
+        })
+}
+
+/// `TRAIT_STABLELIVER` (a skeleton's liver, higadrite in the blood) or
+/// `TRAIT_LIVERLESS_METABOLISM`: a failing liver does no harm (`handle_failing_organs`).
+pub fn stable(world: &World, mob: Entity) -> bool {
+    use crate::species::{Trait, has_trait};
+    organs::state(world, mob, Slot::Liver).is_some_and(|l| is_under(&l.path, BONE_LIVER))
+        || blood_amount(world, mob, HIGADRITE) > 0.0
+        || has_trait(world, mob, Trait::LiverlessMetabolism)
 }
 
 /// `ss13_reagents::metabolism::Body::alcohol_liver_factor` of `mob`: its liver's

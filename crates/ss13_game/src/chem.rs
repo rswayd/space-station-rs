@@ -2395,6 +2395,12 @@ struct MobBody<'a> {
     alcohol_damage: f32,
     /// The type of the working liver (none or failing: no `handle_chemical`).
     liver_path: Option<&'a str>,
+    /// The liver type's `toxTolerance` and `liver_resistance`.
+    liver_toxins: (f32, f32),
+    /// [`metabolism::Body::toxins_hurt_liver`].
+    toxins_hurt_liver: bool,
+    /// [`metabolism::Body::toxins_silent`] was called.
+    silent_toxins: bool,
     /// The reagents the liver took over (`crate::medical::liver::reagent_tick`), and whether
     /// each was overdosed.
     taken_over: Vec<(String, bool)>,
@@ -2474,6 +2480,18 @@ impl Body for MobBody<'_> {
         let units = crate::medical::liver::reagent_tick(self.liver_path?, path, rate)?;
         self.taken_over.push((path.to_owned(), overdosed));
         Some(units)
+    }
+    fn liver_tox_tolerance(&self) -> f32 {
+        self.liver_toxins.0
+    }
+    fn liver_resistance(&self) -> f32 {
+        self.liver_toxins.1
+    }
+    fn toxins_hurt_liver(&self) -> bool {
+        self.toxins_hurt_liver
+    }
+    fn toxins_silent(&mut self) {
+        self.silent_toxins = true;
     }
     fn digests(&self, path: &str) -> bool {
         self.liver_path
@@ -2584,9 +2602,17 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
         .and_then(|o| world.get::<organs::Organ>(o))
         .filter(|l| !l.failing)
         .map(|l| l.path.clone());
+    let liver_state = liver_organ.and_then(|o| world.get::<organs::Organ>(o));
+    let liver_toxins = liver_state.map_or((metabolism::LIVER_DEFAULT_TOX_TOLERANCE, 1.0), |l| {
+        crate::medical::liver::toxin_handling(&l.path)
+    });
+    let toxins_hurt_liver = !liver_state.is_some_and(|l| l.robotic)
+        && !crate::species::has_trait(world, mob, crate::species::Trait::ToxinLover)
+        && !crate::species::has_trait(world, mob, crate::species::Trait::ToxImmune);
     let liver_damage;
     let alcohol_damage;
     let taken_over;
+    let silent_toxins;
     let (told, metabolized) = {
         let mut body = MobBody {
             health: &mut health,
@@ -2606,6 +2632,9 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
             alcohol_damage: 0.0,
             liver_path: liver_path.as_deref(),
             taken_over: Vec::new(),
+            liver_toxins,
+            toxins_hurt_liver,
+            silent_toxins: false,
         };
         if !dead && has_stomach {
             metabolism::digest(chem, &mut reagents.stomach, &mut reagents.blood, seconds);
@@ -2623,6 +2652,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
         metabolism::inebriation_tick(&mut body);
         alcohol_damage = body.alcohol_damage;
         taken_over = body.taken_over;
+        silent_toxins = body.silent_toxins;
         (body.told, body.metabolized)
     };
     world.resource_mut::<CombatRng>().0 = rng.0;
@@ -2685,6 +2715,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
         // "the higher the damage the higher the probability".
         let damage = world.get::<organs::Organ>(liver).map_or(0.0, |l| l.damage);
         if !dead
+            && !silent_toxins
             && damage > 10.0
             && crate::medical::wounds::spt_prob(
                 &mut crate::medical::fork_rng(world),
