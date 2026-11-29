@@ -1472,6 +1472,21 @@ mod tests {
         assert_eq!(Slot::Eyes.bodypart(), BodyZone::Head);
         assert_eq!(Slot::Appendix.bodypart(), BodyZone::Chest);
     }
+
+    #[test]
+    fn brains_carry_literacy_but_a_monkey_brain_does_not() {
+        use crate::species::{Trait, organ_traits};
+        for brain in ["/obj/item/organ/brain", "/obj/item/organ/brain/vulpkanin"] {
+            assert!(organ_traits(brain).contains(&Trait::Literate), "{brain}");
+            assert!(organ_traits(brain).contains(&Trait::AdvancedToolUser));
+        }
+        assert!(organ_traits("/obj/item/organ/brain/felinid").contains(&Trait::WaterHater));
+        let monkey = organ_traits("/obj/item/organ/brain/primate");
+        assert!(!monkey.contains(&Trait::Literate) && !monkey.contains(&Trait::AdvancedToolUser));
+        assert!(!organ_traits("/obj/item/organ/brain/primitive").contains(&Trait::Literate));
+        assert!(organ_traits("/obj/item/organ/stomach/bone").contains(&Trait::NoHunger));
+        assert!(organ_traits("/obj/item/organ/stomach/bone/plasmaman").is_empty());
+    }
 }
 
 #[cfg(test)]

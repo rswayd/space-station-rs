@@ -1429,16 +1429,34 @@ pub static SPECIES: [SpeciesDef; 33] = [
 ];
 
 /// Organ types that carry traits of their own (`organ_traits`).
-const ORGAN_TRAITS: [(&str, &[Trait]); 5] = [
+const ORGAN_TRAITS: [(&str, &[Trait]); 9] = [
     // "A fresh breakfast of plasma is a great start to any morning."
     ("/obj/item/organ/lungs/plasmaman", &[Trait::NoHunger]),
     // The digestive crystal drops the mass of bones' trait (`organ_traits = null`).
     ("/obj/item/organ/stomach/bone/plasmaman", &[]),
     ("/obj/item/organ/stomach/bone", &[Trait::NoHunger]),
-    // `variant_traits_added`.
+    // The brain's `organ_traits` (`TRAIT_ADVANCEDTOOLUSER`, `TRAIT_LITERATE`, `TRAIT_CAN_STRIP`)
+    // and the variants' `variant_traits_removed`/`added`; "no literacy or advanced tool usage"
+    // for a monkey.
+    ("/obj/item/organ/brain/primate", &[Trait::CanStrip]),
+    ("/obj/item/organ/brain/alien", &[Trait::CanStrip]),
+    (
+        "/obj/item/organ/brain/primitive",
+        &[Trait::AdvancedToolUser, Trait::CanStrip],
+    ),
     (
         "/obj/item/organ/brain/felinid",
-        &[Trait::CatlikeInstinct, Trait::WaterHater],
+        &[
+            Trait::AdvancedToolUser,
+            Trait::Literate,
+            Trait::CanStrip,
+            Trait::CatlikeInstinct,
+            Trait::WaterHater,
+        ],
+    ),
+    (
+        "/obj/item/organ/brain",
+        &[Trait::AdvancedToolUser, Trait::Literate, Trait::CanStrip],
     ),
     (
         "/obj/item/organ/tongue/abductor",
