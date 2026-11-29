@@ -383,6 +383,7 @@ impl Plugin for GameServerPlugin {
             crate::effects::EffectsPlugin,
             crate::weather::WeatherPlugin,
             crate::lava::LavaPlugin,
+            crate::mineral_floor::MineralFloorPlugin,
         ))
         .add_plugins(crate::assemblies::server::AssembliesServerPlugin)
         .add_plugins(crate::wiremod::server::WiremodServerPlugin)

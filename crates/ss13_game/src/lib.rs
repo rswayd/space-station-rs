@@ -529,6 +529,8 @@ pub mod medical;
 #[cfg(feature = "server")]
 pub mod mind;
 #[cfg(feature = "server")]
+pub mod mineral_floor;
+#[cfg(feature = "server")]
 pub mod minigames;
 #[cfg(feature = "client")]
 pub mod minigames_client;

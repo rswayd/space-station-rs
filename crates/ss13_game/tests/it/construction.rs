@@ -8,9 +8,9 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use ss13_atmos::{Atmos, AtmosPlugin};
+use ss13_atmos::{Atmos, AtmosPlugin, GasId};
 use ss13_game::combat::NextMove;
-use ss13_game::construction::{Baseturfs, spawn_stack};
+use ss13_game::construction::{Baseturfs, change_turf, spawn_stack};
 use ss13_game::inventory::Inventory;
 use ss13_game::obj_damage::{Anchored, Integrity};
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
@@ -130,6 +130,9 @@ const TYPES: &str = r##"{
         "baseturfs": { "path": "/turf/baseturf_bottom" } } },
     "/turf/open/floor/engine": { "parent": "/turf/open/floor", "declared_vars": {
         "icon_state": "engine", "floor_tile": { "path": "/obj/item/stack/rods" } } },
+    "/turf/open/floor/mineral": { "parent": "/turf/open/floor" },
+    "/turf/open/floor/mineral/plasma": { "parent": "/turf/open/floor/mineral",
+        "declared_vars": { "icon_state": "plasma" } },
     "/turf/open/space": { "parent": "/turf/open", "declared_vars": { "temperature": 2.7,
         "initial_gas_mix": "TEMP=2.7" } },
     "/turf/open/space/basic": { "parent": "/turf/open/space" },
@@ -225,6 +228,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/turf/open/floor/iron",
         "/turf/open/floor/plating",
         "/turf/open/floor/engine",
+        "/turf/open/floor/mineral/plasma",
         "/turf/closed/wall",
         "/turf/open/space/basic",
         "/area/space",
@@ -523,6 +527,47 @@ fn weld_broken_plating_then_reinforce_it() {
         ["/turf/baseturf_bottom", "/turf/open/floor/plating"]
     );
     s.run_until("the done message", |s| s.said("Вы укрепляете пол."));
+}
+
+/// A lit welder on a plasma floor floods the tile with its plasma and leaves plating.
+#[test]
+fn a_lit_welder_sets_off_a_plasma_floor() {
+    let mut s = Station::start("a_lit_welder_sets_off_a_plasma_floor");
+    let stack = vec![
+        "/turf/baseturf_bottom".to_owned(),
+        "/turf/open/floor/plating".to_owned(),
+    ];
+    change_turf(
+        s.server.world_mut(),
+        BUILD_AT,
+        "/turf/open/floor/mineral/plasma",
+        stack,
+        true,
+    )
+    .unwrap();
+    let welder = s.item_at(WELDER_AT, "/obj/item/weldingtool").unwrap();
+    s.pick_up(welder);
+    let slot = if s.inventory().active == 0 {
+        InventorySlot::LeftHand
+    } else {
+        InventorySlot::RightHand
+    };
+    s.send(ClientIntent::ClickSlot(slot));
+    s.run_until("lit", |s| s.world().get::<Welder>(welder).unwrap().on);
+    let floor = s.turf(BUILD_AT);
+    s.click(floor);
+    s.run_until("the floor is plating", |s| {
+        s.turf_path(BUILD_AT) == "/turf/open/floor/plating"
+    });
+    let plasma = s
+        .world()
+        .resource::<Atmos>()
+        .moles(BUILD_AT, GasId::PLASMA)
+        .unwrap();
+    assert!(plasma > 0.0, "{plasma}");
+    s.run_until("the flood message", |s| {
+        s.said("Плазменный пол вспыхивает!")
+    });
 }
 
 #[test]
