@@ -739,6 +739,12 @@ fn apply(world: &mut World, client: Entity, action: Action) {
                 && crate::service::art::palette_menu(world, client, mob, item)
             {
                 // A paint palette's or spray can's colours (`/datum/component/palette`).
+            } else if slot != active
+                && inventory.active_item().is_none()
+                && let Some(item) = inventory.slot(slot)
+                && crate::stacks::split_prompt(world, client, mob, item)
+            {
+                // `/obj/item/stack/attack_hand_secondary`: how many to take out.
             } else if let Some(item) = inventory.slot(slot)
                 && crate::duffelbag::attack_hand_secondary(world, client, mob, item)
             {

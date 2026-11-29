@@ -1214,6 +1214,20 @@ fn holder_pos(world: &World, item: Entity) -> Option<TilePos> {
     })
 }
 
+/// A replacer used on a glass sheet or a shard (`sheet/glass/item_interaction`,
+/// `shard/item_interaction`): the same refill as the other way round. True when `replacer` is one.
+pub(crate) fn refill_from(
+    world: &mut World,
+    client: Entity,
+    item: Entity,
+    replacer: Entity,
+) -> bool {
+    match replacer_of(world, replacer) {
+        Some(r) => refill(world, client, item, replacer, r),
+        None => false,
+    }
+}
+
 /// `/obj/item/lightreplacer/item_interaction`: bulbs, glass sheets and plain shards in.
 fn refill(
     world: &mut World,

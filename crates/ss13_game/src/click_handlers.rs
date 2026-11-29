@@ -113,6 +113,7 @@
 //! | 3203 | `crayons::attack_self` (the stencil menu, a spray can's cap and colour) |
 //! | 3213 | `gifts::open` |
 //! | 3221 | `weapons::two_handed::attack_self` (wield, let go) |
+//! | 3223 | `stacks::attack_self` (a tile's or wall filling's reskin and rotate radials) |
 //! | 3245 | `mining::crusher::attack_self` (the kinetic crusher wields) |
 //! | 3227 | `misc_items::charter::attack_self` (the station name question) |
 //! | 3233 | `antag::cult::server::runed_metal_refused` (runed metal: non-cultists, a strong veil) |
@@ -206,6 +207,7 @@
 //! | 1300 | `disposals::mail_interaction` |
 //! | 1350 | `botany::grown_interaction` (log cutting, potato batteries) |
 //! | 1369 | `sheets::item_interaction` (a hot tool on burning sheets, rods on titanium in the other hand) |
+//! | 1363 | `stacks::item_interaction` (a welder on iron, rods, fillings or a shard; rods or cable on glass; cloth on a shard in the other hand) |
 //! | 1385 | `recycling::conveyor::link_stack` (a switch assembly on a belt stack in the other hand) |
 //! | 1393 | `guns_special::item_interaction` (a syringe or DNA injector into a syringe gun, a grenade into a grenade launcher) |
 //! | 1400 | `chem::item_interaction` |
@@ -334,6 +336,7 @@
 //! | 3305 | `defenses::turret_build::attack_hand` (a frame's gun or sensor back out) |
 //! | 3309 | `forensics::board::attack_hand` (the detective board's window) |
 //! | 3400 | `silicon::law_rack::interact` |
+//! | 3443 | `stacks::split_prompt` (right click on a stack: how many to take) |
 //! | 3470 | `station_goals::interact` (satellites) |
 //! | 3473 | `devices::beacons::attack_self` (right click toggles a tracking beacon) |
 //! | 3475 | `science::teleportation` (teleporter station toggle; teleporter, launchpad, satellite and gateway consoles; away gateways) |
@@ -573,6 +576,7 @@
 //! | 3451 | `antag::wizard::server::runic::held_on_target` (the scepter of vendormancy, a screwdriver on a runic vendor) |
 //! | 3441 | `displaycase::item_interaction` (display cases, their chassis) |
 //! | 3442 | `fireplace::item_interaction` (fuel, lighting, bonfire rods and grill) |
+//! | 3443 | `stacks::lava_catwalk`, `stacks::item_interaction` (heat resistant rods on lava; the other-hand list on the floor, right click welds tiles) |
 //! | 3447 | `instruments::item_interaction` (a wrench on pianos and jukeboxes, music tapes into boomboxes) |
 //! | 3449 | `sheets::item_interaction` (a hot tool on burning sheets, rods on titanium) |
 //! | 3445 | `reflectors::item_interaction` (tools and sheets on reflectors) |

@@ -2026,6 +2026,33 @@ pub const BITRUNNING_DISK_TYPES: &[&str] = &[
 
 /// Security defenses (`ss13_game::legcuffs`, `ss13_game::defenses`): what an energy bola snares
 /// with, what a frame and a barrier grenade build, and a barricade's debris.
+/// Stacks' own conversions (`ss13_game::stacks`): welded iron, rods, shards and fillings,
+/// reinforced and wired glass, shivs, the lava catwalk, and the windows glass sets on a grille
+/// (`ss13_game::construction`). Tile and filling reskins: `construct::stack_runtime_types`.
+pub const STACK_RUNTIME_TYPES: &[&str] = &[
+    "/obj/item/stack/rods",
+    "/obj/item/stack/sheet/iron",
+    "/obj/item/stack/tile/iron",
+    "/obj/item/stack/sheet/glass",
+    "/obj/item/stack/sheet/rglass",
+    "/obj/item/stack/sheet/plasmaglass",
+    "/obj/item/stack/sheet/plasmarglass",
+    "/obj/item/stack/sheet/titaniumglass",
+    "/obj/item/stack/sheet/plastitaniumglass",
+    "/obj/item/stack/light_w",
+    "/obj/item/knife/shiv",
+    "/obj/item/knife/shiv/plasma",
+    "/obj/item/knife/shiv/titanium",
+    "/obj/item/knife/shiv/plastitanium",
+    "/obj/structure/lattice/catwalk/lava",
+    "/obj/structure/window/fulltile",
+    "/obj/structure/window/reinforced/fulltile",
+    "/obj/structure/window/plasma/fulltile",
+    "/obj/structure/window/reinforced/plasma/fulltile",
+    "/obj/structure/window/reinforced/shuttle",
+    "/obj/structure/window/reinforced/plasma/plastitanium",
+    "/obj/structure/window/bronze/fulltile",
+];
 /// Skillchips (`ss13_game::skillchips`): job outfits implant them, the Chipped quirk picks one,
 /// the connector and the skill station hand them back.
 pub const SKILLCHIP_RUNTIME_TYPES: &[&str] = &[
@@ -2133,7 +2160,7 @@ pub const CARGO_FLORA_RUNTIME_TYPES: &[&str] = &[
 pub fn runtime_types() -> BTreeSet<&'static str> {
     use crate::{antag, atmos_machine, cargo, mobs, service, silicon};
     let mut out = BTreeSet::new();
-    let tables: [&[&'static str]; 36] = [
+    let tables: [&[&'static str]; 37] = [
         &crate::RUNTIME_TYPES,
         &crate::RUNTIME_CONTAINER_TYPES,
         &crate::CONSTRUCTION_TYPES,
@@ -2172,6 +2199,7 @@ pub fn runtime_types() -> BTreeSet<&'static str> {
         GIFT_TYPES,
         SECDEF_RUNTIME_TYPES,
         SKILLCHIP_RUNTIME_TYPES,
+        STACK_RUNTIME_TYPES,
     ];
     out.extend(tables.into_iter().flatten().copied());
     out.extend(SHUTTLE_LOAN_RUNTIME_TYPES);

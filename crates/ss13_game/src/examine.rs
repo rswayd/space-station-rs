@@ -205,6 +205,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
         lines.push((Span::Notice, line));
     }
     crate::tools::examine_lines(world, target, &mut lines);
+    crate::stacks::examine_lines(world, target, &mut lines);
     crate::smoking::examine_lines(world, target, &mut lines);
     crate::kitchen_ware::examine_lines(world, target, &mut lines);
     crate::fancy::examine_lines(world, target, &mut lines);

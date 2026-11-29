@@ -626,7 +626,7 @@ const WELDER_FLASH: i32 = 2;
 /// of the weld is flashed by `flash_strength - get_dist`.
 // shortcut: no 10% flash on each tick of use (`COMSIG_TOOL_IN_USE`), no line of sight; the
 // strength is the basic welder's for every welder.
-fn welder_flash(world: &mut World, user: Entity) {
+pub(crate) fn welder_flash(world: &mut World, user: Entity) {
     let Some(&at) = world.get::<TilePos>(user) else {
         return;
     };

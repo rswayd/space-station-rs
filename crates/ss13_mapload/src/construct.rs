@@ -85,6 +85,21 @@ pub struct DmStack {
     pub turf_type: String,
     /// The table a table frame builds from one of these (`table_type`); empty: none.
     pub table_type: String,
+    /// `full_w_class`: the weight above two thirds of `max_amount` (`get_weight_from_size`);
+    /// 0: not converted, the weight is left alone.
+    pub full_w_class: u32,
+    /// `novariants`: the sprite does not change with the amount (`_2`, `_3` states).
+    pub novariants: bool,
+    /// Tiles: the dir the placed turf gets (`turf_dir`, BYOND dir bits; 0: south).
+    pub turf_dir: i32,
+    /// Tiles: what a tile reskins into (`tile_reskin_types`) and the dirs it can be turned to
+    /// (`tile_rotate_dirs`, BYOND dir bits).
+    pub tile_reskin_types: Vec<String>,
+    pub tile_rotate_dirs: Vec<i32>,
+    /// Wall fillings: what they reskin into (`wall_reskin_types`) and what a welder turns them
+    /// back into (`made_from`).
+    pub wall_reskin_types: Vec<String>,
+    pub made_from: String,
 }
 
 /// Table and table frame vars (`code/game/objects/structures/tables_racks.dm`,
@@ -245,6 +260,10 @@ enum Kind {
     Count,
     Int,
     Bool,
+    /// A list of type paths (`{"list": [{"path": ...}]}`); null is empty.
+    PathList,
+    /// A list of numbers; null is empty.
+    IntList,
 }
 
 const TOOL_VARS: [(&str, &str, Kind); 4] = [
@@ -254,13 +273,20 @@ const TOOL_VARS: [(&str, &str, Kind); 4] = [
     ("heat", "heat", Kind::Num),
 ];
 
-const STACK_VARS: [(&str, &str, Kind); 6] = [
+const STACK_VARS: [(&str, &str, Kind); 13] = [
     ("amount", "amount", Kind::Count),
     ("max_amount", "max_amount", Kind::Count),
     ("merge_type", "merge_type", Kind::Path),
     ("singular_name", "singular_name", Kind::Text),
     ("turf_type", "turf_type", Kind::Path),
     ("table_type", "table_type", Kind::Path),
+    ("full_w_class", "full_w_class", Kind::Count),
+    ("novariants", "novariants", Kind::Bool),
+    ("turf_dir", "turf_dir", Kind::Int),
+    ("tile_reskin_types", "tile_reskin_types", Kind::PathList),
+    ("tile_rotate_dirs", "tile_rotate_dirs", Kind::IntList),
+    ("wall_reskin_types", "wall_reskin_types", Kind::PathList),
+    ("made_from", "made_from", Kind::Path),
 ];
 
 const TABLE_VARS: [(&str, &str, Kind); 11] = [
@@ -438,6 +464,31 @@ const DECOR_RUNTIME_TYPES: [&str; 24] = [
     "/obj/item/stack/sheet/mineral/wood",
 ];
 
+/// Every tile and wall filling type, the turfs the tiles lay and what fillings are welded back
+/// into, so `ss13-mapload convert` emits them even when no map uses them (a tile or filling is
+/// reskinned in hand into any of its `tile_reskin_types` / `wall_reskin_types`).
+pub fn stack_runtime_types(types: &DmTypes) -> Vec<String> {
+    let mut out: Vec<String> = types
+        .types
+        .keys()
+        .filter(|p| {
+            is_under(p, "/obj/item/stack/tile") || is_under(p, "/obj/item/stack/wall_filling")
+        })
+        .cloned()
+        .collect();
+    let made: Vec<String> = out
+        .iter()
+        .flat_map(|p| ["turf_type", "made_from"].map(|v| (p, v)))
+        .filter_map(|(p, var)| type_path(types.resolved(p, var)))
+        .filter(|p| !p.is_empty())
+        .collect();
+    out.extend(made);
+    out.retain(|p| types.types.contains_key(p));
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Every chair and bed type, the chairs' items and what taking them apart leaves, so
 /// `ss13-mapload convert` emits them even when no map uses them (a chair is picked up as its
 /// `item_chair`, which is set down as the chair again).
@@ -595,7 +646,34 @@ fn value_ron(kind: Kind, v: Option<&serde_json::Value>) -> Option<String> {
         Kind::Count => (number(v)?.max(0.0) as u32).to_string(),
         Kind::Int => (number(v)? as i32).to_string(),
         Kind::Bool => (number(v)? != 0.0).to_string(),
+        Kind::PathList => {
+            let items = list_items(v)?;
+            let paths: Vec<String> = items
+                .iter()
+                .filter_map(|i| type_path(Some(i)))
+                .filter(|p| !p.is_empty())
+                .collect();
+            ron::to_string(&paths).expect("strings always serialize")
+        }
+        Kind::IntList => {
+            let items = list_items(v)?;
+            let nums: Vec<i32> = items
+                .iter()
+                .filter_map(|i| number(Some(i)))
+                .map(|n| n as i32)
+                .collect();
+            ron::to_string(&nums).expect("numbers always serialize")
+        }
     })
+}
+
+/// The items of a dumped list (`{"list": [...]}`); null is empty, anything else is not a list.
+fn list_items(v: Option<&serde_json::Value>) -> Option<Vec<serde_json::Value>> {
+    match v {
+        None | Some(serde_json::Value::Null) => Some(Vec::new()),
+        Some(serde_json::Value::Object(o)) => Some(o.get("list")?.as_array()?.clone()),
+        Some(_) => None,
+    }
 }
 
 fn fields(
@@ -762,7 +840,7 @@ mod tests {
             r#"{"dm_tool": (behaviour: "welder", speed: 1.0, max_fuel: 20.0, heat: 3800.0)}"#
         );
         assert!(ron("/obj/item/stack/rods").contains(
-            r#""dm_stack": (amount: 1, max_amount: 50, merge_type: "/obj/item/stack/rods", singular_name: "iron rod", turf_type: "", table_type: "")"#
+            r#""dm_stack": (amount: 1, max_amount: 50, merge_type: "/obj/item/stack/rods", singular_name: "iron rod", turf_type: "", table_type: "", full_w_class: 0, novariants: false, turf_dir: 0, tile_reskin_types: [], tile_rotate_dirs: [], wall_reskin_types: [], made_from: "")"#
         ));
         let window = ron("/obj/structure/window");
         assert!(window.contains("max_integrity: 50.0"), "{window}");
