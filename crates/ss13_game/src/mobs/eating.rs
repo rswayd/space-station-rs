@@ -272,6 +272,9 @@ pub fn try_feed(world: &mut World, mob: Entity, food: Entity, feeder: Entity) ->
     if !conscious {
         return false;
     }
+    if super::vermin::feed_cheese(world, mob, food, feeder) {
+        return true;
+    }
     let food_path = world
         .get::<ss13_mapload::DmItem>(food)
         .map(|i| i.path.clone())

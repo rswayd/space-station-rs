@@ -38,12 +38,20 @@ const ALIEN_MAX_TEMP: f32 = 360.15;
 
 /// Types the game spawns by itself: the carp of the migration event (tg `carp_type`,
 /// `boss_type`), round-start vermin (tg `SSminor_mapping`), and the dead mouse a mouse leaves.
-pub const MOB_RUNTIME_TYPES: [&str; 16] = [
+pub const MOB_RUNTIME_TYPES: [&str; 22] = [
     "/mob/living/basic/carp",
     "/mob/living/basic/carp/mega",
     "/mob/living/basic/mouse",
     "/mob/living/basic/cockroach",
     "/obj/item/food/deadmouse",
+    // Vermin (`ss13_game::mobs::vermin`): cheese's new mice and regal rat, the glockroach's
+    // bullet, the roaches' death drops.
+    "/mob/living/basic/mouse/brown",
+    "/mob/living/basic/mouse/rat",
+    "/mob/living/basic/regal_rat/controlled",
+    "/obj/projectile/glockroachbullet",
+    "/obj/effect/decal/cleanable/insectguts",
+    "/obj/effect/decal/cleanable/blood/gibs/old",
     // Guardians a creator summons (`ss13_game::mobs::guardian`).
     "/mob/living/basic/guardian/assassin",
     "/mob/living/basic/guardian/charger",

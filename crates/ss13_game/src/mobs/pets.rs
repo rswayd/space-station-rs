@@ -387,7 +387,7 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
     }
 }
 
-fn add_faction(world: &mut World, mob: Entity, faction: &str) {
+pub(crate) fn add_faction(world: &mut World, mob: Entity, faction: &str) {
     if let Some(mut f) = world.get_mut::<super::Faction>(mob)
         && !f.0.iter().any(|x| x == faction)
     {

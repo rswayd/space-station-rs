@@ -175,6 +175,7 @@ mod uplink;
 mod vampire;
 mod vehicles;
 mod vending;
+mod vermin;
 mod wallmount;
 mod wiremod;
 mod wires;

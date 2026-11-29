@@ -27,6 +27,8 @@ pub enum FaunaCond {
     Lavaland(crate::mobs::lavaland::ai::LavaCond),
     /// A jungle mob decorator (`crate::mobs::jungle::ai`).
     Jungle(crate::mobs::jungle::ai::JungleCond),
+    /// A vermin decorator (`crate::mobs::vermin`).
+    Vermin(crate::mobs::vermin::VerminCond),
 }
 
 impl FaunaCond {
@@ -40,6 +42,7 @@ impl FaunaCond {
             }
             Self::Lavaland(cond) => cond.check(ctx),
             Self::Jungle(cond) => cond.check(ctx),
+            Self::Vermin(cond) => cond.check(ctx),
         }
     }
 }
@@ -96,6 +99,8 @@ pub enum FaunaLeaf {
     Lavaland(crate::mobs::lavaland::ai::LavaLeaf),
     /// A jungle mob leaf (`crate::mobs::jungle::ai`).
     Jungle(crate::mobs::jungle::ai::JungleLeaf),
+    /// A vermin leaf (`crate::mobs::vermin`).
+    Vermin(crate::mobs::vermin::VerminLeaf),
     /// A cult pet leaf (`crate::mobs::cult_pets`).
     CultPet(crate::mobs::cult_pets::CultLeaf),
     /// A hivebot leaf (`crate::mobs::hivebots`).
@@ -162,6 +167,7 @@ impl FaunaLeaf {
             Self::RangedAttack { cooldown, .. } => *cooldown,
             Self::Lavaland(leaf) => leaf.cooldown(),
             Self::Jungle(leaf) => leaf.cooldown(),
+            Self::Vermin(leaf) => leaf.cooldown(),
             Self::CultPet(leaf) => leaf.cooldown(),
             Self::Hivebot(leaf) => leaf.cooldown(),
             _ => 0.0,
@@ -173,6 +179,9 @@ impl FaunaLeaf {
             return leaf.setup(ctx);
         }
         if let Self::Jungle(leaf) = self {
+            return leaf.setup(ctx);
+        }
+        if let Self::Vermin(leaf) = self {
             return leaf.setup(ctx);
         }
         match *self {
@@ -222,6 +231,9 @@ impl FaunaLeaf {
             return leaf.perform(ctx);
         }
         if let Self::Jungle(leaf) = self {
+            return leaf.perform(ctx);
+        }
+        if let Self::Vermin(leaf) = self {
             return leaf.perform(ctx);
         }
         if let Self::CultPet(leaf) = self {
@@ -335,7 +347,11 @@ impl FaunaLeaf {
                 strategy,
                 vision,
             } => super::behaviors::acquire_combat_target_within(ctx, key, strategy, vision),
-            Self::Lavaland(_) | Self::Jungle(_) | Self::CultPet(_) | Self::Hivebot(_) => FAIL,
+            Self::Lavaland(_)
+            | Self::Jungle(_)
+            | Self::Vermin(_)
+            | Self::CultPet(_)
+            | Self::Hivebot(_) => FAIL,
         }
     }
 
@@ -346,6 +362,10 @@ impl FaunaLeaf {
         }
         if let Self::Jungle(leaf) = self {
             leaf.finish(ctx);
+            return;
+        }
+        if let Self::Vermin(leaf) = self {
+            leaf.finish(ctx, succeeded);
             return;
         }
         if let Self::CultPet(leaf) = self {
