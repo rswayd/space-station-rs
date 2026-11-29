@@ -7,9 +7,11 @@
 //!
 //! - Digging (`manual_mine`): a `TOOL_MINING` item (pickaxes, drills, the jackhammer) on a
 //!   mineral wall, by click or by walking into it with the tool in the active hand (`Bumped`),
-//!   is a `use_tool` of `tool_mine_speed` (4 s) × `toolspeed`; a weak wall (`weak_turf`) comes
-//!   apart by hand in `hand_mine_speed` (15 s). `gets_drilled` drops the wall's
-//!   `mineral_amt` of `mineral_type` ore and scrapes it away to its floor. Explosions drill
+//!   is a `use_tool` of `tool_mine_speed` (4 s) × `toolspeed` × the mining skill's speed (from
+//!   Journeyman it may scan around the miner, [`journeyman_pulse`]); a weak wall (`weak_turf`)
+//!   comes apart by hand in `hand_mine_speed` (15 s). `gets_drilled` drops the wall's
+//!   `mineral_amt` of `mineral_type` ore, ends a scan flash on it and scrapes it away to its
+//!   floor. Explosions drill
 //!   rocks by severity and hardness (`ex_act`), kinetic blasts drill what they hit.
 //! - Random walls (`/turf/closed/mineral/random`) roll their ore at round start:
 //!   `prob(mineral_chance)` picks from [`RANDOM_ORES`] (1-5 ore, or a gibtonite wall).
@@ -35,7 +37,6 @@
 //!   drills rock reloads it in `recharge_time` times the firer's mining speed if that is
 //!   sooner. Kinetic force does a quarter of its damage where the pressure is over 50 kPa.
 // shortcut: no ore veins (`spread_vein`), depth-based odds (`exposure_based`),
-// Journeyman scan pulses of the mining skill (its speed and experience are `crate::skills`'),
 // hulk/alien digging, `drill_aoe`, ore breaking on throw or melting in fire, the gibtonite ore's
 // two-handed grip, throw knockdown or admin notices, or the `extra` recharge time for several
 // carried PKAs.
@@ -111,6 +112,8 @@ pub enum MiningJob {
     ScanVent,
     /// A step of a mining tool on a boulder ([`super::boulders`]).
     CrushBoulder,
+    /// A shovel or a mining tool on sand, basalt or snow ([`super::digging`]).
+    DigFloor,
 }
 
 /// tg `GIBTONITE_*` stages.
@@ -303,7 +306,9 @@ fn manual_mine(world: &mut World, actor: Actor, wall: Entity) {
     if world.get::<DoAfter>(actor.mob).is_some() {
         return;
     }
-    // shortcut: no `usesound` while digging (tools carry none here).
+    if let Some(tool) = actor.item {
+        journeyman_pulse(world, actor.mob, tool);
+    }
     // `use_tool`'s `TOOL_MINING` skill modifier.
     let speed = speed * mining_speed(world, actor.mob);
     use_tool(world, actor, wall, speed, 0, Job::Mining(MiningJob::Dig));
@@ -414,6 +419,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: MiningJob
         }
         MiningJob::ScanVent => super::vents::complete_scan(world, mob, action),
         MiningJob::CrushBoulder => super::boulders::complete_crush(world, mob, action),
+        MiningJob::DigFloor => super::digging::complete(world, mob, action),
     }
 }
 
@@ -454,9 +460,11 @@ pub fn gets_drilled(world: &mut World, pos: TilePos, user: Option<Entity>) {
             }
             _ => {}
         }
+        super::scanners::clear_overlays(world, pos);
         scrape_away(world, pos, false);
         return;
     }
+    super::scanners::clear_overlays(world, pos);
     scrape_away(world, pos, false);
     if !mineral.mineral_type.is_empty() && mineral.mineral_amt > 0 {
         spawn_stack(world, &mineral.mineral_type, pos, mineral.mineral_amt);
@@ -1295,6 +1303,26 @@ fn strike_thing(
 }
 
 /// `get_skill_modifier(/datum/skill/mining, SKILL_SPEED_MODIFIER)`.
+/// `use_tool`'s `TOOL_MINING` scan: from Journeyman mining, `SKILL_PROBS_MODIFIER` percent of
+/// uses pulse a scan of range 2 (`SKILL_LEVEL_JOURNEYMAN - 2`) around the user.
+pub(super) fn journeyman_pulse(world: &mut World, mob: Entity, tool: Entity) {
+    use crate::skills::{LEVEL_JOURNEYMAN, Modifier, Skill};
+    if crate::skills::level(world, mob, Skill::Mining) < LEVEL_JOURNEYMAN {
+        return;
+    }
+    let percent = crate::skills::modifier(world, mob, Skill::Mining, Modifier::Probs);
+    if !world
+        .resource_mut::<crate::combat::CombatRng>()
+        .chance(percent)
+    {
+        return;
+    }
+    if let Some(&pos) = world.get::<TilePos>(mob) {
+        let range = u32::from(LEVEL_JOURNEYMAN - 2);
+        super::scanners::mineral_scan_pulse(world, pos, range, Some(tool));
+    }
+}
+
 pub(super) fn mining_speed(world: &World, mob: Entity) -> f32 {
     crate::skills::modifier(
         world,

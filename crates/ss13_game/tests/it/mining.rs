@@ -65,6 +65,8 @@ const TYPES: &str = r##"{
         "worn_icon": null, "worn_icon_state": null } },
     "/obj/item/pickaxe": { "parent": "/obj/item", "declared_vars": { "name": "pickaxe",
         "tool_behaviour": "mining", "toolspeed": 1 } },
+    "/obj/item/shovel": { "parent": "/obj/item", "declared_vars": { "name": "shovel",
+        "tool_behaviour": "shovel", "toolspeed": 1 } },
     "/obj/item/mining_scanner": { "parent": "/obj/item", "declared_vars": {
         "name": "manual mining scanner" } },
     "/obj/item/gibtonite": { "parent": "/obj/item", "declared_vars": {
@@ -99,6 +101,8 @@ const TYPES: &str = r##"{
         "name": "glass", "merge_type": { "path": "/obj/item/stack/sheet/glass" } } },
     "/obj/item/stack/ore": { "parent": "/obj/item/stack", "declared_vars": { "points": 0,
         "refined_type": null, "name": "rock" } },
+    "/obj/item/stack/ore/glass": { "parent": "/obj/item/stack/ore", "declared_vars": {
+        "name": "sand", "merge_type": { "path": "/obj/item/stack/ore/glass" } } },
     "/obj/item/stack/ore/iron": { "parent": "/obj/item/stack/ore", "declared_vars": {
         "name": "iron ore", "points": 1, "merge_type": { "path": "/obj/item/stack/ore/iron" },
         "refined_type": { "path": "/obj/item/stack/sheet/iron" } } },
@@ -166,7 +170,9 @@ const TYPES: &str = r##"{
     "/turf/open": { "parent": "/turf" },
     "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
     "/turf/open/misc": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
-    "/turf/open/misc/asteroid": { "parent": "/turf/open/misc" },
+    "/turf/open/misc/asteroid": { "parent": "/turf/open/misc", "declared_vars": {
+        "damaged_dmi": { "resource": "t.dmi" }, "base_icon_state": "asteroid", "dug": 0,
+        "dig_result": { "path": "/obj/item/stack/ore/glass" }, "worm_chance": 0 } },
     "/turf/open/misc/asteroid/airless": { "parent": "/turf/open/misc/asteroid" },
     "/turf/open/space": { "parent": "/turf/open" },
     "/turf/open/space/basic": { "parent": "/turf/open/space" },
@@ -224,7 +230,8 @@ const COOK_CONSOLE: TilePos = TilePos::new(8, 4, 1);
 const BITRUNNING_CONSOLE: TilePos = TilePos::new(6, 2, 1);
 const IRON: &str = "/datum/material/iron";
 
-const STATES: [(&str, &str); 11] = [
+const STATES: [(&str, &str); 12] = [
+    ("t.dmi", "asteroid_dug"),
     ("icons/effects/ore_visuals.dmi", "rock_iron"),
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
@@ -243,6 +250,7 @@ fn fixture_assets() -> PathBuf {
     let used = [
         "/obj/effect/landmark/start/assistant",
         "/obj/item/pickaxe",
+        "/obj/item/shovel",
         "/obj/item/mining_scanner",
         "/obj/item/stack/ore/iron",
         "/obj/structure/ore_box",
@@ -422,14 +430,19 @@ fn dig_smelt_claim_buy_gibtonite_and_ore_box() {
     let flashes = |s: &Station, pos| {
         s.on(pos, |e| {
             e.get::<Name>().is_some_and(|n| n.as_str() == "rock_iron")
-                && e.get::<ss13_shared::Appearance>().is_some_and(|a| a.plane == 32)
+                && e.get::<ss13_shared::Appearance>()
+                    .is_some_and(|a| a.plane == 32)
         })
     };
     let flash = flashes(&s, IRON_ROCK).expect("iron rock flashed");
     assert!(flashes(&s, GIBTONITE).is_none());
     scan(&mut s);
     s.run_for(0.2);
-    assert_eq!(flashes(&s, IRON_ROCK), Some(flash), "cooldown: no new pulse");
+    assert_eq!(
+        flashes(&s, IRON_ROCK),
+        Some(flash),
+        "cooldown: no new pulse"
+    );
     s.run_until("overlay faded", |s| flashes(&*s, IRON_ROCK).is_none());
 
     // A pickaxe digs the iron rock: 4 s, then floor; its 3 ore land on the ORM's input tile
@@ -541,6 +554,27 @@ fn dig_smelt_claim_buy_gibtonite_and_ore_box() {
     s.click(0, gib);
     s.run_until("dug out", |s| s.rock(GIBTONITE).is_none());
     assert!(s.item(GIBTONITE, "/obj/item/gibtonite").is_some());
+
+    // The iron rock's sand floor: a shovel digs 5 sand out of it once.
+    let sand_floor = s
+        .on(IRON_ROCK, |e| {
+            e.contains::<ss13_mapload::mining::DmDiggable>()
+        })
+        .expect("asteroid floor");
+    s.give("/obj/item/shovel");
+    s.click(0, sand_floor);
+    s.run_until("sand dug", |s| {
+        s.item(IRON_ROCK, "/obj/item/stack/ore/glass").is_some()
+    });
+    let sand = s.item(IRON_ROCK, "/obj/item/stack/ore/glass").unwrap();
+    assert_eq!(s.server.world().get::<Stack>(sand).unwrap().amount, 5);
+    s.click(0, sand_floor);
+    s.run_for(4.5);
+    assert_eq!(
+        s.server.world().get::<Stack>(sand).unwrap().amount,
+        5,
+        "already excavated"
+    );
 
     // The ore box takes ore by hand and dumps it.
     let ore_box = s.obj(ORE_BOX, "/obj/structure/ore_box");

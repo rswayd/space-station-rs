@@ -14,8 +14,8 @@
 //!   ([`fishing_experience`], `crate::fishing::server`).
 // shortcut: skills belong to the body, not a mind (they do not follow a mind transfer); no
 // `experience_multiplier_reasons` (the mind-expanding drug), skill rewards (the skill tracker
-// PDA app sends them), admin skill panel, `TRAIT_EXAMINE_FITNESS`, Journeyman mining scan pulses
-// or gaming experience (no arcades); the athletics experience of
+// PDA app sends them), admin skill panel, `TRAIT_EXAMINE_FITNESS` or gaming
+// experience (no arcades); the athletics experience of
 // boxing, exercise and fireman carries waits for those mechanics. The level messages use the
 // notice span (no `nicegreen` class in the chat protocol).
 

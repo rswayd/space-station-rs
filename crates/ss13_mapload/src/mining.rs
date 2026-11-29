@@ -19,6 +19,10 @@ use crate::reagents::{amounts, path_value, string};
 use crate::value::Field;
 
 pub const MINERAL_ROOT: &str = "/turf/closed/mineral";
+/// Sand, basalt and snow floors a shovel digs.
+pub const ASTEROID_ROOT: &str = "/turf/open/misc/asteroid";
+/// `getDug`'s bonus worm.
+pub const WORM: &str = "/obj/item/food/bait/worm";
 pub const GIBTONITE_TURF: &str = "/turf/closed/mineral/gibtonite";
 pub const ORE_ROOT: &str = "/obj/item/stack/ore";
 pub const ORM_ROOT: &str = "/obj/machinery/mineral/ore_redemption";
@@ -39,6 +43,7 @@ pub const ORM_COMPONENT: &str = "dm_ore_redemption";
 pub const ORDER_COMPONENT: &str = "dm_order_console";
 pub const MODKIT_COMPONENT: &str = "dm_modkit";
 pub const STACKER_COMPONENT: &str = "dm_stacker";
+pub const DIGGABLE_COMPONENT: &str = "dm_diggable";
 
 /// tg `/turf/closed/mineral/random/mineral_chances()`: what a random rock rolls (weights).
 // shortcut: the subtypes' own tables (`high_chance`, `low_chance`, volcanic, snow) and the
@@ -72,6 +77,17 @@ pub struct DmMineral {
     pub gibtonite: bool,
     /// `scan_state`: its `icons/effects/ore_visuals.dmi` state under a scan (empty: none).
     pub scan_state: String,
+}
+
+/// `/turf/open/misc/asteroid` vars of digging.
+#[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
+pub struct DmDiggable {
+    /// `dig_result`: the stack `getDug` drops (`DIG_SHEET_AMOUNT` of it).
+    pub dig_result: String,
+    /// `worm_chance`, percent.
+    pub worm_chance: f32,
+    /// `initial(dug)`: mapped already dug.
+    pub dug: bool,
 }
 
 /// `/obj/item/stack/ore` vars.
@@ -192,6 +208,17 @@ pub fn mineral(types: &DmTypes, path: &str) -> Option<DmMineral> {
         mineral_chance: n("mineral_chance"),
         gibtonite: is_under(path, GIBTONITE_TURF),
         scan_state: string(types.resolved(path, "scan_state")),
+    })
+}
+
+pub fn diggable(types: &DmTypes, path: &str) -> Option<DmDiggable> {
+    if !is_under(path, ASTEROID_ROOT) || !types.types.contains_key(path) {
+        return None;
+    }
+    Some(DmDiggable {
+        dig_result: path_of(types, path, "dig_result"),
+        worm_chance: num(types.resolved(path, "worm_chance")).unwrap_or(0.0) as f32,
+        dug: truthy(types.resolved(path, "dug")),
     })
 }
 
@@ -444,6 +471,12 @@ pub fn mining_closure<'a>(
         if is_under(path, ORE_ROOT) {
             ores.push(path.to_owned());
         }
+        if let Some(d) = diggable(types, path) {
+            out.insert(d.dig_result);
+            if d.worm_chance > 0.0 {
+                out.insert(WORM.to_owned());
+            }
+        }
         // What the order consoles sell (`ss13_game::mining::console`).
         if let Some(console) = order_console(types, path) {
             out.extend(console.items.into_iter().map(|i| i.purchase_path));
@@ -476,6 +509,14 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             ext(c, "mineral_chance", ron(&m.mineral_chance)),
             ext(c, "gibtonite", ron(&m.gibtonite)),
             ext(c, "scan_state", ron(&m.scan_state)),
+        ]);
+    }
+    if let Some(d) = diggable(types, path) {
+        let c = DIGGABLE_COMPONENT;
+        out.extend([
+            ext(c, "dig_result", ron(&d.dig_result)),
+            ext(c, "worm_chance", ron(&d.worm_chance)),
+            ext(c, "dug", ron(&d.dug)),
         ]);
     }
     if let Some(o) = ore(types, path) {
@@ -581,7 +622,13 @@ mod tests {
             "express_cost_multiplier": 1, "cooldown_time": 100 } },
         "/turf": { "parent": "/atom" },
         "/turf/open": { "parent": "/turf" },
-        "/turf/open/misc/asteroid/airless": { "parent": "/turf/open" },
+        "/turf/open/misc/asteroid": { "parent": "/turf/open", "declared_vars": {
+            "dig_result": { "path": "/obj/item/stack/sheet/iron" }, "worm_chance": 30,
+            "dug": 0 } },
+        "/turf/open/misc/asteroid/airless": { "parent": "/turf/open/misc/asteroid",
+            "declared_vars": { "worm_chance": 0 } },
+        "/turf/open/misc/asteroid/dug": { "parent": "/turf/open/misc/asteroid",
+            "declared_vars": { "dug": 1 } },
         "/turf/closed": { "parent": "/turf" },
         "/turf/closed/mineral": { "parent": "/turf/closed", "declared_vars": {
             "baseturfs": { "path": "/turf/open/misc/asteroid/airless" },
@@ -598,6 +645,15 @@ mod tests {
         let rock = mineral(&types, "/turf/closed/mineral/iron").unwrap();
         assert_eq!(rock.mineral_type, "/obj/item/stack/ore/iron");
         assert_eq!(rock.scan_state, "rock_iron");
+        let sand = diggable(&types, "/turf/open/misc/asteroid/airless").unwrap();
+        assert_eq!(sand.dig_result, "/obj/item/stack/sheet/iron");
+        assert_eq!((sand.worm_chance, sand.dug), (0.0, false));
+        assert!(
+            diggable(&types, "/turf/open/misc/asteroid/dug")
+                .unwrap()
+                .dug
+        );
+        assert!(diggable(&types, "/turf/closed/mineral/iron").is_none());
         assert_eq!((rock.mineral_amt, rock.tool_mine_speed), (3, 40.0));
         assert!(!rock.gibtonite && rock.mineral_chance == 0.0);
         let iron = ore(&types, "/obj/item/stack/ore/iron").unwrap();

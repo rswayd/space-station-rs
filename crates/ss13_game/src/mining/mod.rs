@@ -38,6 +38,8 @@ pub mod crusher;
 #[cfg(feature = "server")]
 pub mod devices;
 #[cfg(feature = "server")]
+pub mod digging;
+#[cfg(feature = "server")]
 pub mod equipment;
 #[cfg(feature = "server")]
 pub mod explorer;
@@ -180,6 +182,7 @@ pub fn item_interaction(
         || equipment::item_interaction(world, client, mob, held, target)
         || stacking::item_interaction(world, client, mob, held, target)
         || rocks::item_interaction(world, client, mob, held, target)
+        || digging::item_interaction(world, client, mob, held, target)
 }
 
 /// [`item_interaction`] of the active hand's `held` on the item in the other hand: the ones

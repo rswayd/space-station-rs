@@ -264,6 +264,19 @@ fn spasm(loops: u16) -> TransformAnimation {
 /// `/turf/closed/mineral/flash_scan`: the wall's ore over it, fading to nothing in 3.5 s; a new
 /// scan restarts it.
 fn flash_scan(world: &mut World, pos: TilePos, state: &str) {
+    clear_overlays(world, pos);
+    let fade = Easing {
+        curve: EaseCurve::Linear,
+        mode: EaseMode::In,
+    };
+    let look = (ORE_VISUALS, state, [0, 0], FLASH_LAYER, HIGH_GAME_PLANE);
+    if let Some(e) = spawn_fading(world, pos, look, OVERLAY_SECS, fade) {
+        world.entity_mut(e).insert(ScanOverlay);
+    }
+}
+
+/// The scan flashes on `pos` end (`gets_drilled`, a new flash).
+pub(super) fn clear_overlays(world: &mut World, pos: TilePos) {
     let old: Vec<Entity> = world
         .resource::<SpatialIndex>()
         .on_tile(pos)
@@ -273,14 +286,6 @@ fn flash_scan(world: &mut World, pos: TilePos, state: &str) {
         .collect();
     for e in old {
         world.despawn(e);
-    }
-    let fade = Easing {
-        curve: EaseCurve::Linear,
-        mode: EaseMode::In,
-    };
-    let look = (ORE_VISUALS, state, [0, 0], FLASH_LAYER, HIGH_GAME_PLANE);
-    if let Some(e) = spawn_fading(world, pos, look, OVERLAY_SECS, fade) {
-        world.entity_mut(e).insert(ScanOverlay);
     }
 }
 
