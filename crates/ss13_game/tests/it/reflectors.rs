@@ -14,8 +14,8 @@ use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
 use ss13_game::tools::{Stack, Welder};
 use ss13_mapload::{DmItem, DmObj};
 use ss13_net::ui::client::UiMessageReceived;
-use ss13_shared::{Appearance, TilePos};
 use ss13_shared::ui::UiServerMessage;
+use ss13_shared::{Appearance, TilePos};
 use ss13_tgui::UiInterface;
 use ss13_world::SpatialIndex;
 
