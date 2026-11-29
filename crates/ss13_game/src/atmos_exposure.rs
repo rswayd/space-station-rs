@@ -196,6 +196,10 @@ pub fn process_atoms(world: &mut World) {
         return;
     };
     for (pos, temperature) in exposed {
+        // `combustible_flooder/hotspots_react` of a plasma floor.
+        if let Some(turf) = crate::construction::turf_at(world, pos) {
+            crate::mineral_floor::fire_act(world, turf, temperature);
+        }
         let on_tile: Vec<Entity> = world.resource::<SpatialIndex>().on_tile(pos).to_vec();
         for e in on_tile {
             let Some(kind) = Sensitive::of(world, e) else {

@@ -313,6 +313,8 @@ pub fn fire_act(world: &mut World, thing: Entity, temperature: f64) {
         // `bonfire/fire_act`: it lights.
     } else if crate::sheets::fire_act(world, thing, temperature) {
         // Plasma sheets, hot ice and coal flood their tile and are gone.
+    } else if crate::mineral_floor::fire_act(world, thing, temperature) {
+        // Plasma floors flood and scrape away.
     } else if crate::service::flooder_fire_act(world, thing, temperature) {
         // `combustible_flooder/flame_react`: plasma statues flood and are gone.
     } else if crate::hazard_decals::fire_act(world, thing) {

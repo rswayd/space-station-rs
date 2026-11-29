@@ -501,6 +501,8 @@ pub mod language_menu_client;
 pub mod lava;
 #[cfg(feature = "server")]
 pub mod legcuffs;
+#[cfg(feature = "server")]
+pub mod light_floor;
 pub mod lobby;
 #[cfg(feature = "client")]
 pub mod lobby_client;
@@ -528,6 +530,8 @@ pub mod mecha;
 pub mod medical;
 #[cfg(feature = "server")]
 pub mod mind;
+#[cfg(feature = "server")]
+pub mod mineral_floor;
 #[cfg(feature = "server")]
 pub mod minigames;
 #[cfg(feature = "client")]

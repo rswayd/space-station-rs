@@ -11,9 +11,11 @@
 //! are redone around it.
 //!
 //! The chains, with tg's numbers (delays × `toolspeed`):
-//! - floor: crowbar pries the tile off (instant, drops `floor_tile`, `ScrapeAway` to plating);
-//!   a floor tile on plating places it (`place_on_top`) turned to its `turf_dir`; on a tiled
-//!   floor, with a crowbar in the other hand, it replaces the tile (`try_replace_tile`);
+//! - floor: crowbar pries the tile off (instant, drops `floor_tile` unless broken or burnt,
+//!   `ScrapeAway` to plating); a floor tile on plating places it (`place_on_top`) turned to its
+//!   `turf_dir`; on a tiled floor, with a crowbar in the other hand, it replaces the tile
+//!   (`try_replace_tile`); rods, plasteel and plastitanium build plating up and a welder mends
+//!   it ([`crate::reinforced_floor`], [`crate::turf_damage`]);
 //! - iron sheets, right click on an open turf: 4 s, 2 sheets -> displaced girder (with a circuit
 //!   board in the other hand: 2.5 s, 5 sheets -> a frame, [`crate::machine_frame`]; with
 //!   airlock electronics: 5 s, 4 sheets -> an airlock assembly,
@@ -83,6 +85,7 @@ const FAN_SHIELD: &str = "/obj/structure/fans/tiny/shield";
 const SPACE: &str = "/turf/open/space";
 const OPENSPACE: &str = "/turf/open/openspace";
 const PLATING: &str = "/turf/open/floor/plating";
+const WOOD_FLOOR: &str = "/turf/open/floor/wood";
 /// `ismetaltile`.
 const IRON_TILE: &str = "/obj/item/stack/tile/iron";
 /// `/obj/structure/foamedmetal`: also takes the girder wall recipes
@@ -642,12 +645,20 @@ fn tool_act(world: &mut World, actor: Actor, kind: ToolKind, target: Entity) -> 
         if crate::reinforced_floor::tool_act(world, actor, kind, target) {
             return Interact::Done;
         }
-        // `/turf/open/floor/crowbar_act`: pry the tile.
+        if kind == ToolKind::Welder && crate::turf_damage::welder_act(world, actor, target) {
+            return Interact::Done;
+        }
+        if crate::light_floor::tool_act(world, actor, kind, target) {
+            return Interact::Done;
+        }
+        // `/turf/open/floor/crowbar_act`, `/turf/open/floor/wood/screwdriver_act`: pry the tile.
         let overfloor = world
             .get::<DmTurfBuild>(target)
             .is_some_and(|t| t.overfloor_placed);
-        if kind == ToolKind::Crowbar && is_under(&path, FLOOR) && overfloor {
-            pry_tile(world, actor, target);
+        let pries = kind == ToolKind::Crowbar
+            || (kind == ToolKind::Screwdriver && is_under(&path, WOOD_FLOOR));
+        if pries && is_under(&path, FLOOR) && overfloor {
+            pry_tile(world, actor, target, kind);
             return Interact::Done;
         }
         return Interact::None;
@@ -802,11 +813,13 @@ fn tool_act_secondary(world: &mut World, actor: Actor, kind: ToolKind, target: E
 
 /// `/turf/open/floor/try_replace_tile`: a different tile (or the same one turned) on a tiled
 /// floor with a crowbar in the other hand pries the old tile off (silently, with the crowbar's
-/// sound) and lays the new one.
+/// sound) and lays the new one; a wood floor (`/turf/open/floor/wood/try_replace_tile`) takes
+/// any other tile type, a screwdriver first (the planks come off whole) or a crowbar.
 fn try_replace_tile(world: &mut World, actor: Actor, tile: Entity, floor: Entity) {
     let (Some(&pos), Some(path)) = (world.get::<TilePos>(floor), path_of(world, floor)) else {
         return;
     };
+    let wood = is_under(&path, WOOD_FLOOR);
     let facing = world
         .get::<ss13_shared::Facing>(floor)
         .map_or(ss13_shared::Dir::South, |f| f.0);
@@ -815,24 +828,35 @@ fn try_replace_tile(world: &mut World, actor: Actor, tile: Entity, floor: Entity
             .ok()
             .and_then(ss13_shared::Dir::from_bits)
             .unwrap_or_default();
-        s.turf_type == path && dir == facing
+        s.turf_type == path && (wood || dir == facing)
     });
-    let crowbar = world
-        .get::<crate::inventory::Inventory>(actor.mob)
-        .is_some_and(|inv| {
-            inv.hands
-                .iter()
-                .flatten()
-                .any(|&h| h != tile && tool_of(world, h).map(|t| t.0) == Some(ToolKind::Crowbar))
-        });
-    if same || !crowbar {
+    let holding = |world: &World, kind: ToolKind| {
+        world
+            .get::<crate::inventory::Inventory>(actor.mob)
+            .is_some_and(|inv| {
+                inv.hands
+                    .iter()
+                    .flatten()
+                    .any(|&h| h != tile && tool_of(world, h).map(|t| t.0) == Some(kind))
+            })
+    };
+    let tool = if wood && holding(&*world, ToolKind::Screwdriver) {
+        ToolKind::Screwdriver
+    } else if holding(&*world, ToolKind::Crowbar) {
+        ToolKind::Crowbar
+    } else {
+        return;
+    };
+    if same {
         return;
     }
-    crate::sound::playsound(
-        world,
-        crate::sound::PlaySound::new(pos, "sound/items/tools/crowbar.ogg", 80.0, true),
-    );
-    pry_tile_quietly(world, floor, pos);
+    let sound = if tool == ToolKind::Screwdriver {
+        "sound/items/tools/screwdriver.ogg"
+    } else {
+        "sound/items/tools/crowbar.ogg"
+    };
+    crate::sound::playsound(world, crate::sound::PlaySound::new(pos, sound, 80.0, true));
+    pry_tile_quietly(world, floor, pos, !wood || tool == ToolKind::Screwdriver);
     if let Some(plating) = turf_at(world, pos)
         && path_of(world, plating).is_some_and(|p| is_under(&p, PLATING))
     {
@@ -840,22 +864,37 @@ fn try_replace_tile(world: &mut World, actor: Actor, tile: Entity, floor: Entity
     }
 }
 
-fn pry_tile(world: &mut World, actor: Actor, turf: Entity) {
+/// `pry_tile` with a crowbar, or a screwdriver on wood (`/turf/open/floor/wood/pry_tile`: only
+/// the screwdriver keeps the planks).
+fn pry_tile(world: &mut World, actor: Actor, turf: Entity, kind: ToolKind) {
     let Some(&pos) = world.get::<TilePos>(turf) else {
         return;
     };
-    if pry_tile_quietly(world, turf, pos) {
-        tell(world, actor.client, Span::Notice, "Вы снимаете плитку.");
+    let wood = path_of(world, turf).is_some_and(|p| is_under(&p, WOOD_FLOOR));
+    let make_tile = !wood || kind == ToolKind::Screwdriver;
+    let text = match (wood, crate::turf_damage::is_damaged(world, turf), make_tile) {
+        (false, true, _) => "Вы снимаете сломанное покрытие.",
+        (false, false, _) => "Вы снимаете плитку.",
+        (true, true, _) => "Вы снимаете сломанные доски.",
+        (true, false, true) => "Вы откручиваете доски.",
+        (true, false, false) => "Вы с силой отдираете доски, ломая их.",
+    };
+    if pry_tile_quietly(world, turf, pos, make_tile) {
+        tell(world, actor.client, Span::Notice, text);
     }
 }
 
-/// `remove_tile` -> `make_plating` (`ScrapeAway`, air inherited), the tile dropped. False
-/// when nothing came off.
-fn pry_tile_quietly(world: &mut World, turf: Entity, pos: TilePos) -> bool {
-    let tile = world
-        .get::<DmTurfBuild>(turf)
-        .map(|t| t.floor_tile.clone())
-        .unwrap_or_default();
+/// `remove_tile` -> `make_plating` (`ScrapeAway`, air inherited), the tile dropped unless it
+/// was broken or burnt or `make_tile` is off. False when nothing came off.
+fn pry_tile_quietly(world: &mut World, turf: Entity, pos: TilePos, make_tile: bool) -> bool {
+    let tile = if !make_tile || crate::turf_damage::is_damaged(world, turf) {
+        String::new()
+    } else {
+        world
+            .get::<DmTurfBuild>(turf)
+            .map(|t| t.floor_tile.clone())
+            .unwrap_or_default()
+    };
     if scrape_away(world, pos, true).is_none() {
         return false;
     }
@@ -1133,6 +1172,11 @@ fn target_interaction(world: &mut World, actor: Actor, target: Entity) -> Intera
         }
         if is_under(&path, WALL) && tool_of(world, held).map(|t| t.0) == Some(ToolKind::Welder) {
             return slice_wall(world, actor, target);
+        }
+        if crate::reinforced_floor::plating_interaction(world, actor, held, target)
+            || crate::light_floor::item_interaction(world, actor, held, target)
+        {
+            return Interact::Done;
         }
         if is_under(&path, FLOOR) && stack_of(world, held, TILE) {
             let overfloor = world
@@ -1909,7 +1953,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
             );
         }
         &Job::Reinforced(job) => crate::reinforced::complete(world, client, target, job),
-        &Job::Floor(job) => crate::reinforced_floor::complete(world, client, target, job),
+        &Job::Floor(job) => crate::reinforced_floor::complete(world, action, job),
         &Job::WallDamage(job) => crate::wall_damage::complete(world, client, target, job),
         Job::Holosign => crate::holosign::complete(world, item, pos),
         Job::Satellite => crate::station_goals::complete_toggle(world, client, target),

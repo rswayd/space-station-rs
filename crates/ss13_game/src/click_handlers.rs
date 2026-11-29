@@ -383,6 +383,7 @@
 //! | 3613 | `minigames::basketball::empty_hand` (a ball its scorer may not pick up yet, a grabbed mob dunked into a hoop) |
 //! | 3623 | `storage_quick::open_secondary` (right click: a storage within reach opens) |
 //! | 3635 | `reflectors::interact` (a finished reflector's `Reflector` window) |
+//! | 3647 | `mineral_floor::touched` (uranium floors radiate, bananium floors honk; never takes the click) |
 //!
 //! [`ClickPhase::HeldOnTarget`] (a world click with the active hand's item; tg
 //! `item_interaction`, `interact_with_atom`, `pre_attack`, `attackby`):
@@ -630,7 +631,9 @@
 //! | 4495 | `events::space_vines::attacked_by` (an item hitting kudzu) |
 //! | 4467 | `misc_items::flatpacks::load` (a flatpack onto a flatpack cart) |
 //! | 4475 | `golems::item_interaction` (minerals or a crowbar on an incomplete golem shell, a crowbar on a completed one) |
+//! | 4497 | `mineral_floor::hot_item` (a hot item floods a plasma floor) |
 //! | 4500 | `construction::item_interaction` |
+//! | 4517 | `mineral_floor::touched` (a hit uranium floor radiates, a bananium floor honks; never takes the click) |
 //! | 4600 | core: a cyborg module or `NoDrop` item stops here |
 //! | 4650 | `lockbox::item_interaction` (`closets` plugin) |
 //! | 4700 | core: a storage takes the held item |

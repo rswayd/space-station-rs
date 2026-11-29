@@ -27,7 +27,7 @@ _«Запуск событий и погоды» описано в [../events/fr
 
 - **Код:** [`/datum/smite`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/smites/_smite.dm#L2), [`code/modules/admin/smites`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/smites)
 - **BandaStation:** [`/datum/smite/broken_limb`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/admin/code/smites/broken_limb.dm#L7)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_admin`: только «Lightning Bolt» (75 ожога, «Боги покарали вас за ваши грехи!»), без луча, звука и анимации
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_admin`: только «Lightning Bolt» (75 ожога, «Боги покарали вас за ваши грехи!»), без луча, звука и анимации; BSA ломает пол до обшивки (`break_tile_to_plating`, перенесено из ../engineering/turfs.md) — нет
 
 ### Билдмод
 Режим строительства кликами: базовый, продвинутый (спавн по типу), заливка, копирование, удаление, правка переменных, бросок, редактирование зон, взрыв, генератор карт, экспорт карты, аутфит, смайт, проколл; BandaStation — «crush» и «offer».

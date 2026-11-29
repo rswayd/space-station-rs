@@ -1,18 +1,23 @@
 //! Burnt and broken floors (server): tg `/turf/open/burn_tile`, `break_tile` and the burnt or
 //! broken overlay of `/turf/open/update_overlays` (a random state of `damaged_dmi`). The type
 //! data is [`DmTurfDamage`]; heavy fires report their turfs ([`Atmos::drain_burnt_turfs`]).
+//! A lit welder smooths broken or burnt plating at once (`/turf/open/floor/plating/welder_act`);
+//! a damaged tile pries off without dropping its tile (`remove_tile`).
 // shortcut: turf types mapped already broken or burnt (two, off-station) are not drawn so, and
-// smoothed turfs get the overlay without tg's large-smoothing offset; nothing repairs a floor
-// yet (crowbarring the tile off removes the overlay with the turf).
+// smoothed turfs get the overlay without tg's large-smoothing offset; no cyborg plating repair
+// tool (`/obj/item/cautery/prt`).
 
 use bevy::prelude::*;
 use ss13_atmos::Atmos;
 use ss13_mapload::IconIndex;
 use ss13_mapload::turf_damage::{DmTurfDamage, TurfBurn};
+use ss13_shared::chat::Span;
 use ss13_shared::{Appearance, Overlay, TilePos};
 
 use crate::combat::CombatRng;
-use crate::construction::{scrape_away, turf_at};
+use crate::construction::{Job, path_of, scrape_away, turf_at};
+use crate::reinforced_floor::FloorJob;
+use crate::tools::{Actor, tell, use_tool};
 
 /// tg `broken` / `burnt` of a turf entity.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,6 +74,7 @@ pub fn break_tile(world: &mut World, pos: TilePos) -> bool {
     let Some(turf) = turf_at(world, pos) else {
         return false;
     };
+    crate::light_floor::break_light(world, turf);
     // `/turf/open/floor/engine/break_tile`: unbreakable.
     if crate::construction::path_of(world, turf)
         .is_some_and(|p| crate::reinforced_floor::is_engine(&p))
@@ -90,6 +96,40 @@ pub fn break_tile(world: &mut World, pos: TilePos) -> bool {
     remove_damage_overlays(world, turf, &damage);
     add_overlay(world, turf, &damage.damaged_dmi, &damage.broken_states);
     true
+}
+
+/// `broken || burnt`.
+pub fn is_damaged(world: &World, turf: Entity) -> bool {
+    world
+        .get::<TurfDamaged>(turf)
+        .is_some_and(|d| d.broken || d.burnt)
+}
+
+/// `/turf/open/floor/plating/welder_act`: a welder (no fuel, no delay) on damaged plating.
+/// False when there is nothing to fix or the welder is not usable (the click goes on).
+pub fn welder_act(world: &mut World, actor: Actor, turf: Entity) -> bool {
+    let plating = path_of(world, turf)
+        .is_some_and(|p| crate::obj_damage::is_under(&p, "/turf/open/floor/plating"));
+    plating
+        && is_damaged(world, turf)
+        && use_tool(world, actor, turf, 0.0, 0, Job::Floor(FloorJob::Repair))
+}
+
+/// The end of [`welder_act`]: `broken = burnt = FALSE` and the overlay goes.
+pub fn repair(world: &mut World, client: Entity, turf: Entity) {
+    if !is_damaged(world, turf) {
+        return;
+    }
+    world.entity_mut(turf).remove::<TurfDamaged>();
+    if let Some(damage) = world.get::<DmTurfDamage>(turf).cloned() {
+        remove_damage_overlays(world, turf, &damage);
+    }
+    tell(
+        world,
+        client,
+        Span::Danger,
+        "Вы заделываете вмятины на повреждённой обшивке.",
+    );
 }
 
 fn add_overlay(world: &mut World, turf: Entity, dmi: &str, states: &[String]) {
