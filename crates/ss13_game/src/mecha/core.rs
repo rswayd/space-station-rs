@@ -27,7 +27,10 @@
 //!   happens"), an emitter beam. At 0 integrity (`atom_destruction`) the pilot is thrown out
 //!   (paralyzed 2 s for tg's sleep), the cargo drops, a wreckage takes 30% of the detachable
 //!   equipment and the cell, and the mech is gone. Wreckages give salvage to a welder (30% fail,
-//!   `salvage_num` times) and a crowbar (the equipment and cell).
+//!   `salvage_num` times), a crowbar (the equipment and cell) and wirecutters (1-3 cable, once).
+//!   A projectile aimed at the head or chest hits the pilot instead through an open canopy, or
+//!   through an enclosed one when it passes vehicles or pierces (`projectile_hit`). A lit welder
+//!   outside combat mode repairs 10 integrity per 2.5 s (`welder_act`).
 //! - The pilot's screen alerts: charge (`ALERT_CHARGE`) and integrity (`ALERT_MECH_DAMAGE`).
 //! - The Vim (`/obj/vehicle/sealed/mecha/vim`) takes only mobs up to `MOB_SIZE_SMALL` and no
 //!   silicons, at once (no delay or locks).
@@ -36,7 +39,7 @@
 // shortcut: the Mecha window and the pilot's buttons (`super::panel`) have no equipment
 // selection, drill toggle, cargo eject, cabin seal, internals or DNA lock; the drill acts on
 // clicks while attached. No internal damage, overclock, thrusters, MMI/AI pilots, mouse
-// pointer, sounds, speech bubbles, open-canopy hits on the pilot, thrown-item hits, wall punches
+// pointer, sounds, speech bubbles, armour-piercing melee hits on the pilot, thrown-item hits, wall punches
 // or `TRAIT_HANDS_BLOCKED` for the HUD slots of a pilot.
 
 use std::collections::HashMap;
@@ -299,6 +302,8 @@ pub enum MechJob {
     Exit,
     /// Equipment of the pilot's mech acts on the target when the `do_after` ends.
     Equipment(equipment::EquipJob),
+    /// One 2.5 s pass of `welder_act`'s repair loop; `repaired` once a pass got through.
+    Repair { repaired: bool },
 }
 
 /// Wreckage salvage state (tg `/obj/structure/mecha_wreckage` vars).
@@ -306,6 +311,8 @@ pub enum MechJob {
 pub struct Wreckage {
     pub welder_salvage: Vec<String>,
     pub salvage_num: u32,
+    /// `wires_removed`.
+    pub wires_removed: bool,
     /// Equipment and the cell, inside it.
     pub crowbar_salvage: Vec<Entity>,
 }
@@ -946,6 +953,136 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: MechJob) 
             }
         }
         MechJob::Equipment(job) => equipment::complete(world, mob, action, job),
+        MechJob::Repair { .. } => repair_pass(world, mob, action),
+    }
+}
+
+/// Deciseconds per pass of `welder_act` and the integrity each pass gives back.
+const REPAIR_PASS_DS: f32 = 25.0;
+const REPAIR_PER_PASS: f32 = 10.0;
+
+/// tg `mecha/welder_act`: outside combat mode a lit welder repairs 10 integrity per 2.5 s until
+/// full or interrupted. True when the click was its.
+pub fn welder_act(world: &mut World, actor: Actor, mech: Entity) -> bool {
+    if world.get::<CombatMode>(actor.mob).is_some_and(|c| c.0) {
+        return false;
+    }
+    let Some(m) = world.get::<Mech>(mech) else {
+        return false;
+    };
+    let max = world.resource::<MechaDb>().data.mechs[m.def].max_integrity;
+    let damaged = m.integrity < max;
+    let Some(item) = actor.item else {
+        return false;
+    };
+    // `DOING_INTERACTION(user, src)`.
+    if world.get::<DoAfter>(actor.mob).is_some() {
+        crate::balloon::balloon_alert(world, actor.mob, mech, "you're already repairing this!");
+        return true;
+    }
+    if !damaged {
+        crate::balloon::balloon_alert(world, actor.mob, mech, "it's not damaged!");
+        return true;
+    }
+    // `tool_start_check(user, amount = 1, heat_required = HIGH_TEMPERATURE_REQUIRED)`.
+    if !crate::tools::tool_usable(world, item, 1, crate::tools::HIGH_TEMPERATURE_REQUIRED) {
+        let text = crate::tools::unusable_message(world, item, 1);
+        tell(world, actor.client, Span::Warning, text);
+        return true;
+    }
+    let name = name_of(world, mech);
+    crate::balloon::balloon_alert_to_viewers(
+        world,
+        actor.mob,
+        &format!("started welding {name}"),
+        Some(&format!("started repairing {name}")),
+        &[],
+    );
+    hear_welding(world, mech);
+    if !crate::tools::use_tool(
+        world,
+        actor,
+        mech,
+        REPAIR_PASS_DS,
+        0,
+        Job::Mecha(MechJob::Repair { repaired: false }),
+    ) {
+        repair_ended(world, actor.mob, mech, false);
+    }
+    true
+}
+
+// shortcut: `audible_message` reaches whoever is near, deaf or not.
+fn hear_welding(world: &mut World, mech: Entity) {
+    if let Some(&pos) = world.get::<TilePos>(mech) {
+        visible(world, pos, Span::Italics, "You hear welding.".into(), &[]);
+    }
+}
+
+/// A pass of the repair loop ended: `repair_damage(10)`, then the next pass while damaged.
+fn repair_pass(world: &mut World, mob: Entity, action: &DoAfter) {
+    let mech = action.target;
+    let Some(max) = world
+        .get::<Mech>(mech)
+        .map(|m| world.resource::<MechaDb>().data.mechs[m.def].max_integrity)
+    else {
+        return;
+    };
+    let full = {
+        let mut m = world.get_mut::<Mech>(mech).expect("checked above");
+        m.integrity = (m.integrity + REPAIR_PER_PASS).min(max);
+        m.integrity >= max
+    };
+    hear_welding(world, mech);
+    let actor = Actor {
+        client: action.client,
+        mob,
+        item: action.item,
+    };
+    let still_held = action.item.is_some_and(|i| {
+        world
+            .get::<Inventory>(mob)
+            .is_some_and(|inv| inv.active_item() == Some(i))
+    });
+    if full
+        || !still_held
+        || !crate::tools::use_tool(
+            world,
+            actor,
+            mech,
+            REPAIR_PASS_DS,
+            0,
+            Job::Mecha(MechJob::Repair { repaired: true }),
+        )
+    {
+        repair_ended(world, mob, mech, true);
+    }
+}
+
+/// The end of `welder_act`'s loop: "fully"/"partially repaired", else "stopped welding"
+/// (from [`crate::tools`] when a pass is interrupted).
+pub fn repair_ended(world: &mut World, mob: Entity, mech: Entity, repaired: bool) {
+    let name = name_of(world, mech);
+    if repaired {
+        let full = world.get::<Mech>(mech).is_some_and(|m| {
+            m.integrity >= world.resource::<MechaDb>().data.mechs[m.def].max_integrity
+        });
+        let how = if full { "fully" } else { "partially" };
+        crate::balloon::balloon_alert_to_viewers(
+            world,
+            mob,
+            &format!("{how} repaired {name}"),
+            None,
+            &[],
+        );
+    } else {
+        crate::balloon::balloon_alert_to_viewers(
+            world,
+            mob,
+            &format!("stopped welding {name}"),
+            Some("interrupted the repair!"),
+            &[],
+        );
     }
 }
 
@@ -1665,6 +1802,44 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, mech: Entity)
     true
 }
 
+/// `PASSSTRUCTURE`, `PASSVEHICLE` (projectile `pass_flags`), `CANNOT_OVERPENETRATE`.
+const PASSSTRUCTURE: u32 = 1 << 8;
+const PASSVEHICLE: u32 = 1 << 11;
+const CANNOT_OVERPENETRATE: u32 = 1 << 13;
+
+/// tg `mecha/projectile_hit`: the pilot a projectile aimed at the head or chest hits instead of
+/// the mech: always through an open canopy; through an enclosed one when it passes structures
+/// or vehicles, or by `armour_penetration - armor` percent.
+pub fn projectile_pilot(
+    world: &mut World,
+    mech: Entity,
+    armor_flag: &str,
+    armour_penetration: f32,
+    pass_flags: u32,
+    head_or_chest: bool,
+) -> Option<Entity> {
+    let m = world.get::<Mech>(mech)?;
+    let pilot = m.occupant?;
+    if !head_or_chest {
+        return None;
+    }
+    let flags = m.flags;
+    let mut kill_the_meat = armour_penetration;
+    if !armor_flag.is_empty() {
+        kill_the_meat -= world.resource::<MechaDb>().data.mechs[m.def]
+            .armor
+            .rating(armor_flag);
+    }
+    let kill_the_meat = kill_the_meat.clamp(0.0, 100.0);
+    if flags & IS_ENCLOSED == 0 || pass_flags & (PASSSTRUCTURE | PASSVEHICLE) != 0 {
+        return Some(pilot);
+    }
+    let pierced = kill_the_meat > 0.0
+        && world.resource_mut::<CombatRng>().chance(kill_the_meat)
+        && flags & CANNOT_OVERPENETRATE == 0;
+    pierced.then_some(pilot)
+}
+
 /// tg `bullet_act` of a projectile hitting the mech: `flag` is its `armor_flag`, `from` the
 /// direction it came from. True when `target` is a mech.
 pub fn bullet_act(
@@ -1778,6 +1953,7 @@ fn spawn_wreckage(world: &mut World, path: &str, pos: TilePos) -> Option<Entity>
     world.entity_mut(wreck).insert(Wreckage {
         welder_salvage: salvage,
         salvage_num: def.salvage_num,
+        wires_removed: false,
         crowbar_salvage: Vec::new(),
     });
     Some(wreck)
@@ -1861,6 +2037,45 @@ pub fn wreckage_tool(
             }
             true
         }
+        // `wirecutter_act`: 1-3 cable, once.
+        crate::tools::ToolKind::Wirecutters => {
+            if wreck.wires_removed {
+                tell(
+                    world,
+                    actor.client,
+                    Span::Notice,
+                    "You don't see anything that can be cut with the wirecutters!",
+                );
+                return true;
+            }
+            let amount = world.resource_mut::<CombatRng>().range(1, 3);
+            let cable = crate::construction::spawn_stack(
+                world,
+                "/obj/item/stack/cable_coil",
+                user_pos,
+                amount,
+            );
+            if let Some(mut w) = world.get_mut::<Wreckage>(target) {
+                w.wires_removed = true;
+            }
+            if let Some(cable) = cable {
+                let (user, thing) = (name_of(world, actor.mob), name_of(world, cable));
+                visible(
+                    world,
+                    user_pos,
+                    Span::Notice,
+                    format!("{user} cuts {thing} from {name}."),
+                    &[actor.mob],
+                );
+                tell(
+                    world,
+                    actor.client,
+                    Span::Notice,
+                    format!("You cut {thing} from {name}."),
+                );
+            }
+            true
+        }
         crate::tools::ToolKind::Crowbar => {
             let Some(&part) = wreck.crowbar_salvage.first() else {
                 tell(
@@ -1903,6 +2118,34 @@ mod tests {
             facing: [0.5, 1.0, 1.5],
             ..default()
         }
+    }
+
+    #[test]
+    fn projectiles_reach_the_pilot_through_an_open_canopy_only() {
+        let mut world = World::new();
+        world.insert_resource(CombatRng::default());
+        world.insert_resource(MechaDb::new(MechaData {
+            mechs: vec![ripley()],
+            ..default()
+        }));
+        let pilot = world.spawn_empty().id();
+        let mut m = Mech::new(0, world.resource::<MechaDb>());
+        m.occupant = Some(pilot);
+        let mech = world.spawn(m).id();
+        let shot = |world: &mut World, zone_ok: bool, pen: f32, pass: u32| {
+            projectile_pilot(world, mech, "laser", pen, pass, zone_ok)
+        };
+        // An open canopy: the head and chest are exposed, the limbs hit the mech.
+        assert_eq!(shot(&mut world, true, 0.0, 0), Some(pilot));
+        assert_eq!(shot(&mut world, false, 0.0, 0), None);
+        world.get_mut::<Mech>(mech).unwrap().flags |= IS_ENCLOSED;
+        assert_eq!(shot(&mut world, true, 0.0, 0), None);
+        // 10 laser armor eats 10 penetration; 110 always gets through.
+        assert_eq!(shot(&mut world, true, 10.0, 0), None);
+        assert_eq!(shot(&mut world, true, 110.0, 0), Some(pilot));
+        assert_eq!(shot(&mut world, true, 0.0, PASSVEHICLE), Some(pilot));
+        world.get_mut::<Mech>(mech).unwrap().flags |= CANNOT_OVERPENETRATE;
+        assert_eq!(shot(&mut world, true, 110.0, 0), None);
     }
 
     #[test]
