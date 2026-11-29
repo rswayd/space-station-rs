@@ -1607,7 +1607,8 @@ fn carp(passive: bool) -> Node {
 }
 
 /// `dog/dog.bt.json`.
-// Left out: `dog_harassment` (no `TRAIT_HATED_BY_DOGS` here, so it never fires).
+// Left out: `dog_harassment` (the felinids' and tajarans' `TRAIT_HATED_BY_DOGS`,
+// `crate::species::Trait::HatedByDogs`, is not looked for yet).
 fn dog() -> Node {
     selector(vec![par(
         vec![

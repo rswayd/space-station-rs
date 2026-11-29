@@ -10,12 +10,11 @@
 //! to shocks (`TRAIT_SHOCKIMMUNE`, `crate::wires`); an imprinted cortex cures and blocks basic
 //! brain traumas ([`super::traumas`]). Hooked ligaments come off easier
 //! (`TRAIT_EASYDISMEMBER`: sharp hits reach the bone in full, the wound roll ×1.1) and can be
-//! put back by hand (`TRAIT_LIMBATTACHMENT`); reinforced ones never come off
+//! put back by hand (`TRAIT_LIMBATTACHMENT`, `super::bodyparts::hand_attach`); reinforced ones never come off
 //! (`TRAIT_NODISMEMBER`) but wound easier (`TRAIT_EASILY_WOUNDED`: the considered damage cap
 //! ×1.5) ([`grants`], [`easily_wounded`], `super::wounds::WoundTraits`).
 // shortcut: no cortex folding (no special trauma boost), no mechanical variants (robotic
-// bodyparts), no hand reattachment of a limb (`/obj/item/bodypart/attack`: the medical group's,
-// the trait is there for it); the stun multiplier covers
+// bodyparts); the stun multiplier covers
 // `crate::status_effects::apply`/`knockdown`, not effects set on the component directly.
 
 use bevy::prelude::*;

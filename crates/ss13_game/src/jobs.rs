@@ -551,8 +551,8 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
     world.resource_mut::<Jobs>().add_position(job);
     world.entity_mut(mob).insert(PlayerJob(job));
     let mut inventory = equip(world, mob, &def, &name);
-    // `pre_equip_species_outfit`: what the species needs to live (plasmamen).
-    crate::species::equip_species_outfit(world, mob, &mut inventory);
+    // `pre_equip_species_outfit`: what the species needs to live (plasmamen), by job.
+    crate::species::equip_job_species_outfit(world, mob, &def, &mut inventory);
     crate::cargo::economy::open_job_account(world, &def, &name, inventory.id);
     // The outfit's `back`: the department backpack (`pre_equip`, DBACKPACK); the grey one
     // without it.

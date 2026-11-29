@@ -491,6 +491,7 @@
 //! | 1690 | `service::stationery::cabinet_wrench` (right click) |
 //! | 1691 | `service::cards::item_interaction` (cards, hands and decks on each other, pens marking) |
 //! | 1700 | `service::server::item_interaction` |
+//! | 1741 | `medical::bodyparts::hand_attach` (a limb into the empty socket of a skeleton, android, zombie or hooked body; makeshift limbs into anyone's) |
 //! | 1750 | `medical::bodyparts::item_interaction` |
 //! | 1771 | `antag::minions::potion_interaction` (the intelligence potion offered to a creature) |
 //! | 1773 | `science::xenobio_console::item_interaction` (potions, monkey cubes into the slime console) |

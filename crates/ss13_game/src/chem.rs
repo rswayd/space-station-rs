@@ -2353,6 +2353,8 @@ struct MobBody<'a> {
     /// tg `IS_UNCONSCIOUS`, `on_fire`.
     unconscious: bool,
     on_fire: bool,
+    /// tg `TRAIT_OVERDOSEIMMUNE`.
+    overdose_immune: bool,
     /// tg `reagents_metabolized` of this tick.
     metabolized: Vec<metabolism::Metabolized>,
 }
@@ -2411,6 +2413,9 @@ impl Body for MobBody<'_> {
     }
     fn on_fire(&self) -> bool {
         self.on_fire
+    }
+    fn overdose_immune(&self) -> bool {
+        self.overdose_immune
     }
     fn metabolized(&mut self, reagent: metabolism::Metabolized) {
         self.metabolized.push(reagent);
@@ -2506,6 +2511,8 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     let on_fire = world
         .get::<crate::fire::FireStacks>(mob)
         .is_some_and(|f| f.on_fire);
+    let overdose_immune =
+        crate::species::has_trait(world, mob, crate::species::Trait::OverdoseImmune);
     let liver_damage;
     let (told, metabolized) = {
         let mut body = MobBody {
@@ -2519,6 +2526,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
             booze,
             unconscious,
             on_fire,
+            overdose_immune,
             metabolized: Vec::new(),
         };
         if !dead && has_stomach {
@@ -2572,10 +2580,14 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     }
     // What `metabolize_reagent` and `metabolize` do beyond `ss13_reagents`, in tg's order:
     // addiction points, the reagents' own effects, then the stacked effects.
-    crate::addictions::metabolized(world, chem, mob, &metabolized);
+    // `can_overdose && !TRAIT_OVERDOSEIMMUNE` also gates the addiction points.
+    if !overdose_immune {
+        crate::addictions::metabolized(world, chem, mob, &metabolized);
+    }
     crate::drugs::metabolized(world, chem, mob, &metabolized, seconds);
     crate::genetics::mutation_toxin::metabolized(world, chem, mob, &metabolized, seconds);
     crate::pyrotechnics::metabolized(world, chem, mob, &metabolized, seconds);
+    crate::species::bone_liver(world, chem, mob, &metabolized, seconds);
     crate::drugs::stacked_effects(world, chem, mob, &metabolized, seconds);
     if let Some(liver) = liver_organ {
         if liver_damage > 0.0 {

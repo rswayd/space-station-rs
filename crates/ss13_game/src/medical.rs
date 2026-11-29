@@ -227,6 +227,11 @@ impl Plugin for MedicalServerPlugin {
         app.add_click_handler(ClickPhase::AttackSelf, 1200, |w, c| {
             crate::medical::attack_self(w, c.client, c.target)
         });
+        // A limb pressed into an empty socket of a body that takes it by hand.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 1741, |w, c| {
+            c.held
+                .is_some_and(|h| bodyparts::hand_attach(w, c.mob, h, c.target))
+        });
         // A sharp item empties a severed head of its organs.
         app.add_click_handler(ClickPhase::HeldOnTarget, 1750, |w, c| {
             c.held

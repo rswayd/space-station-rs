@@ -83,6 +83,7 @@ const F: &str = "/datum/reagent/f";
 const LIBITAL: &str = "/datum/reagent/medicine/c2/libital";
 const TOXIN: &str = "/datum/reagent/toxin";
 const CRYOXADONE: &str = "/datum/reagent/medicine/cryoxadone";
+const STRONG: &str = "/datum/reagent/strong";
 
 fn chem() -> Chemistry {
     let mut libital = reagent(LIBITAL, "Libital");
@@ -96,6 +97,8 @@ fn chem() -> Chemistry {
     ethanol.boozepwr = 65.0;
     let mut water = reagent(WATER, "Water");
     water.color = "#AAAAAA77".into();
+    let mut strong = reagent(STRONG, "Strong");
+    strong.overdose_threshold = 2.0;
     let mut a = reagent(A, "A");
     a.color = "#FF0000".into();
     let mut slow = reaction(
@@ -129,6 +132,7 @@ fn chem() -> Chemistry {
             libital,
             toxin,
             reagent(CRYOXADONE, "Cryoxadone"),
+            strong,
         ],
         reactions: vec![
             reaction(
@@ -349,6 +353,7 @@ struct TestBody {
     losebreath: f32,
     drunk: f32,
     told: Vec<String>,
+    overdose_immune: bool,
 }
 
 impl Body for TestBody {
@@ -384,6 +389,9 @@ impl Body for TestBody {
     }
     fn spt_prob(&mut self, _: f32, _: f32) -> bool {
         false
+    }
+    fn overdose_immune(&self) -> bool {
+        self.overdose_immune
     }
 }
 
@@ -542,4 +550,21 @@ fn pyroxadone_needs_a_hot_body() {
     assert_eq!(pyroxadone_power(400.0, true), Some(4.0));
     assert_eq!(pyroxadone_power(450.0, false), Some(3.0));
     assert_eq!(pyroxadone_power(500.0, false), Some(5.0));
+}
+
+#[test]
+fn overdose_immune_bodies_never_overdose() {
+    let chem = chem();
+    let stomach = mob();
+    for immune in [false, true] {
+        let mut body = TestBody {
+            overdose_immune: immune,
+            ..Default::default()
+        };
+        let mut blood = mob();
+        add(&mut blood, &chem, STRONG, 5.0);
+        metabolize(&chem, &mut blood, &stomach, &mut body, 310.15, 2.0);
+        assert_eq!(blood.reagents[0].overdosed, !immune);
+        assert_eq!(body.told.is_empty(), immune);
+    }
 }

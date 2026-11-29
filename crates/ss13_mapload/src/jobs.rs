@@ -200,6 +200,10 @@ pub struct Job {
     /// Without `JOB_ANNOUNCE_ARRIVAL`: the AAS does not announce a latejoiner of this job.
     #[serde(default)]
     pub quiet_arrival: bool,
+    /// `plasmaman_outfit`: what a plasmaman of this job wears to live (envirosuit, helmet,
+    /// gloves, mask, tank; `pre_equip_species_outfit`).
+    #[serde(default)]
+    pub plasmaman_outfit: Option<Outfit>,
 }
 
 /// `STAFFING_PRIORITY_NEGLIGIBLE`, the `/datum/job` default.
@@ -244,11 +248,12 @@ impl JobsData {
     }
 
     /// Item types the outfits put into slots: the converter emits prototypes for them.
-    /// Every item an outfit spawns: its slots, `box`, `backpack_contents` and `accessory`.
+    /// Every item an outfit (or a plasmaman outfit) spawns: its slots, `box`,
+    /// `backpack_contents` and `accessory`.
     pub fn outfit_items(&self) -> BTreeSet<&str> {
         self.jobs
             .iter()
-            .filter_map(|j| j.outfit.as_ref())
+            .flat_map(|j| j.outfit.iter().chain(&j.plasmaman_outfit))
             .flat_map(|o| {
                 let slots = o.items.iter().map(|(_, p)| p.as_str());
                 slots
@@ -556,6 +561,9 @@ pub fn resolve(types: &DmTypes) -> JobsData {
             template_access,
             sechud_icon_state,
             quiet_arrival: job_flags & JOB_ANNOUNCE_ARRIVAL == 0,
+            plasmaman_outfit: path_value(types.resolved(path, "plasmaman_outfit"))
+                .filter(|o| types.types.contains_key(o))
+                .map(|o| outfit(types, &o)),
         });
     }
 
@@ -649,6 +657,7 @@ mod tests {
             "title": "Security Officer", "job_flags": 16863, "total_positions": 5,
             "spawn_positions": 5, "display_order": 5,
             "outfit": { "path": "/datum/outfit/job/security" },
+            "plasmaman_outfit": { "path": "/datum/outfit/plasmaman/security" },
             "departments_list": { "list": [{ "path": "/datum/job_department/security" }] } } },
         "/datum/job/head_of_security": { "parent": "/datum/job", "declared_vars": {
             "title": "Head of Security", "job_flags": 16863, "total_positions": 1,
@@ -681,6 +690,12 @@ mod tests {
             "id_trim": { "path": "/datum/id_trim/job/security_officer" },
             "uniform": { "path": "/obj/item/clothing/under/rank/security/officer" },
             "shoes": { "path": "/obj/item/clothing/shoes/jackboots/sec" } } },
+        "/datum/outfit/plasmaman": { "parent": "/datum/outfit", "declared_vars": {
+            "uniform": { "path": "/obj/item/clothing/under/plasmaman" } } },
+        "/datum/outfit/plasmaman/security": { "parent": "/datum/outfit/plasmaman",
+            "declared_vars": {
+            "uniform": { "path": "/obj/item/clothing/under/plasmaman/security" },
+            "mask": { "path": "/obj/item/clothing/mask/gas/sechailer/plasmaman" } } },
         "/datum/outfit/job/hos": { "parent": "/datum/outfit/job/security", "declared_vars": {
             "id": { "path": "/obj/item/card/id/advanced/silver" },
             "id_trim": { "path": "/datum/id_trim/job/head_of_security" } } },
@@ -797,6 +812,24 @@ mod tests {
         assert_eq!(outfit.implants, ["/obj/item/implant/mindshield"]);
         assert_eq!(outfit.skillchips, ["/obj/item/skillchip/job/engineer"]);
         assert!(officer.unresolved.is_empty(), "{:?}", officer.unresolved);
+        let plasmaman = officer.plasmaman_outfit.as_ref().unwrap();
+        assert_eq!(
+            plasmaman.items,
+            [
+                (
+                    OutfitSlot::Uniform,
+                    "/obj/item/clothing/under/plasmaman/security".to_owned()
+                ),
+                (
+                    OutfitSlot::Mask,
+                    "/obj/item/clothing/mask/gas/sechailer/plasmaman".to_owned()
+                ),
+            ]
+        );
+        assert!(
+            data.outfit_items()
+                .contains("/obj/item/clothing/mask/gas/sechailer/plasmaman")
+        );
         let hos = &data.jobs[data.job("Head of Security").unwrap()];
         assert_eq!(
             hos.outfit.as_ref().unwrap().item(OutfitSlot::Id),

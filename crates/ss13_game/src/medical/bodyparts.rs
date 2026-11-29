@@ -372,6 +372,51 @@ fn drop_slots(world: &mut World, mob: Entity, pos: TilePos, slots: &[InventorySl
     }
 }
 
+/// tg `/obj/item/bodypart/attack`: a human with `TRAIT_LIMBATTACHMENT` (skeletons, androids,
+/// zombies, hooked ligaments) takes a held limb straight into its empty socket, as anyone does a
+/// makeshift limb (`TRAIT_EASY_ATTACH` of the `.../ghetto` types). False if it does not apply.
+pub fn hand_attach(world: &mut World, user: Entity, held: Entity, target: Entity) -> bool {
+    let Some(path) = world.get::<DmItem>(held).map(|i| i.path.clone()) else {
+        return false;
+    };
+    let Some(zone) = zone_of_path(&path) else {
+        return false;
+    };
+    let easy_attach = path.split('/').any(|s| s == "ghetto");
+    if world
+        .get::<Limbs>(target)
+        .is_none_or(|l| !l.limb(zone).missing)
+        || !(easy_attach || has_trait(world, target, Trait::LimbAttachment))
+    {
+        return false;
+    }
+    let limb = super::name_of(world, held);
+    if !attach_limb(world, target, held) {
+        return false;
+    }
+    // `temporarilyRemoveItemFromInventory`: the item is gone into the body.
+    if let Some(mut inventory) = world.get_mut::<Inventory>(user)
+        && let Some(hand) = inventory.hands.iter_mut().find(|h| **h == Some(held))
+    {
+        *hand = None;
+    }
+    let victim = super::name_of(world, target);
+    let (own, others) = if user == target {
+        (
+            format!("Вы вставляете {limb} в свой пустой сокет, и {limb} встаёт на место!"),
+            format!("{victim} вклинивает {limb} в пустой сокет на своём теле!"),
+        )
+    } else {
+        let user_name = super::name_of(world, user);
+        (
+            format!("{user_name} вставляет {limb} в свой пустой сокет, и {limb} встаёт на место!"),
+            format!("{user_name} вклинивает {limb} в пустой сокет на теле {victim}!"),
+        )
+    };
+    super::visible(world, target, &own, &others, Span::Warning);
+    true
+}
+
 /// tg `try_attach_limb()`: the limb item onto `mob`'s stump of its zone, its damage and organs
 /// with it. False if the zone is not a stump.
 pub fn attach_limb(world: &mut World, mob: Entity, item: Entity) -> bool {
@@ -618,5 +663,55 @@ mod tests {
         assert!(is_robotic_path("/obj/item/bodypart/head/robot"));
         assert!(!is_robotic_path("/obj/item/bodypart/leg/right"));
         assert!(!is_robotic_path("/obj/item/bodypart/leg/right/lizard"));
+    }
+
+    #[test]
+    fn limb_attachment_takes_a_limb_by_hand() {
+        let arm = |world: &mut World, path: &str| {
+            world
+                .spawn(DmItem {
+                    path: path.into(),
+                    ..Default::default()
+                })
+                .id()
+        };
+        let body = |world: &mut World, species: crate::species::SpeciesId| {
+            let mut limbs = Limbs::default();
+            limbs.limb_mut(BodyZone::LArm).missing = true;
+            let mut health = Health::default();
+            health.missing |= 1 << BodyZone::LArm.index();
+            world
+                .spawn((limbs, health, crate::species::Species(species)))
+                .id()
+        };
+        let mut world = World::new();
+        let human = body(&mut world, crate::species::SpeciesId::Human);
+        let skeleton = body(&mut world, crate::species::SpeciesId::Skeleton);
+        let limb = arm(&mut world, "/obj/item/bodypart/arm/left");
+        let user = world
+            .spawn(Inventory {
+                hands: [Some(limb), None],
+                ..Default::default()
+            })
+            .id();
+        assert!(!hand_attach(&mut world, user, limb, human), "needs surgery");
+        let wrong = arm(&mut world, "/obj/item/bodypart/leg/left");
+        assert!(
+            !hand_attach(&mut world, user, wrong, skeleton),
+            "no stump there"
+        );
+        assert!(hand_attach(&mut world, user, limb, skeleton));
+        assert!(
+            !world
+                .get::<Limbs>(skeleton)
+                .unwrap()
+                .limb(BodyZone::LArm)
+                .missing
+        );
+        assert_eq!(world.get::<Inventory>(user).unwrap().hands, [None, None]);
+        assert!(world.get_entity(limb).is_err());
+        // A makeshift limb goes onto anyone.
+        let ghetto = arm(&mut world, "/obj/item/bodypart/arm/left/ghetto");
+        assert!(hand_attach(&mut world, user, ghetto, human));
     }
 }

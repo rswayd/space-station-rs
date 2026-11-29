@@ -26,7 +26,7 @@
 
 - **Код:** [`/datum/sprite_accessory`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/sprite_accessories/_sprite_accessory.dm#L19), [`code/datums/sprite_accessories/`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/sprite_accessories)
 - **BandaStation:** [`modular_bandastation/species/code/human/sprite_accessories/`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/species/code/human/sprite_accessories) — причёски форка, аксессуары скреллов, таяр, вульпканинов
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/human.rs`: тон кожи, причёски с цветом, части тела вида (иконка, `limb_id`, диморфизм, цифровые ноги, глаза вида), мутантный цвет из палитры (`TRAIT_MUTANT_COLORS`) и фиксированный (`fixed_mut_color`); нет видовых аксессуаров (хвосты, уши, рога, морды, маркировки) и свободного выбора цвета
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/human.rs`: тон кожи, причёски с цветом, части тела вида (иконка, `limb_id`, диморфизм, цифровые ноги, глаза вида), мутантный цвет из палитры (`TRAIT_MUTANT_COLORS`) и фиксированный (`fixed_mut_color`); нет видовых аксессуаров (хвосты, уши, рога, морды, маркировки) и свободного выбора цвета (уши и хвост фелинид, рога, морды и гребни ящеров, маркировки таяр, вульпканинов и молей, шляпка гриболюдей — перенесено из species-list)
 
 _«Видовые атаки без оружия» описано в [../combat/melee-attacks.md](../combat/melee-attacks.md)._
 
