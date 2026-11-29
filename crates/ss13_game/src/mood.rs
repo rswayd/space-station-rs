@@ -187,6 +187,8 @@ pub mod events {
     /// `/datum/mood_event/conditional/see_death` (`mood_change` -8, 5 minutes); the description
     /// names the dead.
     pub const SEE_DEATH: MoodEvent = ev("see_death", "", -8.0, 300.0);
+    /// `/datum/mood_event/pet_animal` (5 minutes); its change and text depend on the petter.
+    pub const PET_ANIMAL: MoodEvent = ev("pet_animal", "", 1.0, 300.0);
     /// `/datum/mood_event/drunk`: its value and description follow the drunkenness.
     pub const DRUNK: MoodEvent = ev("drunk", "", 3.0, 0.0);
 }
@@ -827,6 +829,55 @@ fn pet_death(personalities: u64, event: &mut ActiveMood, descriptor: &str) {
     }
 }
 
+/// The type of animal `/datum/mood_event/pet_animal` was last worked out for (`animal_type`).
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct LastPetted(pub String);
+
+/// `petter.add_mood_event("petting_bonus", /datum/mood_event/pet_animal, animal)`: how the
+/// petter feels about animals and about dogs or cats; petting another type of animal works it
+/// out anew (`be_refreshed`), the same type only refreshes it.
+pub fn pet_animal(world: &mut World, petter: Entity, animal: Entity, path: &str) {
+    use crate::personality::Personality as P;
+    const CATEGORY: &str = "petting_bonus";
+    let Some(personalities) = world.get::<Mood>(petter).map(|m| m.personalities) else {
+        return;
+    };
+    let has = |p: P| personalities & p.bit() != 0;
+    let name = crate::security::name_of(world, animal);
+    let dog = ss13_mapload::fidelity::is_under(path, "/mob/living/basic/pet/dog");
+    let cat = ss13_mapload::fidelity::is_under(path, "/mob/living/basic/pet/cat");
+    let (mood_change, description) = if has(P::AnimalDisliker) {
+        (
+            -1.0,
+            format!("Беееее, {name} такой грязный! Не буду его трогать от греха подальше!"),
+        )
+    } else if (has(P::DogFan) && dog) || (has(P::CatFan) && cat) || has(P::AnimalFriend) {
+        (
+            3.0,
+            format!("Я очень люблю {name}, такая милота! Не могу перестать гладить!"),
+        )
+    } else if has(P::DogFan) && cat {
+        (-1.0, format!("Я не люблю {name}! Я люблю собак!"))
+    } else if has(P::CatFan) && dog {
+        (-1.0, format!("Я не люблю {name}! Я люблю котов!"))
+    } else {
+        (1.0, format!("{} - сама милота!", capitalize(&name)))
+    };
+    let same_type = world.get::<LastPetted>(petter).is_some_and(|l| l.0 == path);
+    world.entity_mut(petter).insert(LastPetted(path.to_owned()));
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Some(mut mood) = world.get_mut::<Mood>(petter) else {
+        return;
+    };
+    if !same_type {
+        mood.clear_event(CATEGORY);
+    }
+    let mut event = ActiveMood::new(CATEGORY, &events::PET_ANIMAL);
+    event.mood_change = mood_change;
+    event.description = description;
+    mood.add_instance(now, event);
+}
+
 /// tg `print_mood` for the owner's chat.
 pub fn print_mood(
     mood: &Mood,
@@ -1232,6 +1283,30 @@ mod tests {
         assert_eq!(
             mood.get("saw_death").unwrap().description,
             "Я видел, как кто-то умер. Как ужасно..."
+        );
+    }
+
+    #[test]
+    fn petting_works_out_the_moodlet_per_animal_type() {
+        use crate::personality::Personality as P;
+        let mut w = World::new();
+        w.init_resource::<Time>();
+        let petter = w
+            .spawn(Mood {
+                personalities: P::DogFan.bit(),
+                ..default()
+            })
+            .id();
+        let ian = w.spawn(Name::new("Иан")).id();
+        let runtime = w.spawn(Name::new("Рантайм")).id();
+        let event = |w: &World| w.get::<Mood>(petter).unwrap().get("petting_bonus").cloned();
+        pet_animal(&mut w, petter, ian, "/mob/living/basic/pet/dog/corgi/ian");
+        assert_eq!(event(&w).unwrap().mood_change, 3.0);
+        pet_animal(&mut w, petter, runtime, "/mob/living/basic/pet/cat/runtime");
+        let e = event(&w).unwrap();
+        assert_eq!(
+            (e.mood_change, e.description.as_str()),
+            (-1.0, "Я не люблю Рантайм! Я люблю собак!")
         );
     }
 
