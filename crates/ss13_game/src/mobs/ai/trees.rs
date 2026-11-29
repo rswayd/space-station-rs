@@ -39,6 +39,7 @@ const MOUSE: &str = "/datum/ai_controller/basic_controller/mouse";
 const MOUSE_RAT: &str = "/datum/ai_controller/basic_controller/mouse/rat";
 const COCKROACH: &str = "/datum/ai_controller/basic_controller/cockroach";
 const FOX: &str = "/datum/ai_controller/basic_controller/fox";
+const FOX_DOCILE: &str = "/datum/ai_controller/basic_controller/fox/docile";
 const BASIC: &str = "/datum/ai_controller/basic_controller";
 
 /// A `/datum/bt_node/ai_behavior/random_speech` subtype.
@@ -105,6 +106,9 @@ pub fn build(path: &str, def: &MobDef) -> Option<Built> {
         built.traits = STOP_MOVING_WHEN_PULLED;
     } else if under(path, COCKROACH) {
         built.roots = vec![cockroach()];
+    } else if under(path, FOX_DOCILE) {
+        built.roots = vec![docile_fox()];
+        built.retaliates = true;
     } else if under(path, FOX) {
         built.roots = vec![fox()];
         built.retaliates = true;
@@ -1811,6 +1815,28 @@ fn cockroach() -> Node {
     )
 }
 
+/// `pets/fox_docile.bt.json`: it only runs from whoever hurt it.
+fn docile_fox() -> Node {
+    selector(vec![
+        decorator(
+            Cond::KeySet(Key::FleeTarget),
+            false,
+            Abort::Lower,
+            run_away(Key::FleeTarget),
+        ),
+        par(
+            vec![
+                par(vec![random_walk(25.0), speech_loop(&FOX_SPEECH)], 1.0),
+                leaf(Behavior::TargetFromRetaliateList {
+                    key: Key::FleeTarget,
+                    strategy: Strategy::IgnoreFaction,
+                }),
+            ],
+            FIND_TARGET_RATE,
+        ),
+    ])
+}
+
 /// `pets/fox.bt.json`.
 // Left out: escape captivity.
 fn fox() -> Node {
@@ -1830,7 +1856,7 @@ fn fox() -> Node {
                                 Cond::KeySet(Key::CurrentTarget),
                                 false,
                                 Abort::Both,
-                                melee_combat(Strategy::Basic),
+                                melee_combat(Strategy::OursOrSmaller),
                             ),
                             random_walk(25.0),
                         ]),
@@ -1844,7 +1870,7 @@ fn fox() -> Node {
                     Abort::None,
                     leaf(Behavior::AcquireCombatTarget {
                         key: Key::CurrentTarget,
-                        strategy: Strategy::Basic,
+                        strategy: Strategy::OursOrSmaller,
                     }),
                 ),
                 leaf(Behavior::TargetFromRetaliateList {
