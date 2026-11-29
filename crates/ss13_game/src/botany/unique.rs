@@ -17,7 +17,7 @@
 //!   into its mob (killer tomato, walking mushroom) with the seed's stats on top.
 // shortcut: no anti-magic (holymelons: no magic resistance checks), no chili heat (no
 // `adjust_bodytemperature` of the holder), no backfire on throws (`COMSIG_MOVABLE_PRE_THROW`)
-// or picking up from storage, no `TRAIT_PLANT_SAFE`/`TRAIT_PIERCEIMMUNE`; several backfire
+// or picking up from storage, no `TRAIT_PLANT_SAFE` of gloves (thick gloves stand in); several backfire
 // genes on one plant run once together (tg runs every gene's effect per element); no gas
 // production (corpse flowers), opium, one-bite or modified volume genes; no feeding block of
 // an awakening plant; the bomb has no sparks.
@@ -283,6 +283,13 @@ fn safe_with(world: &World, user: Entity, gene: &str, seed: &Seed) -> bool {
     let Some(inventory) = world.get::<Inventory>(user) else {
         return true;
     };
+    // `TRAIT_PLANT_SAFE` (podpeople); rose thorns' `traits_to_check`: `TRAIT_PIERCEIMMUNE`.
+    use crate::species::{Trait, has_trait};
+    if has_trait(world, user, Trait::PlantSafe)
+        || (is_under(gene, ROSE_THORNS) && has_trait(world, user, Trait::PierceImmune))
+    {
+        return true;
+    }
     let needs = if is_under(gene, BLUESPACE_BACKFIRE) {
         Some(SQUASH)
     } else if is_under(gene, CHILI_HEAT) {

@@ -758,6 +758,22 @@ fn water_expose_mob(world: &mut World, mob: Entity, volume: f32, methods: u32) {
     }
     if methods & VAPOR != 0 {
         crate::fire::adjust_wet_stacks(world, mob, volume * WATER_TO_WET_STACKS_FACTOR_VAPOR);
+        if crate::species::has_trait(world, mob, crate::species::Trait::WaterHater) {
+            // `incapacitate(1)`: startles the felinid, cancelling any `do_after`.
+            status_effects::apply(world, mob, Incap::Incapacitated, 0.1);
+            crate::mood::add_event(
+                world,
+                mob,
+                "watersprayed",
+                &crate::mood::MoodEvent {
+                    id: "watersprayed",
+                    description: "Я ненавижу, когда брызгают водой!",
+                    mood_change: -1.0,
+                    timeout: 30.0,
+                    hidden: false,
+                },
+            );
+        }
     }
     if methods & (TOUCH | VAPOR) == 0 {
         return;
@@ -927,7 +943,11 @@ fn slip_on_entered(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
 
 /// `/turf/open/handle_slip` of a standing mob; true when it slipped.
 pub fn try_slip(world: &mut World, mob: Entity, (knockdown, walking_safe): (f32, bool)) -> bool {
-    if world.get::<Stat>(mob) == Some(&Stat::Dead)
+    // `/mob/living/carbon/human/slip`: `TRAIT_NO_SLIP_ALL` (snailpeople); `handle_slip`: no
+    // slipping off the ground (`MOVETYPES_NOT_TOUCHING_GROUND`).
+    if crate::species::has_trait(world, mob, crate::species::Trait::NoSlipAll)
+        || crate::multiz::flies(world, mob)
+        || world.get::<Stat>(mob) == Some(&Stat::Dead)
         || world.get::<BodyPosition>(mob).is_some_and(|b| b.lying())
         || (walking_safe && world.get::<Walking>(mob).is_some_and(|w| w.0))
     {

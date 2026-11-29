@@ -1480,8 +1480,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/structure/closet/supplypod/extractionpod",
 ];
 
-/// `ss13_game::species`: every species' organs (`mutant*`), meat (`meat`) and the plasmaman
-/// envirosuit (`pre_equip_species_outfit`).
+/// `ss13_game::species`: every species' organs (`mutant*`), meat (`meat`), the plasmaman
+/// envirosuit (`pre_equip_species_outfit`) and the snail shell.
 pub const SPECIES_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/clothing/gloves/color/plasmaman",
     "/obj/item/clothing/head/helmet/space/plasmaman",
@@ -1616,9 +1616,13 @@ pub const SPECIES_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/organ/tongue/snail",
     "/obj/item/organ/tongue/tajaran",
     "/obj/item/organ/tongue/vulpkanin",
+    "/obj/item/organ/tail/cat",
+    "/obj/item/organ/tail/fish/cerulean",
     "/obj/item/organ/tail/lizard",
+    "/obj/item/organ/tail/monkey",
     "/obj/item/organ/tail/tajaran",
     "/obj/item/organ/tail/vulpkanin",
+    "/obj/item/storage/backpack/snail",
     "/obj/item/tank/internals/plasmaman/belt/full",
 ];
 

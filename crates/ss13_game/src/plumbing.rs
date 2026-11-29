@@ -669,9 +669,11 @@ enum ShowerReagent {
     Dirty,
 }
 
-/// `/datum/mood_event/shower` and its `add_effects(shower_reagent)`.
-fn shower_mood(kind: ShowerReagent) -> crate::mood::MoodEvent {
+/// `/datum/mood_event/shower` and its `add_effects(shower_reagent)`; `water_hater`:
+/// `TRAIT_WATER_HATER` (felinids).
+fn shower_mood(kind: ShowerReagent, water_hater: bool) -> crate::mood::MoodEvent {
     let (description, mood_change, timeout) = match kind {
+        ShowerReagent::Water if water_hater => ("Ненавижу быть мокрым!", -2.0, 180.0),
         ShowerReagent::Water => ("Я недавно принял приятный душ.", 4.0, 300.0),
         ShowerReagent::Blood => (
             "Недавно я принял ужасный душ, из которого лилась кровь!",
@@ -709,11 +711,14 @@ fn expose_to_reagents(
     if world.get::<crate::chem::MobReagents>(target).is_none() {
         return;
     }
-    // `/datum/status_effect/washing_regen/tick`: 4 stamina a second under clean water.
+    let water_hater = crate::species::has_trait(world, target, crate::species::Trait::WaterHater);
+    // `/datum/status_effect/washing_regen/tick`: 4 stamina a second under clean water, the
+    // other way for a water hater.
     if kind == ShowerReagent::Water {
-        crate::status_effects::adjust_stamina(world, target, -4.0 * PLUMBING_WAIT);
+        let sign = if water_hater { 1.0 } else { -1.0 };
+        crate::status_effects::adjust_stamina(world, target, sign * 4.0 * PLUMBING_WAIT);
     }
-    crate::mood::add_event(world, target, "shower", &shower_mood(kind));
+    crate::mood::add_event(world, target, "shower", &shower_mood(kind, water_hater));
 }
 
 /// `shower/process(seconds_per_tick)` of every shower, each `SSplumbing` tick.
@@ -1929,11 +1934,13 @@ mod tests {
 
     #[test]
     fn shower_mood_follows_the_reagent() {
-        let water = shower_mood(ShowerReagent::Water);
+        let water = shower_mood(ShowerReagent::Water, false);
         assert_eq!((water.mood_change, water.timeout), (4.0, 300.0));
-        let blood = shower_mood(ShowerReagent::Blood);
+        let hater = shower_mood(ShowerReagent::Water, true);
+        assert_eq!((hater.mood_change, hater.timeout), (-2.0, 180.0));
+        let blood = shower_mood(ShowerReagent::Blood, true);
         assert_eq!((blood.mood_change, blood.timeout), (-4.0, 180.0));
-        let dirty = shower_mood(ShowerReagent::Dirty);
+        let dirty = shower_mood(ShowerReagent::Dirty, false);
         assert_eq!((dirty.mood_change, dirty.timeout), (-3.0, 180.0));
         assert_eq!(water.id, "shower");
     }

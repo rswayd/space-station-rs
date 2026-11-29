@@ -243,9 +243,11 @@ pub fn has_gravity(world: &World, pos: TilePos) -> bool {
     crate::gravity::turf_gravity(world, pos) > 0.0
 }
 
-/// `movement_type & (FLYING | FLOATING)`: ghosts, the AI's eye, flying basic mobs.
+/// `movement_type & (FLYING | FLOATING)`: ghosts, the AI's eye, flying basic mobs, spirits
+/// (`TRAIT_MOVE_FLYING`).
 pub fn flies(world: &World, e: Entity) -> bool {
     world.get::<crate::ghost::Ghost>(e).is_some()
+        || crate::species::has_trait(world, e, crate::species::Trait::MoveFlying)
         || world.get::<crate::silicon::ai::AiEye>(e).is_some()
         || world
             .get::<crate::mobs::BasicMob>(e)
@@ -389,15 +391,46 @@ fn on_z_impact(world: &mut World, e: Entity, at: TilePos, levels: u32) {
     let name = name_of(world, e);
     let living = world.get::<Health>(e).is_some();
     // `ZImpactDamage`: a freerunner (the quirk) who can brace takes a short fall unscathed.
-    // shortcut: no cyberspine, wings, `TRAIT_CATLIKE_INSTINCT` landing or spin emote.
+    // shortcut: no cyberspine, wings or spin emote.
     let incap = crate::status_effects::incapacitation(world, e);
-    if living
-        && levels <= 1
-        && !incap.incapacitated
-        && !incap.knocked_out
-        && crate::quirks::has(world, e, crate::quirks::Quirk::Freerunning)
-    {
-        crate::status_effects::knockdown(world, e, levels as f32 * 4.0, 0.0);
+    let can_help = living && !incap.incapacitated && !incap.knocked_out;
+    let catlike =
+        living && crate::species::has_trait(world, e, crate::species::Trait::CatlikeInstinct);
+    if can_help && levels <= 1 && crate::quirks::has(world, e, crate::quirks::Quirk::Freerunning) {
+        // `TRAIT_CATLIKE_INSTINCT`: a graceful landing slows instead of flooring.
+        let how = if catlike {
+            landed_on_feet(world, e, levels as f64 * 3.0);
+            " оставаясь на своих ногах"
+        } else {
+            crate::status_effects::knockdown(world, e, levels as f32 * 4.0, 0.0);
+            " группируясь и делая перекат"
+        };
+        let lines = crate::pull::visible_message(
+            world,
+            at,
+            ChatChannel::Info,
+            (
+                Span::Notice,
+                format!("{name} жестко падает на {turf} и не получает урона,{how}."),
+            ),
+            &[(
+                e,
+                Span::Notice,
+                format!(
+                    "Вы готовитесь к падению. Вы жестко падаете на {turf} и не получаете урона,\
+                     {how}."
+                ),
+            )],
+        );
+        send(world, lines);
+        return;
+    }
+    let mut damage = (levels as f32 * 5.0).powf(1.5);
+    let standing = world.get::<BodyPosition>(e).is_none_or(|b| !b.lying());
+    // `TRAIT_CATLIKE_INSTINCT`: landing on the feet, no knockdown; small mobs take nothing.
+    let small = crate::mobs::pets::mob_size(world, e) <= MOB_SIZE_SMALL;
+    let on_feet = catlike && can_help && standing && (small || usable_legs(world, e) >= 2);
+    if on_feet && small {
         let lines = crate::pull::visible_message(
             world,
             at,
@@ -405,35 +438,52 @@ fn on_z_impact(world: &mut World, e: Entity, at: TilePos, levels: u32) {
             (
                 Span::Notice,
                 format!(
-                    "{name} жестко падает на {turf} и не получает урона, группируясь и делая \
-                     перекат."
+                    "{name} жестко падает на {turf}, но благополучно приземляется своими ногами!"
                 ),
             ),
             &[(
                 e,
                 Span::Notice,
                 format!(
-                    "Вы готовитесь к падению. Вы жестко падаете на {turf} и не получаете урона, \
-                     группируясь и делая перекат."
+                    "Вы жестко падаете на {turf}, но благополучно приземляетесь своими ногами!"
                 ),
             )],
         );
         send(world, lines);
         return;
     }
-    let lines = crate::pull::visible_message(
-        world,
-        at,
-        ChatChannel::Info,
-        (Span::Danger, format!("{name} врезается в {turf}!")),
-        &[(e, Span::BoldWarning, format!("Вы врезаетесь в {turf}!"))],
-    );
+    let lines = if on_feet {
+        damage *= 1.66;
+        landed_on_feet(world, e, levels as f64 * 2.0);
+        crate::pull::visible_message(
+            world,
+            at,
+            ChatChannel::Info,
+            (
+                Span::Danger,
+                format!("{name} жестко падает на {turf} и болезненно приземляется на свои ноги!"),
+            ),
+            &[(
+                e,
+                Span::BoldWarning,
+                format!(
+                    "Вы жестко падаете на {turf} и инстиктивно приземляетесь на ноги - болезненно!"
+                ),
+            )],
+        )
+    } else {
+        crate::pull::visible_message(
+            world,
+            at,
+            ChatChannel::Info,
+            (Span::Danger, format!("{name} врезается в {turf}!")),
+            &[(e, Span::BoldWarning, format!("Вы врезаетесь в {turf}!"))],
+        )
+    };
     send(world, lines);
     if !living {
         return;
     }
-    let damage = (levels as f32 * 5.0).powf(1.5);
-    let standing = world.get::<BodyPosition>(e).is_none_or(|b| !b.lying());
     if standing {
         let leg = (damage / 2.0).round();
         hurt(world, e, Some(BodyZone::LLeg), leg);
@@ -441,7 +491,69 @@ fn on_z_impact(world: &mut World, e: Entity, at: TilePos, levels: u32) {
     } else {
         hurt(world, e, None, damage);
     }
-    crate::status_effects::knockdown(world, e, levels as f32 * 5.0, 0.0);
+    if !on_feet {
+        crate::status_effects::knockdown(world, e, levels as f32 * 5.0, 0.0);
+    }
+}
+
+/// `MOB_SIZE_SMALL`.
+const MOB_SIZE_SMALL: u8 = 1;
+
+/// `/datum/movespeed_modifier/landed_on_feet` (`CRAWLING_ADD_SLOWDOWN / 2`) until `until`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct LandedOnFeet {
+    pub until: f64,
+}
+
+const LANDED_ON_FEET_SLOWDOWN: f32 = crate::health::CRAWLING_ADD_SLOWDOWN / 2.0;
+
+fn landed_on_feet(world: &mut World, mob: Entity, secs: f64) {
+    let until = world.resource::<Time>().elapsed_secs_f64() + secs;
+    let had = world.get::<LandedOnFeet>(mob).is_some();
+    let mut e = world.entity_mut(mob);
+    if !had {
+        let current = e
+            .get::<crate::health::MoveSpeedModifier>()
+            .map_or(0.0, |m| m.0);
+        e.insert(crate::health::MoveSpeedModifier(
+            current + LANDED_ON_FEET_SLOWDOWN,
+        ));
+    }
+    e.insert(LandedOnFeet { until });
+}
+
+/// The `addtimer` that removes [`LandedOnFeet`].
+// Cost: one pass over the mobs that just landed (rarely any).
+fn landed_on_feet_expire(world: &mut World) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let done: Vec<Entity> = world
+        .query::<(Entity, &LandedOnFeet)>()
+        .iter(world)
+        .filter(|(_, l)| l.until <= now)
+        .map(|(e, _)| e)
+        .collect();
+    for mob in done {
+        let mut e = world.entity_mut(mob);
+        e.remove::<LandedOnFeet>();
+        let current = e
+            .get::<crate::health::MoveSpeedModifier>()
+            .map_or(0.0, |m| m.0);
+        e.insert(crate::health::MoveSpeedModifier(
+            current - LANDED_ON_FEET_SLOWDOWN,
+        ));
+    }
+}
+
+/// Usable legs: present and not paralysed (`usable_legs`).
+fn usable_legs(world: &World, mob: Entity) -> usize {
+    world
+        .get::<crate::medical::wounds::Limbs>(mob)
+        .map_or(2, |l| {
+            [BodyZone::LLeg, BodyZone::RLeg]
+                .into_iter()
+                .filter(|&z| !l.limb(z).missing && !l.limb(z).paralyzed)
+                .count()
+        })
 }
 
 fn hurt(world: &mut World, e: Entity, zone: Option<BodyZone>, amount: f32) {
@@ -941,6 +1053,7 @@ impl Plugin for MultiZPlugin {
                     fall_through_openspace,
                     ghost_clicks,
                     move_vertical_intents,
+                    landed_on_feet_expire,
                 )
                     .chain()
                     .after(WorldSystems::Movement)
@@ -957,6 +1070,51 @@ impl Plugin for MultiZPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catlike_instinct_lands_on_feet() {
+        use crate::species::{Species, SpeciesId};
+        use crate::status_effects::{Incap, StatusEffects};
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<SpatialIndex>();
+        world.init_resource::<Messages<SendChat>>();
+        let mut spawn = |species| {
+            world
+                .spawn((Health::default(), Stat::Conscious, Species(species)))
+                .id()
+        };
+        let human = spawn(SpeciesId::Human);
+        let tajaran = spawn(SpeciesId::Tajaran);
+        let at = TilePos::new(1, 1, 1);
+        on_z_impact(&mut world, human, at, 1);
+        on_z_impact(&mut world, tajaran, at, 1);
+        let knockdown = |world: &World, e| {
+            world
+                .get::<StatusEffects>(e)
+                .map_or(0.0, |s| s.remaining(Incap::Knockdown))
+        };
+        // 11.18 damage: 6 a leg; ×1.66 for the cat: 9 a leg.
+        assert_eq!(world.get::<Health>(human).unwrap().brute, 12.0);
+        assert_eq!(world.get::<Health>(tajaran).unwrap().brute, 18.0);
+        assert!(knockdown(&world, human) > 0.0);
+        assert_eq!(knockdown(&world, tajaran), 0.0);
+        let speed = world
+            .get::<crate::health::MoveSpeedModifier>(tajaran)
+            .unwrap()
+            .0;
+        assert_eq!(speed, LANDED_ON_FEET_SLOWDOWN);
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(3));
+        landed_on_feet_expire(&mut world);
+        assert!(world.get::<LandedOnFeet>(tajaran).is_none());
+        let speed = world
+            .get::<crate::health::MoveSpeedModifier>(tajaran)
+            .unwrap()
+            .0;
+        assert_eq!(speed, 0.0);
+    }
 
     #[test]
     fn levels_link_both_ways() {

@@ -17,7 +17,7 @@
 Отрезанную конечность можно прикрепить хирургией (или сразу — видам с `TRAIT_LIMBATTACHMENT`); некоторые реагенты и способности отращивают конечности.
 
 - **Код:** [`proc/try_attach_limb()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/surgery/bodyparts/dismemberment.dm#L258), [`proc/regenerate_limbs()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/surgery/bodyparts/dismemberment.dm#L362)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/medical/bodyparts.rs`, `crates/ss13_game/src/medical/surgery.rs`: конечность-предмет прикрепляется к обрубку операцией (с её уроном, 10 токсина отторжения), `regenerate_limbs` при полном лечении (админ, генокрад); нет `TRAIT_LIMBATTACHMENT`, реагентов, отращивающих конечности, видов (франкенштейн-отторжение 30)
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/medical/bodyparts.rs`, `crates/ss13_game/src/medical/surgery.rs`: конечность-предмет прикрепляется к обрубку операцией (с её уроном, 10 токсина отторжения), `regenerate_limbs` при полном лечении (админ, генокрад); ручное прикрепление по `TRAIT_LIMBATTACHMENT` и самодельным конечностям (`bodyparts::hand_attach`); нет реагентов, отращивающих конечности, видов (франкенштейн-отторжение 30)
 
 ### Роботизированные конечности и протезы
 Кибер-конечности (прочнее к brute, слабее к ЭМИ, чинятся сваркой и кабелем), дешёвые «surplus», самодельные (деревянная нога и т.п.); в форке — десятки брендов протезов.

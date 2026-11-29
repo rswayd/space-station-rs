@@ -86,6 +86,10 @@ pub trait Body {
     fn on_fire(&self) -> bool {
         false
     }
+    /// tg `TRAIT_OVERDOSEIMMUNE`: no overdose starts or progresses.
+    fn overdose_immune(&self) -> bool {
+        false
+    }
     /// One reagent went through `metabolize_reagent` (tg `reagents_metabolized`): the game's
     /// own `on_mob_life` effects, addiction points and stacked effects read these.
     fn metabolized(&mut self, _reagent: Metabolized) {}
@@ -350,7 +354,9 @@ fn metabolize_reagent(
     reagent.metabolizing = true;
     let ratio = REM * metabolized;
     let mut overdose_started = false;
-    if reagent.overdose_threshold > 0.0
+    let can_overdose = !body.overdose_immune();
+    if can_overdose
+        && reagent.overdose_threshold > 0.0
         && reagent.volume >= reagent.overdose_threshold
         && !reagent.overdosed
     {
@@ -359,7 +365,7 @@ fn metabolize_reagent(
         // `overdose_start`.
         body.tell(format!("Кажется, вы приняли слишком много {}!", def.name));
     }
-    let overdosed = reagent.overdosed;
+    let overdosed = can_overdose && reagent.overdosed;
     let effect = effect_of(&def.path);
     if overdosed {
         overdose_process(chem, holder, i, effect, body, seconds, ratio);

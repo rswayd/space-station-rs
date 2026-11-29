@@ -48,7 +48,7 @@
 
 - **Код:** [`generic_positive_events.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/mood_events/generic_positive_events.dm#L1), [`generic_negative_events.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/mood_events/generic_negative_events.dm#L1)
 - **BandaStation:** [`generic_positive_events.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/mood_events/generic_positive_events.dm#L80) — дёрнутый хвост даёт −1 вместо +1; кокаин, обезболивающие, напитки и кальяны форка добавляют свои события (`modular_bandastation/objects`, `bar_hookahs`)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/mood.rs`: объятия (тёплые, Friendly), наручники, горение, удушье, жара/холод, депрессия, Jolly, больная спина; остальные события ждут своих механик
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/mood.rs`: объятия (тёплые, Friendly), наручники, горение, удушье, жара/холод, депрессия, Jolly, больная спина; остальные события ждут своих механик; нет кошачьих вариантов `table` (виляние хвостом, +2) и `bapped` (−2) для `TRAIT_CATLIKE_INSTINCT` (перенесено из species-list)
 
 ### Особые муд-события
 Потеря топора (пожарный топор), еретические картины, ДНК-инфузер («это было в мыши»).

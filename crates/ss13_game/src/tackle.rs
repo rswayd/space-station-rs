@@ -168,13 +168,20 @@ pub fn try_tackle(
     }
     play(world, mob, "sound/items/weapons/thudswoosh.ogg", 40.0);
     let (mn, tn) = (name(world, mob), name(world, target));
+    // `leap_word`: a cat pounces (`TRAIT_CATLIKE_INSTINCT`).
+    let (leaps, leap) =
+        if crate::species::has_trait(world, mob, crate::species::Trait::CatlikeInstinct) {
+            ("набрасывается", "набрасываетесь")
+        } else {
+            ("прыгает", "прыгаете")
+        };
     message(
         world,
         mob,
         mob,
         COMBAT,
-        (Span::Warning, format!("{mn} прыгает на {tn}!")),
-        format!("Вы прыгаете на {tn}!"),
+        (Span::Warning, format!("{mn} {leaps} на {tn}!")),
+        format!("Вы {leap} на {tn}!"),
         None,
     );
     // `min_distance`: a closer target is a point that far along the same line.

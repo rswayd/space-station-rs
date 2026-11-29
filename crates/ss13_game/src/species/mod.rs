@@ -16,15 +16,23 @@
 //! breathing lungs, plasmaman ignition), `crate::health` (bodypart modifiers, toxin love and
 //! immunity, no soft crit), `crate::hunger`, `crate::medical::blood` (no blood, exotic blood),
 //! `crate::wires` (`siemens_coeff`), `crate::inventory` (`no_equip_flags`), `crate::genetics`
-//! (geneless), `crate::human` (limb sprites).
-// shortcut: no sprite accessories of species (tails,
-// ears, horns, snouts, wings, antennae, frills, markings: their mutant organs are not spawned),
-// no species perks or descriptions in the preferences menu, no species-specific procs beyond the
-// ones named above (jelly limb regrowth and body swapping, ethereal charge, pod light healing,
-// shadow light damage, golem minerals, dullahan heads, vampire blood drinking, mush martial art,
-// snail shell, moth wings and cloth eating, skrell head pocket, felinid/tajaran cat behaviour);
-// their traits are recorded for the systems that will read them. Exotic blood is the blood
-// reagent with the species type, not the type's own reagent (liquid electricity, oil, lube...).
+//! (geneless), `crate::human` (limb sprites), `crate::chem` (`TRAIT_OVERDOSEIMMUNE`, the bone
+//! liver's milk: [`bone_liver`]), `crate::medical::bodyparts::hand_attach`
+//! (`TRAIT_LIMBATTACHMENT`), `crate::janitor` (`TRAIT_NO_SLIP_ALL`, `TRAIT_WATER_HATER` sprays),
+//! `crate::plumbing` (water haters' showers), `crate::multiz` (`TRAIT_CATLIKE_INSTINCT`
+//! landings, `TRAIT_MOVE_FLYING`), `crate::botany::unique` (`TRAIT_PLANT_SAFE`). The species'
+//! own systems: [`snail`] (shell, slowdown, lube trail), [`pod`] (photosynthesis); the shadow
+//! bodies' light is `crate::antag::nightmare`'s.
+// shortcut: no sprite accessories of species (ears, horns, snouts, wings, antennae, frills,
+// markings: their mutant organs other than tails are not spawned), no species perks or
+// descriptions in the preferences menu, no species-specific procs beyond the ones named above
+// (jelly limb regrowth and body swapping, ethereal charge, golem minerals, dullahan heads,
+// vampire blood drinking, mush martial art, moth cloth eating); their traits are recorded for
+// the systems that will read them. Exotic blood is the blood reagent with the species type, not
+// the type's own reagent (liquid electricity, oil, lube...).
+
+pub mod pod;
+pub mod snail;
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -45,6 +53,16 @@ const T0C: f64 = 273.15;
 const T20C: f64 = 293.15;
 /// `NUTRITION_LEVEL_FED`: what gaining `TRAIT_NOHUNGER` sets nutrition to.
 const NUTRITION_LEVEL_FED: f32 = 350.0;
+
+/// The species' own systems: snail livers ([`snail`]), pod photosynthesis ([`pod`]).
+pub struct SpeciesPlugin;
+
+impl Plugin for SpeciesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(snail::SnailPlugin)
+            .add_systems(Update, pod::photosynthesis);
+    }
+}
 
 /// The species a human mob can be (`SPECIES_*` ids). Zombies and nightmares are antagonist
 /// species (`docs/parity/antagonists`).
@@ -160,6 +178,8 @@ pub enum Trait {
     Unhuskable,
     UsesSkintones,
     VirusImmune,
+    /// `TRAIT_WATER_HATER` (the felinid brain): sprayed water startles, showers upset.
+    WaterHater,
     WineTaster,
     XenoImmune,
 }
@@ -547,6 +567,7 @@ pub static SPECIES: [SpeciesDef; 33] = [
             eyes: Some("/obj/item/organ/eyes/felinid"),
             ears: Some("/obj/item/organ/ears/cat"),
             tongue: Some("/obj/item/organ/tongue/cat"),
+            tail: Some("/obj/item/organ/tail/cat"),
             ..HUMAN_ORGANS
         },
         payday_modifier: 1.0,
@@ -563,6 +584,7 @@ pub static SPECIES: [SpeciesDef; 33] = [
             tongue: Some("/obj/item/organ/tongue/fish"),
             liver: Some("/obj/item/organ/liver/fish"),
             stomach: Some("/obj/item/organ/stomach/fish"),
+            tail: Some("/obj/item/organ/tail/fish/cerulean"),
             ..HUMAN_ORGANS
         },
         payday_modifier: 0.9,
@@ -1322,6 +1344,7 @@ pub static SPECIES: [SpeciesDef; 33] = [
         organs: OrganSet {
             brain: Some("/obj/item/organ/brain/primate"),
             tongue: Some("/obj/item/organ/tongue/monkey"),
+            tail: Some("/obj/item/organ/tail/monkey"),
             ..HUMAN_ORGANS
         },
         limbs: Limbs {
@@ -1403,9 +1426,14 @@ pub static SPECIES: [SpeciesDef; 33] = [
 ];
 
 /// Organ types that carry traits of their own (`organ_traits`).
-const ORGAN_TRAITS: [(&str, &[Trait]); 2] = [
+const ORGAN_TRAITS: [(&str, &[Trait]); 3] = [
     // "A fresh breakfast of plasma is a great start to any morning."
     ("/obj/item/organ/lungs/plasmaman", &[Trait::NoHunger]),
+    // `variant_traits_added`.
+    (
+        "/obj/item/organ/brain/felinid",
+        &[Trait::CatlikeInstinct, Trait::WaterHater],
+    ),
     (
         "/obj/item/organ/tongue/abductor",
         &[Trait::HideThinkingIndicator],
@@ -1564,6 +1592,12 @@ pub fn set_species(world: &mut World, mob: Entity, id: SpeciesId) {
     crate::inventory::refresh_look(world, mob);
     // `on_species_gain` of the zombie, `COMSIG_SPECIES_GAIN` of the zombie status.
     crate::antag::zombie::species_changed(world, mob, old, id);
+    if old == Some(SpeciesId::Snail) {
+        snail::lose_shell(world, mob);
+    }
+    if id == SpeciesId::Snail {
+        snail::gain_shell(world, mob);
+    }
     if old.is_some() {
         worn_items_fit_body_check(world, mob);
         let name = def.name;
@@ -1674,12 +1708,51 @@ const PLASMAMAN_ITEMS: [&str; 4] = [
     "/obj/item/tank/internals/plasmaman/belt/full",
 ];
 
-/// tg `pre_equip_species_outfit` of a species with `outfit_important_for_life`: the plasmaman
-/// envirosuit, helmet, gloves and plasma tank, which take the job outfit's slots; the tank is
+/// `pre_equip_species_outfit(job)`: a plasmaman of a job with a `plasmaman_outfit` wears that
+/// (its envirosuit, helmet, gloves, mask; the tank of the plain one, opened), else
+/// [`equip_species_outfit`].
+pub fn equip_job_species_outfit(
+    world: &mut World,
+    mob: Entity,
+    job: &ss13_mapload::jobs::Job,
+    inventory: &mut crate::inventory::Inventory,
+) {
+    let outfit = job
+        .plasmaman_outfit
+        .as_ref()
+        .filter(|_| def_of(world, mob).outfit == Some("/datum/outfit/plasmaman"));
+    let Some(outfit) = outfit else {
+        return equip_species_outfit(world, mob, inventory);
+    };
+    let Some(new) = world.try_resource_scope(|world, t: Mut<crate::outfit::OutfitTemplates>| {
+        crate::outfit::equip_outfit(world, mob, outfit, &t.0)
+    }) else {
+        return equip_species_outfit(world, mob, inventory);
+    };
+    for slot in crate::inventory::ALL_SLOTS {
+        if let Some(item) = new.slot(slot)
+            && let Some(old) = inventory.slot_mut(slot).replace(item)
+        {
+            world.despawn(old);
+        }
+    }
+    // `internals_slot = ITEM_SLOT_RPOCKET` (BandaStation).
+    if let Some(tank) = inventory.pockets[1].filter(|&t| {
+        world
+            .get::<ss13_mapload::DmItem>(t)
+            .is_some_and(|i| is_under(&i.path, "/obj/item/tank"))
+    }) {
+        world
+            .entity_mut(mob)
+            .insert(crate::internals::Internals(Some(tank)));
+    }
+}
+
+/// tg `give_important_for_life` (`pre_equip_species_outfit` without a job outfit) of a species
+/// with `outfit_important_for_life`: the plasmaman envirosuit, helmet, gloves and plasma tank,
+/// which take the outfit's slots (the job's uniform, gloves and head are deleted, as tg's
+/// `equip_to_slot_or_del` does with them after the species outfit took the slots); the tank is
 /// opened (`internals_slot`).
-// shortcut: the generic `/datum/outfit/plasmaman`, not the job's `plasmaman_outfit` (jobs data
-// has no plasmaman outfits); the job's uniform, gloves and head are deleted, as tg's
-// `equip_to_slot_or_del` does with them after the species outfit took the slots.
 pub fn equip_species_outfit(
     world: &mut World,
     mob: Entity,
@@ -1718,6 +1791,66 @@ pub fn equip_species_outfit(
         world
             .entity_mut(mob)
             .insert(crate::internals::Internals(Some(tank)));
+    }
+}
+
+const MILK: &str = "/datum/reagent/consumable/milk";
+const BONE_LIVER: &str = "/obj/item/organ/liver/bone";
+const PLASMAMAN_LIVER: &str = "/obj/item/organ/liver/bone/plasmaman";
+/// `/obj/item/organ/liver/bone`: `milk_brute_healing`, `milk_burn_healing`.
+const MILK_HEALING: f32 = 2.5;
+
+/// `/obj/item/organ/liver/bone/handle_chemical` of milk metabolized this tick: a working bone
+/// liver (skeletons; plasmamen without the burn healing) sheds milk above 50 units and heals
+/// `0.5 * 2.5` brute and burn a second.
+// shortcut: no bone hurting juice reaction and no wound `on_xadone` (the liver
+// `handle_chemical` of the organ group's livers is unported, and so are wound cryo effects).
+pub fn bone_liver(
+    world: &mut World,
+    chem: &ss13_reagents::Chemistry,
+    mob: Entity,
+    metabolized: &[ss13_reagents::metabolism::Metabolized],
+    secs: f32,
+) {
+    let Some(milk) = chem.id(MILK) else {
+        return;
+    };
+    if !metabolized.iter().any(|m| m.id == milk) {
+        return;
+    }
+    let Some(liver) = organs::state(world, mob, Slot::Liver) else {
+        return;
+    };
+    if liver.failing || !is_under(&liver.path, BONE_LIVER) {
+        return;
+    }
+    let burn = if is_under(&liver.path, PLASMAMAN_LIVER) {
+        0.0
+    } else {
+        MILK_HEALING
+    };
+    let mut dripped = false;
+    if let Some(mut reagents) = world.get_mut::<crate::chem::MobReagents>(mob) {
+        let excess = reagents.blood.amount(milk) - 50.0;
+        if excess > 0.0 {
+            reagents.blood.remove_reagent(milk, excess);
+            dripped = true;
+        }
+    }
+    if dripped {
+        crate::tools::tell_mob(
+            world,
+            mob,
+            Span::Warning,
+            "The excess milk is dripping off your bones!",
+        );
+    }
+    if let Some(mut health) = world.get::<Health>(mob).cloned() {
+        health.adjust(crate::health::DamageType::Brute, -0.5 * MILK_HEALING * secs);
+        health.adjust(crate::health::DamageType::Burn, -0.5 * burn * secs);
+        if world.get::<Health>(mob) != Some(&health) {
+            world.entity_mut(mob).insert(health);
+        }
     }
 }
 
@@ -1781,6 +1914,136 @@ pub fn plasma_ignition(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn milk_chem() -> ss13_reagents::Chemistry {
+        ss13_reagents::Chemistry::new(ss13_reagents::ChemData {
+            reagents: vec![ss13_reagents::ReagentDef {
+                path: MILK.into(),
+                name: "Milk".into(),
+                description: String::new(),
+                color: "#DFDFDF".into(),
+                taste_description: String::new(),
+                taste_mult: 1.0,
+                metabolization_rate: 0.2,
+                overdose_threshold: 0.0,
+                ph: 6.5,
+                specific_heat: 200.0,
+                chemical_flags: 0,
+                purity: 1.0,
+                creation_purity: 1.0,
+                inverse_chem: None,
+                inverse_chem_val: 0.25,
+                purge_multiplier: 1.0,
+                toxpwr: 0.0,
+                health_required: 0.0,
+                liver_tolerance_multiplier: 1.0,
+                boozepwr: 0.0,
+                brute_heal: 0.0,
+                nutriment_factor: 0.0,
+                penetrates_skin: 4,
+                default_container: String::new(),
+                addiction_types: Vec::new(),
+            }],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn spirits_fly_and_felinids_hate_water() {
+        let mut world = World::new();
+        let spirit = world.spawn(Species(SpeciesId::Spirit)).id();
+        let human = world.spawn(Species(SpeciesId::Human)).id();
+        assert!(crate::multiz::flies(&world, spirit));
+        assert!(!crate::multiz::flies(&world, human));
+        assert_eq!(
+            organ_traits("/obj/item/organ/brain/felinid"),
+            [Trait::CatlikeInstinct, Trait::WaterHater]
+        );
+        assert!(organ_traits("/obj/item/organ/brain").is_empty());
+    }
+
+    #[test]
+    fn snailpeople_never_slip() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let snail = world
+            .spawn((
+                Health::default(),
+                crate::health::Stat::Conscious,
+                Species(SpeciesId::Snail),
+            ))
+            .id();
+        let human = world
+            .spawn((Health::default(), crate::health::Stat::Conscious))
+            .id();
+        assert!(!crate::janitor::try_slip(&mut world, snail, (2.0, false)));
+        assert!(crate::janitor::try_slip(&mut world, human, (2.0, false)));
+    }
+
+    #[test]
+    fn milk_heals_bone_livers() {
+        let chem = milk_chem();
+        let m = ss13_reagents::metabolism::Metabolized {
+            id: 0,
+            volume: 0.4,
+            ratio: 1.0,
+            overdosed: false,
+            overdose_started: false,
+            current_cycle: 1,
+            creation_purity: 1.0,
+            held: 60.0,
+        };
+        for (liver, burn_left) in [(BONE_LIVER, 5.0), (PLASMAMAN_LIVER, 10.0)] {
+            let mut world = World::new();
+            world.init_resource::<Time>();
+            let mut health = Health::default();
+            health.damage_zone(
+                crate::zone::BodyZone::Chest,
+                crate::health::DamageType::Brute,
+                10.0,
+            );
+            health.damage_zone(
+                crate::zone::BodyZone::Chest,
+                crate::health::DamageType::Burn,
+                10.0,
+            );
+            let mut blood = crate::chem::mob_holder();
+            blood.add_reagent(&chem, 0, 60.0, 310.0, None, None, true, false);
+            let mob = world
+                .spawn((
+                    health,
+                    organs::OrganHost,
+                    crate::chem::MobReagents {
+                        blood,
+                        stomach: crate::chem::mob_holder(),
+                        drunk: 0.0,
+                    },
+                ))
+                .id();
+            let organ = organs::spawn_organ(&mut world, liver).unwrap();
+            world.entity_mut(organ).insert(organs::OrganOf(mob));
+            bone_liver(&mut world, &chem, mob, &[m], 4.0);
+            let h = world.get::<Health>(mob).unwrap();
+            // 0.5 × 2.5 × 4 s = 5.
+            assert_eq!((h.brute, h.burn), (5.0, burn_left), "{liver}");
+            let reagents = world.get::<crate::chem::MobReagents>(mob).unwrap();
+            assert_eq!(reagents.blood.amount(0), 50.0, "the excess drips off");
+        }
+        // A flesh liver: nothing.
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let mut health = Health::default();
+        health.damage_zone(
+            crate::zone::BodyZone::Chest,
+            crate::health::DamageType::Brute,
+            10.0,
+        );
+        let mob = world.spawn((health, organs::OrganHost)).id();
+        let organ = organs::spawn_organ(&mut world, "/obj/item/organ/liver").unwrap();
+        world.entity_mut(organ).insert(organs::OrganOf(mob));
+        bone_liver(&mut world, &chem, mob, &[m], 4.0);
+        assert_eq!(world.get::<Health>(mob).unwrap().brute, 10.0);
+    }
 
     #[test]
     fn organs_meat_and_envirosuit_are_runtime_types() {

@@ -464,4 +464,12 @@ fn tails_come_with_the_species_and_wag() {
     species::set_species(&mut world, mob, SpeciesId::Human);
     assert!(organs::organ(&world, mob, Slot::Tail).is_none());
     assert_eq!(world.get::<HumanLook>(mob).unwrap().tail, None);
+
+    // Felinids get their cat tail; it is not drawn (no cat tail sprites yet).
+    species::set_species(&mut world, mob, SpeciesId::Felinid);
+    assert_eq!(
+        organ_path(&world, mob, Slot::Tail).as_deref(),
+        Some("/obj/item/organ/tail/cat")
+    );
+    assert_eq!(world.get::<HumanLook>(mob).unwrap().tail, None);
 }
