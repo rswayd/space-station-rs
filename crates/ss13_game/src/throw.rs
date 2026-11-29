@@ -755,6 +755,7 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         return;
     } else if crate::minigames::basketball::hoop_hitby(world, item, hit, thrown)
         || crate::disposals::hitby(world, item, hit)
+        || crate::stacks::hitby(world, item, hit)
     {
     } else if world.get::<DmCloset>(hit).is_some_and(|c| !c.wall_mounted) {
         push(world, hit, thrown);

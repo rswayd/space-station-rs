@@ -12,7 +12,8 @@
 //!
 //! The chains, with tg's numbers (delays × `toolspeed`):
 //! - floor: crowbar pries the tile off (instant, drops `floor_tile`, `ScrapeAway` to plating);
-//!   a floor tile on plating places it (`place_on_top`);
+//!   a floor tile on plating places it (`place_on_top`) turned to its `turf_dir`; on a tiled
+//!   floor, with a crowbar in the other hand, it replaces the tile (`try_replace_tile`);
 //! - iron sheets, right click on an open turf: 4 s, 2 sheets -> displaced girder (with a circuit
 //!   board in the other hand: 2.5 s, 5 sheets -> a frame, [`crate::machine_frame`]; with
 //!   airlock electronics: 5 s, 4 sheets -> an airlock assembly,
@@ -26,16 +27,14 @@
 //!   with 2 fuel on a wall: 10 s -> 2 sheets + girder, the tile scraped to plating; reinforced
 //!   walls and windows come apart step by step ([`crate::reinforced`]);
 //! - grilles: right click with wirecutters cuts one into its rods; screwdriver toggles its
-//!   anchoring; rods rebuild a broken one (1 s); 2 glass sheets on an anchored grille (2 s)
-//!   place an unanchored full-tile window;
+//!   anchoring; rods rebuild a broken one (1 s); 2 sheets of any glass or bronze on an anchored
+//!   grille (2 s) place that glass's unanchored full-tile window (`GRILLE_WINDOWS`);
 //! - windows: screwdriver (3 s) frame <-> unscrewed, crowbar out of the frame (10 s) or back
 //!   (5 s), screwdriver (3 s) unanchors, wrench (3 s) on an unanchored window -> its glass;
 //!   a lit welder repairs it (4 s);
 //! - vending machines: screwdriver toggles the panel, wrench with the panel open (6 s)
 //!   unanchors or anchors (`default_unfasten_wrench`).
-// shortcut: mineral and material wall recipes are not ported (only iron and plasteel); a tile on
-// a tiled floor needs a crowbar in the other hand in tg (`try_replace_tile`) and does nothing
-// here.
+// shortcut: mineral and material wall recipes are not ported (only iron and plasteel).
 
 use std::collections::HashMap;
 
@@ -474,6 +473,8 @@ pub enum Job {
     StackRecipe(crate::stack_recipes::StackJob),
     /// Cutting the hair off a hide ([`crate::sheets`]).
     Sheet(crate::sheets::SheetJob),
+    /// Wrapping cloth around a shard ([`crate::stacks`]).
+    Stack(crate::stacks::StackItemJob),
     /// The nuclear bomb's deconstruction to its core ([`crate::antag::nukeop::core_theft`]).
     NukeCore(crate::antag::nukeop::core_theft::CoreJob),
     /// Wrenching transit tubes, emptying a pod at a station ([`crate::transit_tubes`]).
@@ -509,6 +510,7 @@ impl Plugin for ConstructionServerPlugin {
         app.add_plugins((
             crate::stack_recipes::StackRecipesPlugin,
             crate::sheets::SheetsPlugin,
+            crate::stacks::StacksPlugin,
         ));
         // tg `/obj/item/stack/attack_hand` from the other hand: one unit into the empty active
         // hand.
@@ -798,22 +800,69 @@ fn tool_act_secondary(world: &mut World, actor: Actor, kind: ToolKind, target: E
     Interact::None
 }
 
+/// `/turf/open/floor/try_replace_tile`: a different tile (or the same one turned) on a tiled
+/// floor with a crowbar in the other hand pries the old tile off (silently, with the crowbar's
+/// sound) and lays the new one.
+fn try_replace_tile(world: &mut World, actor: Actor, tile: Entity, floor: Entity) {
+    let (Some(&pos), Some(path)) = (world.get::<TilePos>(floor), path_of(world, floor)) else {
+        return;
+    };
+    let facing = world
+        .get::<ss13_shared::Facing>(floor)
+        .map_or(ss13_shared::Dir::South, |f| f.0);
+    let same = world.get::<DmStack>(tile).is_some_and(|s| {
+        let dir = u8::try_from(s.turf_dir)
+            .ok()
+            .and_then(ss13_shared::Dir::from_bits)
+            .unwrap_or_default();
+        s.turf_type == path && dir == facing
+    });
+    let crowbar = world
+        .get::<crate::inventory::Inventory>(actor.mob)
+        .is_some_and(|inv| {
+            inv.hands
+                .iter()
+                .flatten()
+                .any(|&h| h != tile && tool_of(world, h).map(|t| t.0) == Some(ToolKind::Crowbar))
+        });
+    if same || !crowbar {
+        return;
+    }
+    crate::sound::playsound(
+        world,
+        crate::sound::PlaySound::new(pos, "sound/items/tools/crowbar.ogg", 80.0, true),
+    );
+    pry_tile_quietly(world, floor, pos);
+    if let Some(plating) = turf_at(world, pos)
+        && path_of(world, plating).is_some_and(|p| is_under(&p, PLATING))
+    {
+        place_tile(world, tile, plating);
+    }
+}
+
 fn pry_tile(world: &mut World, actor: Actor, turf: Entity) {
     let Some(&pos) = world.get::<TilePos>(turf) else {
         return;
     };
+    if pry_tile_quietly(world, turf, pos) {
+        tell(world, actor.client, Span::Notice, "Вы снимаете плитку.");
+    }
+}
+
+/// `remove_tile` -> `make_plating` (`ScrapeAway`, air inherited), the tile dropped. False
+/// when nothing came off.
+fn pry_tile_quietly(world: &mut World, turf: Entity, pos: TilePos) -> bool {
     let tile = world
         .get::<DmTurfBuild>(turf)
         .map(|t| t.floor_tile.clone())
         .unwrap_or_default();
-    // `remove_tile` -> `make_plating` (`ScrapeAway`, air inherited).
     if scrape_away(world, pos, true).is_none() {
-        return;
+        return false;
     }
-    tell(world, actor.client, Span::Notice, "Вы снимаете плитку.");
     if !tile.is_empty() {
         spawn_stack(world, &tile, pos, 1);
     }
+    true
 }
 
 fn girder_tool(world: &mut World, actor: Actor, kind: ToolKind, girder: Entity) -> Interact {
@@ -1091,6 +1140,8 @@ fn target_interaction(world: &mut World, actor: Actor, target: Entity) -> Intera
                 .is_some_and(|t| t.overfloor_placed);
             if !overfloor {
                 place_tile(world, held, target);
+            } else {
+                try_replace_tile(world, actor, held, target);
             }
             return Interact::Done;
         }
@@ -1111,7 +1162,7 @@ fn target_interaction(world: &mut World, actor: Actor, target: Entity) -> Intera
             do_after(world, actor, target, 10.0, 1, Job::GrilleRepair);
             return Interact::Done;
         }
-        if !broken && stack_of(world, held, GLASS) {
+        if !broken && grille_window(world, held).is_some() {
             if crate::tools::stack_amount(world, held) < 2 {
                 tell(
                     world,
@@ -1264,12 +1315,20 @@ fn build_over_space(world: &mut World, actor: Actor, held: Entity, turf: Entity)
                     world.despawn(old);
                     spawn_obj(world, CATWALK, pos);
                     tell(world, client, Span::Notice, "Вы собираете мостик.");
+                    crate::sound::playsound(
+                        world,
+                        crate::sound::PlaySound::new(pos, GENHIT_SOUND, 50.0, true),
+                    );
                 }
             }
             None => {
                 if has_template(world, LATTICE) && crate::tools::use_stack(world, held, 1) {
                     spawn_obj(world, LATTICE, pos);
                     tell(world, client, Span::Notice, "Вы собираете решётку.");
+                    crate::sound::playsound(
+                        world,
+                        crate::sound::PlaySound::new(pos, GENHIT_SOUND, 50.0, true),
+                    );
                 }
             }
         }
@@ -1294,6 +1353,10 @@ fn build_over_space(world: &mut World, actor: Actor, held: Entity, turf: Entity)
                 world.despawn(old);
             }
             place_on_top(world, pos, PLATING, true);
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(pos, GENHIT_SOUND, 50.0, true),
+            );
         }
         return true;
     }
@@ -1330,18 +1393,31 @@ fn place_tile(world: &mut World, tile: Entity, plating: Entity) {
     let Some(&pos) = world.get::<TilePos>(plating) else {
         return;
     };
-    let Some(turf) = world
+    let Some((turf, dir)) = world
         .get::<DmStack>(tile)
-        .map(|s| s.turf_type.clone())
-        .filter(|t| !t.is_empty())
+        .map(|s| (s.turf_type.clone(), s.turf_dir))
+        .filter(|(t, _)| !t.is_empty())
     else {
         return;
     };
     if !has_template(world, &turf) || !crate::tools::use_stack(world, tile, 1) {
         return;
     }
-    place_on_top(world, pos, &turf, true);
+    // `target_plating.setDir(turf_dir)`: a rotated tile (`tile_reskinning.dm`) lays its dir.
+    if let Some(placed) = place_on_top(world, pos, &turf, true)
+        && let Some(dir) = u8::try_from(dir).ok().and_then(ss13_shared::Dir::from_bits)
+        && dir != ss13_shared::Dir::South
+    {
+        world.entity_mut(placed).insert(ss13_shared::Facing(dir));
+    }
+    crate::sound::playsound(
+        world,
+        crate::sound::PlaySound::new(pos, GENHIT_SOUND, 50.0, true),
+    );
 }
+
+/// `place_tile`, `build_with_rods`, `build_with_floor_tiles`.
+pub const GENHIT_SOUND: &str = "sound/items/weapons/genhit.ogg";
 
 /// `uses_girder_wall_recipes` for a stack on a girder, then the girder's own
 /// `item_interaction` (plasteel reinforces a secured girder).
@@ -1511,6 +1587,43 @@ fn grille_on(world: &World, pos: TilePos) -> bool {
         })
 }
 
+/// The window a stack sets on a grille (`/obj/structure/grille/item_interaction`: any
+/// `is_glass_sheet` or bronze), most specific first.
+const GRILLE_WINDOWS: [(&str, &str); 7] = [
+    (
+        "/obj/item/stack/sheet/plasmarglass",
+        "/obj/structure/window/reinforced/plasma/fulltile",
+    ),
+    (
+        "/obj/item/stack/sheet/plasmaglass",
+        "/obj/structure/window/plasma/fulltile",
+    ),
+    (
+        "/obj/item/stack/sheet/rglass",
+        "/obj/structure/window/reinforced/fulltile",
+    ),
+    (
+        "/obj/item/stack/sheet/titaniumglass",
+        "/obj/structure/window/reinforced/shuttle",
+    ),
+    (
+        "/obj/item/stack/sheet/plastitaniumglass",
+        "/obj/structure/window/reinforced/plasma/plastitanium",
+    ),
+    (
+        "/obj/item/stack/sheet/bronze",
+        "/obj/structure/window/bronze/fulltile",
+    ),
+    (GLASS, FULLTILE_WINDOW),
+];
+
+fn grille_window(world: &World, stack: Entity) -> Option<&'static str> {
+    GRILLE_WINDOWS
+        .iter()
+        .find(|(sheet, _)| stack_of(world, stack, sheet))
+        .map(|&(_, window)| window)
+}
+
 /// tg `can_merge`: same `merge_type` on both sides.
 pub fn can_merge(world: &World, a: Entity, b: Entity) -> bool {
     let merge_type = |e: Entity| {
@@ -1637,6 +1750,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
         &Job::Cyborg(job) => crate::silicon::chassis::complete(world, mob, action, job),
         &Job::StackRecipe(job) => crate::stack_recipes::complete(world, client, mob, job),
         &Job::Sheet(job) => crate::sheets::complete(world, client, mob, job),
+        &Job::Stack(job) => crate::stacks::complete(world, mob, action, job),
         Job::WallSupport => crate::wall_support::complete(world, action),
         &Job::TransitTube(job) => crate::transit_tubes::complete(world, action, job),
         &Job::NukeCore(job) => crate::antag::nukeop::core_theft::complete(world, mob, action, job),
@@ -1908,10 +2022,13 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
             if !anchored(world, target) || window_on(world, target) {
                 return;
             }
-            if !has_template(world, FULLTILE_WINDOW) || !consume(world) {
+            let Some(window_path) = item.and_then(|i| grille_window(world, i)) else {
+                return;
+            };
+            if !has_template(world, window_path) || !consume(world) {
                 return;
             }
-            if let Some(window) = spawn_obj(world, FULLTILE_WINDOW, pos) {
+            if let Some(window) = spawn_obj(world, window_path, pos) {
                 // `set_anchored(FALSE)`, `state = 0`.
                 crate::obj_damage::set_anchored(world, window, false);
                 world
@@ -2190,7 +2307,7 @@ pub fn tile_changed(world: &mut World, pos: TilePos) {
     crate::multiz::refresh_transparency(world, pos);
 }
 
-fn has_template(world: &mut World, path: &str) -> bool {
+pub(crate) fn has_template(world: &mut World, path: &str) -> bool {
     world.resource_scope(|world, mut cache: Mut<BuildTemplates>| template(world, &mut cache, path))
 }
 
