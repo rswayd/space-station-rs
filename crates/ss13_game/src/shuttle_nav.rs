@@ -17,8 +17,11 @@
 //!   once (`crate::escape_pods::request`).
 //! - BandaStation's hyperspace sounds ([`hyperspace_cues`]): the warm-up 3 s before the
 //!   ignition ends, the arrival 2 s before docking (also at the destination dock).
+//! - Opening refusals ([`console_refusal`]): a head revolutionary on the station gets a one-time
+//!   warning, a kept-home free golem ([`ForbidShuttleOffStation`]) can't use one off the station,
+//!   an exile implant locks the mining consoles.
 // shortcut: no admin-controlled consoles (authorization request, `admin_controlled`), no
-// illiterate random launch, no head revolutionary warning, no remote control, no `check_dock`
+// illiterate random launch, no remote control, no `check_dock`
 // (docks here never overlap), no recharge time, no `no_destination_swap` mid-flight changes (a
 // flying shuttle refuses new requests), no silicon refusal of the ferry console (`attack_ai`).
 // Consoles of shuttles not loaded (monastery) are not claimed here; [`ShuttleConsole::new`] and
@@ -478,53 +481,71 @@ pub fn console_locked(console: &ShuttleConsole, level: SecLevel) -> bool {
     }
 }
 
+/// tg `TRAIT_FORBID_MINING_SHUTTLE_CONSOLE_OUTSIDE_STATION` (free golems kept home).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ForbidShuttleOffStation;
+
+/// tg `dumb_rev_heads`: a head revolutionary who already got the one-time warning.
+#[derive(Component, Clone, Copy, Debug)]
+struct WarnedRevHead;
+
 fn console_clicks(
     mut clicks: MessageReader<ClickResolved>,
     consoles: Query<(&ss13_mapload::DmName, &ShuttleConsole)>,
     inventories: Query<&Inventory>,
-    implanted: Query<&crate::implants::Implants>,
-    mut open: MessageWriter<OpenUi>,
     mut commands: Commands,
 ) {
     for click in clicks.read() {
         let Ok((name, console)) = consoles.get(click.target) else {
             continue;
         };
-        if inventories
+        if !inventories
             .get(click.mob)
             .is_ok_and(|inv| inv.active_item().is_none())
         {
-            // `computer/shuttle/mining/attack_hand`: an exile implant locks the controls.
-            let mining = matches!(
-                console.shuttle_id.as_deref(),
-                Some("mining" | "mining_common")
-            );
-            if mining
-                && implanted.get(click.mob).is_ok_and(|i| {
-                    i.0.iter()
-                        .any(|imp| imp.kind == crate::implants::ImplantKind::Exile)
-                })
-            {
-                let mob = click.mob;
-                commands.queue(move |world: &mut World| {
-                    crate::tools::tell_mob(
-                        world,
-                        mob,
-                        ss13_shared::chat::Span::Warning,
-                        "На экране вспыхивает предупреждение, и управление шаттлом блокируется \
-                         в ответ на ваш имплант изгнания.",
-                    );
-                });
-                continue;
-            }
-            open.write(OpenUi::new::<ShuttleConsoleUi>(
-                click.client,
-                click.mob,
-                click.target,
-                crate::vending::plain_name(&name.name),
-            ));
+            continue;
         }
+        let mining = matches!(
+            console.shuttle_id.as_deref(),
+            Some("mining" | "mining_common")
+        );
+        let (client, mob, target) = (click.client, click.mob, click.target);
+        let title = crate::vending::plain_name(&name.name).to_owned();
+        commands.queue(move |world: &mut World| {
+            if let Some(refusal) = console_refusal(world, mob, mining) {
+                crate::tools::tell_mob(world, mob, Span::Warning, refusal);
+                return;
+            }
+            world.write_message(OpenUi::new::<ShuttleConsoleUi>(client, mob, target, title));
+        });
     }
+}
+
+/// `computer/shuttle/ui_interact` (and the mining console's `attack_hand`) refusals.
+fn console_refusal(world: &mut World, mob: Entity, mining: bool) -> Option<&'static str> {
+    let on_station = world
+        .get::<TilePos>(mob)
+        .is_some_and(|p| crate::events::controller::station_levels(world).contains(&p.z));
+    if on_station
+        && crate::antag::revolution::server::is_head_rev(world, mob)
+        && world.get::<WarnedRevHead>(mob).is_none()
+    {
+        world.entity_mut(mob).insert(WarnedRevHead);
+        return Some("У вас появляется чувство, что покидать станцию — ОЧЕНЬ глупая идея...");
+    }
+    if !on_station && world.get::<ForbidShuttleOffStation>(mob).is_some() {
+        return Some("Вам кажется, что лучше с этим не связываться.");
+    }
+    let exiled = world
+        .get::<crate::implants::Implants>(mob)
+        .is_some_and(|i| {
+            i.0.iter()
+                .any(|imp| imp.kind == crate::implants::ImplantKind::Exile)
+        });
+    (mining && exiled).then_some(
+        "На экране вспыхивает предупреждение, и управление шаттлом блокируется \
+         в ответ на ваш имплант изгнания.",
+    )
 }
 
 /// tg `getTimerStr`.
@@ -896,6 +917,34 @@ mod tests {
         assert!(!console_locked(&pod, SecLevel::Green));
         let plain = ShuttleConsole::new(Some("syndicate"), &[], &["syndicate"]);
         assert!(!console_locked(&plain, SecLevel::Green));
+    }
+
+    #[test]
+    fn rev_heads_are_warned_once_and_kept_golems_refused_off_station() {
+        let mut world = World::new();
+        world.insert_resource(ss13_mapload::MapLoadPlugin {
+            source: Default::default(),
+            maps: vec!["station".into()],
+            assets: Default::default(),
+        });
+        let head = world
+            .spawn((
+                TilePos::new(1, 1, 1),
+                crate::antag::revolution::server::Revolutionary {
+                    head: true,
+                    key: String::new(),
+                },
+            ))
+            .id();
+        assert!(console_refusal(&mut world, head, false).is_some());
+        assert!(console_refusal(&mut world, head, false).is_none());
+
+        let golem = world
+            .spawn((TilePos::new(1, 1, 1), ForbidShuttleOffStation))
+            .id();
+        assert!(console_refusal(&mut world, golem, true).is_none());
+        world.entity_mut(golem).insert(TilePos::new(1, 1, 2));
+        assert!(console_refusal(&mut world, golem, true).is_some());
     }
 
     #[test]

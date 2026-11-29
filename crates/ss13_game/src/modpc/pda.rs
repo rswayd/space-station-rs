@@ -410,7 +410,13 @@ pub fn turf_of(world: &World, item: Entity) -> Option<TilePos> {
             .map(|c| c.0)
             .or_else(|| world.get::<StoredIn>(at).map(|s| s.0))
             // A MOD module (the internal GPS) is in its control unit.
-            .or_else(|| world.get::<crate::modsuit::server::InSuit>(at).map(|s| s.0))?;
+            .or_else(|| world.get::<crate::modsuit::server::InSuit>(at).map(|s| s.0))
+            // An accessory (the Kheiral cuffs' GPS) is on its jumpsuit.
+            .or_else(|| {
+                world
+                    .get::<crate::clothing::accessories::AccessoryOf>(at)
+                    .map(|a| a.0)
+            })?;
     }
     None
 }

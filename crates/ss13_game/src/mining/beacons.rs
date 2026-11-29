@@ -9,8 +9,9 @@
 //! - An empty hand picks a beacon up into a new stack after 1.5 s; a beacon stack collects it
 //!   into itself after 1.5 s while below 100.
 //! - Mapped presets (`/obj/structure/marker_beacon/<colour>`) take their colour from the type.
-// shortcut: a destroyed beacon drops nothing (`atom_deconstruct`), no light eater, no cyborg
-// beacon synthesizer (`/datum/robot_energy_storage/beacon`).
+//! - A destroyed beacon leaves a one-unit stack of its colour (`atom_deconstruct`); a light
+//!   eater disintegrates it into ash.
+// shortcut: no cyborg beacon synthesizer (`/datum/robot_energy_storage/beacon`).
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -385,6 +386,62 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: MiningJob
         PlaySound::new(pos, "sound/items/deconstruct.ogg", 50.0, true),
     );
     world.despawn(beacon);
+}
+
+/// `atom_deconstruct`: a stack of one in the beacon's colour. True when `obj` is a beacon.
+pub fn deconstruct(world: &mut World, target: Entity, obj: &DmObj, pos: TilePos) -> bool {
+    if !is_under(&obj.path, BEACON) {
+        return false;
+    }
+    let color = picked(world, target);
+    if let Some(stack) = crate::construction::spawn_stack(world, STACK, pos, 1) {
+        set_stack_color(world, stack, &color);
+    }
+    true
+}
+
+/// The beacon's `item_interaction` with a light eater: ash with a note, the beacon gone. True
+/// when handled.
+pub fn light_eater(world: &mut World, held: Entity, target: Entity) -> bool {
+    if world
+        .get::<crate::antag::nightmare::LightEater>(held)
+        .is_none()
+        || !is_beacon(world, target)
+    {
+        return false;
+    }
+    let Some(&pos) = world.get::<TilePos>(target) else {
+        return false;
+    };
+    let name = crate::examine::name_of(world, target);
+    let tool = crate::examine::name_of(world, held);
+    if let Some(ash) = crate::construction::spawn_obj(world, crate::smoking::ASH, pos)
+        && let Some(mut dm) = world.get_mut::<ss13_mapload::DmName>(ash)
+    {
+        dm.desc.push_str(&format!(
+            "\nLooks like this used to be a {name} some time ago."
+        ));
+    }
+    crate::security::show(
+        world,
+        pos,
+        crate::health::DEFAULT_MESSAGE_RANGE,
+        ss13_shared::chat::ChatChannel::Info,
+        (
+            Span::Danger,
+            format!(
+                "{} is disintegrated by {tool}!",
+                ss13_shared::capitalize(&name)
+            ),
+        ),
+        &[],
+    );
+    playsound(
+        world,
+        PlaySound::new(pos, "sound/items/tools/welder.ogg", 50.0, true),
+    );
+    world.despawn(target);
+    true
 }
 
 /// "Use in-hand to place a marker beacon." / "Alt-click to select a color. Current color is X."

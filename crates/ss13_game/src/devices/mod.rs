@@ -388,14 +388,14 @@ pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity)
 }
 
 /// `toggle_on`: `playsound(src, 'screwdriver2.ogg', 50, TRUE)`.
-fn toggle_sound(world: &mut World, item: Entity) {
+pub(crate) fn toggle_sound(world: &mut World, item: Entity) {
     if let Some(pos) = turf_of(world, item) {
         playsound(world, PlaySound::new(pos, PINPOINTER_TOGGLE, 50.0, true));
     }
 }
 
 /// "[user] [active ? "" : "de"]activates [user.p_their()] pinpointer."
-fn toggle_message(world: &mut World, mob: Entity, active: bool) {
+pub(crate) fn toggle_message(world: &mut World, mob: Entity, active: bool) {
     let user = crate::medical::name_of(world, mob);
     let (own, others) = if active {
         (

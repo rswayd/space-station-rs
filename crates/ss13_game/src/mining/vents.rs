@@ -391,6 +391,46 @@ impl Plugin for VentsPlugin {
     }
 }
 
+/// `add_mineral_overlays`: an undiscovered vent shows "unknown", a discovered one each of its
+/// minerals (and "rare_ore" with an artifact chance), fading out over 4.5 s.
+pub(super) fn add_mineral_overlays(world: &mut World, vent: Entity) {
+    let (Some(v), Some(&pos)) = (world.get::<OreVent>(vent), world.get::<TilePos>(vent)) else {
+        return;
+    };
+    let (discovered, minerals, rare) = (v.discovered, v.minerals.clone(), v.artifact_chance > 0.0);
+    // `flick_overlay_view` draws over the vent.
+    let (offset, layer, plane) = world.get::<ss13_shared::Appearance>(vent).map_or(
+        ([0, 0], 3.0, crate::effects::temp_visual::GAME_PLANE),
+        |a| (a.pixel_offset, a.layer.0 + 0.01, a.plane),
+    );
+    let states: Vec<String> = if !minerals.is_empty() && !discovered {
+        vec!["unknown".to_owned()]
+    } else {
+        let mut names: Vec<String> = minerals
+            .iter()
+            .map(|(m, _)| name_of_material(world, m))
+            .collect();
+        if rare {
+            names.push("rare_ore".to_owned());
+        }
+        names
+    };
+    let fade = ss13_shared::animation::Easing {
+        curve: ss13_shared::animation::EaseCurve::Circular,
+        mode: ss13_shared::animation::EaseMode::In,
+    };
+    for state in states {
+        let look = (
+            "icons/effects/vent_overlays.dmi",
+            state.as_str(),
+            offset,
+            layer,
+            plane,
+        );
+        super::scanners::spawn_fading(world, pos, look, 4.5, fade);
+    }
+}
+
 fn name_of_material(world: &World, material: &str) -> String {
     world
         .get_resource::<crate::science::techweb::ResearchDb>()

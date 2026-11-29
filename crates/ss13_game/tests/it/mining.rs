@@ -65,6 +65,8 @@ const TYPES: &str = r##"{
         "worn_icon": null, "worn_icon_state": null } },
     "/obj/item/pickaxe": { "parent": "/obj/item", "declared_vars": { "name": "pickaxe",
         "tool_behaviour": "mining", "toolspeed": 1 } },
+    "/obj/item/shovel": { "parent": "/obj/item", "declared_vars": { "name": "shovel",
+        "tool_behaviour": "shovel", "toolspeed": 1 } },
     "/obj/item/mining_scanner": { "parent": "/obj/item", "declared_vars": {
         "name": "manual mining scanner" } },
     "/obj/item/gibtonite": { "parent": "/obj/item", "declared_vars": {
@@ -99,6 +101,8 @@ const TYPES: &str = r##"{
         "name": "glass", "merge_type": { "path": "/obj/item/stack/sheet/glass" } } },
     "/obj/item/stack/ore": { "parent": "/obj/item/stack", "declared_vars": { "points": 0,
         "refined_type": null, "name": "rock" } },
+    "/obj/item/stack/ore/glass": { "parent": "/obj/item/stack/ore", "declared_vars": {
+        "name": "sand", "merge_type": { "path": "/obj/item/stack/ore/glass" } } },
     "/obj/item/stack/ore/iron": { "parent": "/obj/item/stack/ore", "declared_vars": {
         "name": "iron ore", "points": 1, "merge_type": { "path": "/obj/item/stack/ore/iron" },
         "refined_type": { "path": "/obj/item/stack/sheet/iron" } } },
@@ -166,7 +170,9 @@ const TYPES: &str = r##"{
     "/turf/open": { "parent": "/turf" },
     "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
     "/turf/open/misc": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
-    "/turf/open/misc/asteroid": { "parent": "/turf/open/misc" },
+    "/turf/open/misc/asteroid": { "parent": "/turf/open/misc", "declared_vars": {
+        "damaged_dmi": { "resource": "t.dmi" }, "base_icon_state": "asteroid", "dug": 0,
+        "dig_result": { "path": "/obj/item/stack/ore/glass" }, "worm_chance": 0 } },
     "/turf/open/misc/asteroid/airless": { "parent": "/turf/open/misc/asteroid" },
     "/turf/open/space": { "parent": "/turf/open" },
     "/turf/open/space/basic": { "parent": "/turf/open/space" },
@@ -179,7 +185,7 @@ const TYPES: &str = r##"{
         "mineral_type": null, "mineral_amt": 3, "tool_mine_speed": 40,
         "hand_mine_speed": 150, "weak_turf": 0 } },
     "/turf/closed/mineral/iron": { "parent": "/turf/closed/mineral", "declared_vars": {
-        "mineral_type": { "path": "/obj/item/stack/ore/iron" } } },
+        "mineral_type": { "path": "/obj/item/stack/ore/iron" }, "scan_state": "rock_iron" } },
     "/turf/closed/mineral/gibtonite": { "parent": "/turf/closed/mineral", "declared_vars": {
         "mineral_amt": 1, "det_time": 8, "stage": 0 } },
     "/area": { "parent": "/atom" },
@@ -224,7 +230,9 @@ const COOK_CONSOLE: TilePos = TilePos::new(8, 4, 1);
 const BITRUNNING_CONSOLE: TilePos = TilePos::new(6, 2, 1);
 const IRON: &str = "/datum/material/iron";
 
-const STATES: [(&str, &str); 10] = [
+const STATES: [(&str, &str); 12] = [
+    ("t.dmi", "asteroid_dug"),
+    ("icons/effects/ore_visuals.dmi", "rock_iron"),
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("t.dmi", "rock"),
@@ -242,8 +250,10 @@ fn fixture_assets() -> PathBuf {
     let used = [
         "/obj/effect/landmark/start/assistant",
         "/obj/item/pickaxe",
+        "/obj/item/shovel",
         "/obj/item/mining_scanner",
         "/obj/item/stack/ore/iron",
+        "/obj/item/stack/ore/glass",
         "/obj/structure/ore_box",
         "/obj/machinery/ore_silo",
         "/obj/machinery/mineral/ore_redemption",
@@ -409,6 +419,33 @@ fn dig_smelt_claim_buy_gibtonite_and_ore_box() {
     let det = s.server.world().get::<Gibtonite>(gib).unwrap().det_time;
     assert!((8..=10).contains(&det), "det_time {det}");
 
+    // The manual scanner flashes the iron rock's ore (not the plain gibtonite rock's), then
+    // waits out its 3.5 s cooldown.
+    let scanner = s.give("/obj/item/mining_scanner");
+    let mob = s.mob();
+    let scan = |s: &mut Station| {
+        ss13_game::mining::scanners::attack_self(s.server.world_mut(), mob, scanner);
+    };
+    scan(&mut s);
+    s.run_for(0.2);
+    let flashes = |s: &Station, pos| {
+        s.on(pos, |e| {
+            e.get::<Name>().is_some_and(|n| n.as_str() == "rock_iron")
+                && e.get::<ss13_shared::Appearance>()
+                    .is_some_and(|a| a.plane == 32)
+        })
+    };
+    let flash = flashes(&s, IRON_ROCK).expect("iron rock flashed");
+    assert!(flashes(&s, GIBTONITE).is_none());
+    scan(&mut s);
+    s.run_for(0.2);
+    assert_eq!(
+        flashes(&s, IRON_ROCK),
+        Some(flash),
+        "cooldown: no new pulse"
+    );
+    s.run_until("overlay faded", |s| flashes(&*s, IRON_ROCK).is_none());
+
     // A pickaxe digs the iron rock: 4 s, then floor; its 3 ore land on the ORM's input tile
     // and are smelted into the silo for 3 points.
     s.give("/obj/item/pickaxe");
@@ -518,6 +555,27 @@ fn dig_smelt_claim_buy_gibtonite_and_ore_box() {
     s.click(0, gib);
     s.run_until("dug out", |s| s.rock(GIBTONITE).is_none());
     assert!(s.item(GIBTONITE, "/obj/item/gibtonite").is_some());
+
+    // The iron rock's sand floor: a shovel digs 5 sand out of it once.
+    let sand_floor = s
+        .on(IRON_ROCK, |e| {
+            e.contains::<ss13_mapload::mining::DmDiggable>()
+        })
+        .expect("asteroid floor");
+    s.give("/obj/item/shovel");
+    s.click(0, sand_floor);
+    s.run_until("sand dug", |s| {
+        s.item(IRON_ROCK, "/obj/item/stack/ore/glass").is_some()
+    });
+    let sand = s.item(IRON_ROCK, "/obj/item/stack/ore/glass").unwrap();
+    assert_eq!(s.server.world().get::<Stack>(sand).unwrap().amount, 5);
+    s.click(0, sand_floor);
+    s.run_for(4.5);
+    assert_eq!(
+        s.server.world().get::<Stack>(sand).unwrap().amount,
+        5,
+        "already excavated"
+    );
 
     // The ore box takes ore by hand and dumps it.
     let ore_box = s.obj(ORE_BOX, "/obj/structure/ore_box");
@@ -669,33 +727,19 @@ fn modkits_cards_vouchers_gibtonite_ore_and_stacking() {
         console
     ));
     // The console is out of reach from the spawn: nothing yet.
-    assert!(!redeem(
-        s.server.world_mut(),
-        client,
-        mob,
-        voucher,
-        console,
-        0
-    ));
+    assert!(!redeem(s.server.world_mut(), mob, voucher, console, 0));
     // Next to it (7,3).
     s.server
         .world_mut()
         .entity_mut(mob)
         .insert(TilePos::new(7, 3, 1));
     s.run_for(0.2);
-    assert!(redeem(
-        s.server.world_mut(),
-        client,
-        mob,
-        voucher,
-        console,
-        0
-    ));
+    assert!(redeem(s.server.world_mut(), mob, voucher, console, 0));
     assert!(s.server.world().get_entity(voucher).is_err());
     assert!(s.item(CONSOLE, "/obj/item/pickaxe").is_some());
     assert!(s.item(CONSOLE, "/obj/item/mining_scanner").is_some());
     assert!(
-        !redeem(s.server.world_mut(), client, mob, voucher, console, 0),
+        !redeem(s.server.world_mut(), mob, voucher, console, 0),
         "used up"
     );
     // Back, away from the gibtonite blast below.

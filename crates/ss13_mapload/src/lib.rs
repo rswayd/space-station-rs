@@ -128,7 +128,8 @@ pub use look::{DmLook, DmSprite};
 pub use medical::{DmDefib, DmMedical, DmWounding, MEDICAL_RUNTIME_TYPES};
 pub use melee::{DmDemolition, DmMelee};
 pub use mining::{
-    DmMineral, DmModkit, DmOrderConsole, DmOre, DmOreRedemption, DmStacker, OrderItem, VoucherSet,
+    DmDiggable, DmMineral, DmModkit, DmOrderConsole, DmOre, DmOreRedemption, DmStacker, OrderItem,
+    VoucherSet,
 };
 pub use mobs::DmMob;
 pub use power::DmPower;
@@ -436,7 +437,8 @@ impl Plugin for DmProtoPlugin {
             .register_proto_component::<DmOreRedemption>(mining::ORM_COMPONENT)
             .register_proto_component::<DmOrderConsole>(mining::ORDER_COMPONENT)
             .register_proto_component::<DmModkit>(mining::MODKIT_COMPONENT)
-            .register_proto_component::<DmStacker>(mining::STACKER_COMPONENT);
+            .register_proto_component::<DmStacker>(mining::STACKER_COMPONENT)
+            .register_proto_component::<DmDiggable>(mining::DIGGABLE_COMPONENT);
     }
 }
 

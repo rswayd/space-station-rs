@@ -111,7 +111,9 @@
 //! | 3192 | `power::lighting::replacer_attack_self` (the fixtures on the user's tile) |
 //! | 3193 | `mining::boulders::beacon_attack_self` (a boulder beacon calls down its next machine) |
 //! | 3194 | `closets::kinds::bodybag_attack_self` (a folded body bag unfolds) |
+//! | 3199 | `mining::scanners::attack_self` (the manual mining scanner pulses, the automatic ones switch) |
 //! | 3203 | `crayons::attack_self` (the stencil menu, a spray can's cap and colour) |
+//! | 3209 | `mining::devices::attack_self` (the vent pointer switches) |
 //! | 3213 | `gifts::open` |
 //! | 3221 | `weapons::two_handed::attack_self` (wield, let go) |
 //! | 3223 | `stacks::attack_self` (a tile's or wall filling's reskin and rotate radials) |
@@ -454,6 +456,7 @@
 //! | 1391 | `antag::heretic::server::items::held_on_target` (organs, flasks, codex and grasp on the mawed crucible; the phylactery's right click; wirecutters on an eldritch painting) |
 //! | 1393 | `antag::heretic::server::morbus_on_rune` (the Codex Morbus right-clicked on a rune: a curse) |
 //! | 1400 | `antag::heretic::server::item_interaction` |
+//! | 1409 | `mining::beacons::light_eater` (a marker beacon disintegrated before its light is eaten) |
 //! | 1410 | `antag::nightmare::item_interaction` (the light eater) |
 //! | 1420 | `silicon::aicard::interact_with_atom` |
 //! | 1425 | `silicon::pai::cable_interaction` (the door jack cable into an airlock) |

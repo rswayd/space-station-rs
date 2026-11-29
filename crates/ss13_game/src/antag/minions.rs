@@ -369,7 +369,7 @@ fn on_poll_concluded(
 }
 
 /// `enslave_mind_to_creator`: the creator's factions, the creator a friend.
-fn enslave_to_creator(world: &mut World, mob: Entity, creator: Entity) {
+pub(crate) fn enslave_to_creator(world: &mut World, mob: Entity, creator: Entity) {
     let theirs = world
         .get::<crate::mobs::Faction>(creator)
         .map(|f| f.0.clone())

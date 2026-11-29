@@ -480,7 +480,13 @@ pub fn turf_of(world: &World, mut e: Entity) -> Option<TilePos> {
             .map(|c| c.0)
             .or_else(|| world.get::<crate::storage::StoredIn>(e).map(|s| s.0))
             // An implant's entity is inside its host (`crate::implants::parts`).
-            .or_else(|| crate::implants::parts::host_of(world, e))?;
+            .or_else(|| crate::implants::parts::host_of(world, e))
+            // An accessory is on its jumpsuit.
+            .or_else(|| {
+                world
+                    .get::<crate::clothing::accessories::AccessoryOf>(e)
+                    .map(|a| a.0)
+            })?;
     }
     None
 }

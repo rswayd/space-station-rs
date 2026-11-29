@@ -339,6 +339,10 @@ pub fn special(world: &mut World, mob: Entity, spawner: Entity) {
             "Создавайте оболочки големов в автолате и скармливайте им очищенные листы минералов, \
              чтобы оживить их! В целом вы мирная группа, если вас не провоцировать.",
         );
+        // `try_keep_home`.
+        world
+            .entity_mut(mob)
+            .insert(crate::shuttle_nav::ForbidShuttleOffStation);
     }
 }
 
