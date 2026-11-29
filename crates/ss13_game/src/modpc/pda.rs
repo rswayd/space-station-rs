@@ -79,6 +79,8 @@ pub struct ModularComputer {
     pub emagged: bool,
     /// `inserted_disk` (`crate::modpc::files`).
     pub disk: Option<Entity>,
+    /// Revelation's `filedesc` after `PRG_obfuscate`.
+    pub revelation_name: Option<String>,
 }
 
 impl ModularComputer {
@@ -100,6 +102,7 @@ impl ModularComputer {
             initial_name: name.to_owned(),
             emagged: false,
             disk: None,
+            revelation_name: None,
         }
     }
 
@@ -109,6 +112,16 @@ impl ModularComputer {
             programs,
             has_light: false,
             ..Self::pda(path, name)
+        }
+    }
+
+    /// `filedesc` of an installed program: Revelation's may be obfuscated.
+    pub fn filedesc(&self, program: ProgramKind) -> String {
+        match (&self.revelation_name, program) {
+            (Some(name), ProgramKind::Station(super::programs::StationProgram::Revelation)) => {
+                name.clone()
+            }
+            _ => program.filedesc().to_owned(),
         }
     }
 
@@ -337,6 +350,7 @@ fn attach(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Commands) {
             // The window follows `ntos_status`, not the map distance: the PDA is carried.
             AlwaysState,
         ));
+        super::programs::faxbond::connect_head_fax(world, entity);
     });
 }
 
@@ -856,6 +870,7 @@ pub struct NtosParams<'w, 's> {
     chat_clients: Query<'w, 's, &'static super::programs::chat::ChatClient>,
     chat_channels: Option<Res<'w, super::programs::chat::ChatChannels>>,
     station_apps: Query<'w, 's, &'static super::programs::station::StationApps>,
+    cims: Query<'w, 's, &'static super::programs::engineering::Cims>,
     ticker: Option<Res<'w, crate::round::Ticker>>,
     time: Res<'w, Time>,
     cells: Query<'w, 's, &'static super::power::ComputerCell>,
@@ -970,8 +985,7 @@ impl ServerUi for NtosUi {
         let header = NtosHeader {
             title: computer
                 .active
-                .map_or(MAIN_TITLE, ProgramKind::filedesc)
-                .to_owned(),
+                .map_or_else(|| MAIN_TITLE.to_owned(), |p| computer.filedesc(p)),
             station_time: format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
             battery_percent: params
                 .cells
@@ -1006,6 +1020,11 @@ impl ServerUi for NtosUi {
                         params.chat_clients.get(entity).ok(),
                         params.chat_channels.as_deref(),
                     ),
+                    ProgramKind::Station(super::programs::StationProgram::SupermatterMonitor) => {
+                        Some(super::programs::engineering::header(
+                            params.cims.get(entity).ok(),
+                        ))
+                    }
                     p => p.ui_header(),
                 })
                 .map(str::to_owned)
@@ -1243,7 +1262,7 @@ fn main_data(computer: &ModularComputer, card: Option<&IdRegistration>) -> NtosM
             .iter()
             .map(|&p| ProgramEntry {
                 name: p.filename().to_owned(),
-                desc: p.filedesc().to_owned(),
+                desc: computer.filedesc(p),
                 header_program: p.header_program(),
                 running: computer.idle.contains(&p),
                 icon: p.icon().to_owned(),

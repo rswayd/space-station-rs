@@ -1,7 +1,6 @@
 //! The programs a PDA runs (`/datum/computer_file/program/*`): their catalog entries here, their
 //! state and acts in the submodules.
-// shortcut: only programs backed by systems that exist: no supermatter and power monitors,
-// theme manager.
+// shortcut: only programs backed by systems that exist: no theme manager.
 
 #[cfg(feature = "server")]
 pub mod apps;
@@ -12,7 +11,13 @@ pub mod chat;
 #[cfg(feature = "server")]
 pub mod contractor;
 #[cfg(feature = "server")]
+pub mod dos;
+#[cfg(feature = "server")]
 pub mod downloader;
+#[cfg(feature = "server")]
+pub mod engineering;
+#[cfg(feature = "server")]
+pub mod faxbond;
 #[cfg(feature = "server")]
 pub mod messenger;
 #[cfg(feature = "server")]
@@ -396,9 +401,10 @@ pub const CONSOLE_ROOT: &str = "/obj/machinery/modular_computer";
 /// `default_programs` + `starting_programs` of a stationary console (`console_presets.dm`), the
 /// programs this port has: every one has the software hub; the identification console the chat
 /// client, the ID writer and the crew list, the command one the chat and the ID writer, the
-/// engineering one the alarm monitor, the research, civilian and cargo chat ones the chat.
-// shortcut: no job management, power, supermatter, NTNet or robot monitors, AI restorer,
-// arcade, portrait printer or cargo department chat setup.
+/// engineering one the power, alarm and supermatter monitors, the research, civilian and cargo
+/// chat ones the chat.
+// shortcut: no job management, NTNet or robot monitors, AI restorer, arcade, portrait printer or
+// cargo department chat setup.
 pub fn console_programs(path: &str) -> Option<Vec<ProgramKind>> {
     use ProgramKind::*;
     if !is_under_path(path, CONSOLE_ROOT) {
@@ -407,7 +413,11 @@ pub fn console_programs(path: &str) -> Option<Vec<ProgramKind>> {
     let preset: &[ProgramKind] = if is_under_path(path, ID_CONSOLE) {
         &[ChatClient, CardMod, CrewManifest]
     } else if is_under_path(path, ENGINEERING_CONSOLE) {
-        &[AlarmMonitor]
+        &[
+            Station(StationProgram::PowerMonitor),
+            AlarmMonitor,
+            Station(StationProgram::SupermatterMonitor),
+        ]
     } else if is_under_path(path, "/obj/machinery/modular_computer/preset/command") {
         &[ChatClient, CardMod]
     } else if ["research", "civilian", "cargochat"]
@@ -442,12 +452,13 @@ fn is_under_path(path: &str, root: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// `head_programs` the port has (no fax notifier).
-const HEAD_PROGRAMS: [ProgramKind; 4] = [
+/// `head_programs`.
+const HEAD_PROGRAMS: [ProgramKind; 5] = [
     ProgramKind::StatusDisplay,
     ProgramKind::Station(StationProgram::ScienceHub),
     ProgramKind::Station(StationProgram::RoboControl),
     ProgramKind::Station(StationProgram::BudgetOrders),
+    ProgramKind::Station(StationProgram::FaxBond),
 ];
 
 /// `/obj/item/modular_computer/pda/syndicate_contract_uplink`.
@@ -641,7 +652,8 @@ mod tests {
                 StatusDisplay,
                 Station(StationProgram::ScienceHub),
                 Station(StationProgram::RoboControl),
-                Station(StationProgram::BudgetOrders)
+                Station(StationProgram::BudgetOrders),
+                Station(StationProgram::FaxBond)
             ]
         );
         // The paramedic inherits nothing new: its own list has medical records too.
@@ -660,7 +672,13 @@ mod tests {
         );
         assert_eq!(
             console_programs(ENGINEERING_CONSOLE),
-            Some(vec![Downloader, FileManager, AlarmMonitor])
+            Some(vec![
+                Downloader,
+                FileManager,
+                Station(StationProgram::PowerMonitor),
+                AlarmMonitor,
+                Station(StationProgram::SupermatterMonitor)
+            ])
         );
         assert_eq!(
             console_programs("/obj/machinery/modular_computer/preset/cargochat/cargo"),

@@ -9,17 +9,18 @@
 //!   charge and location; a message signed with the computer's ID;
 //! - BotKeeper (`/datum/computer_file/program/robocontrol`): remote-enabled bots on the
 //!   computer's z with mode and location; on/off for whoever the bot allows;
-//! - Revelation (`/datum/computer_file/program/revelation`, emagged hub only): armed, it wipes
-//!   every file and powers the computer off when run or activated;
+//! - Revelation (`/datum/computer_file/program/revelation`, emagged hub only): a disguise name
+//!   (`PRG_obfuscate`); armed, it wipes every file, powers the computer off, deals it 25 brute
+//!   and blows its cell one time in four when run or activated; on a silicon's built-in computer
+//!   the silicon dies 2 s later instead; a copy on a data disk keeps the disguise and `armed`
+//!   (`clone()`, `crate::modpc::files`);
 //! - maintenance disks (`/obj/item/disk/computer/maintenance/*`): used on a computer they copy
 //!   their program once (`PROGRAM_UNIQUE_COPY`); Physical Scanner (`tap`: a health scan of the
 //!   mob the PDA is used on) and Spectre-Meter (ghosts within 5 tiles, manual or 1 s automatic
 //!   scans).
 // shortcut: no circuit components; the radar has no overlay icon states or `setDir`; SiliConnect
 // shows no model, upgrades or integrity; BotKeeper only toggles power (no summon/patrol orders,
-// no per-bot window); Revelation has no obfuscation (filedesc is per kind), no 25 brute or
-// battery explosion (no computer integrity or cells) and no silicon purge; Spectre-Meter
-// counts only observers (no spirit mobs, hauntium), no geiger loop; disks are used directly
+// no per-bot window); Spectre-Meter counts only observers (no spirit mobs, hauntium), no geiger loop; disks are used directly
 // on the computer (no disk slot or file manager).
 
 use bevy::prelude::*;
@@ -54,6 +55,10 @@ const PING: &str = "sound/machines/ping.ogg";
 const TERMINAL_ERROR: &str = "sound/machines/terminal/terminal_error.ogg";
 /// `MAX_MESSAGE_LEN`.
 const MAX_MESSAGE_LEN: usize = 1024;
+/// `MAX_NAME_LEN`: the disguise name's limit (tg takes any length).
+const MAX_NAME_LEN: usize = 42;
+/// Revelation on a silicon: `addtimer(death, 2 SECONDS)`.
+const REVELATION_PURGE_SECS: f64 = 2.0;
 
 /// The program state of a computer running these programs, and the screen of the one in front
 /// (refreshed every tick by [`refresh`]).
@@ -107,6 +112,16 @@ pub fn build(app: &mut App) {
         c.held
             .is_some_and(|h| phys_scan(w, c.client, c.mob, h, c.target))
     });
+    // `tap`: FaxBond subscribes to the fax the PDA is used on.
+    app.add_click_handler(ClickPhase::HeldOnTarget, 5204, |w, c| {
+        c.held.is_some_and(|h| super::faxbond::tap(w, h, c.target))
+    });
+    super::engineering::build(app);
+    super::dos::build(app);
+    app.add_systems(
+        Update,
+        system_purges.run_if(any_with_component::<SystemPurge>),
+    );
     app.init_resource::<StationRequests>();
     app.add_systems(
         Update,
@@ -185,6 +200,15 @@ fn refresh(world: &mut World) {
             // `on_start`: an armed Revelation goes off when run.
             activate_revelation(world, pc);
             continue;
+        }
+        if program == StationProgram::SupermatterMonitor
+            && world.get::<super::engineering::Cims>(pc).is_none()
+        {
+            // `on_start`: the first `refresh()`.
+            super::engineering::refresh(world, pc);
+        }
+        if program == StationProgram::NtnetDos {
+            super::dos::refresh_relays(world, pc);
         }
         let time = now(world);
         if program == StationProgram::SpectreMeter
@@ -276,10 +300,17 @@ fn screen(
         StationProgram::ContractUplink => {
             StationScreen::Contractor(Box::new(super::contractor::data(world, pc)))
         }
-        // Launchers open their own window and never come to the front.
-        StationProgram::BudgetOrders | StationProgram::ScienceHub => {
-            StationScreen::Bots(Vec::new())
+        StationProgram::FaxBond => StationScreen::FaxBond(super::faxbond::rows(
+            world.get::<super::faxbond::FaxBond>(pc),
+        )),
+        StationProgram::SupermatterMonitor => {
+            StationScreen::Supermatter(Box::new(super::engineering::data(world, pc)))
         }
+        StationProgram::NtnetDos => StationScreen::Dos(super::dos::data(world, pc)),
+        // Launchers open their own window and never come to the front.
+        StationProgram::BudgetOrders
+        | StationProgram::ScienceHub
+        | StationProgram::PowerMonitor => StationScreen::Bots(Vec::new()),
     }
 }
 
@@ -660,6 +691,8 @@ pub enum StationAct {
     },
     Arm,
     Activate,
+    /// `PRG_obfuscate`: the sanitized `new_name`.
+    Obfuscate(String),
     SpectreScan,
     SpectreMode,
     /// Civilian Bounties `pick` (1-3) and `bounty`.
@@ -674,6 +707,9 @@ pub enum StationAct {
     Paper(crate::science::scipaper::PaperAct),
     Robotact(super::robotact::RobotactAct),
     Contractor(super::contractor::ContractAct),
+    FaxBond(super::faxbond::FaxBondAct),
+    Cims(super::engineering::CimsAct),
+    Dos(super::dos::DosAct),
 }
 
 impl StationAct {
@@ -684,7 +720,7 @@ impl StationAct {
             Self::RadarSelect(_) | Self::RadarScan => &[Lifeline, CustodialLocator],
             Self::BorgMessage { .. } => &[BorgMonitor],
             Self::BotPower { .. } => &[RoboControl],
-            Self::Arm | Self::Activate => &[Revelation],
+            Self::Arm | Self::Activate | Self::Obfuscate(_) => &[Revelation],
             Self::SpectreScan | Self::SpectreMode => &[SpectreMeter],
             Self::PickBounty(_) | Self::NewBounties => &[CivBounties],
             Self::CreateRequest(..)
@@ -694,6 +730,9 @@ impl StationAct {
             Self::Paper(_) => &[Frontier],
             Self::Robotact(_) => &[Robotact],
             Self::Contractor(_) => &[ContractUplink],
+            Self::FaxBond(_) => &[FaxBond],
+            Self::Cims(_) => &[SupermatterMonitor],
+            Self::Dos(_) => &[NtnetDos],
         }
     }
 }
@@ -708,6 +747,15 @@ pub fn parse(action: &str, params: &UiParams) -> Option<Result<StationAct, UiRej
     }
     if let Some(act) = super::contractor::parse(action, params) {
         return Some(act.map(StationAct::Contractor));
+    }
+    if let Some(act) = super::faxbond::parse(action, params) {
+        return Some(act.map(StationAct::FaxBond));
+    }
+    if let Some(act) = super::engineering::parse(action, params) {
+        return Some(act.map(StationAct::Cims));
+    }
+    if let Some(act) = super::dos::parse(action, params) {
+        return Some(act.map(StationAct::Dos));
     }
     let text = |key: &str| params.get(key).unwrap_or_default().to_owned();
     Some(match action {
@@ -751,6 +799,10 @@ pub fn parse(action: &str, params: &UiParams) -> Option<Result<StationAct, UiRej
         },
         REVELATION_ARM => Ok(StationAct::Arm),
         REVELATION_ACTIVATE => Ok(StationAct::Activate),
+        // tg takes any text (`if(!newname) return`).
+        REVELATION_OBFUSCATE => super::messenger::sanitize_message(&text("new_name"), MAX_NAME_LEN)
+            .map(StationAct::Obfuscate)
+            .ok_or_else(|| UiReject::BadParams("new_name: empty".into())),
         SPECTRE_SCAN => Ok(StationAct::SpectreScan),
         SPECTRE_MODE => Ok(StationAct::SpectreMode),
         crate::cargo::PICK => match params.number(crate::cargo::VALUE) {
@@ -867,6 +919,12 @@ pub fn apply(
             activate_revelation(world, pc);
             return Ok(());
         }
+        StationAct::Obfuscate(name) => {
+            if let Some(mut c) = world.get_mut::<ModularComputer>(pc) {
+                c.revelation_name = Some(name);
+            }
+            Ok(())
+        }
         StationAct::SpectreScan => {
             let time = now(world);
             if time < state.spook_ready {
@@ -894,6 +952,9 @@ pub fn apply(
         StationAct::DeleteRequest(r) => delete_request(world, client, pc, r),
         StationAct::Robotact(act) => super::robotact::apply(world, client, actor, pc, act),
         StationAct::Contractor(act) => super::contractor::apply(world, client, actor, pc, act),
+        StationAct::FaxBond(act) => super::faxbond::apply(world, pc, act),
+        StationAct::Cims(act) => super::engineering::apply(world, pc, act),
+        StationAct::Dos(act) => super::dos::apply(world, pc, act),
         StationAct::Paper(act) => {
             let out = crate::science::scipaper::apply(world, pc, &mut state.frontier, act);
             if let Some(line) = out.say {
@@ -1063,26 +1124,92 @@ fn message_borg(
     Ok(())
 }
 
-/// `revelation/activate`: every file wiped, the computer off.
+/// A silicon whose built-in computer ran an armed Revelation: it dies at this time
+/// (`addtimer(death, 2 SECONDS, TIMER_UNIQUE)`).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct SystemPurge(pub f64);
+
+/// `revelation/activate`: every file wiped, the computer off, 25 brute to it, one time in four
+/// its cell blows; a silicon's built-in computer purges the silicon instead.
 pub fn activate_revelation(world: &mut World, pc: Entity) {
+    if let Some(owner) = crate::modpc::silicon::owner(world, pc) {
+        if let Some(client) = world
+            .get::<crate::server::PlayerMob>(owner)
+            .map(|p| p.client)
+        {
+            tell(world, client, Span::Danger, "SYSTEM PURGE DETECTED/");
+        }
+        if world.get::<SystemPurge>(owner).is_none() {
+            let at = now(world) + REVELATION_PURGE_SECS;
+            world.entity_mut(owner).insert(SystemPurge(at));
+        }
+        return;
+    }
     let Some(mut computer) = world.get_mut::<ModularComputer>(pc) else {
         return;
     };
     computer.shutdown();
     computer.programs.clear();
+    computer.revelation_name = None;
     let name = computer.display_name();
     world.entity_mut(pc).remove::<StationApps>();
-    let around = crate::modpc::pda::holder_mob(world, pc)
-        .and_then(|m| world.get::<crate::server::PlayerMob>(m).map(|p| p.client));
-    if let Some(client) = around {
-        tell(
-            world,
-            client,
-            Span::Notice,
-            format!("Экран {name} ярко вспыхивает, слышно громкое электрическое жужжание."),
-        );
+    visible(
+        world,
+        pc,
+        format!("Экран {name} ярко вспыхивает, слышно громкое электрическое жужжание."),
+    );
+    crate::obj_damage::take_damage_flagless(world, pc, 25.0);
+    let has_cell = world
+        .get::<crate::modpc::power::ComputerCell>(pc)
+        .is_some_and(|c| c.0.is_some());
+    if has_cell
+        && world
+            .get_resource_or_insert_with(crate::combat::CombatRng::default)
+            .chance(25.0)
+    {
+        world
+            .entity_mut(pc)
+            .insert(crate::modpc::power::ComputerCell(None));
+        visible(world, pc, format!("Батарея {name} взрывается дождём искр."));
+        if let Some(pos) = turf_of(world, pc) {
+            crate::effects::particles::do_sparks(world, 3, false, pos);
+        }
     }
     info!("Revelation went off on {pc}");
+}
+
+/// `computer.visible_message(span_notice(text))`.
+fn visible(world: &mut World, pc: Entity, text: String) {
+    let Some(at) = turf_of(world, pc) else {
+        return;
+    };
+    for send in
+        crate::pull::visible_message(world, at, ChatChannel::Local, (Span::Notice, text), &[])
+            .into_iter()
+            .filter(|s| !s.clients.is_empty())
+    {
+        world.write_message(send);
+    }
+}
+
+/// The silicons whose purge time came (`/mob/living/silicon/robot/death`).
+fn system_purges(world: &mut World) {
+    let time = now(world);
+    let mut q = world.query::<(Entity, &SystemPurge)>();
+    let due: Vec<Entity> = q
+        .iter(world)
+        .filter(|(_, p)| time >= p.0)
+        .map(|(e, _)| e)
+        .collect();
+    for silicon in due {
+        world.entity_mut(silicon).remove::<SystemPurge>();
+        if world
+            .get::<crate::health::Stat>(silicon)
+            .is_some_and(|s| *s != crate::health::Stat::Dead)
+        {
+            world.entity_mut(silicon).insert(crate::health::Stat::Dead);
+        }
+    }
 }
 
 /// A maintenance disk used on a computer: its program is copied once.
@@ -1402,6 +1529,8 @@ pub fn launcher_of(interface: &str) -> Option<ProgramKind> {
         Some(ProgramKind::Station(StationProgram::BudgetOrders))
     } else if interface == crate::science::TechwebUi::NAME {
         Some(ProgramKind::Station(StationProgram::ScienceHub))
+    } else if interface == crate::power::monitor::MonitorWindow::NAME {
+        Some(ProgramKind::Station(StationProgram::PowerMonitor))
     } else {
         None
     }
@@ -1465,6 +1594,9 @@ pub fn open_launcher(
             world.write_message(ss13_tgui::server::OpenUi::new::<crate::science::TechwebUi>(
                 client, actor, pc, title,
             ));
+        }
+        StationProgram::PowerMonitor => {
+            super::engineering::open_ampcheck(world, client, actor, pc);
         }
         _ => {}
     }
@@ -1617,6 +1749,49 @@ mod tests {
     }
 
     #[test]
+    fn revelation_disguises_itself_and_purges_a_silicon() {
+        let (mut world, pc) = world_with_pda(StationProgram::Revelation);
+        let client = world.spawn_empty().id();
+        let computer = world.get::<ModularComputer>(pc).unwrap().clone();
+        let revelation = ProgramKind::Station(StationProgram::Revelation);
+        let params: Vec<(String, String)> = vec![("new_name".into(), " \n ".into())];
+        assert!(matches!(
+            parse(REVELATION_OBFUSCATE, &UiParams::new(&params)),
+            Some(Err(_))
+        ));
+        let act = StationAct::Obfuscate("Notepad".into());
+        apply(&mut world, client, client, pc, &computer, act).unwrap();
+        let computer = world.get::<ModularComputer>(pc).unwrap().clone();
+        assert_eq!(computer.filedesc(revelation), "Notepad");
+        assert_eq!(
+            computer.filedesc(ProgramKind::Messenger),
+            "Direct Messenger"
+        );
+
+        // On a silicon's built-in computer: the files stay, the silicon dies 2 s later.
+        let silicon = world.spawn(crate::health::Stat::Conscious).id();
+        world
+            .entity_mut(pc)
+            .insert(crate::modpc::silicon::SiliconPda { owner: silicon });
+        activate_revelation(&mut world, pc);
+        assert!(world.get::<ModularComputer>(pc).unwrap().enabled);
+        assert!(world.get::<SystemPurge>(silicon).is_some());
+        system_purges(&mut world);
+        assert_eq!(
+            world.get::<crate::health::Stat>(silicon),
+            Some(&crate::health::Stat::Conscious)
+        );
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(3));
+        system_purges(&mut world);
+        assert_eq!(
+            world.get::<crate::health::Stat>(silicon),
+            Some(&crate::health::Stat::Dead)
+        );
+    }
+
+    #[test]
     fn spectre_meter_weighs_ghosts_by_distance() {
         let (mut world, pc) = world_with_pda(StationProgram::SpectreMeter);
         assert_eq!(spook_value(&mut world, pc), 0);
@@ -1724,6 +1899,20 @@ mod tests {
             Some(ProgramKind::Station(StationProgram::BudgetOrders))
         );
         assert!(ProgramKind::Station(StationProgram::ScienceHub).launcher());
+    }
+
+    #[test]
+    fn ampcheck_is_a_console_launcher_of_the_power_monitor() {
+        use ss13_tgui::UiInterface as _;
+        let ampcheck = ProgramKind::Station(StationProgram::PowerMonitor);
+        assert!(ampcheck.launcher() && ampcheck.runs_on(false) && !ampcheck.runs_on(true));
+        assert_eq!(
+            launcher_of(crate::power::monitor::MonitorWindow::NAME),
+            Some(ampcheck)
+        );
+        assert!(crate::modpc::ntnet::requires_ntnet(ampcheck));
+        assert_eq!(ProgramKind::from_filename("ampcheck"), Some(ampcheck));
+        assert!(!ProgramKind::Station(StationProgram::FaxBond).runs_on(false));
     }
 
     #[test]

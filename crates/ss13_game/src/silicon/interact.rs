@@ -114,7 +114,10 @@ pub fn attack_ai(world: &mut World, client: Entity, user: Entity, target: Entity
         crate::power::solar::open(world, client, user, target);
         return true;
     }
-    if e.contains::<crate::power::monitor::PowerMonitor>() {
+    // The AmpCheck program's monitor belongs to the console's NtOS.
+    if e.get::<crate::power::monitor::PowerMonitor>()
+        .is_some_and(|m| !m.program)
+    {
         crate::power::monitor::open(world, client, user, target);
         return true;
     }

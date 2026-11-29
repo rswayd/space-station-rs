@@ -7,7 +7,8 @@
 //! demand, keeping the last 60 (`record`). The `PowerMonitor` window shows the history and the
 //! APCs on the net with their cell, load and channels.
 // shortcut: the window's area list is the snapshot of the last machine tick (tg builds it in
-// `ui_data`, at most ~2 s fresher). The PDA program is in `../comms/`.
+// `ui_data`, at most ~2 s fresher). The NtOS program (AmpCheck) is
+// `crate::modpc::programs::engineering`: the same monitor on the console it runs on.
 
 use std::collections::VecDeque;
 
@@ -43,6 +44,8 @@ pub struct PowerMonitor {
     /// The last tick's `ui_data`: attached, the APCs on the net.
     pub attached: bool,
     pub areas: Vec<PowerMonitorArea>,
+    /// The AmpCheck program's monitor on a modular console: it draws no power of its own.
+    pub program: bool,
 }
 
 pub struct PowerMonitorPlugin;
@@ -95,7 +98,7 @@ pub fn setup(world: &mut World, e: Entity) {
 }
 
 /// tg `search()`: the cable on the console's tile, else its area's APC.
-fn search(world: &World, e: Entity, monitor: &mut PowerMonitor) {
+pub(crate) fn search(world: &World, e: Entity, monitor: &mut PowerMonitor) {
     let Some(&pos) = world.get::<TilePos>(e) else {
         return;
     };
@@ -193,7 +196,9 @@ fn process_monitors(world: &mut World, mut last: Local<Option<u64>>) {
             None => {
                 if monitor.active {
                     monitor.active = false;
-                    super::update_use_power(world, e, false);
+                    if !monitor.program {
+                        super::update_use_power(world, e, false);
+                    }
                 }
                 search(world, e, &mut monitor);
                 monitor.attached = false;
@@ -202,7 +207,9 @@ fn process_monitors(world: &mut World, mut last: Local<Option<u64>>) {
             Some(net) => {
                 if !monitor.active {
                     monitor.active = true;
-                    super::update_use_power(world, e, true);
+                    if !monitor.program {
+                        super::update_use_power(world, e, true);
+                    }
                 }
                 let (avail, load) = world
                     .resource::<Grid>()
@@ -221,7 +228,8 @@ fn process_monitors(world: &mut World, mut last: Local<Option<u64>>) {
 
 /// A click on a console opens its window while powered (tg `ui_interact`).
 pub fn interact(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
-    if world.get::<PowerMonitor>(target).is_none() {
+    // The AmpCheck program's monitor opens from the console's NtOS only.
+    if world.get::<PowerMonitor>(target).is_none_or(|m| m.program) {
         return false;
     }
     open(world, client, mob, target);

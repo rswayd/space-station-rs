@@ -36,6 +36,42 @@ pub enum StationScreen {
     Robotact(Box<RobotactData>),
     /// `SyndicateContractor`.
     Contractor(Box<ContractorData>),
+    /// `NtosFaxBond`: `faxes_info`.
+    FaxBond(Vec<FaxRow>),
+    /// `NtosSupermatter` (NT CIMS).
+    Supermatter(Box<CimsData>),
+    /// `NtosNetDos`.
+    Dos(DosData),
+}
+
+/// `/datum/computer_file/program/ntnet_dos/ui_data`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DosData {
+    pub error: String,
+    /// Attacking: the speed and the target's buffer.
+    pub target: bool,
+    pub speed: f64,
+    pub overload: f64,
+    pub capacity: f64,
+    /// The relays' `uid`s and the chosen one.
+    pub relays: Vec<u32>,
+    pub focus: Option<u32>,
+}
+
+/// One of `NtosFaxBond`'s `faxes_info`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaxRow {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub muted: bool,
+}
+
+/// `/datum/computer_file/program/supermatter_monitor/ui_data`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CimsData {
+    pub sm_data: Vec<ss13_tgui::interfaces::supermatter::SmEntry>,
+    pub focus_uid: Option<u32>,
 }
 
 /// `/datum/computer_file/program/contract_uplink/ui_data`.
@@ -292,6 +328,16 @@ pub struct BotRow {
     pub area: String,
 }
 
+// `NtosFaxBond` acts (`id`: a `fax_id`).
+pub const FAXBOND_MUTE: &str = "mute";
+pub const FAXBOND_UNSUBSCRIBE: &str = "unsubscribe";
+// `NtosNetDos` acts (`targid`: a relay's uid).
+pub const DOS_TARGET: &str = "PRG_target_relay";
+pub const DOS_RESET: &str = "PRG_reset";
+pub const DOS_EXECUTE: &str = "PRG_execute";
+// `NtosSupermatter` acts (`focus_uid`: a crystal's uid).
+pub const CIMS_REFRESH: &str = "PRG_refresh";
+pub const CIMS_FOCUS: &str = "PRG_focus";
 // `NtosRobotact` acts.
 // `SyndicateContractor` acts (`contract_id`: the contract's id).
 pub const CONTRACT_LOGIN: &str = "PRG_login";
@@ -322,6 +368,8 @@ pub const BOT_INTERACT: &str = "interact";
 // `NtosRevelation` acts.
 pub const REVELATION_ARM: &str = "PRG_arm";
 pub const REVELATION_ACTIVATE: &str = "PRG_activate";
+/// `new_name`: the disguise.
+pub const REVELATION_OBFUSCATE: &str = "PRG_obfuscate";
 // `NtosBountyBoard` acts (`request`, `applicant`: account ids); `createBounty` takes
 // `bountyval` and `bountytext` (this port's screen sends both as `bounty`: "VALUE TEXT").
 pub const BOARD_CREATE: &str = "createBounty";

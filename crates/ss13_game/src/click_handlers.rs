@@ -652,6 +652,7 @@
 //! | 4900 | `brig::prisoner::item_interaction` |
 //! | 4925 | `brig::labor::item_interaction` (blank plates, grown items, prisoner IDs, sheets) |
 //! | 5195 | `modpc::programs::station` (a program disk into a computer) |
+//! | 5204 | `modpc::programs::faxbond::tap` (FaxBond: a PDA on a fax subscribes to it) |
 //! | 5205 | `modpc::programs::station` (Physical Scanner: a PDA on a mob) |
 //! | 5000 | `cargo::scanner::item_interaction` |
 //! | 5090 | `events::anomalies::analyzer_act` (anomalies, anomaly cores) |

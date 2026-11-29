@@ -1,27 +1,25 @@
 //! NTNet availability after tg `get_ntnet_status()` and `find_functional_ntnet_relay()`.
 //!
 //! A console is wired (`NTNET_ETHERNET_SIGNAL`). A carried computer needs a working NTNet relay
-//! (`/obj/machinery/ntnet_relay` with power) somewhere, then its tile decides: a station level
+//! (`crate::ntnet_relay::find_functional_ntnet_relay`: enabled, not crashed by a DoS, powered,
+//! not broken) somewhere, then its tile decides: a station level
 //! gives good signal (a laptop ethernet), the mining level low signal, anywhere else none unless
 //! the device is `long_ranged` (low). Programs that require NTNet (`PROGRAM_REQUIRES_NTNET`) do
 //! not start without signal and crash when it is lost (`event_networkfailure`), checked every
 //! `SSobj` tick in `crate::modpc::power`.
 //!
 //! Cost: [`refresh`] reads the relays (one on MetaStation) and the level layout every frame.
-// shortcut: a relay works while powered (no `relay_enabled` toggle, DoS overload or breakage:
-// the relay machine itself belongs to telecomms), no network logs, and the downloader's speed
-// does not follow the signal (`download_netspeed`).
+// shortcut: no network logs, and the downloader's speed does not follow the signal
+// (`download_netspeed`).
 
 use std::ops::RangeInclusive;
 
 use bevy::prelude::*;
-use ss13_mapload::DmPower;
 use ss13_mapload::fidelity::is_under;
 use ss13_shared::TilePos;
 
 use super::pda::ModularComputer;
 use super::programs::ProgramKind;
-use crate::power::Unpowered;
 
 /// `NTNET_NO_SIGNAL` .. `NTNET_ETHERNET_SIGNAL`.
 pub const NO_SIGNAL: u8 = 0;
@@ -29,8 +27,6 @@ pub const LOW_SIGNAL: u8 = 1;
 pub const GOOD_SIGNAL: u8 = 2;
 pub const ETHERNET_SIGNAL: u8 = 3;
 
-/// `/obj/machinery/ntnet_relay`.
-pub const RELAY: &str = "/obj/machinery/ntnet_relay";
 /// `/obj/item/modular_computer/laptop` (`PROGRAM_LAPTOP`).
 pub const LAPTOP_ROOT: &str = "/obj/item/modular_computer/laptop";
 /// The `long_ranged` computers: the nuclear operatives', the curator's and the clear PDA.
@@ -39,10 +35,6 @@ const LONG_RANGED: [&str; 3] = [
     "/obj/item/modular_computer/pda/crew/curator",
     "/obj/item/modular_computer/pda/clear",
 ];
-
-/// An NTNet relay.
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct NtnetRelay;
 
 /// What `get_ntnet_status` reads besides the computer.
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -102,6 +94,11 @@ pub fn requires_ntnet(program: ProgramKind) -> bool {
             | ProgramKind::Newscaster
             | ProgramKind::Downloader
             | ProgramKind::ChatClient
+            | ProgramKind::Station(
+                super::programs::StationProgram::PowerMonitor
+                    | super::programs::StationProgram::SupermatterMonitor
+                    | super::programs::StationProgram::NtnetDos
+            )
     )
 }
 
@@ -212,8 +209,7 @@ pub fn network_check(world: &mut World, pc: Entity) {
 
 /// Keeps [`Ntnet`] current: the relays' power and the level layout.
 pub fn refresh(world: &mut World) {
-    let mut relays = world.query_filtered::<Has<Unpowered>, With<NtnetRelay>>();
-    let relay_up = relays.iter(world).any(|unpowered| !unpowered);
+    let relay_up = crate::ntnet_relay::find_functional_ntnet_relay(world);
     let next = Ntnet {
         relay_up,
         station: crate::events::controller::station_levels(world),
@@ -224,19 +220,8 @@ pub fn refresh(world: &mut World) {
     }
 }
 
-fn mark_relay(add: On<Add<DmPower>>, power: Query<&DmPower>, mut commands: Commands) {
-    if power
-        .get(add.entity)
-        .is_ok_and(|p| is_under(&p.path, RELAY))
-    {
-        commands.entity(add.entity).insert_if_new(NtnetRelay);
-    }
-}
-
 pub fn build(app: &mut App) {
-    app.init_resource::<Ntnet>()
-        .add_observer(mark_relay)
-        .add_systems(Update, refresh);
+    app.init_resource::<Ntnet>().add_systems(Update, refresh);
 }
 
 #[cfg(test)]

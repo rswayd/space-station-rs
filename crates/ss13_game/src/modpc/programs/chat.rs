@@ -276,8 +276,14 @@ fn remove_from(world: &mut World, id: u32, pc: Entity) {
     }
 }
 
-/// `alert_call` of the chat client on `pc`: a sound and the notice to everyone who sees it.
+/// `alert_call` of the chat client on `pc`.
 fn alert_call(world: &mut World, pc: Entity, text: &str, sound: &str) {
+    alert_call_of(world, pc, ProgramKind::ChatClient, text, sound);
+}
+
+/// `/obj/item/modular_computer/alert_call` from `program` on `pc`: a sound and the notice to
+/// everyone who sees it.
+pub fn alert_call_of(world: &mut World, pc: Entity, program: ProgramKind, text: &str, sound: &str) {
     let Some(at) = crate::modpc::pda::turf_of(world, pc) else {
         return;
     };
@@ -288,7 +294,7 @@ fn alert_call(world: &mut World, pc: Entity, text: &str, sound: &str) {
         .unwrap_or_default();
     let line = format!(
         "Монитор {name} показывает уведомление {}: {text}",
-        ProgramKind::ChatClient.filedesc()
+        program.filedesc()
     );
     for send in
         crate::pull::visible_message(world, at, ChatChannel::Local, (Span::Notice, line), &[])

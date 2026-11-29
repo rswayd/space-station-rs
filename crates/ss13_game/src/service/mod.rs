@@ -97,6 +97,8 @@ pub use maint_sect::{MaintAdapted, is_totem as is_ritual_totem, totem_refuses_pi
 #[cfg(feature = "server")]
 pub use office::{Clipboard, Fax, Photocopier, Toner};
 #[cfg(feature = "server")]
+pub use office::{Fax, fax_name};
+#[cfg(feature = "server")]
 pub use paper::{Paper, PaperBin, write_printed};
 #[cfg(feature = "server")]
 pub use photo::{

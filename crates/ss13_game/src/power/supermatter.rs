@@ -715,6 +715,21 @@ struct SmLooks {
 }
 
 impl Supermatter {
+    /// A mapped-like crystal for unit tests of other modules (the NT CIMS program).
+    #[cfg(test)]
+    pub(crate) fn for_test(crystal: Crystal) -> Self {
+        Self {
+            crystal,
+            disabled: false,
+            name: String::new(),
+            lastwarning: f64::NEG_INFINITY,
+            common_radio_at: f64::NEG_INFINITY,
+            countdown: None,
+            accent_at: f64::NEG_INFINITY,
+            looks: SmLooks::default(),
+        }
+    }
+
     /// `eat_bullets` for a beam (not a `BULLET` armor flag): `damage * bullet_energy` MeV.
     pub fn eat_beam(&mut self, damage: f32) {
         self.crystal.external_power_immediate += f64::from(damage) * self.crystal.bullet_energy;
@@ -1242,6 +1257,8 @@ fn delam_progress(world: &mut World, e: Entity, pos: TilePos, now: f64) {
             ),
         );
     }
+    // `COMSIG_SUPERMATTER_DELAM_ALARM`: the NT CIMS monitors focused on this crystal.
+    crate::modpc::programs::engineering::delam_alarm(world, e);
     let channel = if c.damage > c.emergency_point {
         emergency
     } else {

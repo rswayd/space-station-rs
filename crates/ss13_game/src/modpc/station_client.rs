@@ -1,12 +1,12 @@
 //! Client screens of the station programs (`NtosPay`, `NtosRadar`, `NtosCyborgRemoteMonitor`,
 //! `NtosRoboControl`, `NtosRevelation`, `NtosPhysScanner`, `NtosSpectreMeter`, `NtosRobotact`,
-//! `SyndicateContractor`).
+//! `SyndicateContractor`, `NtosFaxBond`, `NtosSupermatter`).
 // shortcut: the radar draws the target as text (grid cell or bearing), not tgui's map with a
 // pointer image; NT Pay takes the token and the amount in one input ("TOKEN AMOUNT", sent as
 // `transfer`), since an input sends only its own text.
 
 use bevy::scene::{EntityScene, SceneList};
-use ss13_tgui::client::ActOnSubmit;
+use ss13_tgui::client::{ActOnSubmit, SetLocal, UiLocalState};
 use ss13_ui_kit::ActParams;
 use ss13_ui_kit::prelude::*;
 
@@ -48,7 +48,25 @@ fn input(placeholder: String, action: &str, param: &str, params: Vec<(String, St
     }))
 }
 
-pub fn screen(s: &StationScreen) -> Part {
+/// A button with a tgui `color`.
+fn colored_button(
+    content: String,
+    icon: &'static str,
+    action: &str,
+    params: Vec<(String, String)>,
+    color: UiColor,
+) -> Part {
+    let action = action.to_owned();
+    let params = ActParams(params);
+    Box::new(EntityScene(bsn! {
+        @ss13_ui_kit::Button { @content: content, @icon: icon }
+        ss13_ui_kit::Button { color: color }
+        Act(action)
+        params
+    }))
+}
+
+pub fn screen(s: &StationScreen, local: &UiLocalState) -> Part {
     match s {
         StationScreen::Pay(d) => pay(d),
         StationScreen::Radar(d) => radar(d),
@@ -63,6 +81,12 @@ pub fn screen(s: &StationScreen) -> Part {
             section(
                 "Revelation".to_owned(),
                 vec![
+                    input(
+                        "Obfuscate Name...".to_owned(),
+                        REVELATION_OBFUSCATE,
+                        "new_name",
+                        Vec::new(),
+                    ),
                     line(format!("Состояние: {state}")),
                     button(
                         if *armed {
@@ -137,6 +161,9 @@ pub fn screen(s: &StationScreen) -> Part {
         StationScreen::Scipaper(d) => scipaper(d),
         StationScreen::Robotact(d) => robotact(d),
         StationScreen::Contractor(d) => contractor(d),
+        StationScreen::FaxBond(rows) => fax_bond(rows),
+        StationScreen::Supermatter(d) => supermatter(d, local),
+        StationScreen::Dos(d) => dos(d),
     }
 }
 
@@ -763,4 +790,183 @@ fn bots(rows: &[BotRow]) -> Part {
         ));
     }
     section("BotKeeper".to_owned(), parts)
+}
+
+/// tgui `NtosFaxBond`: the notice, then each connected fax with mute and unsubscribe.
+// shortcut: unsubscribe has no confirmation step (`Button.Confirm`).
+fn fax_bond(rows: &[FaxRow]) -> Part {
+    let mut parts = vec![line(
+        "Scan any fax to be notified when it receives a message.".to_owned(),
+    )];
+    for fax in rows {
+        let id = vec![("id".to_owned(), fax.id.clone())];
+        parts.push(line(format!(
+            "{} | {} | {}",
+            fax.id, fax.name, fax.location
+        )));
+        parts.push(if fax.muted {
+            colored_button(
+                "Unmute Notifications".to_owned(),
+                "bell-slash",
+                FAXBOND_MUTE,
+                id.clone(),
+                UiColor::Red,
+            )
+        } else {
+            button(
+                "Mute Notifications".to_owned(),
+                "bell",
+                FAXBOND_MUTE,
+                id.clone(),
+            )
+        });
+        parts.push(button(
+            "Unsubscribe".to_owned(),
+            "link-slash",
+            FAXBOND_UNSUBSCRIBE,
+            id,
+        ));
+    }
+    section("FaxBond".to_owned(), parts)
+}
+
+/// `NtosSupermatter`'s `activeUID` (tgui `useState`): the crystal whose details are open.
+const CIMS_ACTIVE: &str = "cimsActiveUid";
+
+fn set_local_button(content: &'static str, icon: &'static str, value: String) -> Part {
+    Box::new(EntityScene(bsn! {
+        @ss13_ui_kit::Button { @content: content, @icon: icon }
+        SetLocal { key: {CIMS_ACTIVE.to_owned()}, value: value, rerender: true }
+    }))
+}
+
+/// tgui `NtosSupermatter`: the detected crystals with integrity, focus bell and details; the
+/// details are the `Supermatter` window's content with a back button.
+fn supermatter(d: &CimsData, local: &UiLocalState) -> Part {
+    let active = local.get(CIMS_ACTIVE).parse::<u32>().unwrap_or(0);
+    if let Some(sm) = d.sm_data.iter().find(|sm| sm.uid == active && active != 0) {
+        let back = set_local_button("Назад", "arrow-left", "0".to_owned());
+        let content: Part = Box::new(EntityScene(ss13_tgui::interfaces::supermatter::sm_content(
+            sm,
+        )));
+        let parts = vec![back, content];
+        return Box::new(EntityScene(bsn! {
+            @Stack { @vertical: true }
+            Children [ {parts} ]
+        }));
+    }
+    let mut parts = vec![button(
+        "Обновить".to_owned(),
+        "sync",
+        CIMS_REFRESH,
+        Vec::new(),
+    )];
+    for sm in &d.sm_data {
+        let inf = f32::INFINITY;
+        let integrity = sm.integrity / 100.0;
+        let ranges = vec![
+            (UiColor::Good, 0.9, inf),
+            (UiColor::Average, 0.5, 0.9),
+            (UiColor::Bad, f32::NEG_INFINITY, 0.5),
+        ];
+        let label = format!("{}. {}", sm.uid, sm.area_name);
+        let caption = "Целостность:".to_owned();
+        let label_color = UiColor::Label.base();
+        parts.push(Box::new(EntityScene(bsn! {
+            Node
+            Children [
+                Text(label)
+                --
+                Text(caption) TextColor(label_color)
+                --
+                @ProgressBar { @empty: true }
+                ProgressBar { value: integrity, min_value: 0.0, max_value: 1.0, ranges: ranges }
+                Node { width: px(120) }
+            ]
+        })));
+        let focus = vec![("focus_uid".to_owned(), sm.uid.to_string())];
+        let color = if d.focus_uid == Some(sm.uid) {
+            UiColor::Yellow
+        } else {
+            UiColor::Default
+        };
+        parts.push(colored_button(
+            String::new(),
+            "bell",
+            CIMS_FOCUS,
+            focus,
+            color,
+        ));
+        parts.push(set_local_button("Детали", "", sm.uid.to_string()));
+    }
+    section("Detected Supermatters".to_owned(), parts)
+}
+
+/// tgui `NtosNetDos`: the error with Reset, the flood's speed and noise while attacking, else the
+/// relay buttons and EXECUTE.
+fn dos(d: &DosData) -> Part {
+    const TITLE: &str = "DoS Traffic Generator";
+    if !d.error.is_empty() {
+        return section(
+            TITLE.to_owned(),
+            vec![
+                line(d.error.clone()),
+                button("Reset".to_owned(), "", DOS_RESET, Vec::new()),
+            ],
+        );
+    }
+    if d.target {
+        let factor = if d.capacity > 0.0 {
+            d.overload / d.capacity
+        } else {
+            0.0
+        };
+        let mut parts = vec![line(format!("CURRENT SPEED: {} GQ/s", d.speed))];
+        // `generate10String`: a 1 where a random number falls under the buffer's fill; a
+        // hash of the line and position stands in for `Math.random`.
+        for row in 0..5u64 {
+            let text: String = (0..45u64)
+                .map(|i| {
+                    let h = (row * 45 + i + (d.overload as u64))
+                        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        >> 53;
+                    if (h as f64 / f64::from(1u32 << 11)) > factor {
+                        '0'
+                    } else {
+                        '1'
+                    }
+                })
+                .collect();
+            parts.push(line(text));
+        }
+        return section(TITLE.to_owned(), parts);
+    }
+    let mut parts: Vec<Part> = d
+        .relays
+        .iter()
+        .map(|&id| {
+            let color = if d.focus == Some(id) {
+                UiColor::Green
+            } else {
+                UiColor::Default
+            };
+            colored_button(
+                id.to_string(),
+                "",
+                DOS_TARGET,
+                vec![("targid".to_owned(), id.to_string())],
+                color,
+            )
+        })
+        .collect();
+    if d.focus.is_some() {
+        parts.push(colored_button(
+            "EXECUTE".to_owned(),
+            "",
+            DOS_EXECUTE,
+            Vec::new(),
+            UiColor::Bad,
+        ));
+    }
+    section(TITLE.to_owned(), parts)
 }
