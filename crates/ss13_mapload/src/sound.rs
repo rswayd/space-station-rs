@@ -497,7 +497,13 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 542] = [
+    pub const GAME_CODE: [&str; 548] = [
+        "sound/ambience/misc/ambiatm1.ogg",
+        "sound/effects/cloth_rip.ogg",
+        "sound/items/tools/rcdscan.ogg",
+        "sound/machines/creak.ogg",
+        "sound/machines/radar-ping.ogg",
+        "sound/machines/sonar-ping.ogg",
         // `/mob/living/silicon` `death_sound` (`ss13_game::health`: the silicon deathgasp).
         "sound/mobs/non-humanoids/cyborg/borg_deathsound.ogg",
         "modular_bandastation/objects/code/items/chems/sound/drugs_sniff.ogg",
