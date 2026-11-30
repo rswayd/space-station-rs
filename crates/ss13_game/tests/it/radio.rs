@@ -437,6 +437,9 @@ fn communications_blackout_silences_headsets() {
     // Said by the broadcasting intercom: the listening one next to C still hears it.
     s.say(c, "Связь через интерком");
     let relayed = format!("[Общий] {} говорит, \"Связь через интерком\"", names[c]);
+    s.hold(1.5, "the backup broadcast waits 2 s", |s| {
+        !s.radio(c, &relayed)
+    });
     s.run_until("the listening intercom hears the mundane broadcast", |s| {
         s.radio(c, &relayed)
     });

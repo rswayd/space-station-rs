@@ -28,7 +28,7 @@ use ss13_chat::radio::{
     RADIO_SPECIAL_CENTCOM, RADIO_SPECIAL_SYNDIE, channel_freq, is_channel_freq, radio_message,
     sanitize_frequency,
 };
-use ss13_chat::server::{Listeners, SaySystems, Spoke};
+use ss13_chat::server::{Listeners, SaySystems, Spoke, hearing_view};
 use ss13_chat::speech::{EarsWorn, RadioTarget};
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::radio::{HEADSET_ROOT, INTERCOM_ROOT};
@@ -36,6 +36,7 @@ use ss13_mapload::{Areas, DmRadio};
 use ss13_net::chat::server::SendChat;
 use ss13_net::sound::server::SendSound;
 use ss13_shared::TilePos;
+use ss13_shared::line_of_sight::ViewGrid;
 use ss13_shared::protocol::SoundEvent;
 use ss13_tgui::server::{
     AlwaysState, AppTguiExt, OpenUi, ServerUi, UiActed, UiParams, UiReject, UiSystems, UiWindow,
@@ -92,6 +93,13 @@ pub struct RadioTalked {
     pub radio: Entity,
 }
 
+/// On a radio with `command = TRUE` (command headsets): its loud mode, `use_command`. Loud
+/// words are sent in `SPAN_COMMAND`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoudMode(pub bool);
+
+/// `addtimer(backup_transmission, 2 SECONDS)`.
+const BACKUP_DELAY: f64 = 2.0;
 /// tg `radio_talk.ogg`, sent to the speaker only.
 pub const RADIO_TALK_SOUND: &str = "sound/items/radio/radio_talk.ogg";
 /// `/obj/item/radio/entertainment`: `radio_noise = FALSE`.
@@ -268,7 +276,6 @@ fn initialize(path: &str, radio: &mut Radio) {
 /// mundane broadcast on their level that only other non-subspace radios hear (tg
 /// `backup_transmission`, `TRANSMISSION_RADIO`). Maps with machines EMP the machines instead
 /// (`crate::emp::machines::telecomms_emp`).
-// shortcut: the backup broadcast goes out at once instead of 2 s later.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct TelecommsOutage {
     pub until: f64,
@@ -374,6 +381,9 @@ fn make_radio(add: On<Add<DmRadio>>, radios: Query<&DmRadio>, mut commands: Comm
         if radio.kind != RadioKind::Intercom {
             entity.try_insert(AlwaysState);
         }
+        if dm.command {
+            entity.try_insert(LoudMode::default());
+        }
         entity.try_insert((radio, tuning));
     }
 }
@@ -412,13 +422,21 @@ impl RadioTuning {
 }
 
 impl ServerUi for RadioUi {
-    type Source = (&'static Radio, Option<&'static RadioTuning>);
+    type Source = (
+        &'static Radio,
+        Option<&'static RadioTuning>,
+        Option<&'static LoudMode>,
+    );
     type UserParam = ();
     type Act = RadioAct;
 
-    fn static_data(_: (&Radio, Option<&RadioTuning>)) {}
+    fn static_data(_: (&Radio, Option<&RadioTuning>, Option<&LoudMode>)) {}
 
-    fn data((radio, tuning): (&Radio, Option<&RadioTuning>), _: Entity, _: &()) -> RadioData {
+    fn data(
+        (radio, tuning, loud): (&Radio, Option<&RadioTuning>, Option<&LoudMode>),
+        _: Entity,
+        _: &(),
+    ) -> RadioData {
         let tuning = tuning.copied().unwrap_or_default();
         let (min_frequency, max_frequency) = tuning.band();
         RadioData {
@@ -430,6 +448,8 @@ impl ServerUi for RadioUi {
             freqlock: tuning.freqlock,
             channels: radio.channels.clone(),
             headset: radio.kind == RadioKind::Headset,
+            command: loud.is_some(),
+            use_command: loud.is_some_and(|l| l.0),
         }
     }
 
@@ -452,7 +472,9 @@ impl ServerUi for RadioUi {
             radio_ui::LISTEN => RadioAct::Listen,
             radio_ui::BROADCAST => RadioAct::Broadcast,
             radio_ui::CHANNEL => RadioAct::Channel(channel()?),
-            // shortcut: no loud mode (`command`) or subspace switch (no radio has them).
+            radio_ui::COMMAND => RadioAct::Command,
+            // shortcut: no subspace switch (`subspace_switchable`: cyborg radios, which have no
+            // item here); add it with them.
             _ => return Err(UiReject::UnknownAction),
         })
     }
@@ -468,6 +490,8 @@ pub enum RadioAct {
     Listen,
     Broadcast,
     Channel(String),
+    /// `use_command` (a radio with [`LoudMode`] only; tg checks nothing, its window hides it).
+    Command,
 }
 
 /// `/obj/item/radio/attack_self` -> `interact`: the window of a radio used in hand.
@@ -542,10 +566,16 @@ fn radio_window_status(
 /// `/obj/item/radio/ui_act`, checked against the radio's state now.
 fn radio_acts(
     mut acts: MessageReader<UiActed<RadioUi>>,
-    mut radios: Query<(&mut Radio, Option<&RadioTuning>)>,
+    mut radios: Query<(&mut Radio, Option<&RadioTuning>, Option<&mut LoudMode>)>,
 ) {
     for acted in acts.read() {
-        if let Ok((mut radio, tuning)) = radios.get_mut(acted.source) {
+        if let Ok((_, _, Some(mut loud))) = radios.get_mut(acted.source)
+            && acted.act == RadioAct::Command
+        {
+            loud.0 = !loud.0;
+            continue;
+        }
+        if let Ok((mut radio, tuning, _)) = radios.get_mut(acted.source) {
             apply_act(&mut radio, tuning.copied().unwrap_or_default(), &acted.act);
         }
     }
@@ -573,6 +603,7 @@ pub fn apply_act(radio: &mut Radio, tuning: RadioTuning, act: &RadioAct) {
                 radio.frequency = freq;
             }
         }
+        RadioAct::Command => {}
         RadioAct::Listen => radio.listening = !radio.listening,
         RadioAct::Broadcast => radio.broadcasting = !radio.broadcasting,
         RadioAct::Channel(name) => {
@@ -581,6 +612,33 @@ pub fn apply_act(radio: &mut Radio, tuning: RadioTuning, act: &RadioAct) {
             }
         }
     }
+}
+
+/// `/obj/item/radio/headset/click_alt`: a command headset switches its loud mode; any other
+/// headset takes the click and does nothing (`CLICK_ACTION_BLOCKING`).
+pub fn click_alt(world: &mut World, client: Entity, item: Entity) -> bool {
+    if world
+        .get::<Radio>(item)
+        .is_none_or(|r| r.kind != RadioKind::Headset)
+    {
+        return false;
+    }
+    let Some(mut loud) = world.get_mut::<LoudMode>(item) else {
+        return true;
+    };
+    loud.0 = !loud.0;
+    let state = if loud.0 {
+        "включаете"
+    } else {
+        "выключаете"
+    };
+    crate::tools::tell(
+        world,
+        client,
+        ss13_shared::chat::Span::Notice,
+        format!("Вы {state} режим повышенной громкости."),
+    );
+    true
 }
 
 /// [`EarsWorn`] follows the ears slot (department keys need it).
@@ -622,6 +680,10 @@ struct Transmission {
     superspace: bool,
     /// What the server logs make of the speaker (`mobtype`).
     race: &'static str,
+    /// `use_command`: `SPAN_COMMAND` on the words.
+    loud: bool,
+    /// The radio it went out of (none for a machine's).
+    radio: Option<Entity>,
     /// `virt.source`: the mob whose words these are; listeners see them over it (runechat).
     speaker: Option<Entity>,
 }
@@ -755,6 +817,9 @@ fn transmit_speech(
         (controls, codewords, mut overhead),
         mut talked,
         jammers,
+        optics,
+        mut pending,
+        loud_modes,
     ): (
         Res<TelecommsOutage>,
         Res<Time>,
@@ -771,6 +836,9 @@ fn transmit_speech(
         ),
         MessageWriter<RadioTalked>,
         Option<Res<crate::devices::jammer::JammerZones>>,
+        Query<&ss13_shared::Optics>,
+        Local<Vec<(f64, String, Transmission, Reach)>>,
+        Query<&LoudMode>,
     ),
 ) {
     let now = time.elapsed_secs_f64();
@@ -905,14 +973,16 @@ fn transmit_speech(
                 subspace: radio.subspace(),
                 superspace,
                 race,
+                loud: loud_modes.get(e).is_ok_and(|l| l.0),
+                radio: Some(e),
                 speaker: Some(spoke.speaker),
             });
         }
         // Broadcasting radios that heard the words relay them (`/obj/item/radio/Hear`); the
-        // intercoms a `:i` message went into do not hear it again.
-        // shortcut: range only, no line of sight (local speech has it,
-        // `ss13_chat::server::hearing_view`); add it here with radio hearing.
+        // intercoms a `:i` message went into do not hear it again. A radio hears what the
+        // speaker's tile sees (`get_hearers_in_view`).
         let relay_reach = 7;
+        let mut relay_view: Option<ViewGrid> = None;
         // The held radio a `:r`/`:l` message went into is not heard twice.
         let talked_into = match spoke.radio {
             Some(RadioTarget::Hand(hand)) => {
@@ -950,6 +1020,13 @@ fn transmit_speech(
             {
                 continue;
             }
+            if pos != spoke.pos
+                && !relay_view
+                    .get_or_insert_with(|| hearing_view(&index, &optics, spoke.pos, relay_reach))
+                    .visible(pos.x - spoke.pos.x, pos.y - spoke.pos.y)
+            {
+                continue;
+            }
             if jammers
                 .as_deref()
                 .is_some_and(|j| j.jams(pos, radio.frequency))
@@ -972,6 +1049,8 @@ fn transmit_speech(
                 superspace: radio.special_channels & RADIO_SPECIAL_CENTCOM != 0
                     && (radio.frequency == FREQ_CENTCOM || radio.frequency == FREQ_STATUS_DISPLAYS),
                 race,
+                loud: false,
+                radio: Some(e),
                 speaker: Some(spoke.speaker),
             });
         }
@@ -993,11 +1072,15 @@ fn transmit_speech(
                 subspace: false,
                 superspace: false,
                 race: "Machinery",
+                loud: false,
+                radio: None,
                 speaker: None,
             },
         )
     }));
-    let net = (!sent.is_empty()).then(|| Net::new(machines.iter(), &telecomms_levels, now));
+    let net = (!sent.is_empty() || !pending.is_empty())
+        .then(|| Net::new(machines.iter(), &telecomms_levels, now));
+    let mut deliveries: Vec<(String, Transmission, Reach)> = Vec::new();
     for (name, tx) in sent {
         let mut logged = Vec::new();
         let reach = reach(&tx, net.as_ref(), telecomms_down, &mut rng, &mut logged);
@@ -1017,6 +1100,37 @@ fn transmit_speech(
         let Some(reach) = reach else {
             continue;
         };
+        // `backup_transmission` runs 2 s after `send_to_receivers` found no broadcaster.
+        if reach.mundane {
+            pending.push((now + BACKUP_DELAY, name, tx, reach));
+        } else {
+            deliveries.push((name, tx, reach));
+        }
+    }
+    let mut i = 0;
+    while i < pending.len() {
+        if pending[i].0 <= now {
+            let (_, name, tx, mut reach) = pending.swap_remove(i);
+            // The levels connected to where the radio is now.
+            let z = tx
+                .radio
+                .and_then(|r| radios.get(r).ok())
+                .and_then(|(e, _, pos, carried, builtin)| {
+                    radio_pos((e, pos, carried, builtin), &mobs, &positions)
+                })
+                .map(|(p, _)| p.z);
+            if let Some(z) = z {
+                reach.levels = match net.as_ref().filter(|n| !n.is_empty()) {
+                    Some(net) => net.connected(z),
+                    None => Levels::of([z]),
+                };
+            }
+            deliveries.push((name, tx, reach));
+        } else {
+            i += 1;
+        }
+    }
+    for (name, tx, reach) in deliveries {
         let mut clients: Vec<Entity> = Vec::new();
         for (e, radio, pos, carried, builtin) in &radios {
             if !radio.receives(reach.freq) || !reach.hears(radio) {
@@ -1044,9 +1158,22 @@ fn transmit_speech(
             {
                 continue;
             }
+            // `get_hearers_in_LOS(canhear_range, radio)`.
+            let mut view: Option<ViewGrid> = None;
+            let range = radio.canhear_range;
             let hearers = index
-                .in_radius(pos, radio.canhear_range)
+                .in_radius(pos, range)
                 .filter(|&body| senses.perceives(body, pos))
+                .filter(|&body| {
+                    let Ok(at) = positions.get(body) else {
+                        return true;
+                    };
+                    *at == pos
+                        || senses.masked(body)
+                        || view
+                            .get_or_insert_with(|| hearing_view(&index, &optics, pos, range))
+                            .visible(at.x - pos.x, at.y - pos.y)
+                })
                 .filter_map(|body| listeners.client_of(body));
             for client in hearers {
                 if !clients.contains(&client) {
@@ -1085,6 +1212,13 @@ fn transmit_speech(
                 }
             }
             let mut message = radio_message(reach.freq, &name, tx.verb, &heard.text, tx.italics);
+            // shortcut: `SPAN_COMMAND` (`.command_headset`: bold at 160%) is drawn bold at the
+            // normal size; size it with a `Span::CommandHeadset` in `ss13_shared::chat`.
+            if tx.loud
+                && let Some(words) = message.segments.get_mut(4)
+            {
+                words.span = ss13_shared::chat::Span::Bold;
+            }
             // After the channel, before the name (tg `compose_message`'s `languageicon`).
             if let Some(tag) = heard.tag {
                 message.segments.insert(
@@ -1187,6 +1321,40 @@ mod tests {
         off.listening = true;
         off.on = false;
         assert!(!off.receives(FREQ_COMMON));
+    }
+
+    #[test]
+    fn alt_click_switches_the_loud_mode_of_command_headsets() {
+        let mut world = World::new();
+        world.init_resource::<Messages<SendChat>>();
+        let client = world.spawn_empty().id();
+        let mut captain = dm("/obj/item/radio/headset/heads/captain", &[]);
+        captain.command = true;
+        let captain = world
+            .spawn((Radio::new(&captain), LoudMode::default()))
+            .id();
+        assert!(click_alt(&mut world, client, captain));
+        assert_eq!(world.get::<LoudMode>(captain), Some(&LoudMode(true)));
+        let data = RadioUi::data(
+            (
+                world.get::<Radio>(captain).unwrap(),
+                None,
+                world.get::<LoudMode>(captain),
+            ),
+            client,
+            &(),
+        );
+        assert!(data.command && data.use_command);
+        assert!(click_alt(&mut world, client, captain));
+        assert_eq!(world.get::<LoudMode>(captain), Some(&LoudMode(false)));
+        // Any other headset blocks the click; a station radio leaves it alone.
+        let plain = world
+            .spawn(Radio::new(&dm("/obj/item/radio/headset", &[])))
+            .id();
+        assert!(click_alt(&mut world, client, plain));
+        assert!(world.get::<LoudMode>(plain).is_none());
+        let station = world.spawn(Radio::new(&dm("/obj/item/radio", &[]))).id();
+        assert!(!click_alt(&mut world, client, station));
     }
 
     #[test]
