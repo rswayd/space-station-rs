@@ -981,9 +981,12 @@ fn process_hot_air(world: &mut World, dt: f32) {
     }
     if let Some(mut l) = world.get_resource_mut::<HotAirGrilling>() {
         // Foods reported while the list was taken come after the ones kept.
-        let added = std::mem::take(&mut l.0);
-        l.0 = kept;
-        l.0.extend(added.into_iter().filter(|i| !l.0.contains(i)));
+        let added = std::mem::replace(&mut l.0, kept);
+        for i in added {
+            if !l.0.contains(&i) {
+                l.0.push(i);
+            }
+        }
     }
 }
 

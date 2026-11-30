@@ -822,7 +822,7 @@ fn element_calls(
                         owner: owner.clone(),
                         proc: proc.clone(),
                         call,
-                        line: joined(&lines, i),
+                        line: joined(lines, i),
                     });
                 }
             }

@@ -670,7 +670,9 @@ fn oven_griddle_and_fryer() {
             .count()
             == 2
     });
-    // The griddle off: nothing steams.
+    // The griddle off with an empty hand (with the fried toy it would go on it): nothing steams.
+    s.send(0, ss13_shared::protocol::ClientIntent::DropActive);
+    s.run_until("toy dropped", |s| s.held().is_none());
     s.click(griddle);
     s.run_until("off", |s| !s.get::<Griddle>(griddle).on);
     let done = s.get::<Griddle>(griddle).items.clone();
