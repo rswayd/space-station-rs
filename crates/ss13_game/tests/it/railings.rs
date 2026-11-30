@@ -156,6 +156,8 @@ fn a_flying_mob_crosses_a_railing_a_walker_does_not() {
     assert!(!walk(&mut app, outside, Dir::South));
     app.world_mut().despawn(outside);
     assert!(app.world().get::<Airborne>(walker).is_none());
+    // Not dense from here on, so the spirit can share its tile; borders ignore a mover's density.
+    app.world_mut().entity_mut(walker).remove::<Density>();
 
     // A spirit (`TRAIT_MOVE_FLYING`) flies over both ways.
     let spirit = mob(&mut app, RAILING);
