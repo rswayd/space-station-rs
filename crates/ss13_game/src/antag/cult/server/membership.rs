@@ -553,6 +553,8 @@ pub fn refresh(world: &mut World, mob: Entity) {
             in_hand.contains(&spell.id),
         ));
     }
+    // A cult pet's "Create Revival Rune".
+    buttons.extend(crate::mobs::cult_pets::rune_button(world, mob));
     set_buttons(world, mob, buttons);
 }
 

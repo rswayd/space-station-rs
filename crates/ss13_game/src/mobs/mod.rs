@@ -23,7 +23,7 @@
 //!   `lavaland` (the mining level's fauna, their abilities and cave population).
 //!   `megafauna` (the lavaland bosses), `space_fauna` (statues, the regal rat, the changeling's
 //!   creatures), `gorilla`, `bees`, `vermin` (roaches, frogs, snails, mice and cheese,
-//!   swimming).
+//!   swimming), `goose` (what geese swallow, choking, Birdboat throwing up).
 
 pub mod ai;
 pub mod bees;
@@ -34,6 +34,7 @@ pub mod cult_pets;
 pub mod defense;
 pub mod eating;
 pub mod farm;
+pub mod goose;
 pub mod gorilla;
 pub mod guardian;
 pub mod hivebots;
@@ -181,6 +182,8 @@ impl Plugin for MobsServerPlugin {
         defense::build(app);
         ai::build(app);
         farm::build(app);
+        cult_pets::build(app);
+        goose::build(app);
         collar::build(app);
         pets::build(app);
         parrot::build(app);
@@ -352,6 +355,7 @@ fn attach(world: &mut World, entity: Entity) {
     // Gender first: a goat's udder depends on it.
     pets::attach(world, entity, &def);
     farm::attach(world, entity, &def);
+    goose::attach(world, entity, &def.path);
     collar::attach(world, entity, &def);
     parrot::attach(world, entity, &def);
     critters::attach(world, entity, &def);
@@ -395,8 +399,14 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     } else {
         format!("{}_rest", basic.icon_living)
     };
-    let state = if dead {
+    // `mob_harvest`: a sheared sheep.
+    let harvested = format!("{}_harvested", basic.icon_living);
+    let state: &str = if dead {
         &basic.icon_dead
+    } else if farm::harvested(world, entity) {
+        &harvested
+    } else if let Some(vomit) = goose::living_state(world, entity) {
+        vomit
     } else if resting {
         &rest_state
     } else {
@@ -405,7 +415,9 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     set_icon_state(world, entity, &basic.def.icon, state);
     let collared = world.get::<collar::Collared>(entity).is_some();
     let own = hivebots::overlays(world, entity, dead)
-        .or_else(|| snakes::overlays(world, &basic.def.path));
+        .or_else(|| snakes::overlays(world, &basic.def.path))
+        .or_else(|| farm::overlays(world, entity, dead))
+        .or_else(|| cult_pets::overlays(world, entity));
     // The cream of a splat (`crate::food_items`).
     let face = crate::food_items::basic_face_overlay(world, entity);
     // A ghost's hair.
@@ -661,6 +673,7 @@ fn death(world: &mut World, mob: Entity, basic: &BasicMob) {
     hivebots::on_death(world, mob, pos);
     bees::on_death(world, mob, pos);
     cult_pets::on_death(world, mob, pos);
+    goose::on_death(world, mob, pos);
     guardian::on_death(world, mob);
     oozes::on_death(world, mob);
     vermin::on_death(world, mob, def, pos);
@@ -732,6 +745,7 @@ pub fn examine_lines(world: &World, mob: Entity, lines: &mut Vec<crate::examine:
     }
     crate::bots::examine_lines(world, mob, lines);
     farm::examine_lines(world, mob, lines);
+    goose::examine_lines(world, mob, lines);
     critters::examine_lines(world, mob, lines);
     constructs::examine_lines(world, mob, lines);
     space_fauna::examine_lines(world, mob, lines);

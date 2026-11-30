@@ -974,6 +974,9 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/structure/emergency_shield",
     "/mob/living/basic/chick",
     "/obj/item/food/egg/organic",
+    // The easter rabbit's eggs and the sheep's wool (`ss13_game::mobs::farm`).
+    "/obj/item/surprise_egg",
+    "/obj/item/stack/sheet/cotton/wool",
     "/obj/projectile/hivebotbullet",
     // The kinetic crusher's shot (`ss13_game::mining::crusher`).
     "/obj/projectile/destabilizer",

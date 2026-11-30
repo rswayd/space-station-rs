@@ -596,6 +596,7 @@
 //! | 3110 | `science::exodrone::server::item_interaction` (the drone launcher) |
 //! | 3200 | `botany::item_interaction` |
 //! | 3260 | `mobs::farm::feed_egg_layer` |
+//! | 3266 | `mobs::farm::harvest_click` (a razor shears a sheep, grass feeds it) |
 //! | 3291 | `food_storage::try_insert` (right click: an item hidden in bread, cake, cheese, cutlets) |
 //! | 3297 | `food_items::held_on_target` (crayons, clown stamps and water on eggs, pancakes stacked or raw ones topped, rods into butter) |
 //! | 3300 | `food::item_interaction` |

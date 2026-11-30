@@ -286,9 +286,11 @@ pub(super) fn do_sacrifice(world: &mut World, target: Entity, invokers: &[Entity
             }
         }
     }
-    // `COMSIG_LIVING_CULT_SACRIFICED`: a pet turns cultist instead (`STOP_SACRIFICE`).
-    let stop = crate::mobs::cult_pets::become_cultist(world, target);
-    for &i in invokers {
+    // `COMSIG_LIVING_CULT_SACRIFICED`: a pet turns cultist instead (`STOP_SACRIFICE`), a sheep
+    // gets a hat (silently when it has one: `SILENCE_SACRIFICE_MESSAGE`).
+    let lamb = crate::mobs::farm::sheep_sacrificed(world, target, invokers);
+    let stop = lamb.is_some() || crate::mobs::cult_pets::become_cultist(world, target);
+    for &i in invokers.iter().filter(|_| lamb != Some(true)) {
         let text = if is_target {
             "\"Yes! This is the one I desire! You have done well.\""
         } else if human {

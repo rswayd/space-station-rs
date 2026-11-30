@@ -67,6 +67,8 @@ pub enum PetCommand {
     Move,
     /// `good_boy` (hidden): a spin and back to its own behaviour.
     GoodBoy,
+    /// A cult pet's `untargeted_ability/draw_rune` (`crate::mobs::cult_pets`).
+    DrawRune,
 }
 
 impl PetCommand {
@@ -99,6 +101,7 @@ impl PetCommand {
             Self::PlayDead => &["play dead", "притворись мертвым", "умри"],
             Self::Move => &["move", "walk"],
             Self::GoodBoy => &["хорош"],
+            Self::DrawRune => &["rune", "revival"],
         }
     }
 
@@ -664,6 +667,15 @@ fn able_to_respond(world: &World, mob: Entity) -> bool {
 /// current plan is dropped, so the pet command subtree takes over at the next tick.
 pub fn activate(world: &mut World, mob: Entity, commander: Entity, command: PetCommand) {
     if !able_to_respond(world, mob) {
+        return;
+    }
+    if command == PetCommand::DrawRune {
+        // `untargeted_ability/execute_action`: the ability fires once, the command is done.
+        if let Some(mut c) = world.get_mut::<AiController>(mob) {
+            c.bb.clear(Key::ActivePetCommand);
+            c.bb.clear(Key::PetTarget);
+        }
+        super::cult_pets::draw_rune(world, mob);
         return;
     }
     if command == PetCommand::GoodBoy {

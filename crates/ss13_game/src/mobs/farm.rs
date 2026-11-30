@@ -13,7 +13,12 @@
 //!   (`SPT_PROB(1.5)` per `SSobj` fire); a quarter of them are fertile while there are at most
 //!   `MAX_CHICKENS` chickens ([`FertileEgg`]): an egg lying on a floor hatches a chick after
 //!   200 growth (1-2 per second), one picked up spoils. A chick ([`Growth`]) grows up into a
-//!   chicken (`growth_and_differentiation`, 0.5-1% a second) unless a player has it.
+//!   chicken (`growth_and_differentiation`, 0.5-1% a second) unless a player has it. The easter
+//!   rabbit is an egg layer too: carrots, surprise eggs, 10 to begin with, never fertile.
+//! - Sheep ([`MobHarvest`]) grow one shearing every 3 minutes (at most 10, 1 to begin with); a
+//!   razor shears one (5 s) into wool, grass takes 30 s off the wait, a sheep with nothing to
+//!   shear wears its `_harvested` sprite. Offered on the cult's rune a sheep is not taken but
+//!   gets a hat ([`CultLamb`], [`sheep_sacrificed`]).
 //! - The wisdom cow ([`WisdomCow`]) is not tameable and eats nothing; its udder makes a random
 //!   reagent (`get_random_reagent_id`); a hand out of combat mode on it while it is conscious
 //!   gives that hand's owner 500 experience of a random skill, and it vanishes in smoke
@@ -92,6 +97,28 @@ const CHICKEN: &str = "/mob/living/basic/chicken";
 const CHICK: &str = "/mob/living/basic/chick";
 const ORGANIC_EGG: &str = "/obj/item/food/egg/organic";
 const WHEAT: &str = "/obj/item/food/grown/wheat";
+const EASTER_RABBIT: &str = "/mob/living/basic/rabbit/easter";
+const SURPRISE_EGG: &str = "/obj/item/surprise_egg";
+const CARROT: &str = "/obj/item/food/grown/carrotlike/carrot";
+/// The easter rabbit's `lay_messages` (English in BandaStation too).
+const RABBIT_LAYING_MESSAGES: [&str; 4] = [
+    "hides an egg.",
+    "scampers around suspiciously.",
+    "begins making a huge racket.",
+    "begins shuffling.",
+];
+const SHEEP: &str = "/mob/living/basic/sheep";
+const SHEEP_DMI: &str = "icons/mob/simple/sheep.dmi";
+/// The sheep's `mob_harvest`: a razor shears wool, grass speeds it up.
+const RAZOR: &str = "/obj/item/razor";
+const GRASS: &str = "/obj/item/food/grown/grass";
+const WOOL: &str = "/obj/item/stack/sheet/cotton/wool";
+/// `max_ready`, `item_generation_wait`, `item_reduction_time` (s), `item_harvest_time` (ds).
+const WOOL_MAX: u32 = 10;
+const WOOL_WAIT: f64 = 180.0;
+const WOOL_FEED_CUT: f64 = 30.0;
+const SHEAR_DS: f32 = 50.0;
+const SHEAR_SOUND: &str = "sound/items/handling/surgery/scalpel1.ogg";
 /// `MAX_CHICKENS`.
 pub const MAX_CHICKENS: usize = 50;
 /// `EGG_LAYING_MESSAGES` (BandaStation keeps them in English).
@@ -130,7 +157,25 @@ pub struct EggLayer {
     /// `eggs_added_from_eating`, `max_eggs_held`.
     pub per_feed: u32,
     pub max: u32,
+    /// `egg_type`, `food_types` (one root each here), `feed_messages`, `lay_messages`.
+    pub egg: &'static str,
+    pub food: &'static str,
+    pub feed: &'static [&'static str],
+    pub lay: &'static [&'static str],
+    /// The chicken's `egg_laid` callback: a quarter of the eggs are fertile.
+    pub fertile: bool,
 }
+
+/// `/datum/component/mob_harvest` (a sheep's wool): `amount_ready`, `item_generation_time`.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct MobHarvest {
+    pub ready: u32,
+    pub left: f64,
+}
+
+/// `/mob/living/basic/sheep` `cult_converted`: offered on the cult's rune, it wears a hat.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CultLamb;
 
 /// `/datum/component/fertile_egg` of a chicken's egg.
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -162,6 +207,8 @@ pub enum FarmJob {
     Untip,
     /// A turtle drinks from a container (`crate::mobs::critters`).
     TurtleDrink,
+    /// `mob_harvest/harvest_item`: wool off a sheep.
+    Shear,
 }
 
 #[derive(Resource, Default)]
@@ -178,6 +225,8 @@ pub(super) fn build(app: &mut App) {
     );
     // A hen eats wheat from the hand (before `food::item_interaction` takes food on mobs).
     app.add_click_handler(ClickPhase::HeldOnTarget, 3260, feed_egg_layer);
+    // A razor shears a sheep, grass feeds it (`mob_harvest/on_attackby`).
+    app.add_click_handler(ClickPhase::HeldOnTarget, 3266, harvest_click);
     // A cup milks an udder; a turtle drinks nutrients (before `chem::item_interaction`).
     app.add_click_handler(ClickPhase::HeldOnTarget, 3660, |w, c| {
         milk(w, c) || super::critters::turtle_drink(w, c)
@@ -242,6 +291,32 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
             eggs_left: 0,
             per_feed,
             max: 8,
+            egg: ORGANIC_EGG,
+            food: WHEAT,
+            feed: &["довольно кудахчет."],
+            lay: &EGG_LAYING_MESSAGES,
+            fertile: true,
+        });
+    }
+    if is_under(path, EASTER_RABBIT) {
+        let mut rng = CombatRng(world.resource::<CombatRng>().0);
+        let per_feed = rng.range(1, 4);
+        world.resource_mut::<CombatRng>().0 = rng.0;
+        world.entity_mut(mob).insert(EggLayer {
+            eggs_left: 10,
+            per_feed,
+            max: 8,
+            egg: SURPRISE_EGG,
+            food: CARROT,
+            feed: &["радостно грызёт.", "радостно хрумкает."],
+            lay: &RABBIT_LAYING_MESSAGES,
+            fertile: false,
+        });
+    }
+    if is_under(path, SHEEP) {
+        world.entity_mut(mob).insert(MobHarvest {
+            ready: 1,
+            left: WOOL_WAIT,
         });
     }
     // `/mob/living/basic/chick/permanent` has no `grow_as`.
@@ -486,11 +561,12 @@ fn grow_fairy_grass(world: &mut World, pos: TilePos) {
 
 /// Tipped over (tg `TRAIT_IMMOBILIZED` from `TIPPED_OVER`): no steps.
 pub fn immobilized(world: &World, mob: Entity) -> bool {
-    world.get::<Tippable>(mob).is_some_and(|t| t.tipped)
+    world.get::<Tippable>(mob).is_some_and(|t| t.tipped) || super::cult_pets::conjuring(world, mob)
 }
 
 /// `udder/on_examine`.
 pub fn examine_lines(world: &World, mob: Entity, lines: &mut Vec<crate::examine::Line>) {
+    harvest_examine(world, mob, lines);
     let Some(udder) = world.get::<Udder>(mob) else {
         return;
     };
@@ -658,6 +734,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: FarmJob) 
         FarmJob::Tip => do_tip(world, mob, action.target),
         FarmJob::Untip => do_untip(world, Some(mob), action.target),
         FarmJob::TurtleDrink => super::critters::turtle_drank(world, mob, action),
+        FarmJob::Shear => sheared(world, mob, action.target),
     }
 }
 
@@ -734,7 +811,7 @@ fn set_rotation(world: &mut World, mob: Entity, degrees: u16) {
     }
 }
 
-/// `egg_layer/feed_food`: wheat from the hand, out of combat mode.
+/// `egg_layer/feed_food`: its food from the hand, out of combat mode.
 fn feed_egg_layer(world: &mut World, ctx: &ClickCtx) -> bool {
     let (Some(food), hen) = (ctx.held, ctx.target) else {
         return false;
@@ -742,10 +819,10 @@ fn feed_egg_layer(world: &mut World, ctx: &ClickCtx) -> bool {
     let Some(layer) = world.get::<EggLayer>(hen).cloned() else {
         return false;
     };
-    let wheat = world
+    let fits = world
         .get::<ss13_mapload::DmItem>(food)
-        .is_some_and(|i| is_under(&i.path, WHEAT));
-    if !wheat || world.get::<CombatMode>(ctx.mob).is_some_and(|c| c.0) {
+        .is_some_and(|i| is_under(&i.path, layer.food));
+    if !fits || world.get::<CombatMode>(ctx.mob).is_some_and(|c| c.0) {
         return false;
     }
     let name = super::defense::name_of(world, hen);
@@ -771,7 +848,10 @@ fn feed_egg_layer(world: &mut World, ctx: &ClickCtx) -> bool {
         &format!("{user} кормит {name} с руки: {food_name}."),
         Span::Notice,
     );
-    super::defense::emote(world, hen, "довольно кудахчет.");
+    let mut rng = CombatRng(world.resource::<CombatRng>().0);
+    let feed = layer.feed[rng.range(0, layer.feed.len() as u32 - 1) as usize];
+    world.resource_mut::<CombatRng>().0 = rng.0;
+    super::defense::emote(world, hen, feed);
     world.despawn(food);
     // tg adds `min(eggs_left + eggs_added_from_eating, max)` on top of `eggs_left` (doubling
     // it); the intended total is that minimum.
@@ -800,6 +880,7 @@ fn process(world: &mut World) {
     tip_timers(world, now);
     for _ in 0..obj_fires {
         udders(world);
+        harvests(world);
         lay_eggs(world);
         fertile_eggs(world);
     }
@@ -849,6 +930,200 @@ fn udders(world: &mut World) {
     world.resource_mut::<CombatRng>().0 = rng.0;
 }
 
+/// `mob_harvest/process`: one more shearing every `item_generation_wait` while alive.
+fn harvests(world: &mut World) {
+    let grown: Vec<Entity> = world
+        .query::<(Entity, &mut MobHarvest, &Stat)>()
+        .iter_mut(world)
+        .filter_map(|(e, mut h, stat)| {
+            if *stat == Stat::Dead || h.ready >= WOOL_MAX {
+                return None;
+            }
+            h.left -= SSOBJ_WAIT;
+            if h.left > 0.0 {
+                return None;
+            }
+            h.left = WOOL_WAIT;
+            h.ready += 1;
+            Some(e)
+        })
+        .collect();
+    for sheep in grown {
+        super::set_look(world, sheep, false);
+    }
+}
+
+/// `mob_harvest/on_update_icon_state`: the `_harvested` sprite while nothing is ready.
+pub fn harvested(world: &World, mob: Entity) -> bool {
+    world.get::<MobHarvest>(mob).is_some_and(|h| h.ready < 1)
+}
+
+/// `mob_harvest/on_examine`.
+fn harvest_examine(world: &World, mob: Entity, lines: &mut Vec<crate::examine::Line>) {
+    let Some(h) = world.get::<MobHarvest>(mob) else {
+        return;
+    };
+    let name = capitalize(&super::defense::name_of(world, mob));
+    let text = match h.ready {
+        0 => format!("{name}, похоже, нужно ещё немного времени."),
+        1 => format!("{name} готова к стрижке."),
+        n => format!("{name} можно постричь примерно {n} раз."),
+    };
+    lines.push((Span::Notice, text));
+}
+
+/// `mob_harvest/on_attackby`: a razor starts shearing (`harvest_item`), grass takes
+/// `item_reduction_time` off the wait (`remove_wait_time`).
+fn harvest_click(world: &mut World, ctx: &ClickCtx) -> bool {
+    let (Some(held), sheep) = (ctx.held, ctx.target) else {
+        return false;
+    };
+    let Some(harvest) = world.get::<MobHarvest>(sheep).cloned() else {
+        return false;
+    };
+    let Some(path) = world
+        .get::<ss13_mapload::DmItem>(held)
+        .map(|i| i.path.clone())
+    else {
+        return false;
+    };
+    let name = super::defense::name_of(world, sheep);
+    if is_under(&path, RAZOR) {
+        if harvest.ready < 1 {
+            crate::tools::tell(
+                world,
+                ctx.client,
+                Span::Warning,
+                format!("У {name}, кажется, недостаточно мягкой шерсти для стрижки."),
+            );
+            return true;
+        }
+        crate::tools::tell(
+            world,
+            ctx.client,
+            Span::Notice,
+            format!("Вы начинаете стричь мягкую шерсть с {name}..."),
+        );
+        let actor = Actor {
+            client: ctx.client,
+            mob: ctx.mob,
+            item: Some(held),
+        };
+        crate::tools::do_after(
+            world,
+            actor,
+            sheep,
+            SHEAR_DS,
+            0,
+            crate::construction::Job::Fauna(FarmJob::Shear),
+        );
+        return true;
+    }
+    if !is_under(&path, GRASS) {
+        return false;
+    }
+    if harvest.ready >= WOOL_MAX {
+        crate::tools::tell(
+            world,
+            ctx.client,
+            Span::Warning,
+            format!(
+                "{} выглядит слишком сытой, чтобы её кормить!",
+                capitalize(&name)
+            ),
+        );
+    } else {
+        if let Some(mut h) = world.get_mut::<MobHarvest>(sheep) {
+            h.left -= WOOL_FEED_CUT;
+        }
+        crate::tools::tell(
+            world,
+            ctx.client,
+            Span::Notice,
+            format!("Вы кормите {name}."),
+        );
+    }
+    // tg deletes the grass even when the sheep is too full.
+    world.despawn(held);
+    true
+}
+
+/// The end of `harvest_item`'s `do_after`: one wool off the sheep.
+fn sheared(world: &mut World, user: Entity, sheep: Entity) {
+    let ready = world.get::<MobHarvest>(sheep).map(|h| h.ready);
+    let Some(&pos) = world.get::<TilePos>(sheep) else {
+        return;
+    };
+    // Someone else sheared it meanwhile.
+    if !ready.is_some_and(|r| r >= 1) {
+        return;
+    }
+    crate::sound::playsound(
+        world,
+        crate::sound::PlaySound::new(pos, SHEAR_SOUND, 20.0, true),
+    );
+    let name = super::defense::name_of(world, sheep);
+    crate::tools::tell_mob(
+        world,
+        user,
+        Span::Notice,
+        format!("Вы состригаете немного мягкой шерсти с {name}."),
+    );
+    if let Some(mut h) = world.get_mut::<MobHarvest>(sheep) {
+        h.ready -= 1;
+    }
+    super::set_look(world, sheep, false);
+    crate::construction::spawn_obj(world, WOOL, pos);
+}
+
+/// The sheep's `on_sacrificed` (`COMSIG_LIVING_CULT_SACRIFICED`): `None` when `mob` is no
+/// sheep; else the sacrifice stops, silently (`Some(true)`) when it was offered before.
+pub fn sheep_sacrificed(world: &mut World, mob: Entity, invokers: &[Entity]) -> Option<bool> {
+    let path = world.get::<BasicMob>(mob)?.def.path.clone();
+    if !is_under(&path, SHEEP) {
+        return None;
+    }
+    let name = super::defense::name_of(world, mob);
+    if world.get::<CultLamb>(mob).is_some() {
+        for &i in invokers {
+            crate::tools::tell_mob(
+                world,
+                i,
+                Span::CultItalic,
+                format!("{} has already been sacrificed!", capitalize(&name)),
+            );
+        }
+        return Some(true);
+    }
+    for &i in invokers {
+        crate::tools::tell_mob(
+            world,
+            i,
+            Span::CultItalic,
+            "This feels a bit too cliché, don't you think?",
+        );
+    }
+    world.entity_mut(mob).insert(CultLamb);
+    super::megafauna::say(world, mob, "BAAAAAAAAH!");
+    super::set_look(world, mob, false);
+    Some(false)
+}
+
+/// The sheep's `update_overlays`: the cult hat while alive.
+pub fn overlays(world: &World, mob: Entity, dead: bool) -> Option<Vec<ss13_shared::IconStateId>> {
+    world.get::<CultLamb>(mob)?;
+    if dead {
+        return Some(Vec::new());
+    }
+    Some(
+        world
+            .get_resource::<ss13_mapload::IconIndex>()
+            .and_then(|i| i.get(SHEEP_DMI, "hat"))
+            .into_iter()
+            .collect(),
+    )
+}
+
 /// tg `SPT_PROB(percent_per_second, seconds)`.
 fn spt_prob(rng: &mut CombatRng, percent_per_second: f64, seconds: f64) -> bool {
     let rate = 1.0 - (1.0 - percent_per_second / 100.0).powf(seconds);
@@ -857,19 +1132,19 @@ fn spt_prob(rng: &mut CombatRng, percent_per_second: f64, seconds: f64) -> bool 
 
 /// `egg_layer/process` and the chicken's `egg_laid`.
 fn lay_eggs(world: &mut World) {
-    let hens: Vec<(Entity, TilePos)> = world
+    let hens: Vec<(Entity, TilePos, EggLayer)> = world
         .query::<(Entity, &EggLayer, &Stat, &TilePos)>()
         .iter(world)
         .filter(|(_, l, s, _)| l.eggs_left > 0 && **s == Stat::Conscious)
-        .map(|(e, _, _, p)| (e, *p))
+        .map(|(e, l, _, p)| (e, *p, l.clone()))
         .collect();
-    for (hen, pos) in hens {
+    for (hen, pos, layer) in hens {
         if world.get::<crate::closets::InCloset>(hen).is_some() {
             continue;
         }
         let mut rng = CombatRng(world.resource::<CombatRng>().0);
         let lays = spt_prob(&mut rng, 1.5, SSOBJ_WAIT);
-        let message = EGG_LAYING_MESSAGES[rng.range(0, 3) as usize];
+        let message = layer.lay[rng.range(0, layer.lay.len() as u32 - 1) as usize];
         let offset = [0, 0].map(|_: i16| rng.range(0, 12) as i16 - 6);
         let fertile = rng.chance(25.0);
         world.resource_mut::<CombatRng>().0 = rng.0;
@@ -880,13 +1155,13 @@ fn lay_eggs(world: &mut World) {
         if let Some(mut l) = world.get_mut::<EggLayer>(hen) {
             l.eggs_left -= 1;
         }
-        let Some(egg) = crate::construction::spawn_obj(world, ORGANIC_EGG, pos) else {
+        let Some(egg) = crate::construction::spawn_obj(world, layer.egg, pos) else {
             continue;
         };
         if let Some(mut look) = world.get_mut::<Appearance>(egg) {
             look.pixel_offset = offset;
         }
-        if fertile && chicken_count(world) <= MAX_CHICKENS {
+        if layer.fertile && fertile && chicken_count(world) <= MAX_CHICKENS {
             world.entity_mut(egg).insert(FertileEgg { growth: 0.0 });
         }
     }
@@ -1102,6 +1377,79 @@ mod tests {
             w.get::<Goat>(goat).unwrap().gleam_ready_at,
             5.0,
             "still cooling down"
+        );
+    }
+
+    #[test]
+    fn wool_grows_back_while_the_sheep_lives_and_has_room() {
+        let mut w = world();
+        let sheep = w
+            .spawn((
+                Stat::Conscious,
+                MobHarvest {
+                    ready: 0,
+                    left: 3.0,
+                },
+            ))
+            .id();
+        assert!(harvested(&w, sheep));
+        let mut lines = Vec::new();
+        harvest_examine(&w, sheep, &mut lines);
+        assert!(lines[0].1.contains("ещё немного времени"), "{lines:?}");
+        harvests(&mut w);
+        assert_eq!(w.get::<MobHarvest>(sheep).unwrap().ready, 0, "1 s left");
+        harvests(&mut w);
+        assert_eq!(
+            w.get::<MobHarvest>(sheep).unwrap(),
+            &MobHarvest {
+                ready: 1,
+                left: WOOL_WAIT
+            }
+        );
+        assert!(!harvested(&w, sheep));
+        w.get_mut::<MobHarvest>(sheep).unwrap().ready = WOOL_MAX;
+        w.get_mut::<MobHarvest>(sheep).unwrap().left = 1.0;
+        harvests(&mut w);
+        assert_eq!(w.get::<MobHarvest>(sheep).unwrap().ready, WOOL_MAX, "full");
+        let mut lines = Vec::new();
+        harvest_examine(&w, sheep, &mut lines);
+        assert!(lines[0].1.contains("примерно 10 раз"), "{lines:?}");
+        w.get_mut::<MobHarvest>(sheep).unwrap().ready = 0;
+        *w.get_mut::<Stat>(sheep).unwrap() = Stat::Dead;
+        harvests(&mut w);
+        assert_eq!(
+            w.get::<MobHarvest>(sheep).unwrap().left,
+            1.0,
+            "dead: no time passes"
+        );
+    }
+
+    #[test]
+    fn a_sheep_on_the_offer_rune_gets_a_hat_once() {
+        let mut w = world();
+        let basic = |path: &str| BasicMob {
+            def: std::sync::Arc::new(MobDef {
+                path: path.to_owned(),
+                ..Default::default()
+            }),
+            icon_living: String::new(),
+            icon_dead: String::new(),
+            mouth: false,
+        };
+        let sheep = w.spawn(basic(SHEEP)).id();
+        let cow = w.spawn(basic(COW)).id();
+        assert_eq!(sheep_sacrificed(&mut w, cow, &[]), None, "not a sheep");
+        assert_eq!(sheep_sacrificed(&mut w, sheep, &[]), Some(false));
+        assert!(w.get::<CultLamb>(sheep).is_some());
+        assert_eq!(
+            sheep_sacrificed(&mut w, sheep, &[]),
+            Some(true),
+            "silently refused the second time"
+        );
+        assert_eq!(
+            overlays(&w, sheep, true),
+            Some(Vec::new()),
+            "no hat when dead"
         );
     }
 
