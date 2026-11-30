@@ -669,6 +669,9 @@ fn run_do_afters(world: &mut World) {
             if let Job::Mecha(crate::mecha::core::MechJob::Repair { repaired }) = action.job {
                 crate::mecha::core::repair_ended(world, mob, action.target, repaired);
             }
+            if let Job::ClosetBreakout = action.job {
+                crate::closets::breakout_interrupted(world, mob, action.target);
+            }
             if let Job::GunSuicide = action.job {
                 crate::guns::suicide_interrupted(world, mob, action.target);
             }

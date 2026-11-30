@@ -10,9 +10,8 @@
 //!
 //! Every structure and machine also gets [`Anchored`] (tg `anchored`), which pulling reads; a
 //! dense loose one is [`Pushable`] (`sync_pushable`).
-// shortcut: only windows, grilles, girders, frames, gas machines, vendors, turrets and cameras
-// take damage; other
-// structures and machines (tables, closets, doors) wait for their own
+// shortcut: only windows, grilles, girders, frames, gas machines, vendors, turrets, cameras and
+// closets take damage; other structures and machines (tables, doors) wait for their own
 // `atom_break`/`atom_deconstruct`.
 
 use bevy::prelude::*;
@@ -31,6 +30,8 @@ use crate::tools::Actor;
 pub const INDESTRUCTIBLE: u32 = 1 << 6;
 /// tg `/obj/structure/alien` (weeds, resin, eggs).
 const ALIEN_STRUCTURE: &str = "/obj/structure/alien";
+/// `NOBLUDGEON` (`item_flags`).
+const NOBLUDGEON: u32 = 1 << 6;
 /// `CAN_BE_HIT` (`obj_flags`).
 pub const CAN_BE_HIT: u32 = 1 << 1;
 /// `CONDUCTS_ELECTRICITY` (`obj_flags`).
@@ -224,6 +225,7 @@ fn add_obj_state(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Command
         || crate::wallmount::cabinets::breakable(&obj.path)
         || crate::tank_storage::breakable(&obj.path)
         || crate::displaycase::breakable(&obj.path)
+        || crate::closets::breakable(&obj.path)
         || crate::spawners::breakable(&obj.path)
         || crate::antag::ashwalker::breakable(&obj.path)
         || crate::antag::heretic::server::breakable(&obj.path)
@@ -265,6 +267,10 @@ pub fn attackby(world: &mut World, actor: Actor, target: Entity) -> bool {
     let Some(dm) = world.get::<DmItem>(item).cloned() else {
         return false;
     };
+    // `attack_atom`: `NOBLUDGEON` items (scanners, analyzers) do not hit objects.
+    if dm.item_flags & NOBLUDGEON != 0 {
+        return false;
+    }
     if crate::fake_light::refuse_bulb(world, actor.client, item, target) {
         return true;
     }
@@ -716,6 +722,7 @@ fn atom_break(world: &mut World, target: Entity, obj: &DmObj) {
         || crate::defenses::server::atom_break(world, target)
         || crate::defenses::cameras::atom_break(world, target)
         || crate::instruments::drums::atom_break(world, target)
+        || crate::closets::atom_break(world, target)
     {
         return;
     }
@@ -861,6 +868,7 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         || crate::cars::destroyed(world, target, pos)
         || crate::silicon::ai_core::deconstruct(world, target, &obj, pos)
         || crate::window_structures::deconstruct(world, &obj, pos)
+        || crate::closets::deconstruct(world, target, pos)
     {
         // A chair's, bed's, bathroom fixture's, decor's or flora's debris is out.
     }

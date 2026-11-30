@@ -2553,6 +2553,17 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
     }
     let (name_user, name_target) = (name_of(world, user), name_of(world, target));
     let at = world.get::<TilePos>(target).copied().unwrap_or(target_at);
+    // `COMSIG_LIVING_DISARM_COLLIDE` of a closet on the tile ahead (`locker_living`).
+    if crate::closets::locker_living(
+        world,
+        user,
+        target,
+        shove_to,
+        blocked,
+        knockdown_blocked(world, target),
+    ) {
+        return;
+    }
     if blocked {
         // `COMSIG_LIVING_DISARM_COLLIDE` of a table on the tile behind (`table_smash`).
         if crate::tables::shoved_into(world, user, target, shove_to) {

@@ -139,6 +139,21 @@ pub struct DmCloset {
     pub close_sound: String,
     pub open_sound_volume: f32,
     pub close_sound_volume: f32,
+    /// `can_weld_shut`, `anchorable`, `can_install_electronics`.
+    pub can_weld_shut: bool,
+    pub anchorable: bool,
+    pub can_install_electronics: bool,
+    /// `access_choices` is a list (TRUE: the card reader's "Personal"/"Job"/"None").
+    pub access_choices: bool,
+    /// `material_drop` (a type path, empty: `null`) and `material_drop_amount`.
+    pub material_drop: String,
+    pub material_drop_amount: u32,
+    /// `cutting_tool`: the item type that cuts it apart (empty: `null`).
+    pub cutting_tool: String,
+    /// `max_mob_size` (`MOB_SIZE_*`).
+    pub max_mob_size: u32,
+    /// `door_anim_time`, deciseconds (0: no door animation).
+    pub door_anim_time: f32,
 }
 
 /// The lock of a `/obj/item/storage/lockbox` type (`req_access`, the `icon_*` states);
@@ -299,7 +314,7 @@ impl Default for DmWeight {
 }
 
 /// Closet vars and their [`DmCloset`] field names.
-const CLOSET_VARS: [(&str, &str); 17] = [
+const CLOSET_VARS: [(&str, &str); 21] = [
     ("opened", "opened"),
     ("locked", "locked"),
     ("welded", "welded"),
@@ -317,7 +332,15 @@ const CLOSET_VARS: [(&str, &str); 17] = [
     ("horizontal", "horizontal"),
     ("id", "id"),
     ("card_reader_installed", "card_reader_installed"),
+    ("can_weld_shut", "can_weld_shut"),
+    ("anchorable", "anchorable"),
+    ("can_install_electronics", "can_install_electronics"),
+    ("access_choices", "access_choices"),
 ];
+/// Closet count vars.
+const CLOSET_COUNTS: [&str; 3] = ["storage_capacity", "material_drop_amount", "max_mob_size"];
+/// Closet type path vars.
+const CLOSET_PATHS: [&str; 2] = ["material_drop", "cutting_tool"];
 
 const STORAGE_VARS: [&str; 3] = ["max_slots", "max_specific_storage", "max_total_storage"];
 /// `SFX_RUSTLE`, `/datum/storage::rustle_sound`.
@@ -327,6 +350,19 @@ const CLOSET_SOUNDS: [(&str, &str); 2] = [
     ("open_sound", "open_sound_volume"),
     ("close_sound", "close_sound_volume"),
 ];
+
+/// A type path var's value (`{"path": ...}` or a constant `{"expr": "/a/b"}`); empty for
+/// `null`.
+fn type_path(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => Some(String::new()),
+        serde_json::Value::Object(o) => {
+            let p = o.get("path").or_else(|| o.get("expr"))?.as_str()?;
+            p.starts_with('/').then(|| p.to_owned())
+        }
+        _ => None,
+    }
+}
 
 /// A sound var's value: a file, an SFX key, or empty for `null`.
 fn sound_text(value: &serde_json::Value) -> String {
@@ -385,12 +421,23 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
                 out.push(ext("dm_closet", key, ron));
             }
         }
-        if let Some(n) = value(CLOSET_ROOT, "storage_capacity").and_then(|v| num(Some(v))) {
+        for var in CLOSET_COUNTS {
+            if let Some(n) = value(CLOSET_ROOT, var).and_then(|v| num(Some(v))) {
+                out.push(ext("dm_closet", var, (n.max(0.0) as u32).to_string()));
+            }
+        }
+        if let Some(n) = value(CLOSET_ROOT, "door_anim_time").and_then(|v| num(Some(v))) {
             out.push(ext(
                 "dm_closet",
-                "storage_capacity",
-                (n.max(0.0) as u32).to_string(),
+                "door_anim_time",
+                format!("{:?}", n as f32),
             ));
+        }
+        for var in CLOSET_PATHS {
+            if let Some(path) = value(CLOSET_ROOT, var).and_then(type_path) {
+                let text = ron::to_string(&path).expect("strings always serialize");
+                out.push(ext("dm_closet", var, text));
+            }
         }
         for (sound, volume) in CLOSET_SOUNDS {
             if let Some(v) = value(CLOSET_ROOT, sound) {
@@ -1032,7 +1079,10 @@ mod tests {
             "enable_door_overlay": 1, "empty": 0,
             "open_sound": { "resource": "sound/machines/closet/closet_open.ogg" },
             "close_sound": { "resource": "sound/machines/closet/closet_close.ogg" },
-            "open_sound_volume": 35, "close_sound_volume": 50 } },
+            "open_sound_volume": 35, "close_sound_volume": 50, "can_weld_shut": 1,
+            "material_drop": { "path": "/obj/item/stack/sheet/iron" }, "material_drop_amount": 2,
+            "cutting_tool": { "path": "/obj/item/weldingtool" }, "max_mob_size": 2,
+            "door_anim_time": 2 } },
         "/obj/structure/closet/cabinet": { "parent": "/obj/structure/closet", "declared_vars": {
             "open_sound": { "resource": "sound/machines/closet/wooden_closet_open.ogg" },
             "open_sound_volume": 25 } },
@@ -1173,6 +1223,17 @@ mod tests {
         assert!(root.contains("is_crate: false"), "{root}");
         assert!(root.contains("enable_door_overlay: true"), "{root}");
         assert!(root.contains("storage_capacity: 30"), "{root}");
+        assert!(root.contains("can_weld_shut: true"), "{root}");
+        assert!(
+            root.contains(r#"material_drop: "/obj/item/stack/sheet/iron""#),
+            "{root}"
+        );
+        assert!(root.contains("material_drop_amount: 2"), "{root}");
+        assert!(
+            root.contains(r#"cutting_tool: "/obj/item/weldingtool""#),
+            "{root}"
+        );
+        assert!(root.contains("door_anim_time: 2.0"), "{root}");
         assert_eq!(
             storage_limits(&types, "/obj/item/storage/backpack"),
             Some(DmStorage {

@@ -939,6 +939,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/mob/living/basic/rabbit/easter",
     "/mob/living/basic/rabbit/easter/space",
     "/obj/item/electronics/airlock",
+    // `ss13_game::closets::tools`: a card reader pried out of a closet.
+    "/obj/item/stock_parts/card_reader",
     "/obj/machinery/power/terminal",
     "/obj/machinery/shieldwall",
     "/obj/structure/door_assembly",
