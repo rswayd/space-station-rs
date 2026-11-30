@@ -35,6 +35,13 @@ pub(crate) fn break_lines(
         let range = start..start + segment.text.len();
         start = range.end;
         let style = span_style(segment.span);
+        // Sized runs widen their line: they break it where the drawn row does.
+        if style.size != 1.0 {
+            builder.push(
+                StyleProperty::FontSize(font_size * style.size),
+                range.clone(),
+            );
+        }
         if style.bold {
             builder.push(StyleProperty::FontWeight(FontWeight::BOLD), range.clone());
         }

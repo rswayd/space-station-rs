@@ -398,12 +398,12 @@ pub fn activate(world: &mut World, client: Entity, user: Entity, item: Entity) -
         }
         RelicPower::Hugger => {
             let near = crate::obj_damage::clients_in_range(world, pos, 3, &[user]);
-            let text = if near.is_empty() {
-                "You hug yourself, for some reason."
+            let (span, text) = if near.is_empty() {
+                (Span::Notice, "You hug yourself, for some reason.")
             } else {
-                "You feel friendly!"
+                (Span::NiceGreen, "You feel friendly!")
             };
-            tell(world, client, Span::Notice, text);
+            tell(world, client, span, text);
         }
         RelicPower::Flashbanger => {
             if let Some(bang) = crate::construction::spawn_obj(world, FLASHBANG, pos) {

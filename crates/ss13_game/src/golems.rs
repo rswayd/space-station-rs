@@ -269,7 +269,7 @@ pub fn complete_shell(
     let area = crate::bots::area_name(world, pos);
     let alert = format!("В зоне {area} была завершена оболочка голема.");
     for ghost in crate::ghost_poll::ghosts(world) {
-        tell_mob(world, ghost, Span::Notice, alert.clone());
+        tell_mob(world, ghost, Span::GhostAlert, alert.clone());
     }
     Some(shell)
 }

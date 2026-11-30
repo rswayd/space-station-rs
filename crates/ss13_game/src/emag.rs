@@ -24,6 +24,7 @@
 //!     `emag_act`;
 //!   - a meteor shield satellite: `crate::station_goals::emag_act`.
 //!   - a security gas mask: its vocal circuit fries (`crate::clothing::secgear`).
+//!   - a megaphone: its voice becomes `SPAN_REALLYBIG` (`crate::devices`).
 //!   - an R&D console or server control console (`crate::science`).
 //! - Bots take emags through their own clicks (`crate::bots`), after [`can_emag`].
 // shortcut: no bluespace emag reach (`prox_check`), no emags stuck together, no Donk Co. fake
@@ -168,6 +169,7 @@ fn takes_emag(world: &World, target: Entity) -> bool {
         || e.contains::<crate::service::Ledger>()
         || e.contains::<crate::holodeck::Holodeck>()
         || crate::devices::door_remote::is_remote(world, target)
+        || crate::devices::is_megaphone(world, target)
         || e.contains::<crate::airlock_controllers::AccessControl>()
         || crate::clothing::secgear::is_hailer(world, target)
         || e.contains::<crate::clothing::spacesuit::SpaceSuit>()
@@ -385,6 +387,9 @@ pub fn emag_act(world: &mut World, actor: Actor, card: Entity, target: Entity) -
     }
     if crate::devices::door_remote::is_remote(world, target) {
         return crate::devices::door_remote::emag_act(world, mob, target);
+    }
+    if crate::devices::is_megaphone(world, target) {
+        return crate::devices::emag_megaphone(world, mob, target);
     }
     if world
         .get::<crate::airlock_controllers::AccessControl>(target)

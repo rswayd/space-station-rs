@@ -18,6 +18,18 @@ pub struct SpanStyle {
     pub color: Color,
     pub bold: bool,
     pub italic: bool,
+    /// `font-size` relative to the chat's (1.0: unset).
+    pub size: f32,
+}
+
+/// The `font-size` of a span class, relative to the chat's.
+pub fn span_size(span: Span) -> f32 {
+    match span {
+        Span::GreenText | Span::RedText | Span::CultLarge => 1.85,
+        Span::CommandHeadset | Span::Clown => 1.6,
+        Span::ReallyBig => 2.45,
+        _ => 1.0,
+    }
 }
 
 pub fn span_style(span: Span) -> SpanStyle {
@@ -48,9 +60,8 @@ pub fn span_style(span: Span) -> SpanStyle {
         Span::AiPrivRadio => (Color::hsl(332.2, 0.596, 0.602), false, false),
         // BandaStation `.justiceradio { color: #df3e71 }`.
         Span::JusticeRadio => (Color::srgb_u8(0xdf, 0x3e, 0x71), false, false),
-        // shortcut: tg also sets `font-size: 185%`; chat text has one size here.
-        Span::GreenText => (Color::hsl(132.8, 0.934, 0.296), true, false),
-        Span::RedText => (RED, true, false),
+        Span::GreenText => (Color::hsl(132.8, 0.934, 0.296), false, false),
+        Span::RedText => (RED, false, false),
         Span::BinarySay => (Color::hsl(209.6, 1.0, 0.559), false, false),
         Span::AdminSay => (Color::hsl(16.2, 1.0, 0.5), true, false),
         Span::Admin => (Color::hsl(227.0, 0.635, 0.602), true, false),
@@ -59,7 +70,6 @@ pub fn span_style(span: Span) -> SpanStyle {
         Span::Changeling => (Color::hsl(132.8, 0.934, 0.296), false, true),
         Span::Cult => (Color::hsl(2.0, 0.438, 0.412), false, false),
         Span::CultItalic => (Color::hsl(2.0, 0.438, 0.412), false, true),
-        // shortcut: tg also sets `font-size: 185%`; chat text has one size here.
         Span::CultLarge => (Color::hsl(2.0, 0.438, 0.412), true, false),
         // shortcut: no `text-shadow` glow.
         Span::Mansus => (Color::srgb_u8(0x0d, 0x9b, 0x00), false, false),
@@ -69,10 +79,9 @@ pub fn span_style(span: Span) -> SpanStyle {
         // `.adminooc`.
         Span::AdminOoc => (Color::hsl(226.6, 0.528, 0.502), true, false),
         Span::Hypnophrase => (Color::hsl(272.0, 0.863, 0.6), true, false),
-        // shortcut: tg also sets the font sizes (160%, 245%) and Comic Sans for `.clown`;
-        // chat text has one size here.
         Span::GhostAlert => (Color::hsl(264.0, 1.0, 0.5), true, true),
         Span::CommandHeadset => (CHAT_TEXT, true, false),
+        // shortcut: drawn in the chat font, not Comic Sans (no such font shipped).
         Span::Clown => (Color::hsl(326.0, 1.0, 0.72), true, false),
         Span::ReallyBig => (CHAT_TEXT, false, false),
         Span::Hierophant => (Color::hsl(279.9, 0.836, 0.594), true, true),
@@ -91,6 +100,7 @@ pub fn span_style(span: Span) -> SpanStyle {
         color,
         bold,
         italic,
+        size: span_size(span),
     }
 }
 

@@ -373,7 +373,7 @@ pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<(Span, Strin
     }
     if let Some(dept) = door_department(reta, door) {
         lines.push((
-            Span::Notice,
+            Span::NiceGreen,
             format!("Emergency Temporary Access is enabled for {dept} ID cards."),
         ));
     }

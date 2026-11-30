@@ -452,7 +452,7 @@ fn notify_ghosts(world: &mut World, text: String) {
     if !clients.is_empty() {
         world.write_message(ss13_net::chat::server::SendChat {
             clients,
-            message: ChatMessage::simple(ChatChannel::System, Span::Notice, text),
+            message: ChatMessage::simple(ChatChannel::System, Span::GhostAlert, text),
         });
     }
 }

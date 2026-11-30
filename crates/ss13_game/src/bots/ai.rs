@@ -944,7 +944,8 @@ fn medicate(world: &mut World, medbot: Entity, patient: Entity) {
             ),
             &[(
                 patient,
-                Span::GreenText,
+                // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
+                Span::NiceGreen,
                 format!("{name} tends your wounds!"),
             )],
         );

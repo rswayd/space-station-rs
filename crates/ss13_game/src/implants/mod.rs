@@ -1711,7 +1711,7 @@ pub fn activate_bomb(world: &mut World, mob: Entity, id: u32, announce: bool) {
     // `notify_ghosts(...)`, as a line to every ghost.
     let alert = format!("{who} вот-вот взорвёт свой взрывной имплант!");
     for ghost in crate::ghost_poll::ghosts(world) {
-        tell_mob(world, ghost, Span::Danger, alert.clone());
+        tell_mob(world, ghost, Span::GhostAlert, alert.clone());
     }
     beep(world, mob, 30.0);
     let now = world.resource::<Time>().elapsed_secs_f64();

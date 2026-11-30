@@ -1587,6 +1587,12 @@ fn high_five(world: &mut World, giver: Entity, taker: Entity) {
         world,
         PlaySound::new(pos, SLAP_SOUND, volume, true).extrarange(1.0),
     );
+    // `span_nicegreen` only on the taker's high ten.
+    let theirs_span = if high_ten {
+        Span::NiceGreen
+    } else {
+        Span::Notice
+    };
     let (others, own, theirs) = if high_ten {
         (
             format!("{them} с энтузиазмом даёт {me} десять!"),
@@ -1606,7 +1612,7 @@ fn high_five(world: &mut World, giver: Entity, taker: Entity) {
         DEFAULT_MESSAGE_RANGE,
         ChatChannel::Info,
         (Span::Notice, others),
-        &[(giver, Span::Notice, own), (taker, Span::Notice, theirs)],
+        &[(giver, Span::Notice, own), (taker, theirs_span, theirs)],
     );
     crate::mood::add_event(world, giver, category, event);
     crate::mood::add_event(world, taker, category, event);

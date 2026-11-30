@@ -97,7 +97,7 @@ pub fn become_inflamed(world: &mut World, appendix: Entity) {
             super::name_of(world, owner)
         );
         for ghost in crate::ghost_poll::ghosts(world) {
-            crate::tools::tell_mob(world, ghost, Span::Notice, &text);
+            crate::tools::tell_mob(world, ghost, Span::GhostAlert, &text);
         }
     }
 }

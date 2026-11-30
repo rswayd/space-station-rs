@@ -561,7 +561,8 @@ fn complete_heimlich(world: &mut World, helper: Entity, victim: Entity) {
         victim,
         "Вы выблёвываете эту проклятую пробку. ВЫ МОЖЕТЕ ДЫШАТЬ! Сломанная грудь — та ещё цена.",
         &format!("{v} выблёвывает {item}. Он выживет!"),
-        Span::GreenText,
+        // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
+        Span::NiceGreen,
     );
     // `cause_wound_of_type_and_severity(WOUND_BLUNT, chest, WOUND_SEVERITY_SEVERE)`.
     if let Some(mut limbs) = world.get_mut::<crate::medical::wounds::Limbs>(victim) {

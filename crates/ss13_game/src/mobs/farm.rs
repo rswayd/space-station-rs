@@ -286,7 +286,7 @@ pub fn wisdom_touch(world: &mut World, user: Entity, cow: Entity) -> bool {
         crate::tools::tell(
             world,
             client,
-            Span::GreenText,
+            Span::NiceGreen,
             format!("{name} шепчет вам глубокую мудрость и исчезает!"),
         );
     }

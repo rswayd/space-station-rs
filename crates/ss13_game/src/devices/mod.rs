@@ -1,8 +1,10 @@
 //! Small handheld devices (server), after tg `code/game/objects/items/devices`.
 //!
 //! - Megaphones (`megaphone.dm`): held in the active hand, the holder's spoken words are drawn
-//!   in the megaphone's voice span ([`ss13_chat::speech::VoiceSpan`]) with its sound, then it
-//!   recharges for 5 s ("нужно перезарядиться" when spoken into too soon).
+//!   in the megaphone's voice span ([`ss13_chat::speech::VoiceSpan`]: `SPAN_COMMAND`, the
+//!   clown's `SPAN_CLOWN`, an emagged one's `SPAN_REALLYBIG`) with its sound, then it
+//!   recharges for 5 s ("нужно перезарядиться" when spoken into too soon). An emag overloads
+//!   its voice synthesizer ([`emag_megaphone`]).
 //! - Pair pinpointers (`pinpointer.dm`, `/obj/item/pinpointer/pair`): two that start in the same
 //!   box (`/obj/item/storage/box/pinpointer_pairs`) track each other; used in hand they turn on
 //!   or off, and while on their arrow points at the other half (the nuclear operatives'
@@ -23,10 +25,9 @@
 //!   ([`beacons`]), binoculars ([`binoculars`]), broadcast cameras ([`broadcast_camera`]), door remotes ([`door_remote`]), door seals ([`door_seal`]), radio jammers ([`jammer`]), forcefield projectors ([`forcefield`]),
 //!   table clocks
 //!   ([`table_clock`]) and hand gestures ([`hand_items`]).
-// shortcut: the voice spans are bold text (tg `SPAN_COMMAND` is bold and large, the clown's
-// `SPAN_CLOWN`, an emagged one `SPAN_REALLYBIG`): the chat has no larger span yet; no emag, no
-// TTS filter (no TTS), no sign language check; only local speech is loud, not what goes to a
-// radio.
+// shortcut: an emagged megaphone's words are `.reallybig` without tg's `userdanger` (red, bold):
+// a voice is one span; no TTS filter (no TTS), no sign language check; only local speech is
+// loud, not what goes to a radio.
 // shortcut: the handheld monitor has no drag-to-activate; its window is the console's (List and Map tabs, `crate::nanomap`).
 // Cost: one pass over the megaphones (a handful per map) per tick, one lookup per spoken line;
 // the active pair, crew and sniffer pinpointers every 0.2 s (a sniffer without a target: one
@@ -76,8 +77,7 @@ const MEGAPHONE: &str = "/obj/item/megaphone";
 const MEGAPHONE_SOUND: &str = "sound/items/megaphone.ogg";
 /// `spamcheck = world.time + 5 SECONDS`.
 const RECHARGE_SECS: f64 = 5.0;
-/// tg `voicespan` (see the shortcut above).
-const VOICE: Span = Span::Bold;
+const CLOWN_MEGAPHONE: &str = "/obj/item/megaphone/clown";
 const PAIR_PINPOINTER: &str = "/obj/item/pinpointer/pair";
 /// `toggle_on`: `playsound(src, 'screwdriver2.ogg', 50, TRUE)`.
 const PINPOINTER_TOGGLE: &str = "sound/items/tools/screwdriver2.ogg";
@@ -134,11 +134,51 @@ pub struct PairPinpointer {
     pub other: Option<Entity>,
 }
 
-/// `/obj/item/megaphone`: `spamcheck`, and the mob it gives its voice to now.
+/// `/obj/item/megaphone`: `spamcheck`, the mob it gives its voice to now, and what its
+/// `voicespan` comes from.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Megaphone {
     pub ready_at: f64,
     pub voiced: Option<Entity>,
+    pub clown: bool,
+    pub emagged: bool,
+}
+
+impl Megaphone {
+    /// tg `voicespan`.
+    pub fn voice(&self) -> Span {
+        if self.emagged {
+            Span::ReallyBig
+        } else if self.clown {
+            Span::Clown
+        } else {
+            Span::CommandHeadset
+        }
+    }
+}
+
+/// True for a megaphone (an emag's target, `crate::emag`).
+pub fn is_megaphone(world: &World, item: Entity) -> bool {
+    world.get::<Megaphone>(item).is_some()
+}
+
+/// `/obj/item/megaphone/emag_act`: once, the voice becomes `SPAN_REALLYBIG`; the holder's voice
+/// follows on the next update ([`megaphone_voices`]).
+pub fn emag_megaphone(world: &mut World, mob: Entity, item: Entity) -> bool {
+    let Some(mut megaphone) = world.get_mut::<Megaphone>(item) else {
+        return false;
+    };
+    if megaphone.emagged {
+        return false;
+    }
+    megaphone.emagged = true;
+    // Dropping the voice makes `megaphone_voices` give the new one to the holder.
+    let voiced = megaphone.voiced.take();
+    if let Some(mut holder) = voiced.and_then(|m| world.get_entity_mut(m).ok()) {
+        holder.remove::<VoiceSpan>();
+    }
+    crate::balloon::balloon_alert(world, mob, item, "голосовой синтезатор перегружен");
+    true
 }
 
 /// A timed action of a device ([`crate::construction::Job::Device`]).
@@ -227,13 +267,14 @@ impl Plugin for DevicesPlugin {
 }
 
 fn add_megaphone(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Commands) {
-    if items
-        .get(add.entity)
-        .is_ok_and(|i| is_under(&i.path, MEGAPHONE))
-    {
-        commands
-            .entity(add.entity)
-            .try_insert_if_new(Megaphone::default());
+    let Ok(item) = items.get(add.entity) else {
+        return;
+    };
+    if is_under(&item.path, MEGAPHONE) {
+        commands.entity(add.entity).try_insert_if_new(Megaphone {
+            clown: is_under(&item.path, CLOWN_MEGAPHONE),
+            ..default()
+        });
     }
 }
 
@@ -258,6 +299,7 @@ fn megaphone_voices(
     let now = time.elapsed_secs_f64();
     let mut given = Vec::new();
     for (e, mut megaphone, carried) in &mut megaphones {
+        let voice = megaphone.voice();
         let wanted = active_holder(e, carried, &inventories).filter(|_| now >= megaphone.ready_at);
         if wanted == megaphone.voiced {
             continue;
@@ -266,11 +308,11 @@ fn megaphone_voices(
             commands.entity(old).try_remove::<VoiceSpan>();
         }
         megaphone.voiced = wanted;
-        given.extend(wanted);
+        given.extend(wanted.map(|mob| (mob, voice)));
     }
     // After every removal: a mob swapping one megaphone for another keeps its voice.
-    for mob in given {
-        commands.entity(mob).try_insert(VoiceSpan(VOICE));
+    for (mob, voice) in given {
+        commands.entity(mob).try_insert(VoiceSpan(voice));
     }
 }
 

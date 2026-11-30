@@ -93,6 +93,9 @@ pub fn export_html(log: &ChatLog, filter: ChannelSet, font_size: f32, line_heigh
             if s.italic {
                 css.push_str(";font-style:italic");
             }
+            if s.size != 1.0 {
+                css.push_str(&format!(";font-size:{}%", (s.size * 100.0).round()));
+            }
             body.push_str(&format!(
                 "<span style=\"{css}\">{}</span>",
                 escape_html(&segment.text)

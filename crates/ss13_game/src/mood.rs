@@ -905,7 +905,9 @@ pub fn print_mood(
     }
     let mut out = Vec::new();
     // tg `span_nicegreen`/`span_boldnicegreen`; `span_grey` is plain text.
-    let green = Span::GreenText;
+    // shortcut: `span_boldnicegreen` is drawn as `nicegreen` (no bold class in the chat
+    // protocol), add `Span::BoldNiceGreen` with it.
+    let green = Span::NiceGreen;
     line(
         &mut out,
         &[(Span::Info, "Мое текущее ментальное состояние:")],

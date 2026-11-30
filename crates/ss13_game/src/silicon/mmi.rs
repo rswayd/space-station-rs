@@ -529,7 +529,7 @@ fn ping_ghosts(world: &mut World, name: &str) {
         tell(
             world,
             client,
-            Span::BoldNotice,
+            Span::GhostAlert,
             format!(
                 "Позитронный мозг {name} запрашивает личность! Нажмите на него, чтобы вселиться."
             ),

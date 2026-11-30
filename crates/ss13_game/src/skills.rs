@@ -16,8 +16,7 @@
 // `experience_multiplier_reasons` (the mind-expanding drug), skill rewards (the skill tracker
 // PDA app sends them), admin skill panel, `TRAIT_EXAMINE_FITNESS` or gaming
 // experience (no arcades); the athletics experience of
-// boxing, exercise and fireman carries waits for those mechanics. The level messages use the
-// notice span (no `nicegreen` class in the chat protocol).
+// boxing, exercise and fireman carries waits for those mechanics.
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -375,7 +374,7 @@ fn announce(world: &mut World, mob: Entity, skill: Skill, old: u8, new: u8, sile
     } else {
         skill.level_down_message(old)
     };
-    crate::tools::tell(world, client, Span::Notice, text);
+    crate::tools::tell(world, client, Span::NiceGreen, text);
 }
 
 /// `/obj/effect/decal/cleanable::beauty` of the cleanable types that set it (longest path

@@ -463,7 +463,7 @@ pub(super) fn invoke_effect(
             tell_mob(
                 world,
                 user,
-                Span::Notice,
+                Span::NiceGreen,
                 format!("You feel {deity}'s will to keep fighting pouring into you!"),
             );
             let last_stat = world.get::<Stat>(user).copied().unwrap_or_default();
@@ -892,7 +892,7 @@ fn end_match(
                     tell_mob(
                         world,
                         winner,
-                        Span::Notice,
+                        Span::NiceGreen,
                         format!("You've won favor with {deity}!"),
                     );
                     religion_mut(world).adjust_favor(1.0);
@@ -906,7 +906,7 @@ fn end_match(
             tell_mob(
                 world,
                 winner,
-                Span::Notice,
+                Span::NiceGreen,
                 format!("You've won all of {loser_name}'s money!"),
             );
             tell_mob(
@@ -921,7 +921,7 @@ fn end_match(
             tell_mob(
                 world,
                 winner,
-                Span::Notice,
+                Span::NiceGreen,
                 format!("You've won {loser_name}'s SOUL!"),
             );
             tell_mob(
