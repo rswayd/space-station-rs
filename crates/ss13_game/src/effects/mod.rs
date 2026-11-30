@@ -17,7 +17,9 @@
 //!   splatter of a brute shot); [`forcefields`]: `/obj/effect/forcefield`, timed walls;
 //!   [`gibs`]: `/obj/effect/gibspawner`, gibs streaking off a gibbed body; [`frozen`]:
 //!   `/datum/element/frozen`, objects frozen by condensing vapor; [`thermite`]:
-//!   `/datum/component/thermite`, thermite coating a turf until it burns through.
+//!   `/datum/component/thermite`, thermite coating a turf until it burns through;
+//!   [`countdown`]: `/obj/effect/countdown`, the observers' numbers over a nuke, a supermatter,
+//!   an anomaly or a doomsday device.
 //!
 //! Cost: each system runs only while its effects exist (`run_if(any_with_component)`), one
 //! pass over its live particles per tick.
@@ -27,6 +29,7 @@ use ss13_mapload::fidelity::is_under;
 use ss13_shared::{Dir, TilePos};
 use ss13_world::SpatialIndex;
 
+pub mod countdown;
 pub mod foam;
 pub mod forcefields;
 pub mod frozen;
@@ -46,6 +49,7 @@ pub struct EffectsPlugin;
 
 impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
+        countdown::build(app);
         app.init_resource::<FluidGroups>()
             .add_systems(
                 Update,

@@ -143,6 +143,7 @@ impl Plugin for ServiceServerPlugin {
                     super::cards::drop_unheld_wield
                         .run_if(any_with_component::<super::cards::DeckWielded>),
                     super::id_stickers::ctrl_shift_clicks.after(crate::click::ResolveClicks),
+                    super::tickets::draw_numbers,
                 ),
             )
             .add_observer(add_item_parts)
