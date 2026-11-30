@@ -238,7 +238,7 @@ const fn def(spell: Spell, path: &'static str, name: &'static str) -> SpellDef {
 }
 
 /// Every ported spell, in [`Spell`] order.
-pub const SPELLS: [SpellDef; 52] = [
+pub const SPELLS: [SpellDef; 53] = [
     SpellDef {
         desc: "This spell fires several, slow moving, magic projectiles at nearby targets.",
         icon: "magicm",

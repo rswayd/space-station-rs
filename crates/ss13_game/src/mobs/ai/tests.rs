@@ -997,10 +997,8 @@ fn incapacitated_pawns_stop_planning_per_their_ai_traits() {
     assert_eq!(expected_status(&w, pawn, &near), AiStatus::Off);
     w.entity_mut(pawn).remove::<Chokehold>();
     assert_eq!(expected_status(&w, pawn, &near), AiStatus::On);
-    w.entity_mut(pawn)
-        .insert(crate::status_effects::StatusEffects {
-            stun: 2.0,
-            ..default()
-        });
+    let mut effects = crate::status_effects::StatusEffects::default();
+    effects.stun = 2.0;
+    w.entity_mut(pawn).insert(effects);
     assert_eq!(expected_status(&w, pawn, &near), AiStatus::Off, "stunned");
 }
