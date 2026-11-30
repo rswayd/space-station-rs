@@ -9,10 +9,12 @@ use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::sprite_render::SpriteMaterial;
-use bevy::text::{FontSize, FontSource, Justify, LineBreak, TextBounds, TextLayout};
+use bevy::text::{
+    FontSize, FontSource, Justify, LineBreak, TextBounds, TextLayout, TextLayoutInfo,
+};
 use ss13_shared::{
-    Appearance, Dir, EMISSIVE_PLANE, Facing, Filter, IconStateId, LevelStack, Maptext, Overlay,
-    TILE_SIZE, TilePos,
+    Appearance, Dir, EMISSIVE_PLANE, Facing, Filter, IconStateId, LevelStack, Maptext,
+    MaptextVAlign, Overlay, TILE_SIZE, TilePos,
 };
 
 use crate::ActiveZ;
@@ -78,7 +80,8 @@ fn shade(color: Color, offset: f32) -> Color {
 use crate::anim::frame_at;
 use crate::atlas::{IconAtlas, frame_count, frame_rect};
 use crate::fx::{
-    Extras, Fx, Mask, OutlineOf, SpriteFx, filter_fx, outline_filter, outline_pad, outline_sprite,
+    Extras, Fx, Mask, Outline, OutlineOf, RAYS_OVER_Z, RAYS_UNDER_Z, SpriteFx, filter_fx,
+    outline_filter, outline_pad, outline_sprite, rays_filter, rays_sprite,
 };
 use crate::order::{DrawOrder, MAPTEXT_Z, OUTLINE_Z, overlay_z, underlay_z};
 
@@ -153,14 +156,50 @@ const MAPTEXT_PX: f32 = 7.0;
 /// Text is laid out this many times larger and scaled down, so the camera's zoom magnifies
 /// sharp glyphs.
 const MAPTEXT_SUPERSAMPLE: f32 = 4.0;
-/// BYOND's default `maptext_height`: the box's top, where the text starts.
-// shortcut: the contract carries no `maptext_height`; every box is 32 pixels high until one
-// needs another.
-const MAPTEXT_HEIGHT: f32 = 32.0;
 
-/// BYOND maptext of an atom whose base sprite is drawn `offset` from its corner.
+/// A maptext entity's box ([`fit_maptext`]): its height in pixels and where its lines sit.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MaptextBox {
+    pub height: f32,
+    pub valign: MaptextVAlign,
+}
+
+/// Pixels from a `height`-pixel box's top down to the top of `text` pixels of lines placed
+/// by `valign`; negative when they overflow a middle or bottom box (their top is cut).
+pub fn maptext_drop(valign: MaptextVAlign, text: f32, height: f32) -> f32 {
+    match valign {
+        MaptextVAlign::Top => 0.0,
+        MaptextVAlign::Middle => (height - text) / 2.0,
+        MaptextVAlign::Bottom => height - text,
+    }
+}
+
+/// Places maptext lines in their box by `valign` and drops the glyphs outside it, right after
+/// Bevy lays the text out. Runs only for texts laid out this frame.
+// shortcut: a glyph is cut whole, kept when its center is in the box; BYOND clips pixels, a
+// line half out of the box shows its half.
+pub fn fit_maptext(mut texts: Query<(&MaptextBox, &mut TextLayoutInfo), Changed<TextLayoutInfo>>) {
+    for (bx, mut layout) in &mut texts {
+        // Layout pixels per icon pixel.
+        let px = layout.scale_factor * MAPTEXT_SUPERSAMPLE;
+        if px <= 0.0 || layout.glyphs.is_empty() {
+            continue;
+        }
+        let drop = maptext_drop(bx.valign, layout.size.y / px, bx.height);
+        // Not a change for the next frame: this system only finishes the layout.
+        let layout = layout.bypass_change_detection();
+        layout.glyphs.retain_mut(|g| {
+            g.position.y += drop * px;
+            g.position.y > 0.0 && g.position.y < bx.height * px
+        });
+    }
+}
+
+/// BYOND maptext of an atom whose base sprite is drawn `offset` from its corner: its box's
+/// top-left corner is the text's, [`fit_maptext`] moves the lines down from there.
 fn maptext_bundle(maptext: &Maptext, offset: Vec2, color: Color) -> impl Bundle {
-    let top_left = offset + pixels(maptext.offset) + Vec2::new(0.0, MAPTEXT_HEIGHT);
+    let height = f32::from(maptext.height);
+    let top_left = offset + pixels(maptext.offset) + Vec2::new(0.0, height);
     let justify = if maptext.centered {
         Justify::Center
     } else {
@@ -176,6 +215,10 @@ fn maptext_bundle(maptext: &Maptext, offset: Vec2, color: Color) -> impl Bundle 
         TextColor(color),
         TextLayout::new(justify, LineBreak::WordBoundary),
         TextBounds::new_horizontal(f32::from(maptext.width) * MAPTEXT_SUPERSAMPLE),
+        MaptextBox {
+            height,
+            valign: maptext.valign,
+        },
         Anchor::TOP_LEFT,
         Transform::from_translation(top_left.extend(MAPTEXT_Z)).with_scale(Vec3::new(
             1.0 / MAPTEXT_SUPERSAMPLE,
@@ -201,10 +244,10 @@ fn spawn_outline(
     source: Entity,
     (sprite, anchor): (&Sprite, &Anchor),
     filters: &[Filter],
-    outline: (f32, [u8; 4]),
+    (size, color, pulse): Outline,
     (pixel_offset, rotation): (Vec2, Quat),
 ) -> Option<Entity> {
-    let pad = outline_pad(outline.0);
+    let pad = outline_pad(size);
     let (sprite, anchor) = outline_sprite(sprite, anchor, pad)?;
     let filtered = filter_fx(filters, None, pixel_offset).unwrap_or_default();
     Some(
@@ -214,7 +257,10 @@ fn spawn_outline(
                 anchor,
                 OutlineOf { source, pad },
                 Fx {
-                    outline: Some(outline),
+                    outline: Some((size, color)),
+                    pulse,
+                    // An outline does not wave (`filter_fx`).
+                    waves: Vec::new(),
                     ..filtered
                 },
                 Transform::from_xyz(0.0, 0.0, OUTLINE_Z).with_rotation(rotation),
@@ -474,6 +520,28 @@ pub fn sync_appearance(
                 (Vec2::ZERO, Quat::IDENTITY),
             ));
         }
+        if let Some((rays, center, underlay)) = rays_filter(filters) {
+            let icon_size = built
+                .0
+                .rect
+                .map(|r| r.size())
+                .or(built.0.custom_size)
+                .unwrap_or(Vec2::splat(TILE_SIZE as f32));
+            let (sprite, at) = rays_sprite(&rays, center, icon_size, offset, built.0.color.alpha());
+            let z = if underlay { RAYS_UNDER_Z } else { RAYS_OVER_Z };
+            let id = commands
+                .spawn((
+                    sprite,
+                    Fx {
+                        rays: Some(rays),
+                        ..default()
+                    },
+                    Transform::from_translation(at.extend(z)),
+                    ChildOf(entity),
+                ))
+                .id();
+            new_extras.push(id);
+        }
         if let Some(maptext) = &appearance.maptext {
             let color = shade(tint(Some(maptext.color)), level);
             let text = commands
@@ -675,6 +743,67 @@ pub fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maptext_lines_sit_by_valign_and_the_box_cuts_the_rest() {
+        use bevy::text::{GlyphAtlasInfo, PositionedGlyph};
+        assert_eq!(maptext_drop(MaptextVAlign::Top, 10.0, 32.0), 0.0);
+        assert_eq!(maptext_drop(MaptextVAlign::Middle, 10.0, 32.0), 11.0);
+        assert_eq!(maptext_drop(MaptextVAlign::Bottom, 10.0, 32.0), 22.0);
+        assert_eq!(maptext_drop(MaptextVAlign::Bottom, 40.0, 32.0), -8.0);
+
+        // Five 8-pixel lines (a glyph each, centered in its line) in a 20-pixel box, laid out
+        // at scale 2: 2 * 4 layout pixels per icon pixel.
+        let mut world = World::new();
+        let px = 2.0 * MAPTEXT_SUPERSAMPLE;
+        let layout = |valign| {
+            let glyphs = (0..5)
+                .map(|line| PositionedGlyph {
+                    position: Vec2::new(0.0, (line as f32 * 8.0 + 4.0) * px),
+                    atlas_info: GlyphAtlasInfo {
+                        texture: AssetId::default(),
+                        rect: Rect::default(),
+                        offset: Vec2::ZERO,
+                        is_alpha_mask: true,
+                    },
+                    section_index: 0,
+                    line_index: line,
+                })
+                .collect();
+            let info = TextLayoutInfo {
+                scale_factor: 2.0,
+                size: Vec2::new(10.0, 40.0) * px,
+                glyphs,
+                ..default()
+            };
+            (
+                MaptextBox {
+                    height: 20.0,
+                    valign,
+                },
+                info,
+            )
+        };
+        let top = world.spawn(layout(MaptextVAlign::Top)).id();
+        let bottom = world.spawn(layout(MaptextVAlign::Bottom)).id();
+        world.run_system_cached(fit_maptext).unwrap();
+        let lines = |world: &World, e| -> Vec<(u32, f32)> {
+            world
+                .get::<TextLayoutInfo>(e)
+                .unwrap()
+                .glyphs
+                .iter()
+                .map(|g| (g.line_index, g.position.y / px))
+                .collect()
+        };
+        // Top: the first lines; the third, cut half way, is dropped.
+        assert_eq!(lines(&world, top), vec![(0, 4.0), (1, 12.0)]);
+        // Bottom: the last lines, moved up so the block's bottom is the box's; the third is cut.
+        assert_eq!(lines(&world, bottom), vec![(3, 8.0), (4, 16.0)]);
+        // Laid out once: a second run leaves the glyphs as they are.
+        world.run_system_cached(fit_maptext).unwrap();
+        assert_eq!(lines(&world, top), vec![(0, 4.0), (1, 12.0)]);
+    }
 
     #[test]
     fn overlays_take_the_parent_alpha() {
