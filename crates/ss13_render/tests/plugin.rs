@@ -551,3 +551,150 @@ fn a_skewed_pose_shears_the_global_transform() {
         "overlay {moved}"
     );
 }
+
+#[test]
+fn waves_rays_pulsing_outlines_and_maptext_boxes() {
+    use bevy::sprite_render::SpriteMaterial;
+    use ss13_render::fx::{Extras, Fx, OutlineOf, RAYS_OVER_Z, RAYS_UNDER_Z, SpriteFx};
+    use ss13_render::sprites::MaptextBox;
+    use ss13_shared::{AlphaPulse, FilterCycle, MaptextVAlign};
+
+    let mut app = app("wave_rays");
+    let mut a = look(MOB, 4.0);
+    a.overlays = vec![Overlay {
+        pixel_offset: [2, 0],
+        ..overlay(HAT)
+    }];
+    let pulse = AlphaPulse {
+        alpha: [110, 40],
+        time_ds: [15.0, 25.0],
+    };
+    let wibble = FilterCycle {
+        from: 0.4,
+        to: -0.6,
+        cycle_ds: 20.0,
+    };
+    a.filters = vec![
+        Filter::Outline {
+            size: 1.0,
+            color: [255, 0, 0, 255],
+            pulse: Some(pulse),
+        },
+        Filter::Wave {
+            x: 10.0,
+            y: -20.0,
+            size: 2.0,
+            offset: wibble,
+            sideways: false,
+        },
+        Filter::Rays {
+            size: 24.0,
+            color: [255, 255, 255, 255],
+            density: 10.0,
+            threshold: 0.5,
+            factor: 0.0,
+            center: [0.0, 0.0],
+            offset: FilterCycle::fixed(0.0),
+            underlay: false,
+        },
+    ];
+    a.maptext = Some(Maptext {
+        text: "3".into(),
+        color: [255; 4],
+        offset: [0, 0],
+        width: 64,
+        height: 16,
+        centered: true,
+        valign: MaptextVAlign::Bottom,
+    });
+    let e = app
+        .world_mut()
+        .spawn((TilePos::new(0, 0, 1), Facing(Dir::South), a.clone()))
+        .id();
+    app.update();
+    let world = app.world();
+    let hat = world.get::<Overlays>(e).unwrap().0[0];
+    let params = |x: Entity| {
+        let m = &world.get::<SpriteMaterial<SpriteFx>>(x).unwrap().0;
+        world.resource::<Assets<SpriteFx>>().get(m).unwrap().params
+    };
+    // The base and the overlay wave around the atom's center.
+    for (sprite, shift) in [(e, Vec2::ZERO), (hat, Vec2::new(-2.0, 0.0))] {
+        let p = params(sprite);
+        assert_eq!(p.wave_count, 1);
+        assert_eq!(p.waves[0], Vec4::new(10.0, -20.0, 2.0, 0.0));
+        assert_eq!(p.wave_offsets[0], Vec4::new(0.4, -0.6, 2.0, 0.0));
+        assert_eq!(p.center_shift, shift);
+    }
+    let extras = world.get::<Extras>(e).unwrap().0.clone();
+    // Outlines pulse and do not wave.
+    let outlines: Vec<_> = extras
+        .iter()
+        .copied()
+        .filter(|&x| world.get::<OutlineOf>(x).is_some())
+        .collect();
+    assert_eq!(outlines.len(), 2);
+    for x in outlines {
+        let p = params(x);
+        assert_eq!(p.flags & 16, 16, "pulse");
+        assert_eq!(p.wave_count, 0);
+        assert!((p.pulse.x - 110.0 / 255.0).abs() < 1e-6);
+    }
+    // One rays sprite over the atom, a quad of their reach around the icon's center.
+    let rays: Vec<_> = extras
+        .iter()
+        .copied()
+        .filter(|&x| world.get::<Fx>(x).is_some_and(|f| f.rays.is_some()))
+        .collect();
+    assert_eq!(rays.len(), 1);
+    let t = world.get::<Transform>(rays[0]).unwrap().translation;
+    assert_eq!(t, Vec3::new(16.0, 16.0, RAYS_OVER_Z));
+    assert_eq!(
+        world.get::<Sprite>(rays[0]).unwrap().custom_size,
+        Some(Vec2::splat(48.0))
+    );
+    assert_eq!(params(rays[0]).flags, 32);
+    // The maptext box: its top 16 pixels up, lines at its bottom.
+    let text = extras
+        .iter()
+        .copied()
+        .find(|&x| world.get::<MaptextBox>(x).is_some())
+        .unwrap();
+    assert_eq!(
+        *world.get::<MaptextBox>(text).unwrap(),
+        MaptextBox {
+            height: 16.0,
+            valign: MaptextVAlign::Bottom
+        }
+    );
+    assert_eq!(world.get::<Transform>(text).unwrap().translation.y, 16.0);
+
+    // Under the atom; and gone with the filter.
+    if let Filter::Rays { underlay, .. } = &mut a.filters[2] {
+        *underlay = true;
+    }
+    app.world_mut().entity_mut(e).insert(a.clone());
+    app.update();
+    let world = app.world();
+    let rays = world
+        .get::<Extras>(e)
+        .unwrap()
+        .0
+        .iter()
+        .copied()
+        .find(|&x| world.get::<Fx>(x).is_some_and(|f| f.rays.is_some()))
+        .unwrap();
+    assert_eq!(
+        world.get::<Transform>(rays).unwrap().translation.z,
+        RAYS_UNDER_Z
+    );
+    a.filters.truncate(1);
+    app.world_mut().entity_mut(e).insert(a);
+    app.update();
+    let world = app.world();
+    assert!(app.world().get_entity(rays).is_err());
+    assert!(
+        world.get::<Fx>(e).is_none(),
+        "no wave, no effects on the base"
+    );
+}

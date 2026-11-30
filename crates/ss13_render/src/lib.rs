@@ -98,7 +98,10 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(
                 PostUpdate,
-                animate::shear.after(bevy::transform::TransformSystems::Propagate),
+                (
+                    animate::shear.after(bevy::transform::TransformSystems::Propagate),
+                    sprites::fit_maptext.after(bevy::sprite::update_text2d_layout),
+                ),
             );
     }
 }

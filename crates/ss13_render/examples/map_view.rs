@@ -14,7 +14,10 @@ use bevy::window::{PresentMode, WindowResolution};
 use ss13_assets::manifest::AssetManifest;
 use ss13_render::synthetic;
 use ss13_render::{CameraTarget, RenderPlugin, WorldCamera};
-use ss13_shared::{Appearance, Dir, Facing, IconStateId, Layer, Overlay, TilePos};
+use ss13_shared::{
+    AlphaPulse, Appearance, Dir, Facing, Filter, FilterCycle, IconStateId, Layer, Maptext,
+    MaptextVAlign, Overlay, TilePos,
+};
 
 const MAP: i32 = 64;
 const Z: u16 = 1;
@@ -81,7 +84,7 @@ fn main() -> AppExit {
         ))
         .insert_resource(args)
         .insert_resource(palette)
-        .add_systems(Startup, (spawn_map, spawn_bench))
+        .add_systems(Startup, (spawn_map, spawn_bench, load_font))
         .add_systems(Update, (walk, zoom_keys, frame_stats, finish))
         .run()
 }
@@ -229,6 +232,7 @@ fn spawn_map(mut commands: Commands, p: Res<Palette>) {
         a.pixel_offset = [0, 8 * (i as i16 / 2)];
         commands.spawn((TilePos::new(24 + i as i32, 23, Z), facing, a));
     }
+    spawn_filtered(&mut commands, &p);
     // Another z-level: must not be drawn.
     commands.spawn((
         TilePos::new(30, 30, Z + 1),
@@ -358,4 +362,95 @@ fn finish(
     if limit.is_some_and(|n| frame.0 >= n) {
         exit.write(AppExit::Success);
     }
+}
+
+/// BYOND filters and maptext boxes, a row above the camera's start: seven wibbly waves (tg
+/// `apply_wibbly_filters`), rays over and under, a pulsing outline, maptext top/middle/bottom.
+fn spawn_filtered(commands: &mut Commands, p: &Palette) {
+    let y = 35;
+    let (facing, mut wibbly) = appearance(p.walker, Dir::South, 4.0);
+    wibbly.overlays = p.overlays.clone();
+    // Fixed numbers in tg's ranges: |(x, y)| in 10..30, size 0.5..3, cycle 1..3 s.
+    wibbly.filters = [
+        (12.0, 5.0, 2.1, 0.1, 13.0),
+        (-8.0, 14.0, 0.9, 0.7, 21.0),
+        (20.0, -11.0, 2.8, 0.3, 17.0),
+        (-15.0, -9.0, 1.4, 0.9, 28.0),
+        (6.0, 23.0, 0.6, 0.5, 11.0),
+        (-25.0, 4.0, 1.9, 0.2, 24.0),
+        (9.0, -10.0, 1.1, 0.8, 15.0),
+    ]
+    .map(|(x, y, size, r, cycle_ds)| Filter::Wave {
+        x,
+        y,
+        size,
+        offset: FilterCycle {
+            from: r,
+            to: r - 1.0,
+            cycle_ds,
+        },
+        sideways: false,
+    })
+    .to_vec();
+    commands.spawn((TilePos::new(24, y, Z), facing, wibbly));
+
+    for (i, underlay) in [false, true].into_iter().enumerate() {
+        let (facing, mut a) = appearance(p.big, Dir::South, 3.0);
+        a.filters = vec![Filter::Rays {
+            size: 40.0,
+            color: [255, 220, 120, 200],
+            density: 16.0,
+            threshold: 0.4,
+            factor: 0.5,
+            center: [0.0, 0.0],
+            offset: FilterCycle {
+                from: 0.0,
+                to: 10.0,
+                cycle_ds: 300.0,
+            },
+            underlay,
+        }];
+        commands.spawn((TilePos::new(26 + 3 * i as i32, y, Z), facing, a));
+    }
+
+    let (facing, mut outlined) = appearance(p.mob, Dir::East, 4.0);
+    outlined.filters = vec![Filter::Outline {
+        size: 1.0,
+        color: [255, 0, 255, 255],
+        pulse: Some(AlphaPulse {
+            alpha: [255, 40],
+            time_ds: [10.0, 10.0],
+        }),
+    }];
+    commands.spawn((TilePos::new(32, y, Z), facing, outlined));
+
+    for (i, valign) in [
+        MaptextVAlign::Top,
+        MaptextVAlign::Middle,
+        MaptextVAlign::Bottom,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (facing, mut a) = appearance(p.wall, Dir::South, 3.0);
+        a.maptext = Some(Maptext {
+            text: "one two three".into(),
+            color: [255, 255, 0, 255],
+            offset: [0, 0],
+            width: 32,
+            height: 32,
+            centered: true,
+            valign,
+        });
+        commands.spawn((TilePos::new(24 + 2 * i as i32, y - 2, Z), facing, a));
+    }
+}
+
+/// Maptext's font family, which the client registers through `ss13_ui_kit`.
+#[derive(Resource)]
+struct MaptextFont(#[allow(dead_code)] Handle<Font>);
+
+fn load_font(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+    let bytes = include_bytes!("../../ss13_ui_kit/assets/fonts/DejaVuSans.ttf");
+    commands.insert_resource(MaptextFont(fonts.add(Font::from_bytes(bytes.to_vec()))));
 }
