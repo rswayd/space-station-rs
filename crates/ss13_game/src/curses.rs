@@ -12,7 +12,7 @@
 //!   number, scratching hurts a limb, rubbing the eyes blurs; the alert click shakes 10 off.
 //! - [`Rebuked`] (30 s): every click cooldown twice as long. [`FreezingBlast`] (5 s): 1 more
 //!   decisecond a tile. [`Discoordinated`]: the flag tool users check. [`DesignatedTarget`]
-//!   (2 minutes): the flag projectiles check; water washes it off.
+//!   (2 minutes, outlined red): the flag projectiles check; water washes it off.
 //! - [`MidasBlight`] ([`apply_midas_blight`]): 5 blood a second turns into 30 units of cursed
 //!   gold a second, slowing by the gold in the blood; death ends it.
 //! - [`RustCorruption`] ([`set_rust_corruption`]): silicons and bots rust (10 brute a second),
@@ -21,8 +21,8 @@
 //!   oneself) takes it off in 3.5 s, wirecutters in 1.4 s.
 // shortcut: no curse fullscreen, wasting visual, grasping curse hands (the projectile is not
 // ported: the flag is kept), trance monochrome colour or deafness check, ants speech lines (the
-// scream only) or washing off by cleaning, midas overlays, flare light and
-// outline of the designated target, `TRAIT_DISCOORDINATED_TOOL_USER` users, the
+// scream only) or washing off by cleaning, midas overlays, flare light of
+// the designated target, `TRAIT_DISCOORDINATED_TOOL_USER` users, the
 // `deletes_mob` fade; the rust's disgust (not ported) and robotic limb damage. Fake virus and
 // the tower of Babel live in `crate::events`.
 
@@ -124,6 +124,9 @@ pub struct FreezingBlast {
 /// `/datum/status_effect/discoordinated` (`TRAIT_DISCOORDINATED_TOOL_USER`).
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Discoordinated;
+
+/// The designated target's red outline (`COLOR_RED`).
+const DESIGNATED_FILTER: &str = "designated_target";
 
 /// `/datum/status_effect/designated_target` (`TRAIT_DESIGNATED_TARGET`).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -702,6 +705,8 @@ pub fn apply_designated_target(world: &mut World, mob: Entity) {
     }
     let until = now(world) + DESIGNATED_SECS;
     world.entity_mut(mob).insert(DesignatedTarget { until });
+    let outline = crate::filters::outline(1.0, [255, 0, 0, 255]);
+    crate::filters::add_filter(world, mob, DESIGNATED_FILTER, 3.0, outline);
     alert(
         world,
         mob,
@@ -738,6 +743,7 @@ fn timed_upkeep(world: &mut World) {
                 .is_some_and(|d| now >= d.until)
         {
             world.entity_mut(mob).remove::<DesignatedTarget>();
+            crate::filters::remove_filter(world, mob, DESIGNATED_FILTER);
             alert(world, mob, AlertCategory::DesignatedTarget, None);
         }
     }

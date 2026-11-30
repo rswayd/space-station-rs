@@ -31,8 +31,8 @@
 //!   failure). A devastating explosion takes 40-75% of its max health instead of gibbing it.
 //! - [`roundend_report`]: the dragon, its objective and how often each player was its carp.
 // shortcut: no wavespeak telepathy, no gravity aura,
-// the rift's light colour and drifting, the shark form and fishing, the outline glow and the
-// gust/overlay sprites are not ported; the dragon pries doors in combat mode too (airlocks have
+// the rift's light colour and drifting, the shark form and fishing and the gust/overlay sprites
+// are not ported; the dragon pries doors in combat mode too (airlocks have
 // no integrity to attack); only walls are torn (not other closed turfs); the rift's explosion
 // cap (`min(EXPLODE_HEAVY)`) and telekinesis immunity are missing; ghosts are not notified of
 // rifts and spare carp.
@@ -109,6 +109,9 @@ const BREATH_DELAY: f64 = 0.15;
 const BREATH_VOLUME: f64 = 50.0;
 /// `carp_invigoration` `duration`.
 const INVIGORATION_SECS: f64 = 8.0;
+/// The rage's outline filter (`anger_glow`) and its `COLOR_CARP_RIFT_RED`.
+const ANGER_GLOW: &str = "anger_glow";
+const CARP_RIFT_RED: [u8; 4] = [0xff, 0x33, 0x00, 0x30];
 /// `wing_buffet`: `cooldown_time`, `gust_distance`, `windup_time`, `minimum_endlag`,
 /// `endlag_per_activation`, its decay per second, `exhaustion_multiplier`; the paralysis.
 const BUFFET_COOLDOWN: f64 = 1.0;
@@ -1201,6 +1204,7 @@ fn process(world: &mut World, mut last: Local<f64>) {
             if let Some(mut m) = world.get_mut::<Mover>(carp) {
                 m.delay = inv.delay;
             }
+            crate::filters::remove_filter(world, carp, ANGER_GLOW);
         }
     }
 }
@@ -1309,11 +1313,23 @@ fn update_speed(world: &mut World, dragon: Entity) {
     let Some(d) = world.get::<SpaceDragon>(dragon) else {
         return;
     };
-    let delay = dragon_delay(d.base_delay, d.rage_until.is_some(), d.rift_failure);
+    let raging = d.rage_until.is_some();
+    let delay = dragon_delay(d.base_delay, raging, d.rift_failure);
     if let Some(mut m) = world.get_mut::<Mover>(dragon)
         && m.delay != delay
     {
         m.delay = delay;
+    }
+    // `rift_empower` / `permanant_empower` add the glow with `dragon_rage`, `rift_depower` takes
+    // both off.
+    let glowing = world
+        .get::<crate::filters::AtomFilters>(dragon)
+        .is_some_and(|f| f.has(ANGER_GLOW));
+    if raging && !glowing {
+        let glow = crate::filters::outline(5.0, CARP_RIFT_RED);
+        crate::filters::add_filter(world, dragon, ANGER_GLOW, 3.0, glow);
+    } else if !raging && glowing {
+        crate::filters::remove_filter(world, dragon, ANGER_GLOW);
     }
 }
 
@@ -1984,6 +2000,8 @@ fn invigorate(world: &mut World, mob: Entity) {
     if let Some(mut m) = world.get_mut::<Mover>(mob) {
         m.delay = (delay - RAGE_SPEEDUP).max(0.0);
     }
+    let glow = crate::filters::outline(2.0, CARP_RIFT_RED);
+    crate::filters::add_filter(world, mob, ANGER_GLOW, 3.0, glow);
 }
 
 /// `wing_buffet/Activate`: rises for 1.2 s, held in place.

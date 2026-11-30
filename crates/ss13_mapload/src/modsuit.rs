@@ -173,6 +173,9 @@ pub struct ModuleDef {
     pub overlay_icon: String,
     #[serde(default)]
     pub mask_worn_overlay: bool,
+    /// The atom `color` (the insignia's stripe).
+    #[serde(default)]
+    pub color: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -402,6 +405,7 @@ fn module(types: &DmTypes, p: &str) -> ModuleDef {
         overlay_use: text(types.resolved(p, "overlay_state_use")),
         overlay_icon: resource(types.resolved(p, "overlay_icon_file")),
         mask_worn_overlay: n("mask_worn_overlay") != 0.0,
+        color: text(types.resolved(p, "color")),
     }
 }
 

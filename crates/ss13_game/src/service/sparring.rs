@@ -20,7 +20,7 @@
 // shortcut: no attack, gun or grenade hooks yet: weapon violations, outsiders' interference
 // (omen, lightning, brand) and the ceremonial blade's tenfold force against sparrers are not
 // ported; leaving the arena does not throw the fighter back; a soul match only says so (no
-// soulstone); no outline filters; rigid sheets are a path list (no material datums), the blade
+// soulstone); rigid sheets are a path list (no material datums), the blade
 // takes no material colour. tg awards the holy match's favor even when "not entertained" by a
 // violation victory and lets a past loser sign a holy match after the warning: here neither.
 
@@ -41,6 +41,8 @@ use crate::health::{Health, Stat};
 const CONTRACT: &str = "/obj/item/sparring_contract";
 const BLADE: &str = "/obj/item/ceremonial_blade";
 const PAPER: &str = "/obj/item/paper";
+/// Both fighters' outline filter (the chaplain red, the opponent blue).
+const SPARRING_OUTLINE: &str = "sparring_outline";
 const CHAPEL: &str = "/area/station/service/chapel";
 const RECREATION: &str = "/area/station/commons/fitness/recreation";
 const PRAY: &str = "sound/effects/pray.ogg";
@@ -740,6 +742,14 @@ fn fight(world: &mut World, actor: Entity, contract: Entity) {
     for mob in [chaplain, opponent] {
         world.entity_mut(mob).insert(Sparring { chaplain });
     }
+    // BYOND's default outline `size` is 1.
+    for (mob, color) in [
+        (chaplain, [0xe0, 0x22, 0x00, 255]),
+        (opponent, [0x00, 0x4e, 0xe0, 255]),
+    ] {
+        let outline = crate::filters::outline(1.0, color);
+        crate::filters::add_filter(world, mob, SPARRING_OUTLINE, 9.0, outline);
+    }
     world.despawn(contract);
 }
 
@@ -826,6 +836,7 @@ fn cleanup(world: &mut World, chaplain: Entity, state: &SparMatch) {
         if let Ok(mut e) = world.get_entity_mut(mob) {
             e.remove::<Sparring>();
         }
+        crate::filters::remove_filter(world, mob, SPARRING_OUTLINE);
     }
     if let Ok(mut e) = world.get_entity_mut(chaplain) {
         e.remove::<SparMatch>();

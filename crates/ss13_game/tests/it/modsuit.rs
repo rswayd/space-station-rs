@@ -12,23 +12,24 @@
 
 use std::path::{Path, PathBuf};
 
+use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
 use ss13_game::emp::EmpHit;
 use ss13_game::health::{Health, Stat};
 use ss13_game::inventory::{CarriedBy, Inventory, NoDrop};
 use ss13_game::mecha::core::ItemCell;
-use ss13_game::modsuit::modules::ModModule;
+use ss13_game::modsuit::modules::{ModModule, ModOverlay, ModOverlays};
 use ss13_game::modsuit::server::{
     ModCore, ModDb, ModSuit, SuitSlowdown, install, quick_deploy, toggle_activate,
 };
 use ss13_game::power::Cell;
 use ss13_game::storage::Storage;
 use ss13_game::testing::{self, fixture_map, steps, write_fixture};
-use ss13_mapload::DmClothing;
 use ss13_mapload::modsuit::{
     ModData, ModStorageDef, ModuleDef, PartDef, SkinDef, SuitDef, ThemeDef,
 };
-use ss13_shared::TilePos;
+use ss13_mapload::{DmClothing, IconIndex};
+use ss13_shared::{Overlay, TilePos};
 
 const CONTROL: &str = "/obj/item/mod/control/pre_equipped/standard";
 const HELMET: &str = "/obj/item/clothing/head/mod";
@@ -37,6 +38,9 @@ const STORAGE: &str = "/obj/item/mod/module/storage";
 const BIG: &str = "/obj/item/mod/module/big";
 const JETPACK: &str = "/obj/item/mod/module/jetpack";
 const BULWARK: &str = "/obj/item/mod/module/shove_blocker";
+const INSIGNIA: &str = "/obj/item/mod/module/insignia";
+const MODULES_DMI: &str = "icons/mob/clothing/modsuit/mod_modules.dmi";
+const WORN_DMI: &str = "icons/mob/clothing/modsuit/mod_clothing.dmi";
 /// `HIDEEARS`, `HIDEHAIR`.
 const HIDEEARS: u32 = 1 << 5;
 const HIDEHAIR: u32 = 1 << 8;
@@ -107,6 +111,7 @@ const TYPES: &str = r##"{
     "/obj/item/mod/module/big": { "parent": "/obj/item/mod/module" },
     "/obj/item/mod/module/jetpack": { "parent": "/obj/item/mod/module" },
     "/obj/item/mod/module/shove_blocker": { "parent": "/obj/item/mod/module" },
+    "/obj/item/mod/module/insignia": { "parent": "/obj/item/mod/module" },
     "/obj/item/stock_parts": { "parent": "/obj/item" },
     "/obj/item/stock_parts/power_store": { "parent": "/obj/item/stock_parts" },
     "/obj/item/stock_parts/power_store/cell": { "parent": "/obj/item/stock_parts/power_store" },
@@ -143,13 +148,17 @@ wwwwsssssss
 /// Open space with nothing within a tile to push off.
 const SPACE: TilePos = TilePos::new(8, 2, 1);
 
-const STATES: [(&str, &str); 6] = [
+const STATES: [(&str, &str); 10] = [
     ("t.dmi", "floor"),
     ("t.dmi", "space"),
     ("t.dmi", "wall"),
     ("i.dmi", "thing"),
     ("h.dmi", "human_basic"),
     ("l.dmi", "thing"),
+    (WORN_DMI, "standard-helmet-sealed"),
+    (WORN_DMI, "standard-chestplate-sealed"),
+    (WORN_DMI, "standard-control-sealed"),
+    (MODULES_DMI, "module_insignia-standard"),
 ];
 
 fn fixture_assets(test: &str) -> PathBuf {
@@ -175,6 +184,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         BIG,
         JETPACK,
         BULWARK,
+        INSIGNIA,
         CORE,
         CELL,
         "/turf/open/floor",
@@ -285,6 +295,14 @@ fn data() -> ModData {
                 required_slots: vec![1 << 10],
                 removable: true,
                 incompatible: vec![BULWARK.into()],
+                ..Default::default()
+            },
+            // `/obj/item/mod/module/insignia/commander`'s stripe.
+            ModuleDef {
+                path: INSIGNIA.into(),
+                overlay_inactive: "module_insignia".into(),
+                mask_worn_overlay: true,
+                color: "#4980a5".into(),
                 ..Default::default()
             },
         ],
@@ -569,6 +587,78 @@ fn sealed_modules_give_their_wearer_traits() {
         app.update();
     }
     assert!(!has_trait(app.world(), mob, NO_STAGGER), "unsealed");
+}
+
+/// The worn look's MOD overlays of `mob` (`refresh_mobs` draws them with its body).
+fn drawn_mod_overlays(
+    In(mob): In<Entity>,
+    worn: ss13_game::clothing::WornLook,
+    icons: Res<IconIndex>,
+    inventories: Query<&Inventory>,
+) -> Vec<(f32, Overlay)> {
+    worn.mod_overlays(inventories.get(mob).unwrap(), &icons)
+}
+
+#[test]
+fn masked_module_overlays_cover_each_sealed_part() {
+    let (mut app, control, mob) = setup("insignia");
+    let world = app.world_mut();
+    let insignia = ss13_game::construction::spawn_obj(world, INSIGNIA, FLOOR).unwrap();
+    ss13_game::modsuit::modules::init_module(world, insignia);
+    assert!(install(world, control, insignia, None));
+    wear(&mut app, control, mob);
+    assert!(quick_deploy(app.world_mut(), control, mob));
+    app.update();
+    let (helmet, chest) = {
+        let s = app.world().get::<ModSuit>(control).unwrap();
+        (s.parts[0].item, s.parts[1].item)
+    };
+    assert!(
+        app.world().get::<ModOverlays>(helmet).is_none(),
+        "not drawn on unsealed parts"
+    );
+
+    assert!(toggle_activate(app.world_mut(), control, Some(mob), false));
+    for _ in 0..steps(3.5) {
+        app.update();
+    }
+    let icons = app.world().resource::<IconIndex>();
+    let stripe = icons.get(MODULES_DMI, "module_insignia-standard").unwrap();
+    let mut wanted: Vec<_> = [
+        "standard-helmet-sealed",
+        "standard-chestplate-sealed",
+        "standard-control-sealed",
+    ]
+    .iter()
+    .map(|s| icons.get(WORN_DMI, s))
+    .collect();
+    wanted.sort_by_key(|m| m.map(|id| id.0));
+    assert!(wanted.iter().all(Option::is_some));
+    let expected = ModOverlay {
+        icon_state: stripe,
+        color: Some([0x49, 0x80, 0xa5, 255]),
+        masked: true,
+    };
+    for item in [helmet, chest, control] {
+        assert_eq!(
+            app.world().get::<ModOverlays>(item).map(|o| o.0.clone()),
+            Some(vec![expected]),
+            "on every sealed part and the active unit"
+        );
+    }
+    let drawn = app
+        .world_mut()
+        .run_system_once_with(drawn_mod_overlays, mob)
+        .unwrap();
+    let mut masks: Vec<_> = drawn
+        .iter()
+        .map(|(_, o)| {
+            assert_eq!((o.icon_state, o.color), (stripe, expected.color));
+            o.mask
+        })
+        .collect();
+    masks.sort_by_key(|m| m.map(|id| id.0));
+    assert_eq!(masks, wanted, "each masked by its own worn sprite");
 }
 
 /// `item` into `mob`'s active hand.

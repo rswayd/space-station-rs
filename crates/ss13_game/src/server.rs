@@ -331,6 +331,7 @@ impl Plugin for GameServerPlugin {
         ))
         .add_plugins((
             crate::ssd::SsdPlugin,
+            crate::filters::FiltersPlugin,
             crate::typing::TypingPlugin,
             crate::dreams::DreamsPlugin,
             crate::emojis::EmojisPlugin,

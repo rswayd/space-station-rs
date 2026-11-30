@@ -50,7 +50,8 @@
 //!   [`super::pathfinder`].
 //! - worn overlays (`generate_worn_overlay`): the module's inactive / active / use state drawn
 //!   over the part of its first required slot (the unit without required slots) while its parts
-//!   are sealed ([`ModOverlays`]).
+//!   are sealed; `mask_worn_overlay` ones (insignia, syndicate optical suite) over every sealed
+//!   part and the active unit, masked by that item's worn sprite ([`ModOverlays`]).
 //!
 //! Every other module still installs, counts its complexity, toggles or selects, pays its power
 //! and cooldown.
@@ -60,9 +61,9 @@
 // shortcut: tethers, the diagnostic visor and the remaining department modules toggle and pay
 // power but have no effect yet (no tether component, diagnostic HUD); the radiation counter panel,
 // the constructor's RCD holograms (no `rcd_memory`) and the longfall's mook dust are not drawn;
-// overlays with `mask_worn_overlay` (an alpha mask of the part) and BandaStation species overlay
-// files are not drawn; no light color picker, the light is omnidirectional (tg: directional), no
-// chemical scan mode effect. Add them with their mechanics.
+// BandaStation species overlay files (`worn_icon_species`) and `use_mod_colors` (no worn-sprite
+// colors, `super::paint`) are not drawn; no light color picker, the light is omnidirectional
+// (tg: directional), no chemical scan mode effect. Add them with their mechanics.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -114,6 +115,8 @@ const HOLSTER_SOUND: &str = "sound/items/weapons/gun/revolver/empty.ogg";
 const HOLSTER_MAX_W_CLASS: u8 = 4;
 /// `overlay_icon_file`'s default.
 const MODULES_WORN_DMI: &str = "icons/mob/clothing/modsuit/mod_modules.dmi";
+const INSIGNIA: &str = "/obj/item/mod/module/insignia";
+const WELDING_SYNDICATE: &str = "/obj/item/mod/module/welding/syndicate";
 
 /// What a module does here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,7 +370,18 @@ pub struct ModMegaphone {
 /// On a part or the control unit: the worn overlays of the modules drawn on it
 /// (`COMSIG_ITEM_GET_SEPARATE_WORN_OVERLAYS`), drawn just above the item's own sprite.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
-pub struct ModOverlays(pub Vec<IconStateId>);
+pub struct ModOverlays(pub Vec<ModOverlay>);
+
+/// One module's worn overlay (`generate_worn_overlay`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModOverlay {
+    pub icon_state: IconStateId,
+    /// The module's own `color` (the insignia's).
+    pub color: Option<[u8; 4]>,
+    /// `mask_worn_overlay`: drawn only over the item's own worn sprite (`add_module_overlay`'s
+    /// `alpha_mask_filter(icon = icon(draw_target.icon, draw_target.icon_state))`).
+    pub masked: bool,
+}
 
 /// Whether `mob` keeps its footing on a wet floor slip of this knockdown (`crate::janitor`:
 /// water 6 s, ice 12 s; lube still gets it).
@@ -1303,7 +1317,7 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
     let theme = theme_of(world, &suit);
     let sealed = suit.part_slots(&theme, true);
     let now = now(world);
-    let mut wanted: Vec<(Entity, Vec<IconStateId>)> = suit
+    let mut wanted: Vec<(Entity, Vec<ModOverlay>)> = suit
         .parts
         .iter()
         .map(|p| p.item)
@@ -1311,14 +1325,28 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
         .map(|e| (e, Vec::new()))
         .collect();
     for &module in &suit.modules {
-        let (Some(def), Some(state)) = (
+        let (Some(mut def), Some(state)) = (
             def_of(world, module),
             world.get::<ModModule>(module).cloned(),
         ) else {
             continue;
         };
-        if def.mask_worn_overlay || !has_required_parts(&def, sealed) {
+        if !def.mask_worn_overlay && !has_required_parts(&def, sealed) {
             continue;
+        }
+        let mut color = None;
+        // The subtypes' `generate_worn_overlay`: per skin; the insignia in its own color, the
+        // syndicate optical suite "on" in combat mode.
+        if is_under(&def.path, INSIGNIA) {
+            def.overlay_inactive = format!("module_insignia-{}", suit.skin);
+            color = ss13_mapload::value::parse_color(&def.color);
+        } else if is_under(&def.path, WELDING_SYNDICATE) {
+            let combat = suit
+                .wearer
+                .and_then(|w| world.get::<crate::combat::CombatMode>(w))
+                .is_some_and(|c| c.0);
+            let on = if combat { "on" } else { "off" };
+            def.overlay_inactive = format!("module_armorbooster_{on}-{}", suit.skin);
         }
         let Some(icon_state) = overlay_state(&def, &state, now) else {
             continue;
@@ -1334,9 +1362,27 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
         else {
             continue;
         };
-        let target = overlay_target(world, &suit, &def, control);
-        if let Some((_, list)) = wanted.iter_mut().find(|(e, _)| *e == target) {
-            list.push(id);
+        let overlay = ModOverlay {
+            icon_state: id,
+            color,
+            masked: def.mask_worn_overlay,
+        };
+        // `mask_worn_overlay`: on every sealed part and the unit while active
+        // (`get_parts(all = TRUE)`, `part_datum.sealed`), each masked by its own sprite.
+        let targets: Vec<Entity> = if def.mask_worn_overlay {
+            suit.parts
+                .iter()
+                .filter(|p| p.sealed)
+                .map(|p| p.item)
+                .chain(suit.active.then_some(control))
+                .collect()
+        } else {
+            vec![overlay_target(world, &suit, &def, control)]
+        };
+        for target in targets {
+            if let Some((_, list)) = wanted.iter_mut().find(|(e, _)| *e == target) {
+                list.push(overlay);
+            }
         }
     }
     let mut changed = false;
