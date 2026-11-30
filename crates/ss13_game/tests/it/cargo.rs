@@ -645,7 +645,9 @@ fn order_deliver_open_sell_and_payday() {
             .manifest
             .is_none()
     );
-    assert!(s.said("You tear the manifest off of"));
+    s.run_until_for(5.0, "the tear message", |s| {
+        s.said("You tear the manifest off of")
+    });
     s.send(0, ClientIntent::DropActive);
     s.run_until_for(10.0, "the manifest is dropped", |s| {
         s.server
