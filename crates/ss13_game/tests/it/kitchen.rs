@@ -290,7 +290,7 @@ const FRIDGE: TilePos = TilePos::new(3, 2, 1);
 const BY_FRIDGE: TilePos = TilePos::new(2, 2, 1);
 
 /// Manifest order = `IconStateId`.
-const STATES: [(&str, &str); 26] = [
+const STATES: [(&str, &str); 28] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
