@@ -323,6 +323,24 @@ fn initialize(add: On<Add<Food>>, items: Query<&DmItem>, mut commands: Commands)
     });
 }
 
+/// `/obj/item/food/donut/in_box_sprite` of `donut` (a jelly donut looks like the plain one of
+/// its frosting); `None` for anything else.
+pub fn donut_in_box_state(world: &World, donut: Entity) -> Option<String> {
+    let path = &world.get::<DmItem>(donut)?.path;
+    if !is_under(path, DONUT) {
+        return None;
+    }
+    let state = match world.get::<Sprinkled>(donut) {
+        Some(_) => decorated_icon(path)?.to_owned(),
+        None => world.get::<DmAtom>(donut)?.icon_state.clone(),
+    };
+    Some(if is_under(path, JELLY_DONUT) {
+        format!("{}_inbox", state.replace("jelly", "donut"))
+    } else {
+        format!("{state}_inbox")
+    })
+}
+
 /// `decorated_icon` of a donut type that is not born decorated (`is_decorated`).
 fn decorated_icon(path: &str) -> Option<&'static str> {
     const DECORATED: [&str; 9] = [

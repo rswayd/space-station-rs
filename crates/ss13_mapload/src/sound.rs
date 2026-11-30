@@ -497,8 +497,11 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 570] = [
+    pub const GAME_CODE: [&str; 572] = [
         "sound/items/handling/ammobox_pickup.ogg",
+        // BandaStation holsters (`ss13_game::clothing::holsters`).
+        "modular_bandastation/weapon/sound/ranged/holsterin.ogg",
+        "modular_bandastation/weapon/sound/ranged/holsterout.ogg",
         "sound/items/can/can_pop.ogg",
         "sound/items/can/can_shake.ogg",
         "sound/effects/genetics.ogg",

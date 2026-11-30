@@ -69,6 +69,10 @@ pub struct DmItem {
     pub throw_drop_sound: String,
     /// `sound_vary`: those sounds vary in pitch.
     pub sound_vary: bool,
+    /// `inside_belt_icon_state`: its state in `belt_overlays.dmi` (empty: `icon_state`).
+    pub inside_belt_icon_state: String,
+    /// The rendered `greyscale_config_belt` (`ss13_assets::gags`); empty: `belt_overlays.dmi`.
+    pub belt_icon: String,
 }
 
 impl DmItem {
@@ -83,7 +87,7 @@ impl DmItem {
 }
 
 /// Item vars and their [`DmItem`] field names.
-const VARS: [(&str, &str); 25] = [
+const VARS: [(&str, &str); 26] = [
     ("anchored", "anchored"),
     ("interaction_flags_item", "interaction_flags_item"),
     ("slot_flags", "slot_flags"),
@@ -109,6 +113,7 @@ const VARS: [(&str, &str); 25] = [
     ("equip_sound", "equip_sound"),
     ("throw_drop_sound", "throw_drop_sound"),
     ("sound_vary", "sound_vary"),
+    ("inside_belt_icon_state", "inside_belt_icon_state"),
 ];
 
 /// Converter fields of `path`: its type path, and the item vars it declares. The root
@@ -192,6 +197,7 @@ fn json_ron(var: &str, path: &str, value: &serde_json::Value) -> Result<String, 
             | "drop_sound"
             | "equip_sound"
             | "throw_drop_sound"
+            | "inside_belt_icon_state"
     );
     if numeric && num(Some(value)).is_none() {
         return Err(Skip::Unsupported);
@@ -205,9 +211,18 @@ fn scalar_ron(var: &str, n: f64, text: &str) -> Option<String> {
         "interaction_flags_item" | "slot_flags" | "item_flags" | "resistance_flags" => {
             (n.max(0.0) as u32).to_string()
         }
-        "inhand_icon_state" | "lefthand_file" | "righthand_file" | "worn_icon"
-        | "worn_icon_state" | "damtype" | "hitsound" | "pickup_sound" | "drop_sound"
-        | "equip_sound" | "throw_drop_sound" => str_ron(text),
+        "inhand_icon_state"
+        | "lefthand_file"
+        | "righthand_file"
+        | "worn_icon"
+        | "worn_icon_state"
+        | "damtype"
+        | "hitsound"
+        | "pickup_sound"
+        | "drop_sound"
+        | "equip_sound"
+        | "throw_drop_sound"
+        | "inside_belt_icon_state" => str_ron(text),
         "force" | "attack_speed" | "throwforce" | "throw_speed" | "throw_range"
         | "max_integrity" | "slowdown" => {
             format!("{:?}", n as f32)

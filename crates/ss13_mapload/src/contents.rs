@@ -213,6 +213,8 @@ pub struct DmStorage {
     pub animated: bool,
     /// `numerical_stacking`: the view shows one slot per type and name, with a count.
     pub numerical_stacking: bool,
+    /// `display_contents`: off, opening shows nothing (cigarette packs, cigar cases).
+    pub display_contents: bool,
 }
 
 /// What a storage item's `storage_type` may hold (`set_holdable` in the datum's `New`): type
@@ -312,6 +314,7 @@ impl Default for DmStorage {
             insert_preposition: "в".to_owned(),
             animated: true,
             numerical_stacking: false,
+            display_contents: true,
         }
     }
 }
@@ -533,6 +536,7 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             ("silent_for_user", storage.silent_for_user),
             ("animated", storage.animated),
             ("numerical_stacking", storage.numerical_stacking),
+            ("display_contents", storage.display_contents),
         ] {
             out.push(ext("dm_storage", var, value.to_string()));
         }
@@ -635,6 +639,7 @@ pub fn storage_limits(types: &DmTypes, path: &str) -> Option<DmStorage> {
     storage.silent_for_user = flag("silent_for_user", false);
     storage.animated = flag("animated", true);
     storage.numerical_stacking = flag("numerical_stacking", false);
+    storage.display_contents = flag("display_contents", true);
     if let Some(serde_json::Value::String(p)) = types.resolved(datum, "insert_preposition") {
         storage.insert_preposition = p.clone();
     }

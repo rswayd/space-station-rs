@@ -896,6 +896,13 @@ pub fn open_view(world: &mut World, client: Entity, mob: Entity, storage: Entity
     if quickdraw(world, mob, storage) {
         return;
     }
+    // `show_contents`: a storage that hides its contents shows them to no one living.
+    if world
+        .get::<DmStorage>(storage)
+        .is_some_and(|d| !d.display_contents)
+    {
+        return;
+    }
     let mut entity = world.entity_mut(mob);
     match entity.get_mut::<StorageView>() {
         Some(mut view) => view.storage = Some(storage),

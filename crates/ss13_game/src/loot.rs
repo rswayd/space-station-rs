@@ -242,6 +242,10 @@ fn click_alt(world: &mut World, client: Entity, mob: Entity, target: Entity) -> 
     if crate::clothing::reskin::click_alt(world, client, mob, target) {
         return true;
     }
+    // A cigarette pack shows no contents: its own `click_alt` runs after the storage's.
+    if crate::fancy::click_alt(world, mob, target) {
+        return true;
+    }
     if let Some(storage) = crate::storage::storage_of(world, target) {
         crate::storage::open_view(world, client, mob, storage);
         return true;

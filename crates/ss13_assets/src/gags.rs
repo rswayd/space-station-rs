@@ -28,11 +28,13 @@ const CONFIG_ROOT: &str = "/datum/greyscale_config";
 /// (`/atom/update_greyscale`, `/obj/item/update_greyscale`).
 // shortcut: `greyscale_config_belt` (the belt overlay) is not rendered: nothing draws belt
 // overlays yet.
-pub const CONFIG_VARS: [(&str, &str); 4] = [
+pub const CONFIG_VARS: [(&str, &str); 5] = [
     ("greyscale_config", "icon"),
     ("greyscale_config_worn", "worn_icon"),
     ("greyscale_config_inhand_left", "lefthand_file"),
     ("greyscale_config_inhand_right", "righthand_file"),
+    // `get_belt_overlay`: the item drawn on a belt that shows its contents.
+    ("greyscale_config_belt", "belt_icon"),
 ];
 
 /// The manifest `dmi` of `config` rendered with `colors` (tg `GetColoredIconByType`).
