@@ -17,7 +17,7 @@ const COMPONENT: &str = "dm_navbeacon";
 
 /// Built by bot construction or dropped by dying bots, and what MULEbots, ED-209s, honkbots and
 /// hygienebots use at runtime (cells, cuffs, the clown box a honkbot starts from).
-pub const BOT_RUNTIME_TYPES: [&str; 50] = [
+pub const BOT_RUNTIME_TYPES: [&str; 52] = [
     "/mob/living/basic/bot/cleanbot",
     "/mob/living/basic/bot/medbot",
     "/mob/living/basic/bot/secbot",
@@ -71,6 +71,9 @@ pub const BOT_RUNTIME_TYPES: [&str; 50] = [
     "/obj/item/storage/toolbox/syndicate",
     // The MULEbot's rare stand-in at map load.
     "/mob/living/basic/bot/mulebot/paranormal",
+    // The firebot's built-in extinguisher, the dedbot's arm.
+    "/obj/item/extinguisher",
+    "/obj/item/hatchet/cutterblade",
 ];
 
 /// `/obj/machinery/navbeacon` `location` and `codes_txt` ("patrol;next_patrol=X").

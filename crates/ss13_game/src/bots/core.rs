@@ -67,6 +67,8 @@ pub const BOT_BLOCKED: &str = "Blocked";
 pub const BOT_ROOT: &str = "/mob/living/basic/bot";
 /// tg `robot_arm`: dropped in half the deaths.
 pub const ROBOT_ARM: &str = "/obj/item/bodypart/arm/right/robot";
+/// The dedbot's `robot_arm`.
+const DEDBOT_ARM: &str = "/obj/item/hatchet/cutterblade";
 const PROX_SENSOR: &str = "/obj/item/assembly/prox_sensor";
 const OIL: &str = "/obj/effect/decal/cleanable/blood/oil";
 const BEEPSKY: &str = "/mob/living/basic/bot/secbot/beepsky";
@@ -101,7 +103,9 @@ pub enum BotKind {
     Ded,
     /// `repairbot`: patches breaches, windows and floors ([`super::repair`]).
     Repair,
-    /// Bots whose own behavior is not ported (vibebot): the base bot tree.
+    /// `vibebot`: parties with the people in a bad mood ([`super::sec`]).
+    Vibe,
+    /// Other bot types: the base bot tree.
     Other,
 }
 
@@ -130,6 +134,8 @@ impl BotKind {
             Self::Ded
         } else if under("repairbot") {
             Self::Repair
+        } else if under("vibebot") {
+            Self::Vibe
         } else {
             Self::Other
         }
@@ -482,7 +488,12 @@ pub fn attach(world: &mut World, entity: Entity) {
         },
         janitor_flags: def.janitor_mode_flags,
         firebot_flags: FIREBOT_EXTINGUISH_PEOPLE | FIREBOT_EXTINGUISH_FLAMES,
-        robot_arm: ROBOT_ARM.to_owned(),
+        robot_arm: if kind == BotKind::Ded {
+            DEDBOT_ARM
+        } else {
+            ROBOT_ARM
+        }
+        .to_owned(),
         stun_ready_at: 0.0,
         threat: 0,
         medkit: "/obj/item/storage/medkit".to_owned(),
@@ -490,8 +501,11 @@ pub fn attach(world: &mut World, entity: Entity) {
         ..Bot::default()
     };
     world.entity_mut(entity).insert(bot);
-    if kind == BotKind::Mule {
-        super::mule::attach(world, entity);
+    match kind {
+        BotKind::Mule => super::mule::attach(world, entity),
+        BotKind::Vibe => super::sec::attach_vibebot(world, entity),
+        BotKind::Fire => ai::attach_extinguisher(world, entity),
+        _ => {}
     }
     refresh_look(world, entity);
 }
@@ -650,6 +664,7 @@ pub fn bot_reset(world: &mut World, mob: Entity) {
         bot.task = None;
     }
     super::mule::reset_mule(world, mob);
+    super::sec::vibe_reset(world, mob);
     ai::reset(world, mob);
     refresh_look(world, mob);
 }
@@ -1335,7 +1350,11 @@ pub fn explode(world: &mut World, mob: Entity) {
                 crate::effects::foam::FoamOptions::default(),
             );
         }
-        BotKind::Ded | BotKind::Other => {}
+        // `AddElement(/datum/element/death_drops, /obj/effect/gibspawner/robot)`.
+        BotKind::Ded => {
+            crate::effects::gibs::spawn_gibs(world, crate::effects::gibs::Gibspawner::Robot, pos);
+        }
+        BotKind::Vibe | BotKind::Other => {}
     }
     for path in drops {
         crate::construction::spawn_obj(world, path, pos);
@@ -1530,7 +1549,7 @@ mod tests {
             BotKind::Ed209
         );
         assert!(BotKind::of("/mob/living/basic/bot/secbot/grievous/toy").is_sec());
-        assert_eq!(BotKind::of("/mob/living/basic/bot/vibebot"), BotKind::Other);
+        assert_eq!(BotKind::of("/mob/living/basic/bot/vibebot"), BotKind::Vibe);
         assert_eq!(
             BotKind::of("/mob/living/basic/bot/repairbot"),
             BotKind::Repair

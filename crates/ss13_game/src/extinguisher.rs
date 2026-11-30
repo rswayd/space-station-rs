@@ -269,7 +269,7 @@ pub fn spread_targets(target: TilePos, direction: Option<Dir>, precision: bool) 
 }
 
 /// The body of `ranged_interact_with_atom` with the safety off.
-fn spray(world: &mut World, mob: Entity, item: Entity, target: TilePos) {
+pub(crate) fn spray(world: &mut World, mob: Entity, item: Entity, target: TilePos) {
     let now = world.resource::<Time>().elapsed_secs_f64();
     let source = crate::watertank::reagent_source(world, item);
     let (Some(ext), Some(mut holder), Some(&from), Some(chem)) = (

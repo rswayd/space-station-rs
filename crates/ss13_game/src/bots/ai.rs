@@ -82,6 +82,11 @@ pub enum BotCond {
     WireCut(&'static str),
     /// `is_target_stunned` on `BB_CURRENT_TARGET` ([`super::sec::target_down`]).
     TargetDown,
+    /// The honkbot's `can_see_target` of `BB_SLIPPERY_TARGET` and `BB_SLIP_TARGET` and
+    /// `pawn_has_gravity` ([`super::sec::slip_ready`]).
+    SlipReady,
+    /// `is_grabbing_target` of `BB_SLIP_TARGET`.
+    GrabbingSlipTarget,
 }
 
 impl BotCond {
@@ -99,6 +104,8 @@ impl BotCond {
                 .bb
                 .entity(Key::CurrentTarget)
                 .is_some_and(|t| super::sec::target_down(ctx.world, t)),
+            Self::SlipReady => super::sec::slip_ready(ctx),
+            Self::GrabbingSlipTarget => super::sec::grabbing_slip_target(ctx),
         }
     }
 }
@@ -355,6 +362,7 @@ pub(super) fn dist(ctx: &AiCtx, pos: TilePos) -> Option<u32> {
 pub(super) fn unreachable_secs(kind: BotKind) -> f64 {
     match kind {
         BotKind::Clean | BotKind::Fire => 180.0,
+        BotKind::Vibe => 120.0,
         k if k.is_sec() => 60.0,
         _ => UNREACHABLE_SECS,
     }
@@ -370,13 +378,23 @@ pub(super) fn ignored(ctx: &AiCtx, target: Entity) -> bool {
 pub(super) fn blacklist(ctx: &mut AiCtx, target: Entity) {
     let secs = bot(ctx).map_or(UNREACHABLE_SECS, |b| unreachable_secs(b.kind));
     let now = ctx.now;
-    let mut list = match ctx.bb.get(Key::IgnoreList) {
+    blacklist_in(ctx.bb, secs, now, target);
+}
+
+/// [`blacklist`] on a blackboard outside the plan (a signal handler's).
+pub(super) fn blacklist_in(
+    bb: &mut crate::mobs::ai::Blackboard,
+    secs: f64,
+    now: f64,
+    target: Entity,
+) {
+    let mut list = match bb.get(Key::IgnoreList) {
         Some(Value::Attackers(list)) => list.clone(),
         _ => Vec::new(),
     };
     list.retain(|&(e, until)| e != target && until > now);
     list.push((target, now + secs));
-    ctx.bb.set(Key::IgnoreList, Value::Attackers(list));
+    bb.set(Key::IgnoreList, Value::Attackers(list));
 }
 
 /// `can_reach_target(target, distance)`: a path within `max` steps that ends next to the
@@ -1350,8 +1368,7 @@ fn extinguish(ctx: &mut AiCtx) -> Perform {
     if dist(ctx, pos).is_none_or(|d| d > 1) {
         return RUNNING;
     }
-    let emagged = bot(ctx).is_some_and(Bot::emagged);
-    // `spray_water`: the spraying flick.
+    // `spray_water`: the spraying flick, then the internal extinguisher on the target.
     let stationary = bot(ctx).is_some_and(|b| b.firebot_flags & FIREBOT_STATIONARY_MODE != 0);
     super::flick(
         ctx.world,
@@ -1362,35 +1379,82 @@ fn extinguish(ctx: &mut AiCtx) -> Perform {
             "firebot1_use"
         },
     );
-    match target {
-        // The extinguisher's water (`/datum/reagent/water/expose_mob`), or the emagged
-        // firebot's chlorine trifluoride.
-        Some(Value::Entity(e)) => {
-            if emagged {
-                crate::fire::adjust_fire_stacks(ctx.world, e, 3.0);
-                crate::fire::ignite_mob(ctx.world, e);
-            } else {
-                let stacks = ctx
-                    .world
-                    .get::<crate::fire::FireStacks>(e)
-                    .map_or(0.0, |f| f.stacks);
-                if stacks > 0.0 {
-                    crate::fire::adjust_fire_stacks(ctx.world, e, -stacks);
-                }
-            }
-        }
-        // `/datum/reagent/water/expose_turf` on a hotspot: the air cools
-        // (`cooling_temperature` 2) and the fire goes out.
-        _ => {
-            if let Some(mut atmos) = ctx.world.get_resource_mut::<ss13_atmos::Atmos>() {
-                atmos.modify_air(pos, |air| {
-                    let t = air.temperature;
-                    air.temperature = (t - 2000.0).min(t / 2.0).max(ss13_atmos::gas::TCMB);
-                });
-            }
-        }
-    }
+    spray_extinguisher(ctx.world, ctx.pawn, pos);
     DELAY_SUCCEED
+}
+
+/// The extinguisher every firebot is built with (`create_extinguisher`).
+const EXTINGUISHER: &str = "/obj/item/extinguisher";
+/// The emagged firebot's `internal_ext.chem`.
+const CLF3: &str = "/datum/reagent/clf3";
+
+/// The firebot's `internal_ext`, off the map inside it.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct InternalExtinguisher(pub Entity);
+
+/// `create_extinguisher`: a new extinguisher inside the firebot.
+pub fn attach_extinguisher(world: &mut World, mob: Entity) {
+    let Some(&pos) = world.get::<TilePos>(mob) else {
+        return;
+    };
+    let Some(ext) = crate::construction::spawn_obj(world, EXTINGUISHER, pos) else {
+        return;
+    };
+    crate::storage::put_inside(world, ext, mob);
+    world.entity_mut(mob).insert(InternalExtinguisher(ext));
+}
+
+/// `internal_ext?.interact_with_atom(target)`: its spray at `pos`, as `create_extinguisher`
+/// (`safety = FALSE`, `precision = TRUE`) or `emag_act` (chlorine trifluoride, `power = 3`,
+/// no precision) set it up; `max_water = INFINITY` and `refill()`: it never runs dry.
+fn spray_extinguisher(world: &mut World, mob: Entity, pos: TilePos) {
+    let Some(InternalExtinguisher(ext)) = world.get::<InternalExtinguisher>(mob).copied() else {
+        return;
+    };
+    let emagged = world.get::<Bot>(mob).is_some_and(Bot::emagged);
+    let Some((chem_path, max)) =
+        world
+            .get_mut::<crate::extinguisher::Extinguisher>(ext)
+            .map(|mut e| {
+                e.safety = false;
+                if emagged {
+                    e.chem = CLF3.to_owned();
+                    e.power = 3;
+                    e.precision = false;
+                } else {
+                    e.precision = true;
+                }
+                (e.chem.clone(), e.max_water)
+            })
+    else {
+        // Not set up yet (it was made this tick).
+        return;
+    };
+    let Some(chem) = world
+        .get_resource::<crate::chem::Chem>()
+        .map(|c| c.0.clone())
+    else {
+        return;
+    };
+    let owner = ss13_reagents::Owner {
+        path: EXTINGUISHER.to_owned(),
+        living: false,
+    };
+    let mut holder = ss13_reagents::Holder::new(max, ss13_reagents::flags::AMOUNT_VISIBLE, owner);
+    if let Some(id) = chem.id(&chem_path) {
+        holder.add_reagent(
+            &chem,
+            id,
+            max,
+            ss13_reagents::DEFAULT_REAGENT_TEMPERATURE,
+            None,
+            None,
+            true,
+            false,
+        );
+    }
+    world.entity_mut(ext).insert(crate::chem::Reagents(holder));
+    crate::extinguisher::spray(world, mob, ext, pos);
 }
 
 /// A bot task ended: its effect.
@@ -1833,8 +1897,6 @@ pub fn tree(path: &str) -> Built {
     } else if let Some(tree) = super::sec::tree(path) {
         tree
     } else {
-        // shortcut: the vibebot tree is not ported; it summons, salutes and patrols like the
-        // base bot.
         base()
     };
     Built {

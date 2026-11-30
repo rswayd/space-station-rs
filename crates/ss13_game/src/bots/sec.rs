@@ -1,6 +1,6 @@
 //! The secbot family's own parts and the smaller kinds (server), after tg
 //! `code/modules/mob/living/basic/bots/` `ed209/`, `honkbots/`, `secbot/super_beepsky*.dm`,
-//! `hygienebot/` and `dedbot.dm`:
+//! `hygienebot/`, `vibebot/` and `dedbot.dm`:
 //!
 //! - ED-209 (`ed209.bt.json`): shoots its target (a disabler beam, a laser once emagged; 3 s
 //!   apart, up to 9 tiles, keeping 2–3 tiles away); a downed target is stunned and cuffed with
@@ -17,11 +17,17 @@
 //!   its tile, what steps in and who it drives over: water washes (`/mob/living/carbon/wash`:
 //!   the body, held items and the worn ones nothing covers) and puts out fire, an emagged one's
 //!   flames set things alight (`fire_act`).
+//! - Honkbot slipping (`honkbot_slip.bt.json`): a banana peel or soap and a human in view, it
+//!   grabs the human, drags them onto it, steps away (the victim follows onto the slippery
+//!   tile), lets go and flips; the one let go is ignored for a minute.
 //! - Dedbot (`dedbot.bt.json`): hunts the living within 2 tiles that are not of its faction and
-//!   slashes everything around it (18 brute each, 0.5 s).
-// shortcut: no ED-209 tackle (an emagged sentient one's ability) or sheriff lines; no
-// honkbot slip-dragging (`honkbot_slip`); General Beepsky blocks
-// nothing; no dedbot gibs.
+//!   slashes everything around it (18 brute each, 0.5 s); it dies into robot gibs.
+//! - Vibebot (`vibebot.bt.json`): finds a human with a mind in a bad mood within 5 tiles (5 s),
+//!   plays its cheering song (the grim one once emagged) on its synthesizer for 10 s, goes next
+//!   to them and vibes: a random colour (grey once emagged) on itself and its light, the party
+//!   moodlet of the humans next to it (every 30 s), a celebration emote and a flip.
+// shortcut: no ED-209 tackle (an emagged sentient one's ability) or sheriff lines; General
+// Beepsky blocks nothing.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -98,13 +104,32 @@ pub enum SecLeaf {
     FindVictim,
     /// `exenterate`.
     Slash,
+    /// The vibebot's `update_interaction_target` of `BB_VIBEBOT_PARTY_TARGET` (5 s).
+    FindPartyFriend,
+    /// `vibebot_party`.
+    Party,
+    /// The honkbot's `update_interaction_target` of `BB_SLIPPERY_TARGET` (5 s) and of
+    /// `BB_SLIP_TARGET`.
+    FindSlippery,
+    FindSlipVictim,
+    /// `grab_target` of `BB_SLIP_TARGET`.
+    Grab,
+    /// `release_and_slip`: a step away (the victim is dragged onto the slippery thing), then
+    /// the release.
+    ReleaseAndSlip {
+        stepped: bool,
+    },
+    /// `perform_emote` "flip".
+    Flip,
 }
 
 impl SecLeaf {
     pub fn cooldown(&self) -> f64 {
         match self {
             Self::Shoot => SHOOT_COOLDOWN,
-            Self::FindClown | Self::FindUnwashed => 5.0,
+            Self::FindClown | Self::FindUnwashed | Self::FindPartyFriend | Self::FindSlippery => {
+                5.0
+            }
             Self::Slash => DED_COOLDOWN,
             _ => 0.0,
         }
@@ -121,12 +146,23 @@ impl SecLeaf {
             Self::TrashTalk => trash_talk(ctx),
             Self::FindVictim => find_victim(ctx),
             Self::Slash => slash(ctx),
+            Self::FindPartyFriend => find_party_friend(ctx),
+            Self::Party => party(ctx),
+            Self::FindSlippery => find_slippery(ctx),
+            Self::FindSlipVictim => find_slip_victim(ctx),
+            Self::Grab => grab(ctx),
+            Self::ReleaseAndSlip { stepped } => release_and_slip(ctx, stepped),
+            Self::Flip => {
+                crate::speech::run_emote(ctx.world, ctx.pawn, "flip");
+                SUCCEED
+            }
         }
     }
 
     pub fn finish(&mut self, ctx: &mut AiCtx, succeeded: bool) {
         match self {
-            Self::PlayWithClown => {
+            Self::ReleaseAndSlip { stepped } => *stepped = false,
+            Self::PlayWithClown | Self::Party => {
                 if let Some(t) = ctx.bb.entity(Key::FriendTarget) {
                     blacklist(ctx, t);
                 }
@@ -147,7 +183,14 @@ impl SecLeaf {
 }
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(Update, stepped_onto.after(WorldSystems::Movement));
+    app.add_systems(
+        Update,
+        (
+            stepped_onto.after(WorldSystems::Movement),
+            vibe_songs,
+            slip_grabs,
+        ),
+    );
 }
 
 /// The bot kinds whose controllers are here.
@@ -163,6 +206,8 @@ pub fn tree(path: &str) -> Option<Node> {
         hygienebot()
     } else if is_under(path, &root("/dedbot")) {
         dedbot()
+    } else if is_under(path, &root("/vibebot")) {
+        vibebot()
     } else {
         return None;
     })
@@ -222,7 +267,28 @@ fn ed209() -> Node {
     ])
 }
 
-/// `honkbot.bt.json` without `honkbot_slip`.
+/// `honkbot_slip.bt.json`: drag someone onto a banana peel or soap in view, let go, flip.
+fn honkbot_slip() -> Node {
+    decorator(
+        Cond::Bot(BotCond::SlipReady),
+        false,
+        Abort::Both,
+        sequence(vec![
+            move_to(Key::SlipTarget, 1),
+            sec_leaf(SecLeaf::Grab),
+            decorator(
+                Cond::Bot(BotCond::GrabbingSlipTarget),
+                false,
+                Abort::SelfOnly,
+                move_to(Key::SlipperyTarget, 0),
+            ),
+            sec_leaf(SecLeaf::ReleaseAndSlip { stepped: false }),
+            sec_leaf(SecLeaf::Flip),
+        ]),
+    )
+}
+
+/// `honkbot.bt.json`.
 fn honkbot() -> Node {
     let friend = decorator(
         Cond::KeySet(Key::FriendTarget),
@@ -246,11 +312,16 @@ fn honkbot() -> Node {
                                 Abort::Both,
                                 super::ai::sec_combat(),
                             ),
+                            honkbot_slip(),
                             friend,
                             patrol(),
                         ]),
                         selector(vec![
                             bot_leaf(BotLeaf::AcquireCriminal),
+                            sequence(vec![
+                                sec_leaf(SecLeaf::FindSlippery),
+                                sec_leaf(SecLeaf::FindSlipVictim),
+                            ]),
                             sec_leaf(SecLeaf::FindClown),
                         ]),
                     ],
@@ -343,6 +414,30 @@ pub fn target_down(world: &World, target: Entity) -> bool {
         || world
             .get::<crate::status_effects::StatusEffects>(target)
             .is_some_and(|s| s.stamcrit)
+}
+
+/// `vibebot.bt.json`.
+fn vibebot() -> Node {
+    let party = decorator(
+        Cond::KeySet(Key::FriendTarget),
+        false,
+        Abort::None,
+        sequence(vec![
+            move_to(Key::FriendTarget, 1),
+            sec_leaf(SecLeaf::Party),
+        ]),
+    );
+    selector(vec![
+        respond_to_summon(),
+        par(
+            vec![
+                selector(vec![party, patrol()]),
+                sec_leaf(SecLeaf::FindPartyFriend),
+            ],
+            FIND_TARGET_RATE,
+            true,
+        ),
+    ])
 }
 
 fn target(ctx: &AiCtx, key: Key) -> Option<(Entity, TilePos)> {
@@ -970,6 +1065,413 @@ pub fn on_target_set(world: &mut World, mob: Entity, target: Entity, threat: i32
     }
 }
 
+// Honkbot slipping (`honkbot_slip`).
+
+/// `BB_SLIPPERY_ITEMS`.
+const SLIPPERY_ITEMS: [&str; 2] = ["/obj/item/grown/bananapeel", "/obj/item/soap"];
+/// `can_see_target` and `vision_range` of the slip nodes.
+const SLIP_RANGE: u32 = 5;
+
+/// A honkbot dragging `BB_SLIP_TARGET` (for its `COMSIG_ATOM_NO_LONGER_PULLING`).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SlipGrab(pub Entity);
+
+fn slippery(world: &World, e: Entity) -> bool {
+    world
+        .get::<ss13_mapload::DmItem>(e)
+        .is_some_and(|i| SLIPPERY_ITEMS.iter().any(|p| is_under(&i.path, p)))
+}
+
+/// `targeting_strategy/can_see/slip_victim` past the sight check: a human, not buckled, with
+/// gravity.
+fn slip_victim(world: &World, e: Entity) -> bool {
+    is_human(world, e)
+        && world.get::<crate::medical::surgery::Buckled>(e).is_none()
+        && world
+            .get::<TilePos>(e)
+            .is_some_and(|&p| crate::multiz::has_gravity(world, p))
+}
+
+fn in_sight(ctx: &AiCtx, pos: TilePos) -> bool {
+    ctx.pawn_pos()
+        .is_some_and(|from| can_see(ctx.world, from, pos, SLIP_RANGE))
+}
+
+/// The `can_see_target` decorators of both keys and `pawn_has_gravity`.
+pub(super) fn slip_ready(ctx: &AiCtx) -> bool {
+    let seen = |key| target(ctx, key).is_some_and(|(_, pos)| in_sight(ctx, pos));
+    seen(Key::SlipperyTarget)
+        && seen(Key::SlipTarget)
+        && ctx
+            .pawn_pos()
+            .is_some_and(|p| crate::multiz::has_gravity(ctx.world, p))
+}
+
+/// `is_grabbing_target` of `BB_SLIP_TARGET`.
+pub(super) fn grabbing_slip_target(ctx: &AiCtx) -> bool {
+    ctx.bb.entity(Key::SlipTarget).is_some_and(|t| {
+        ctx.world
+            .get::<crate::pull::Pulling>(ctx.pawn)
+            .is_some_and(|p| p.0 == t)
+    })
+}
+
+/// Keeps a key's target while it passes `valid` in sight, else the first that does.
+fn update_target(
+    ctx: &mut AiCtx,
+    key: Key,
+    valid: fn(&World, Entity) -> bool,
+    reachable: bool,
+) -> Perform {
+    if let Some((t, pos)) = target(ctx, key)
+        && !ignored(ctx, t)
+        && valid(ctx.world, t)
+        && in_sight(ctx, pos)
+    {
+        return DELAY_SUCCEED;
+    }
+    let found: Vec<(Entity, TilePos)> = search(ctx, SLIP_RANGE, valid)
+        .into_iter()
+        .filter(|&(_, pos)| in_sight(ctx, pos))
+        .collect();
+    let picked = if reachable {
+        super::ai::first_reachable(ctx, found, 1, 10, true)
+    } else {
+        found.first().map(|&(e, _)| e)
+    };
+    match picked {
+        Some(t) => {
+            ctx.bb.set(key, Value::Entity(t));
+            DELAY_SUCCEED
+        }
+        None => {
+            ctx.bb.clear(key);
+            DELAY_FAIL
+        }
+    }
+}
+
+fn find_slippery(ctx: &mut AiCtx) -> Perform {
+    update_target(ctx, Key::SlipperyTarget, slippery, false)
+}
+
+/// `must_be_reachable`.
+fn find_slip_victim(ctx: &mut AiCtx) -> Perform {
+    update_target(ctx, Key::SlipTarget, slip_victim, true)
+}
+
+/// `grab_target` -> `start_pulling`.
+fn grab(ctx: &mut AiCtx) -> Perform {
+    let Some((t, pos)) = target(ctx, Key::SlipTarget) else {
+        return DELAY_FAIL;
+    };
+    if grabbing_slip_target(ctx) {
+        return DELAY_SUCCEED;
+    }
+    if dist(ctx, pos).is_none_or(|d| d > 1) || !crate::pull::can_be_pulled(ctx.world, ctx.pawn, t) {
+        return DELAY_FAIL;
+    }
+    use crate::pull::{GrabState, PullSlowdown, Pulling};
+    ctx.world.entity_mut(ctx.pawn).insert((
+        Pulling(t),
+        GrabState::Passive,
+        PullSlowdown(0.0),
+        SlipGrab(t),
+    ));
+    // `/mob/living/start_pulling`: skin contact, the passive grab message.
+    crate::medical::diseases::touch(ctx.world, ctx.pawn, t);
+    let (user, victim) = (bot_name(ctx.world, ctx.pawn), bot_name(ctx.world, t));
+    let chat = crate::pull::visible_message(
+        ctx.world,
+        pos,
+        ChatChannel::Combat,
+        (Span::Warning, format!("{user} пассивно хватает {victim}!")),
+        &[(t, Span::Warning, format!("{user} пассивно хватает вас!"))],
+    );
+    for message in chat {
+        ctx.world.write_message(message);
+    }
+    DELAY_SUCCEED
+}
+
+/// `release_and_slip`: a step in a free direction other than the victim's, which drags it onto
+/// the slippery tile; the pull ends on the next tick, once the step is made.
+fn release_and_slip(ctx: &mut AiCtx, stepped: &mut bool) -> Perform {
+    let Some((_, victim_at)) = target(ctx, Key::SlipTarget) else {
+        return DELAY_FAIL;
+    };
+    if !grabbing_slip_target(ctx) {
+        return DELAY_FAIL;
+    }
+    let Some(from) = ctx.pawn_pos() else {
+        return DELAY_FAIL;
+    };
+    if !*stepped {
+        if ctx
+            .world
+            .get::<ss13_world::Mover>(ctx.pawn)
+            .is_some_and(|m| m.ready_at() > ctx.now)
+        {
+            return RUNNING;
+        }
+        let toward = crate::pull::dir_between(from, victim_at);
+        let dirs: Vec<ss13_shared::Dir> = {
+            let index = ctx.world.resource::<SpatialIndex>();
+            ss13_shared::Dir::DMI_ORDER
+                .into_iter()
+                .filter(|&d| Some(d) != toward && can_step(index, ctx.pawn, from, d))
+                .collect()
+        };
+        if !dirs.is_empty() {
+            let dir = dirs[ctx.rng.range(0, dirs.len() as u32 - 1) as usize];
+            ctx.world.write_message(ss13_world::MoveRequest {
+                entity: ctx.pawn,
+                dir,
+            });
+            *stepped = true;
+            return RUNNING;
+        }
+    }
+    ctx.world
+        .entity_mut(ctx.pawn)
+        .remove::<crate::pull::Pulling>();
+    DELAY_SUCCEED
+}
+
+/// The honkbot controller's `on_stop_pulling`: the one it let go of is ignored a while.
+// Cost: per tick, the honkbots dragging someone (rarely any).
+fn slip_grabs(world: &mut World) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let ended: Vec<Entity> = world
+        .query::<(Entity, &SlipGrab, Option<&crate::pull::Pulling>)>()
+        .iter(world)
+        .filter(|(_, g, p)| p.is_none_or(|p| p.0 != g.0))
+        .map(|(e, ..)| e)
+        .collect();
+    let secs = super::ai::unreachable_secs(BotKind::Honk);
+    for mob in ended {
+        world.entity_mut(mob).remove::<SlipGrab>();
+        if let Some(mut controller) = world.get_mut::<crate::mobs::ai::AiController>(mob)
+            && let Some(victim) = controller.bb.entity(Key::SlipTarget)
+        {
+            super::ai::blacklist_in(&mut controller.bb, secs, now, victim);
+            controller.bb.clear(Key::SlipTarget);
+        }
+    }
+}
+
+// Vibebot (`vibebot/`).
+
+/// `VIBEBOT_CHEER_SONG`, `VIBEBOT_GRIM_MUSIC` (`__DEFINES/song.dm`).
+const CHEER_SONG: &str = include_str!("vibebot_cheer.txt");
+const GRIM_MUSIC: &str = include_str!("vibebot_grim.txt");
+/// The instrument the vibebot is built with (`new /obj/item/instrument/piano_synth(src)`).
+const PIANO_SYNTH: &str = "/obj/item/instrument/piano_synth";
+/// `addtimer(stop_playing, 10 SECONDS)`.
+const SONG_SECS: f64 = 10.0;
+/// `/datum/action/cooldown/mob_cooldown` `cooldown_time`, `VIBE_MOOD_TIMER`.
+const VIBE_COOLDOWN: f64 = 5.0;
+const VIBE_MOOD_SECS: f64 = 30.0;
+/// `COLOR_GRAY`, the emagged vibebot's colour.
+const COLOR_GRAY: [u8; 3] = [0x80, 0x80, 0x80];
+const VIBE_CATEGORY: &str = "vibebot_party";
+/// `/datum/mood_event/festive_party`, `/datum/mood_event/depressing_party`.
+const FESTIVE_PARTY: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "festive_party",
+    description: "Это была просто потрясающая вечеринка!",
+    mood_change: 2.0,
+    timeout: 30.0,
+    hidden: false,
+};
+const DEPRESSING_PARTY: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "depressing_party",
+    description: "Это была очень мрачная вечеринка...",
+    mood_change: -1.0,
+    timeout: 30.0,
+    hidden: false,
+};
+
+/// The vibebot's `vibe` ability and the stop of its song.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Vibe {
+    /// `StartCooldown()`.
+    ready_at: f64,
+    /// `COOLDOWN_START(src, change_mood, VIBE_MOOD_TIMER)`.
+    mood_ready_at: f64,
+    song_stops_at: Option<f64>,
+}
+
+/// `vibebot/Initialize`: the vibe ability and the piano synthesizer (`BB_SONG_INSTRUMENT`),
+/// whose song plays from the bot itself.
+pub fn attach_vibebot(world: &mut World, mob: Entity) {
+    world.entity_mut(mob).insert(Vibe::default());
+    let song = world
+        .get_resource::<crate::instruments::InstrumentDb>()
+        .and_then(|db| {
+            let holder = db.0.holders.get(PIANO_SYNTH)?;
+            let allowed = db
+                .synthesizer_ids()
+                .into_iter()
+                .map(|id| crate::instruments_ui::PossibleInstrument {
+                    name: db.name(&id),
+                    id,
+                })
+                .collect();
+            let mut song = crate::instruments::Song::new(holder, allowed);
+            song.instrument_ready = song.instrument.as_deref().is_some_and(|id| db.ready(id));
+            Some(song)
+        });
+    if let Some(song) = song {
+        world.entity_mut(mob).insert(song);
+    }
+}
+
+/// `targeting_strategy/capable_human/party_friend`: a human with a mind, not incapacitated, in
+/// a bad mood.
+// shortcut: no birthday person (`TRAIT_BIRTHDAY_BOY` and the birthday song): the birthday
+// station trait is not ported (`crate::station_traits`).
+fn party_friend(world: &World, e: Entity) -> bool {
+    super::ai::is_human(world, e)
+        && world.get::<Stat>(e) == Some(&Stat::Conscious)
+        && !crate::status_effects::incapacitation(world, e).incapacitated
+        && world.get::<crate::mind::MindData>(e).is_some()
+        && world
+            .get::<crate::mood::Mood>(e)
+            .is_some_and(|m| m.mood_level < crate::mood::MOOD_LEVEL_NEUTRAL)
+}
+
+fn find_party_friend(ctx: &mut AiCtx) -> Perform {
+    if ctx.truthy(Key::FriendTarget) {
+        return DELAY_SUCCEED;
+    }
+    let Some(&(t, _)) = search(ctx, 5, party_friend).first() else {
+        return DELAY_FAIL;
+    };
+    ctx.bb.set(Key::FriendTarget, Value::Entity(t));
+    // `COMSIG_AI_BLACKBOARD_KEY_SET(BB_VIBEBOT_PARTY_TARGET)` -> `play_music`.
+    play_music(ctx.world, ctx.pawn, ctx.now);
+    DELAY_SUCCEED
+}
+
+/// `play_music`: the cheering song (the grim one once emagged) for 10 seconds.
+fn play_music(world: &mut World, mob: Entity, now: f64) {
+    if world.get::<crate::instruments::Song>(mob).is_none() {
+        return;
+    }
+    crate::instruments::stop_playing(world, mob);
+    let emagged = world.get::<Bot>(mob).is_some_and(Bot::emagged);
+    let parsed =
+        crate::instruments::song::parse_song(if emagged { GRIM_MUSIC } else { CHEER_SONG });
+    let started = world
+        .get_mut::<crate::instruments::Song>(mob)
+        .is_some_and(|mut song| {
+            song.lines = parsed.lines;
+            song.bpm = parsed.bpm;
+            song.instrument_ready && song.start(mob)
+        });
+    if started && let Some(mut vibe) = world.get_mut::<Vibe>(mob) {
+        vibe.song_stops_at = Some(now + SONG_SECS);
+    }
+}
+
+/// The 10 s timers of the vibebots' songs.
+// Cost: per tick, one pass over the vibebots (a handful).
+fn vibe_songs(world: &mut World) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let due: Vec<Entity> = world
+        .query::<(Entity, &Vibe)>()
+        .iter(world)
+        .filter(|(_, v)| v.song_stops_at.is_some_and(|t| t <= now))
+        .map(|(e, _)| e)
+        .collect();
+    for mob in due {
+        if let Some(mut vibe) = world.get_mut::<Vibe>(mob) {
+            vibe.song_stops_at = None;
+        }
+        crate::instruments::stop_playing(world, mob);
+    }
+}
+
+/// `vibebot_party`: the vibe ability on the friend, then a celebration and a flip.
+fn party(ctx: &mut AiCtx) -> Perform {
+    let Some((t, pos)) = target(ctx, Key::FriendTarget) else {
+        return DELAY_FAIL;
+    };
+    if dist(ctx, pos).is_none_or(|d| d > 1) {
+        return RUNNING;
+    }
+    vibe(ctx.world, ctx.pawn, ctx.now);
+    let who = bot_name(ctx.world, t);
+    crate::mobs::defense::emote(ctx.world, ctx.pawn, &format!("празднует вместе с {who}!"));
+    crate::speech::run_emote(ctx.world, ctx.pawn, "flip");
+    DELAY_SUCCEED
+}
+
+/// `/datum/action/cooldown/mob_cooldown/bot/vibe` on someone else (`vibe`): a random colour
+/// (grey once emagged) on the bot and its light, and every 30 s the party moodlet of the humans
+/// next to it.
+pub fn vibe(world: &mut World, mob: Entity, now: f64) {
+    let Some(mut state) = world.get::<Vibe>(mob).copied() else {
+        return;
+    };
+    if now < state.ready_at {
+        return;
+    }
+    state.ready_at = now + VIBE_COOLDOWN;
+    let emagged = world.get::<Bot>(mob).is_some_and(Bot::emagged);
+    let color = if emagged {
+        COLOR_GRAY
+    } else {
+        let mut rng = world.resource_mut::<crate::combat::CombatRng>();
+        [0; 3].map(|_| rng.range(0, 255) as u8)
+    };
+    set_vibe_color(world, mob, Some(color));
+    if now >= state.mood_ready_at
+        && let Some(&pos) = world.get::<TilePos>(mob)
+    {
+        let event = if emagged {
+            &DEPRESSING_PARTY
+        } else {
+            &FESTIVE_PARTY
+        };
+        let near: Vec<Entity> = world
+            .resource::<SpatialIndex>()
+            .in_radius(pos, 1)
+            .filter(|&e| e != mob && super::ai::is_human(world, e))
+            .collect();
+        for human in near {
+            crate::mood::add_event(world, human, VIBE_CATEGORY, event);
+        }
+        state.mood_ready_at = now + VIBE_MOOD_SECS;
+    }
+    world.entity_mut(mob).insert(state);
+}
+
+/// `add_atom_colour(TEMPORARY_COLOUR_PRIORITY)` and `set_light_color` (`None`: `remove_colors`).
+fn set_vibe_color(world: &mut World, mob: Entity, color: Option<[u8; 3]>) {
+    let tint = color.map(|[r, g, b]| [r, g, b, 255]);
+    if let Some(mut look) = world.get_mut::<ss13_shared::Appearance>(mob)
+        && look.color != tint
+    {
+        look.color = tint;
+    }
+    // `set_light_color(null)`: tg's default `light_color` (`COLOR_WHITE`).
+    let light = color.unwrap_or([255, 255, 255]);
+    if let Some(mut optics) = world.get_mut::<ss13_shared::Optics>(mob)
+        && optics.light.is_some_and(|l| l.color != light)
+        && let Some(source) = optics.light.as_mut()
+    {
+        source.color = light;
+    }
+}
+
+/// `COMSIG_BOT_RESET` -> `remove_colors` of the vibe ability.
+pub fn vibe_reset(world: &mut World, mob: Entity) {
+    if world.get::<Vibe>(mob).is_some() {
+        set_vibe_color(world, mob, None);
+    }
+}
+
 /// The custom controls of these kinds (`ui_data`): the securitron's, then the kind's own.
 pub fn toggles(kind: BotKind) -> &'static [(&'static str, u32)] {
     use super::{SECBOT_CHECK_IDS, SECBOT_CHECK_RECORDS, SECBOT_HANDCUFF_TARGET};
@@ -1003,7 +1505,7 @@ mod tests {
         assert!(tree(&c("/dedbot")).is_some());
         assert!(tree(&c("/secbot/super_beepsky")).is_some());
         assert!(tree(&c("/secbot")).is_none());
-        assert!(tree(&c("/vibebot")).is_none());
+        assert!(tree(&c("/vibebot")).is_some());
     }
 
     #[test]

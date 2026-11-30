@@ -5,7 +5,8 @@
 //! MULEbot fetches a crate from a delivery beacon and unloads it at home; a MULEbot runs over
 //! the lying only with its avoidance wire cut and loads only crates until its load check wire is
 //! cut; an emagged honkbot honks and fake-cuffs a player; General Beepsky is built from a
-//! securitron assembly and four energy swords.
+//! securitron assembly and four energy swords; a vibebot parties with a sad player; a honkbot
+//! drags a player onto soap.
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,16 @@ const TYPES: &str = r##"{
   "schema": 3,
   "types": {
     "/datum": { "parent": null },
+    "/datum/reagent": { "parent": "/datum", "declared_vars": {
+        "abstract_type": { "path": "/datum/reagent" }, "name": "", "description": "",
+        "color": "#000000", "taste_description": "metaphorical salt", "taste_mult": 1,
+        "metabolization_rate": 0.2, "overdose_threshold": 0, "ph": 7, "specific_heat": 200,
+        "chemical_flags": 0, "purity": 1, "creation_purity": 1,
+        "inverse_chem": { "path": "/datum/reagent/inverse" }, "inverse_chem_val": 0.25,
+        "purge_multiplier": 1 } },
+    "/datum/reagent/water": { "parent": "/datum/reagent", "declared_vars": {
+        "name": "Water", "color": "#AAAAAA77", "chemical_flags": 144 } },
+    "/datum/chemical_reaction": { "parent": "/datum" },
     "/atom": { "parent": "/datum", "vars": {
         "name": null, "desc": null, "icon": null, "icon_state": null, "layer": 2, "plane": -4,
         "alpha": 255, "color": null, "dir": 2, "density": 0, "opacity": 0, "pixel_x": 0,
@@ -33,6 +44,10 @@ const TYPES: &str = r##"{
     "/obj/effect/landmark/start": { "parent": "/obj/effect/landmark" },
     "/obj/effect/landmark/start/assistant": { "parent": "/obj/effect/landmark/start" },
     "/obj/effect/decal": { "parent": "/obj/effect" },
+    "/obj/effect/particle_effect": { "parent": "/obj/effect" },
+    "/obj/effect/particle_effect/water": { "parent": "/obj/effect/particle_effect" },
+    "/obj/effect/particle_effect/water/extinguisher": {
+        "parent": "/obj/effect/particle_effect/water" },
     "/obj/effect/decal/cleanable": { "parent": "/obj/effect/decal" },
     "/obj/effect/decal/cleanable/dirt": { "parent": "/obj/effect/decal/cleanable",
         "declared_vars": { "name": "dirt", "icon": { "resource": "e.dmi" }, "icon_state": "dirt" } },
@@ -86,6 +101,11 @@ const TYPES: &str = r##"{
     "/obj/item/storage/medkit": { "parent": "/obj/item/storage", "declared_vars": { "name": "medkit" } },
     "/obj/item/storage/medkit/fire": { "parent": "/obj/item/storage/medkit",
         "declared_vars": { "name": "burn treatment kit" } },
+    "/obj/item/extinguisher": { "parent": "/obj/item", "declared_vars": {
+        "name": "fire extinguisher", "max_water": 50, "chem": { "path": "/datum/reagent/water" },
+        "starting_water": 1, "power": 5, "precision": 0, "cooling_power": 2,
+        "sprite_name": "fire_extinguisher", "tanktypes": null } },
+    "/obj/item/soap": { "parent": "/obj/item", "declared_vars": { "name": "soap" } },
     "/obj/item/healthanalyzer": { "parent": "/obj/item", "declared_vars": { "name": "health analyzer" } },
     "/obj/item/bot_assembly": { "parent": "/obj/item", "declared_vars": { "icon": { "resource": "b.dmi" } } },
     "/obj/item/bot_assembly/cleanbot": { "parent": "/obj/item/bot_assembly",
@@ -194,6 +214,9 @@ const TYPES: &str = r##"{
         "name": "\\improper Repairbot", "icon_state": "repairbot1",
         "base_icon_state": "repairbot", "maxHealth": 35, "health": 35,
         "ai_controller": { "path": "/datum/ai_controller/basic_controller/bot/repairbot" } } },
+    "/mob/living/basic/bot/vibebot": { "parent": "/mob/living/basic/bot", "declared_vars": {
+        "name": "\\improper Vibebot", "icon_state": "vibebot1", "base_icon_state": "vibebot",
+        "ai_controller": { "path": "/datum/ai_controller/basic_controller/bot/vibebot" } } },
     "/mob/living/basic/bot/hygienebot": { "parent": "/mob/living/basic/bot", "declared_vars": {
         "name": "\\improper Hygienebot", "icon_state": "hygienebot",
         "base_icon_state": "hygienebot", "maxHealth": 100, "health": 100,
@@ -336,6 +359,10 @@ fn fixture(test: &str, map: &str) -> PathBuf {
         "/obj/item/clothing/head",
         "/mob/living/basic/bot/repairbot",
         "/mob/living/basic/bot/hygienebot",
+        "/mob/living/basic/bot/vibebot",
+        "/obj/item/extinguisher",
+        "/obj/effect/particle_effect/water/extinguisher",
+        "/obj/item/soap",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/area/station/bots_test",
@@ -355,6 +382,8 @@ fn fixture(test: &str, map: &str) -> PathBuf {
         .collect();
     let mobs = ss13_mapload::mobs::resolve(&types, &Default::default(), &defines);
     std::fs::write(assets.join(ss13_mapload::mobs::MOBS_FILE), mobs.to_ron()).unwrap();
+    let (chem, _) = ss13_mapload::reagents::chem_data(&types);
+    std::fs::write(assets.join(ss13_reagents::CHEM_FILE), chem.to_ron()).unwrap();
     assets
 }
 
@@ -1148,4 +1177,64 @@ fn a_ghoulbot_carries_only_ghosts_until_hacked() {
     let world = s.0.server.world_mut();
     ss13_game::wires::cut(world, mule, bots::mule::WIRE_LOADCHECK, None);
     assert!(load(world, mule, crate_), "hacked: a crate too");
+}
+
+#[test]
+fn a_vibebot_parties_with_a_sad_player() {
+    use ss13_game::mood::{MOOD_LEVEL_NEUTRAL, Mood, MoodEvent};
+    const SAD: MoodEvent = MoodEvent {
+        id: "test_sad",
+        description: "",
+        mood_change: -10.0,
+        timeout: 0.0,
+        hidden: false,
+    };
+    let map = room("/mob/living/basic/bot/vibebot", "f");
+    let mut s = Station::start("vibebot", &map);
+    let bot = s.mob_of("/mob/living/basic/bot/vibebot");
+    assert_eq!(s.bot(bot).kind, bots::BotKind::Vibe);
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    s.run_for(0.5);
+    ss13_game::mood::add_event(s.0.server.world_mut(), me, "test_sad", &SAD);
+    assert!(s.get::<Mood>(me).mood_level < MOOD_LEVEL_NEUTRAL);
+    s.run_until_for(20.0, "a party", |s| {
+        s.get::<Mood>(me).get("vibebot_party").is_some()
+    });
+    assert!(s.pos(bot).chebyshev(s.pos(me)).is_some_and(|d| d <= 1));
+    assert!(
+        s.get::<ss13_shared::Appearance>(bot).color.is_some(),
+        "it vibes in a colour"
+    );
+    bots::bot_reset(s.0.server.world_mut(), bot);
+    assert_eq!(
+        s.get::<ss13_shared::Appearance>(bot).color,
+        None,
+        "the reset takes the colour off"
+    );
+}
+
+#[test]
+fn a_honkbot_drags_a_player_onto_soap() {
+    use ss13_game::pull::Pulling;
+    let map = room("/mob/living/basic/bot/secbot/honkbot", "f");
+    let mut s = Station::start("honkbot_slip", &map);
+    let honkbot = s.mob_of("/mob/living/basic/bot/secbot/honkbot");
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    let at = s.pos(me);
+    // The tile the room's `extra` stands on, two rows from the bot.
+    let soap_at = TilePos::new(at.x + 3, at.y - 1, at.z);
+    s.spawn("/obj/item/soap", soap_at);
+    s.run_until_for(30.0, "grabbed", |s| {
+        s.try_get::<Pulling>(honkbot).is_some_and(|p| p.0 == me)
+    });
+    s.run_until_for(20.0, "dragged to the soap", |s| {
+        s.pos(honkbot) == soap_at && s.try_get::<Pulling>(honkbot).is_some()
+    });
+    s.run_until_for(5.0, "let go", |s| s.try_get::<Pulling>(honkbot).is_none());
+    assert!(
+        s.try_get::<bots::sec::SlipGrab>(honkbot).is_none(),
+        "the grab is over"
+    );
 }
