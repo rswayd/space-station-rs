@@ -289,6 +289,9 @@ pub struct Job {
     /// `desensitized_base`, when the type sets one (`/datum/job` default 1).
     #[serde(default)]
     pub desensitized_base: Option<f32>,
+    /// `rpg_title`: the job's name under the RPG Titles wizard event; empty: none.
+    #[serde(default)]
+    pub rpg_title: String,
 }
 
 /// `STAFFING_PRIORITY_NEGLIGIBLE`, the `/datum/job` default.
@@ -655,6 +658,7 @@ pub fn resolve(types: &DmTypes) -> JobsData {
                 .resolved(path, "desensitized_base")
                 .and_then(Value::as_f64)
                 .map(|v| v as f32),
+            rpg_title: text_value(types.resolved(path, "rpg_title")),
         });
     }
 

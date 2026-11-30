@@ -526,6 +526,8 @@ pub mod machine_wires;
 pub mod manufactorio_client;
 pub mod manufactorio_ui;
 #[cfg(feature = "server")]
+pub mod maptext;
+#[cfg(feature = "server")]
 pub mod martial;
 pub mod mecha;
 #[cfg(feature = "server")]

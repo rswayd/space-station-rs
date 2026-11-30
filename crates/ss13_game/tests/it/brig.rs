@@ -2,7 +2,7 @@
 //! assistant without security access opens the timer but cannot start it; with access, a preset
 //! sets 5 minutes, stopping opens the cell's security airlock, a 2 second timer closes it and
 //! opens it again when it runs out. The cell's brig locker locks with every start and unlocks
-//! with every end.
+//! with every end. The display shows the cell's name and the time left.
 
 use std::path::{Path, PathBuf};
 
@@ -292,12 +292,18 @@ fn cell_timer_closes_and_releases_the_cell() {
     });
     assert!(s.dense(door), "a closed cell door stays closed");
     assert!(locked(&s), "the locker locks");
+    // `update_content`: the display shows the name and the time left.
+    let maptext = |s: &Station| s.get::<ss13_shared::Appearance>(timer).maptext.clone();
+    s.run_until("the display shows the time", |s| {
+        maptext(&*s).is_some_and(|m| m.text.starts_with("CELL 1\n04:"))
+    });
 
     s.act(0, window, STOP, &[]);
     s.run_until("stopping releases the cell", |s| !s.dense(door));
     assert!(!locked(&s), "stopping unlocks the locker");
     assert!(!s.get::<DoorTimer>(timer).timing);
     assert_eq!(s.get::<DoorTimer>(timer).duration, 0.0);
+    s.run_until("the display goes blank", |s| maptext(&*s).is_none());
 
     // 2 seconds (`adjust` is in deciseconds): the open door closes, then opens when it ends.
     s.act(0, window, TIME, &[("adjust", "20")]);

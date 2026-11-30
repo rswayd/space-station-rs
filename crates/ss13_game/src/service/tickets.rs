@@ -10,9 +10,10 @@
 //! - Emagged ("bureaucratic nightmare engaged"): random counters, the old tickets disperse, and
 //!   every ticket comes out burning (5 s apart), sets its taker on fire and falls; tickets are
 //!   no longer used up when served.
-// shortcut: the machine shows its number on examine only (no maptext); every machine and button
-// uses the default id `ticket_machine_default` (custom map ids and multitool links are not
-// read); a burning ticket is dropped and burns away at once.
+// The machine shows the number being served and every ticket its own number as maptext
+// ([`draw_numbers`], `handle_maptext`).
+// shortcut: every machine and button uses the default id `ticket_machine_default` (custom map
+// ids and multitool links are not read); a burning ticket is dropped and burns away at once.
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -31,6 +32,10 @@ const MAX_NUMBER: u32 = 100;
 const EMAG_COOLDOWN: f64 = 5.0;
 const REFILL_DS: f32 = 30.0;
 const SAMETILE_MESSAGE_RANGE: u32 = 1;
+/// The ticket's `maptext_x`, `maptext_y`; the machine's `maptext_y` and `maptext_width`.
+const TICKET_MAPTEXT: [i16; 2] = [7, 10];
+const MACHINE_MAPTEXT_Y: i16 = 10;
+const MACHINE_MAPTEXT_WIDTH: u16 = 32;
 
 /// `/obj/machinery/ticket_machine` state.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -188,6 +193,16 @@ pub(super) fn take_ticket(world: &mut World, client: Entity, mob: Entity, target
         number,
         source: target,
     });
+    // `saved_maptext = MAPTEXT(num)`.
+    crate::maptext::set(
+        world,
+        ticket,
+        Some(crate::maptext::plain(
+            number.to_string(),
+            TICKET_MAPTEXT,
+            crate::maptext::DEFAULT_WIDTH,
+        )),
+    );
     if let Some(mut m) = world.get_mut::<TicketMachine>(target) {
         m.ticket_number = number;
         m.tickets.push((ticket, mob, number));
@@ -334,6 +349,27 @@ pub fn serve_next(world: &mut World, client: Option<Entity>) {
             client,
             Span::Notice,
             "The button light indicates that there are no more tickets to be processed.",
+        );
+    }
+}
+
+/// `handle_maptext()`: the number being served, shifted so the digits line up.
+pub(super) fn draw_numbers(
+    mut machines: Query<(&TicketMachine, &mut ss13_shared::Appearance), Changed<TicketMachine>>,
+) {
+    for (m, mut appearance) in &mut machines {
+        let x = match m.current_number {
+            0..=9 => 9,
+            10..=99 => 6,
+            _ => 4,
+        };
+        crate::maptext::set_on(
+            &mut appearance,
+            Some(crate::maptext::plain(
+                m.current_number.to_string(),
+                [x, MACHINE_MAPTEXT_Y],
+                MACHINE_MAPTEXT_WIDTH,
+            )),
         );
     }
 }

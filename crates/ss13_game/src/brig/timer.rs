@@ -11,10 +11,11 @@
 //!
 //! Cost: a pass over the running timers per tick (a handful per map).
 // Silicons open it from afar (`attack_ai`) and pass its access check.
-// shortcut: the display's text is not drawn (no maptext; examine reads it); no AAS config
-// of the announcement (tg's default line), no investigate logs. tg breaks a
-// timer that links only lockers (`atom_break` when no doors and no flashers); not ported, the
-// lockers still follow it.
+// The display shows the name and `mm:ss` while time is left ([`draw_timers`], `update_content`),
+// redrawn only when the text changes.
+// shortcut: no AAS config of the announcement (tg's default line), no investigate logs. tg
+// breaks a timer that links only lockers (`atom_break` when no doors and no flashers); not
+// ported, the lockers still follow it.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
@@ -45,6 +46,9 @@ const LINK_RANGE: u32 = 20;
 const BRIGDOOR: &str = "/obj/machinery/door/window/brigdoor";
 const SECURITY_AIRLOCK: &str = "/obj/machinery/door/airlock/security";
 const BRIG_CLOSET: &str = "/obj/structure/closet/secure_closet/brig";
+/// `door_timer`'s `text_color` (`#F44`) and `header_text_color` (`#F88`).
+const TEXT_COLOR: [u8; 4] = [0xFF, 0x44, 0x44, 0xFF];
+const HEADER_COLOR: [u8; 4] = [0xFF, 0x88, 0x88, 0xFF];
 
 /// A door timer: its links, access and countdown.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -82,6 +86,7 @@ impl Plugin for DoorTimerPlugin {
                     open_timer.after(ResolveClicks).before(UiSystems::Open),
                     timer_acts.in_set(UiSystems::Handle),
                     run_timers.after(crate::power::PowerSystems),
+                    draw_timers.after(run_timers).after(UiSystems::Handle),
                 ),
             );
     }
@@ -434,6 +439,34 @@ fn run_timers(world: &mut World) {
         .collect();
     for timer in done {
         timer_end(world, timer, false);
+    }
+}
+
+/// `update_content()` and `update_overlays()`: a powered timer with time left shows its name and
+/// `mm:ss`, else nothing.
+fn draw_timers(
+    time: Res<Time>,
+    mut timers: Query<(
+        &DoorTimer,
+        &DmName,
+        &mut ss13_shared::Appearance,
+        Has<Unpowered>,
+    )>,
+) {
+    let now = time.elapsed_secs_f64();
+    for (timer, name, mut appearance, unpowered) in &mut timers {
+        let left = timer.time_left(now) as u32;
+        let text = if unpowered || left == 0 {
+            None
+        } else {
+            crate::maptext::status_lines(
+                crate::vending::plain_name(&name.name),
+                &format!("{:02}:{:02}", (left / 60) % 60, left % 60),
+                TEXT_COLOR,
+                HEADER_COLOR,
+            )
+        };
+        crate::maptext::set_on(&mut appearance, text);
     }
 }
 

@@ -141,7 +141,7 @@ pub const TANGLE_RANGE: u32 = 4;
 const VINE_DURATION: f64 = 2.0;
 const TANGLE_KNOCKDOWN: f32 = 2.0;
 /// `flower_bud` `growth_time` (a stage every quarter); the thorny vines' cut.
-const GROWTH_TIME: f64 = 120.0;
+pub(crate) const GROWTH_TIME: f64 = 120.0;
 const FINAL_BUD_STAGE: u8 = 3;
 const VINE_CUT: f32 = 5.0;
 

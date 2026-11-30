@@ -21,8 +21,8 @@
 //! - [`wisdom_cow`]: a wisdom cow (`crate::mobs::farm`); [`nightshift`]: the station's APCs'
 //!   night shift (`crate::power::set_nightshift`).
 //! - [`dynamic_tweak`]: one more midround or latejoin ruleset (`crate::antag::midround`).
-//! - [`wizard`], [`wizard_extra`], [`wizard_items`], [`object_rain`], [`carp_migration`]'s
-//!   Magicarp: Summon Events' wizard events, only in wizard mode or forced.
+//! - [`wizard`], [`wizard_extra`], [`wizard_items`], [`rpg_titles`], [`object_rain`],
+//!   [`carp_migration`]'s Magicarp: Summon Events' wizard events, only in wizard mode or forced.
 //! - [`holidays`]: the holiday calendar (`check_holidays`) and the round start greetings;
 //!   [`holiday_events`] spawn only on their holiday.
 //!
@@ -62,6 +62,7 @@ pub mod portal_storm;
 pub mod processor_overload;
 pub mod radiation_leak;
 pub mod radiation_storm;
+pub mod rpg_titles;
 pub mod scrubber_overflow;
 pub mod sentience;
 pub mod shuttle;
@@ -704,6 +705,14 @@ pub fn controls() -> Vec<EventControl> {
             wizard_extra::make_magical_rain,
         )),
         summon(c(
+            rpg_titles::RPG_TITLES,
+            3,
+            0.0,
+            0,
+            1,
+            rpg_titles::make_rpg_titles,
+        )),
+        summon(c(
             carp_migration::MAGICARP,
             1,
             0.0,
@@ -846,6 +855,7 @@ impl Plugin for EventsServerPlugin {
                     wizard::curse_joiners,
                     wizard::madden_joiners,
                     wizard_extra::anonymize_joiners,
+                    rpg_titles::title_joiners,
                     aurora_caelus::process_fades,
                     space_vines::process_vines,
                 )

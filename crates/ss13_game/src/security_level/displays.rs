@@ -5,8 +5,8 @@
 //! - the communications console's `post_status` ([`post_status`]): blank, a picture or two lines
 //!   of text, remembered as the manual display the alert reverts to (`manual_display_state`);
 //!   the logo clears it.
-// shortcut: text is not drawn (no maptext): a message blanks the screen and shows on examine
-// ("The display says:"); "Shuttle ETA / Off" is blank (no shuttle timer). No Friend Computer,
+// A message shows as the two lines' maptext (`crate::maptext::status_lines`).
+// shortcut: "Shuttle ETA / Off" is blank (no shuttle timer). No Friend Computer,
 // emergency pictures from events or circuit USB; an unpowered display keeps its map look and
 // does not change.
 
@@ -85,8 +85,18 @@ fn setup_displays(world: &mut World) {
     }
 }
 
-/// Draws `state`: a picture with the lit outline, or nothing.
+/// Draws `state`: a picture with the lit outline, two lines of text, or nothing.
 pub(crate) fn show(world: &mut World, e: Entity, state: DisplayState) {
+    let text = match &state {
+        DisplayState::Message(a, b) => crate::maptext::status_lines(
+            a,
+            b,
+            crate::maptext::DISPLAY_BLUE,
+            crate::maptext::DISPLAY_PURPLE,
+        ),
+        _ => None,
+    };
+    crate::maptext::set(world, e, text);
     match &state {
         DisplayState::Picture(picture) => set_picture(world, e, picture),
         DisplayState::Logo => set_picture(world, e, LOGO),
@@ -181,6 +191,8 @@ pub(super) fn on_security_level_changed(world: &mut World, level: SecLevel) {
     let mut query = world.query_filtered::<Entity, (With<EvacDisplay>, Without<Unpowered>)>();
     let displays: Vec<Entity> = query.iter(world).collect();
     for e in displays {
+        // `SD_PICTURE`: `clear_display()` drops the text.
+        crate::maptext::set(world, e, None);
         set_picture(world, e, level.status_display_icon_state());
     }
     if let Some(mut alert) = world.get_resource_mut::<AlertDisplay>() {

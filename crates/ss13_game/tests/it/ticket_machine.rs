@@ -65,7 +65,7 @@ const TYPES: &str = r##"{
         "use_power": 0, "idle_power_usage": 0, "active_power_usage": 0, "power_channel": 1,
         "icon": { "resource": "i.dmi" }, "icon_state": "card_grey" } },
     "/obj/machinery/ticket_machine": { "parent": "/obj/machinery", "declared_vars": {
-        "name": "ticket machine" } },
+        "name": "ticket machine", "icon": { "resource": "i.dmi" }, "icon_state": "card_grey" } },
     "/obj/item/ticket_machine_ticket": { "parent": "/obj/item", "declared_vars": {
         "name": "ticket" } },
     "/obj/structure": { "parent": "/obj", "declared_vars": { "density": 1, "anchored": 1 } },
@@ -171,6 +171,15 @@ fn a_ticket_is_taken_served_and_dispersed() {
     s.run_until("the machine is set up", |s| {
         s.try_get::<TicketMachine>(machine).is_some()
     });
+    let maptext = |s: &Station, e: Entity| {
+        s.get::<ss13_shared::Appearance>(e)
+            .maptext
+            .as_ref()
+            .map(|m| (m.text.clone(), m.offset))
+    };
+    s.run_until("the machine shows 0", |s| {
+        maptext(&*s, machine) == Some(("0".into(), [9, 10]))
+    });
     s.click(0, machine);
     s.run_until("ticket #1 is in hand", |s| {
         s.get::<Inventory>(mob)
@@ -190,6 +199,10 @@ fn a_ticket_is_taken_served_and_dispersed() {
     let ticket = s.tickets()[0];
     let m = s.get::<TicketMachine>(machine).clone();
     assert_eq!((m.current, m.current_number), (Some(ticket), 1));
+    assert_eq!(maptext(&s, ticket), Some(("1".into(), [7, 10])));
+    s.run_until("the machine shows 1", |s| {
+        maptext(&*s, machine) == Some(("1".into(), [9, 10]))
+    });
 
     serve_next(s.server.world_mut(), None);
     assert!(s.tickets().is_empty(), "the served ticket disperses");

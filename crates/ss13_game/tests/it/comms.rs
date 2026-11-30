@@ -415,6 +415,15 @@ fn captain_functions_status_displays_emag_and_messages() {
         s.display().showing == DisplayState::Message("ЭВАКУАЦИЯ".into(), String::new())
     });
     assert!(s.display_overlays().is_empty());
+    let display = s.find::<EvacDisplay>(DISPLAY);
+    assert_eq!(
+        s.get::<Appearance>(display)
+            .maptext
+            .as_ref()
+            .map(|m| m.text.as_str()),
+        Some("ЭВАКУАЦИЯ\n"),
+        "the lines are drawn as maptext"
+    );
     s.run_until("the window remembers the lines", |s| {
         s.data().upper_text == "ЭВАКУАЦИЯ"
     });
@@ -423,6 +432,11 @@ fn captain_functions_status_displays_emag_and_messages() {
         s.display_overlays()
             .contains(&state_id("sd.dmi", "biohazard"))
     });
+    assert_eq!(
+        s.get::<Appearance>(display).maptext,
+        None,
+        "a picture clears the text"
+    );
     s.act("setStatusPicture", &[("picture", "currentalert")]);
     s.run_until("the current alert", |s| {
         s.display().showing == DisplayState::Picture("greenalert".into())
