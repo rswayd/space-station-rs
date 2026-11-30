@@ -126,6 +126,8 @@ pub enum AlertCategory {
     NotEnoughOxygen,
     /// `ALERT_NOT_ENOUGH_PLASMA` (plasmaman lungs).
     NotEnoughPlasma,
+    /// `ALERT_NOT_ENOUGH_WATER` (fish lungs).
+    NotEnoughWater,
     TooMuchCo2,
     TooMuchPlasma,
     TooMuchN2o,
@@ -323,6 +325,11 @@ impl Alert {
                 "Удушье (Нехватка плазмы)",
                 "Недостаток плазмы. Используйте средства защиты дыхания или найдите источник \
                  плазмы.",
+            ),
+            "not_enough_water" => (
+                "Обезвоживание (Нехватка H2O)",
+                "Вам не хватает воды! Окунитесь в воду (например, примите душ) или найдите место \
+                 с водяным паром.",
             ),
             "not_enough_co2" => (
                 "Удушье (Нехватка CO2)",
@@ -660,6 +667,12 @@ pub struct BodyLife {
     pub safe_oxygen_min: f64,
     pub safe_plasma_min: f64,
     pub safe_plasma_max: f64,
+    /// Fish lungs' `safe_water_level` (0: no `breathe_water` reaction).
+    pub safe_water_min: f64,
+    /// `/obj/item/organ/lungs/fish/amphibious`: oxygen is breathed only when the water fails.
+    pub amphibious: bool,
+    /// `TRAIT_IS_WET` (`crate::fire::WetStacks`): fish lungs need no water vapor.
+    pub wet: bool,
 }
 
 impl Default for BodyLife {
@@ -681,14 +694,17 @@ impl Default for BodyLife {
             safe_oxygen_min: SAFE_OXYGEN_MIN,
             safe_plasma_min: 0.0,
             safe_plasma_max: SAFE_PLASMA_MAX,
+            safe_water_min: 0.0,
+            amphibious: false,
+            wet: false,
         }
     }
 }
 
 impl BodyLife {
     /// The species of `mob` and its lungs' type (`/obj/item/organ/lungs/plasmaman` breathes
-    /// plasma, `slime` is not hurt by it).
-    // shortcut: the other lungs subtypes (lavaland, ethereal, fish, ...) breathe as human lungs.
+    /// plasma, `slime` is not hurt by it, `fish` breathes water vapor).
+    // shortcut: the other lungs subtypes (lavaland, ethereal, ...) breathe as human lungs.
     pub fn of(world: &World, mob: Entity) -> Self {
         use crate::species::{Trait, def_of, has_trait};
         let def = def_of(world, mob);
@@ -701,6 +717,10 @@ impl BodyLife {
                 (0.0, 4.0, 0.0)
             } else if is_under(lungs, "/obj/item/organ/lungs/slime") {
                 (SAFE_OXYGEN_MIN, 0.0, 0.0)
+            } else if is_under(lungs, "/obj/item/organ/lungs/fish")
+                && !is_under(lungs, "/obj/item/organ/lungs/fish/amphibious")
+            {
+                (0.0, 0.0, SAFE_PLASMA_MAX)
             } else {
                 (SAFE_OXYGEN_MIN, 0.0, SAFE_PLASMA_MAX)
             };
@@ -722,6 +742,15 @@ impl BodyLife {
             safe_oxygen_min,
             safe_plasma_min,
             safe_plasma_max,
+            safe_water_min: if is_under(lungs, "/obj/item/organ/lungs/fish") {
+                SAFE_OXYGEN_MIN
+            } else {
+                0.0
+            },
+            amphibious: is_under(lungs, "/obj/item/organ/lungs/fish/amphibious"),
+            wet: world
+                .get::<crate::fire::WetStacks>(mob)
+                .is_some_and(|w| w.stacks > 0.0),
         }
     }
 }
@@ -820,7 +849,19 @@ impl Respiration {
         let mut out = GasMixture::vacuum();
         out.temperature = temperature;
 
-        if self.body.safe_oxygen_min > 0.0 {
+        // Fish lungs add `breathe_water` before amphibious lungs add `breathe_oxygen`.
+        let mut breathe_oxygen = self.body.safe_oxygen_min > 0.0;
+        if self.body.safe_water_min > 0.0 {
+            let water = gas(GasId::WATER_VAPOR);
+            let low = self.breathe_water(breath, &mut out, pp[water], last[water], ctx);
+            if self.body.amphibious && !low {
+                breathe_oxygen = false;
+                if self.failed_last_breath {
+                    ctx.alerts.clear(AlertCategory::NotEnoughOxygen);
+                }
+            }
+        }
+        if breathe_oxygen {
             self.breathe_oxygen(breath, &mut out, pp[o2], last[o2], ctx);
         }
         let plasma = gas(GasId::PLASMA);
@@ -1127,6 +1168,44 @@ impl Respiration {
         if ctx.stat == Stat::Conscious && ctx.health.oxy > 0.0 {
             ctx.damage(DamageType::Oxy, -5.0);
         }
+    }
+
+    /// Fish lungs `breathe_water`: water vapor becomes CO2 unless the mob is wet; `true` when
+    /// there was too little of it (`on_low_water`; amphibious lungs then breathe oxygen).
+    fn breathe_water(
+        &mut self,
+        breath: &mut GasMixture,
+        out: &mut GasMixture,
+        water_pp: f64,
+        old_water_pp: f64,
+        ctx: &mut LifeCtx,
+    ) -> bool {
+        let water = gas(GasId::WATER_VAPOR);
+        let safe_min = self.body.safe_water_min;
+        let need_to_breathe = !self.body.no_breathless_damage && !self.body.wet;
+        if water_pp < safe_min && need_to_breathe {
+            if !self.body.amphibious {
+                ctx.alerts
+                    .throw(AlertCategory::NotEnoughWater, "not_enough_water", 0);
+                let breathed =
+                    self.handle_suffocation(water_pp, safe_min, breath.moles[water], ctx);
+                if water_pp > 0.0 {
+                    exchange(breath, out, GasId::WATER_VAPOR, GasId::CO2, breathed);
+                }
+            }
+            return true;
+        }
+        if old_water_pp < safe_min || self.failed_last_breath {
+            self.failed_last_breath = false;
+            ctx.alerts.clear(AlertCategory::NotEnoughWater);
+        }
+        if need_to_breathe {
+            exchange(breath, out, GasId::WATER_VAPOR, GasId::CO2, f64::INFINITY);
+        }
+        if ctx.health.health() >= crate::health::HEALTH_THRESHOLD_CRIT && ctx.health.oxy > 0.0 {
+            ctx.damage(DamageType::Oxy, -5.0);
+        }
+        false
     }
 
     /// `SUFFOCATION_OXYLOSS_CRIT_MODIFIER`, 0 with `TRAIT_NOCRITDAMAGE`.
@@ -2106,6 +2185,7 @@ fn live(world: &mut World, mob: Entity, fired: u64, now: f64) {
         for category in [
             AlertCategory::NotEnoughOxygen,
             AlertCategory::NotEnoughPlasma,
+            AlertCategory::NotEnoughWater,
             AlertCategory::TooMuchCo2,
             AlertCategory::TooMuchPlasma,
             AlertCategory::TooMuchN2o,
@@ -2399,6 +2479,55 @@ mod tests {
         resp.check_breath(None, &mut body.ctx(Stat::Conscious));
         assert_eq!(body.health.oxy, 0.0);
         assert!(body.alerts.get(AlertCategory::NotEnoughOxygen).is_none());
+    }
+
+    #[test]
+    fn fish_lungs_breathe_water_vapor() {
+        let fish = BodyLife {
+            safe_oxygen_min: 0.0,
+            safe_water_min: SAFE_OXYGEN_MIN,
+            ..BodyLife::default()
+        };
+        // Station air has no water vapor: the gills suffocate, the oxygen is left alone.
+        let mut body = Body::new();
+        let mut resp = Respiration {
+            body: fish,
+            ..Respiration::default()
+        };
+        let mut air = breath_of(&[(GasId::O2, 21.0)]);
+        let o2 = air.get(GasId::O2);
+        assert!(!resp.check_breath(Some(&mut air), &mut body.ctx(Stat::Conscious)));
+        assert!(body.alerts.get(AlertCategory::NotEnoughWater).is_some());
+        assert!(body.health.oxy > 0.0);
+        assert_eq!(air.get(GasId::O2), o2);
+        // Enough vapor: it becomes CO2, the alert clears and oxyloss heals 5.
+        let mut vapor = breath_of(&[(GasId::WATER_VAPOR, 20.0)]);
+        body.health.adjust(DamageType::Oxy, 10.0);
+        let oxy = body.health.oxy;
+        assert!(resp.check_breath(Some(&mut vapor), &mut body.ctx(Stat::Conscious)));
+        assert!(body.alerts.get(AlertCategory::NotEnoughWater).is_none());
+        assert_eq!(vapor.get(GasId::WATER_VAPOR), 0.0);
+        assert!(vapor.get(GasId::CO2) > 0.0);
+        assert!((body.health.oxy - (oxy - 5.0)).abs() < 1e-5);
+        // Wet: no vapor needed.
+        resp.body.wet = true;
+        let mut dry = breath_of(&[(GasId::O2, 21.0)]);
+        assert!(resp.check_breath(Some(&mut dry), &mut body.ctx(Stat::Conscious)));
+        assert!(body.alerts.get(AlertCategory::NotEnoughWater).is_none());
+        // Amphibious lungs fall back to oxygen without the water alert.
+        let mut body = Body::new();
+        let mut resp = Respiration {
+            body: BodyLife {
+                amphibious: true,
+                safe_water_min: SAFE_OXYGEN_MIN,
+                ..BodyLife::default()
+            },
+            ..Respiration::default()
+        };
+        let mut air = breath_of(&[(GasId::O2, 21.0)]);
+        assert!(resp.check_breath(Some(&mut air), &mut body.ctx(Stat::Conscious)));
+        assert!(body.alerts.get(AlertCategory::NotEnoughWater).is_none());
+        assert!(air.get(GasId::O2) < o2);
     }
 
     #[test]

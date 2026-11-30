@@ -47,7 +47,7 @@
 Психотический мордобой (случайные эффекты, от наркотиков), грибной удар (гриболюди), укус паука, искусство джунглей.
 
 - **Код:** [`/datum/martial_art/psychotic_brawling`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/martial/psychotic_brawl.dm#L1), [`/datum/martial_art/mushpunch`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/martial/mushpunch.dm#L1), [`/datum/martial_art/spiders_bite`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/martial/spiders_bite.dm#L1), [`/datum/martial_art/jungle_arts`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/martial/junglearts.dm#L1)
-- **Статус в ss13-rs:** ❌ нет
+- **Статус в ss13-rs:** ❌ нет; сюда же из ../mobs/species-list.md «Гриболюди»: гриболюди получают грибной удар при получении вида (`/datum/species/mush/on_species_gain`, `locked_to_use`) и теряют при потере
 
 ### Корпоративное дзюдо (BandaStation)
 Стиль форка для СБ: даётся поясом дзюдо, нелетальные броски, захваты и «сбить с толку».
