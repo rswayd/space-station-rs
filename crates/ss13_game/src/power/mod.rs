@@ -51,11 +51,11 @@ use ss13_mapload::fidelity::{IconIndex, is_under};
 use ss13_mapload::light::{DmLight, MINIMUM_USEFUL_LIGHT_RANGE, source};
 use ss13_mapload::power::{
     APC_HELPER_AWAY_GENERAL_ACCESS, APC_HELPER_CELL_5K, APC_HELPER_CELL_10K,
-    APC_HELPER_FULL_CHARGE, APC_HELPER_NO_CHARGE, APC_HELPER_ROOT, APC_HELPER_SYNDICATE_ACCESS,
-    APC_HELPER_UNLOCKED, APC_ROOT, CABLE_ROOT, LIGHT_ROOT, LIGHTS_OFF_HELPER, MACHINE_ROOT,
-    RTG_ROOT, SMES_ROOT, TERMINAL_ROOT,
+    APC_HELPER_CUT_AI_WIRE, APC_HELPER_FULL_CHARGE, APC_HELPER_NO_CHARGE, APC_HELPER_ROOT,
+    APC_HELPER_SYNDICATE_ACCESS, APC_HELPER_UNLOCKED, APC_ROOT, CABLE_ROOT, LIGHT_ROOT,
+    LIGHTS_OFF_HELPER, MACHINE_ROOT, RTG_ROOT, SMES_ROOT, TERMINAL_ROOT,
 };
-use ss13_mapload::{Area, Areas, DmAtom, DmPower};
+use ss13_mapload::{Area, Areas, DmAtom, DmName, DmPower};
 use ss13_shared::appearance::Overlay;
 use ss13_shared::{Appearance, Dir, IconStateId, LightSource, Optics, TilePos};
 use ss13_world::{MapInit, Mapped};
@@ -68,6 +68,14 @@ pub use model::{
 
 /// tg `/obj/structure/cable/multilayer/multiz`: bridges powernets between stacked levels.
 const MULTIZ_HUB: &str = "/obj/structure/cable/multilayer/multiz";
+
+/// tg `/obj/machinery/power/apc/auto_name` (`auto_name = TRUE`).
+const APC_AUTO_NAME: &str = "/obj/machinery/power/apc/auto_name";
+
+/// On a mapped APC whose `cut_AI_wire` helper is applied once its wires exist
+/// (`crate::wires`, `MapInitLate`).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct MapCutAiWire;
 
 /// tg `SSmachines.wait`: machines and power process every 2 seconds.
 pub const MACHINE_TICK_SECS: f64 = 2.0;
@@ -126,6 +134,8 @@ pub struct LightFixture {
     pub brightness: f32,
     /// Emergency cell charge; `None`: no cell (`no_low_power`, `start_with_cell = FALSE`).
     pub emergency: Option<f64>,
+    /// tg `no_low_power` set by its APC's emergency lighting switch: the cell stays unused.
+    pub no_low_power: bool,
     /// Static lighting load while on, watts (`brightness * bulb_power * power_consumption_rate`).
     pub watts: f64,
     /// `base_state` and `"[base_state]_emergency"` icon states.
@@ -159,6 +169,11 @@ pub struct LightFixture {
 }
 
 impl LightFixture {
+    /// The emergency cell charge `has_emergency_power` may use.
+    fn emergency_power(&self) -> Option<f64> {
+        self.emergency.filter(|_| !self.no_low_power)
+    }
+
     /// tg `use_emergency_power()` light: a quarter of the range, red, dimming with the cell.
     // shortcut: power is rounded to 0.05 so a draining cell changes the replicated light ~5
     // times instead of every tick; drop the rounding if the dimming needs to be smooth.
@@ -241,6 +256,8 @@ pub struct ApcLook {
 
 #[derive(Debug, Default)]
 struct ApcSprites {
+    /// `apc0` and, with the wire panel open (`UPSTATE_WIREEXP`), `apcewires`.
+    base: [Option<IconStateId>; 2],
     /// `apcox-[locked]`.
     lock: [Option<IconStateId>; 2],
     /// `apco3-[charging]`.
@@ -590,12 +607,28 @@ pub(crate) fn init_power(world: &mut World) {
         apc.chargemode = dm.chargemode;
         // `unlock()`, `give_syndicate_access()`, `give_away_general_access()`.
         for (_, _, helper, ..) in apc_helpers.iter().filter(|h| h.1 == pos) {
-            if is_under(helper, APC_HELPER_UNLOCKED) {
+            if is_under(helper, APC_HELPER_CUT_AI_WIRE) {
+                world.entity_mut(e).insert(MapCutAiWire);
+            } else if is_under(helper, APC_HELPER_UNLOCKED) {
                 apc.locked = false;
             } else if is_under(helper, APC_HELPER_SYNDICATE_ACCESS) {
                 apc.req_access = vec!["syndicate".to_owned()];
             } else if is_under(helper, APC_HELPER_AWAY_GENERAL_ACCESS) {
                 apc.req_access = vec!["away_general".to_owned()];
+            }
+        }
+        // `Initialize`: `name = "[declent_ru(NOMINATIVE)] [area.declent_ru(GENITIVE)]"`.
+        // shortcut: names are not declined (no ru_names, docs/parity/ui/translations.md).
+        if is_under(&dm.path, APC_AUTO_NAME) {
+            let area_name = world
+                .get::<DmName>(area)
+                .map(|n| crate::vending::plain_name(&n.name).to_owned())
+                .unwrap_or_default();
+            let own = world
+                .get::<DmName>(e)
+                .map(|n| crate::vending::plain_name(&n.name).to_owned());
+            if let (Some(own), Some(mut name)) = (own, world.get_mut::<DmName>(e)) {
+                name.name = format!("{own} {area_name}");
             }
         }
         grid.add_node(e, pos, layer(&dm), NodeKind::Machine);
@@ -780,6 +813,7 @@ pub(crate) fn init_power(world: &mut World) {
 fn apc_sprites(index: Option<&IconIndex>, icon: &str) -> ApcSprites {
     let get = |state: String| index.and_then(|i| i.get(icon, &state));
     ApcSprites {
+        base: [get("apc0".to_owned()), get("apcewires".to_owned())],
         lock: std::array::from_fn(|i| get(format!("apcox-{i}"))),
         charging: std::array::from_fn(|i| get(format!("apco3-{i}"))),
         channels: std::array::from_fn(|c| std::array::from_fn(|i| get(format!("apco{c}-{i}")))),
@@ -1151,7 +1185,7 @@ fn apply_area_power(
                 continue;
             };
             let mode = if light.on_light.is_some() {
-                model::light_mode(&area, light.emergency, MACHINE_TICK_SECS)
+                model::light_mode(&area, light.emergency_power(), MACHINE_TICK_SECS)
             } else {
                 LightMode::Off
             };
@@ -1361,33 +1395,45 @@ pub fn burn_out_light(world: &mut World, light: Entity) -> bool {
     lighting::burn_out(world, light)
 }
 
-/// tg APC `update_overlays()` and its charging-coloured light, when the overlay key changes.
+/// tg APC `update_icon_state()`, `update_overlays()` and its charging-coloured light, when
+/// the look key changes. An open wire panel (`update_state`) shows `apcewires`, no status
+/// lights and no light.
+// shortcut: no cover (`UPSTATE_OPENED*`), `BROKEN` or `MAINT` states; add them with the cover.
 fn update_apc_looks(
     mut apcs: Query<
         (
             Entity,
             &Apc,
             &mut ApcLook,
+            Option<&crate::construction::PanelOpen>,
             Option<&mut Appearance>,
             Option<&mut Optics>,
         ),
-        Changed<Apc>,
+        Or<(Changed<Apc>, Changed<crate::construction::PanelOpen>)>,
     >,
     mut commands: Commands,
 ) {
-    for (e, apc, mut look, appearance, optics) in &mut apcs {
-        let key = apc.look_key();
+    for (e, apc, mut look, panel, appearance, optics) in &mut apcs {
+        let panel_open = panel.is_some_and(|p| p.0);
+        let key = apc.look_key() | u16::from(panel_open) << 10;
         if look.key == Some(key) {
             continue;
         }
         look.key = Some(key);
         let s = &look.sprites;
         if let Some(mut appearance) = appearance {
+            if let Some(state) = s.base[usize::from(panel_open)]
+                && appearance.icon_state != state
+            {
+                appearance.icon_state = state;
+            }
             let mut states = vec![
                 s.lock[usize::from(apc.locked)],
                 s.charging[usize::from(apc.charging.min(2))],
             ];
-            if apc.operating {
+            if panel_open {
+                states.clear();
+            } else if apc.operating {
                 states.extend(
                     [Channel::Equip, Channel::Light, Channel::Environ]
                         .map(|c| s.channels[c as usize][usize::from(apc.channels[c as usize])]),
@@ -1414,7 +1460,11 @@ fn update_apc_looks(
             light_on: true,
             ..look.light.clone()
         };
-        let light = source(&look.path, &light, look.dir, look.pixel);
+        let light = if panel_open {
+            None
+        } else {
+            source(&look.path, &light, look.dir, look.pixel)
+        };
         match optics {
             Some(mut optics) => {
                 if optics.light != light {
@@ -1454,6 +1504,7 @@ mod nightshift_tests {
             on_light: Some(source(8.0, 1.0)),
             brightness: 8.0,
             emergency: None,
+            no_low_power: false,
             watts: 0.0,
             states: [None, None],
             fire_light: Some(source(9.0, 0.5)),
@@ -1525,6 +1576,7 @@ mod nightshift_tests {
             on_light: Some(source(8.0, 1.0)),
             brightness: 8.0,
             emergency: None,
+            no_low_power: false,
             watts: 0.0,
             states: [None, None],
             fire_light: None,

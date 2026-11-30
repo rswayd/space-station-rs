@@ -90,6 +90,11 @@ pub(crate) const TYPES: &str = r##"{
         "cell_type": {"path": "/obj/item/stock_parts/power_store/battery/upgraded"},
         "start_charge": 90, "lighting": 3, "equipment": 3, "environ": 3, "operating": 1,
         "chargemode": 1, "areastring": null } },
+    "/obj/machinery/power/apc/auto_name": { "parent": "/obj/machinery/power/apc",
+        "declared_vars": { "name": "ЛКП" } },
+    "/obj/effect/mapping_helpers": { "parent": "/obj/effect" },
+    "/obj/effect/mapping_helpers/apc": { "parent": "/obj/effect/mapping_helpers" },
+    "/obj/effect/mapping_helpers/apc/cut_AI_wire": { "parent": "/obj/effect/mapping_helpers/apc" },
     "/obj/machinery/power/smes": { "parent": "/obj/machinery/power", "declared_vars": {
         "icon": { "resource": "smes.dmi" }, "icon_state": "smes", "density": 1,
         "circuit": {"path": "/obj/item/circuitboard/machine/smes"}, "charge": 0,
@@ -120,7 +125,8 @@ pub(crate) const TYPES: &str = r##"{
         "static_lighting": 1 } },
     "/area/space": { "parent": "/area", "declared_vars": { "always_unpowered": 1,
         "power_equip": 0, "power_light": 0, "power_environ": 0 } },
-    "/area/station": { "parent": "/area" }
+    "/area/station": { "parent": "/area" },
+    "/area/station/bridge": { "parent": "/area/station", "declared_vars": { "name": "мостика" } }
   },
   "element_calls": { "/datum/element/undertile": [
     { "type": "/obj/machinery/power/terminal", "proc": "Initialize", "call": "AddElement", "line": "" },
@@ -214,6 +220,7 @@ fn states() -> Vec<(String, String)> {
     for c in 0..3 {
         states.extend((0..4).map(|i| apc(format!("apco{c}-{i}"))));
     }
+    states.push(apc("apcewires".to_owned()));
     states
 }
 
@@ -238,6 +245,8 @@ fn fixture_assets_with(test: &str, map: &str) -> PathBuf {
         "/obj/machinery/door/airlock",
         "/obj/machinery/light",
         "/obj/machinery/power/apc",
+        "/obj/machinery/power/apc/auto_name",
+        "/obj/effect/mapping_helpers/apc/cut_AI_wire",
         "/obj/machinery/power/smes/engineering",
         "/obj/machinery/power/terminal",
         "/obj/machinery/power/rtg",
@@ -955,4 +964,138 @@ fn grid_check_and_electrical_storm() {
     s.run_until("the client sees both fixtures dark", |s| {
         s.client_light(light) == Some(None) && s.client_light(bare) == Some(None)
     });
+}
+
+/// tg `ui_act("emergency_lighting")` and `overload_lighting()` (the window's silicon-only
+/// "Перегрузка"): the switch sets `no_low_power` on the area's lights, so a powerless fixture
+/// goes dark instead of red; the overload pays 20 kJ from the cell and breaks every tube.
+#[test]
+fn apc_emergency_lighting_switch_and_overload() {
+    use ss13_game::power::apc_ui::{overload_lighting, toggle_emergency_lights};
+    use ss13_game::power::lighting::LightStatus;
+    let assets = fixture_assets("apc_overload");
+    let mut s = Session::start(MapLoadPlugin {
+        source: assets.clone(),
+        maps: vec!["map.dmm".into()],
+        assets,
+    });
+    let apc = s.find::<Apc>(APC);
+    let (light, bare) = (
+        s.find::<LightFixture>(LIGHT),
+        s.find::<LightFixture>(BARE_LIGHT),
+    );
+    let area = s.get::<Apc>(apc).area;
+    s.run_until("the lights are on", |s| {
+        s.get::<LightFixture>(light).mode == LightMode::On
+    });
+
+    {
+        let mut a = s.apc_mut(apc);
+        a.cell.as_mut().unwrap().charge = 0.0;
+        a.chargemode = false;
+    }
+    s.run_until("the area loses power", |s| {
+        s.get::<AreaPower>(area).power == [false; 3]
+    });
+    assert_eq!(s.get::<LightFixture>(light).mode, LightMode::Emergency);
+    toggle_emergency_lights(s.server.world_mut(), apc);
+    assert!(s.get::<Apc>(apc).emergency_lights);
+    assert!(s.get::<LightFixture>(light).no_low_power);
+    assert_eq!(s.get::<LightFixture>(light).mode, LightMode::Off);
+    s.hold(3.0, "no emergency light while switched off", |s| {
+        s.get::<LightFixture>(light).mode == LightMode::Off
+    });
+    toggle_emergency_lights(s.server.world_mut(), apc);
+    assert!(!s.get::<LightFixture>(light).no_low_power);
+    assert_eq!(s.get::<LightFixture>(light).mode, LightMode::Emergency);
+
+    // No charge to pay: nothing breaks.
+    overload_lighting(s.server.world_mut(), apc);
+    assert_eq!(s.get::<LightFixture>(light).status, LightStatus::Ok);
+    {
+        let mut a = s.apc_mut(apc);
+        let cell = a.cell.as_mut().unwrap();
+        cell.charge = cell.maxcharge;
+        a.chargemode = true;
+    }
+    s.run_until("the lights are back on", |s| {
+        s.get::<LightFixture>(light).mode == LightMode::On
+    });
+    // Not operating (the breaker off): refused.
+    s.apc_mut(apc).operating = false;
+    overload_lighting(s.server.world_mut(), apc);
+    assert_eq!(s.get::<LightFixture>(light).status, LightStatus::Ok);
+    s.apc_mut(apc).operating = true;
+    let before = s.get::<Apc>(apc).cell.unwrap().charge;
+    overload_lighting(s.server.world_mut(), apc);
+    assert_eq!(before - s.get::<Apc>(apc).cell.unwrap().charge, 20_000.0);
+    for e in [light, bare] {
+        assert_eq!(s.get::<LightFixture>(e).status, LightStatus::Broken);
+        assert!(s.get::<LightFixture>(e).on_light.is_none());
+    }
+
+    // tg `UPSTATE_WIREEXP`: the open wire panel's sprite, no status lights, no light.
+    s.server
+        .world_mut()
+        .entity_mut(apc)
+        .insert(ss13_game::construction::PanelOpen(true));
+    s.run_until("the open panel shows the wires", |s| {
+        let look = s.get::<Appearance>(apc);
+        look.icon_state == state_id("apc.dmi", "apcewires")
+            && look.overlays.is_empty()
+            && s.get::<Optics>(apc).light.is_none()
+    });
+    s.server
+        .world_mut()
+        .entity_mut(apc)
+        .insert(ss13_game::construction::PanelOpen(false));
+    s.run_until("the shut panel shows the status lights", |s| {
+        let look = s.get::<Appearance>(apc);
+        look.icon_state == state_id("apc.dmi", "apc0")
+            && !look.overlays.is_empty()
+            && s.get::<Optics>(apc).light.is_some()
+    });
+}
+
+/// [`MAP`]'s APC as `auto_name` in a named area, with the `cut_AI_wire` helper on its tile.
+const HELPER_MAP: &str = r##""w" = (/turf/closed/wall,/area/station/bridge)
+"f" = (/turf/open/floor,/area/station/bridge)
+"s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/station/bridge)
+"A" = (/obj/structure/cable,/obj/machinery/power/apc/auto_name{dir = 1; pixel_y = 25},/obj/effect/mapping_helpers/apc/cut_AI_wire,/turf/open/floor,/area/station/bridge)
+
+(1,1,1) = {"
+wwwwww
+wfAffw
+wfsffw
+wwwwww
+"}
+"##;
+
+/// tg `/obj/effect/mapping_helpers/apc/cut_AI_wire` (`wires.cut(WIRE_AI)` in `LateInitialize`)
+/// and `auto_name` (`name = "[name] [area name]"`).
+#[test]
+fn apc_mapping_helpers_cut_the_ai_wire_and_name_it() {
+    let assets = fixture_assets_with("apc_helpers", HELPER_MAP);
+    let s = Session::start(MapLoadPlugin {
+        source: assets.clone(),
+        maps: vec!["map.dmm".into()],
+        assets,
+    });
+    let world = s.server.world();
+    let mut apcs = world
+        .iter_entities()
+        .filter(|e| e.contains::<Apc>())
+        .map(|e| e.id());
+    let apc = apcs.next().expect("the APC");
+    assert!(apcs.next().is_none());
+    let wires = world
+        .get::<ss13_game::wires::Wires>(apc)
+        .expect("APC wires");
+    assert!(wires.is_cut(ss13_game::wires::WIRE_AI));
+    assert!(world.get::<Apc>(apc).unwrap().aidisabled);
+    assert!(world.get::<ss13_game::power::MapCutAiWire>(apc).is_none());
+    assert_eq!(
+        world.get::<ss13_mapload::DmName>(apc).unwrap().name,
+        "ЛКП мостика"
+    );
 }

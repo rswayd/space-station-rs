@@ -229,6 +229,7 @@ pub(crate) fn new_fixture(
         on_light: template.filter(|_| status == LightStatus::Ok),
         brightness: light.brightness,
         emergency,
+        no_low_power: false,
         watts: f64::from(light.brightness * light.bulb_power * dm.power_consumption_rate as f32)
             .ceil(),
         states: [state(""), state("_emergency")],
@@ -317,7 +318,11 @@ pub fn update(world: &mut World, light: Entity) {
         return;
     };
     let mode = if fixture.on_light.is_some() {
-        super::model::light_mode(&area_power, fixture.emergency, super::MACHINE_TICK_SECS)
+        super::model::light_mode(
+            &area_power,
+            fixture.emergency_power(),
+            super::MACHINE_TICK_SECS,
+        )
     } else {
         LightMode::Off
     };
@@ -337,13 +342,19 @@ pub fn update(world: &mut World, light: Entity) {
 /// tg `break_light_tube(skip_sound_and_sparks)`: glass sound if the bulb was whole, sparks if
 /// it was lit. False when there was nothing to break.
 pub fn break_tube(world: &mut World, light: Entity, quiet: bool) -> bool {
+    break_tube_lit(world, light, quiet, false)
+}
+
+/// [`break_tube`] after `on = TRUE` when `force_on` (the APC's `break_lights()`): it sparks
+/// whatever its mode was.
+pub fn break_tube_lit(world: &mut World, light: Entity, quiet: bool, force_on: bool) -> bool {
     let Some(fixture) = world.get::<LightFixture>(light) else {
         return false;
     };
     if matches!(fixture.status, LightStatus::Empty | LightStatus::Broken) {
         return false;
     }
-    let on = fixture.mode == LightMode::On;
+    let on = force_on || fixture.mode == LightMode::On;
     set_status(world, light, LightStatus::Broken, None);
     if !quiet && let Some(&pos) = world.get::<TilePos>(light) {
         // Whole or burnt (`was_ok`, the only bulbs that get here): the glass sound.

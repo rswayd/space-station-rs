@@ -610,17 +610,22 @@ pub(crate) fn closet(world: &mut World, mob: Entity, target: Entity) -> bool {
     true
 }
 
-/// `/obj/machinery/power/apc/emag_act`: with the panel shut, the interface unlocks for good.
-// shortcut: the cover is never open (not ported), no `malfhack`, `BROKEN` or `MAINT` APCs.
+/// `/obj/machinery/power/apc/emag_act`: with the panel shut, the interface unlocks for good;
+/// an APC a malfunctioning AI hacked ignores it.
+// shortcut: the cover is never open (not ported), no `BROKEN` or `MAINT` APCs.
 fn apc(world: &mut World, mob: Entity, target: Entity) -> bool {
-    if world.get::<Apc>(target).is_none_or(|a| a.emagged) {
+    if world.get::<Apc>(target).is_none_or(|a| a.emagged)
+        || world
+            .get::<crate::silicon::malf::MalfHacked>(target)
+            .is_some()
+    {
         return false;
     }
     if world
         .get::<crate::construction::PanelOpen>(target)
         .is_some_and(|p| p.0)
     {
-        tell_mob(world, mob, Span::Warning, "сначала закройте панель!");
+        crate::balloon::balloon_alert(world, mob, target, "сначала закройте панель!");
         return false;
     }
     crate::animation::flick(world, target, "apc-spark");
@@ -629,7 +634,7 @@ fn apc(world: &mut World, mob: Entity, target: Entity) -> bool {
         a.emagged = true;
         a.locked = false;
     }
-    tell_mob(world, mob, Span::Notice, "интерфейс повреждён");
+    crate::balloon::balloon_alert(world, mob, target, "интерфейс повреждён");
     true
 }
 

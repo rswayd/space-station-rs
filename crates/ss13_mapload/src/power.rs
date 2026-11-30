@@ -34,9 +34,10 @@ pub const APC_HELPER_UNLOCKED: &str = "/obj/effect/mapping_helpers/apc/unlocked"
 pub const APC_HELPER_SYNDICATE_ACCESS: &str = "/obj/effect/mapping_helpers/apc/syndicate_access";
 pub const APC_HELPER_AWAY_GENERAL_ACCESS: &str =
     "/obj/effect/mapping_helpers/apc/away_general_access";
+/// `target.wires.cut(WIRE_AI)` in the helpers' `LateInitialize`.
+pub const APC_HELPER_CUT_AI_WIRE: &str = "/obj/effect/mapping_helpers/apc/cut_AI_wire";
 /// Turns the lights of its area off with the light switch (`area.lightswitch = FALSE`).
 pub const LIGHTS_OFF_HELPER: &str = "/obj/effect/mapping_helpers/turn_off_lights_with_lightswitch";
-// shortcut: no `cut_AI_wire` APC helper (it cuts a wire at map load); add it with map-time wires.
 
 /// The cells `install_cell_5k()` / `install_cell_10k()` create (`apc_main.dm`).
 const HELPER_CELLS: [(&str, &str); 2] = [

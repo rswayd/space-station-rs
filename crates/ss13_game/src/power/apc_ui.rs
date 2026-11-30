@@ -10,9 +10,8 @@
 // An ID (or a PDA with one) on the APC, or a human's empty-hand right click, is tg `togglelock`
 // ([`toggle_lock`]).
 // shortcut: no APC cover state (`opened`), `BROKEN|MAINT` or remote control
-// console, so `togglelock` skips those refusals; "overload" (silicons) does nothing; the cover bolts and emergency-lighting
-// switches are kept and shown but do not change the cover or the lights' backup cells yet
-// (night shift dims the area's lights, `super::set_nightshift`).
+// console, so `togglelock` skips those refusals and the cover bolts switch is kept and shown
+// but locks no cover yet (night shift dims the area's lights, `super::set_nightshift`).
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
@@ -22,11 +21,14 @@ use ss13_tgui::UiInterface;
 use ss13_tgui::interfaces::apc::{ApcData, ApcUi, PowerChannel};
 use ss13_tgui::server::{AppTguiExt, OpenUi, ServerUi, UiActed, UiParams, UiReject, UiSystems};
 
-use super::MACHINE_TICK_SECS;
 use super::model::{Apc, CHANNEL_AUTO_OFF, CHANNEL_OFF, Channel, NOT_CHARGING};
+use super::{AreaMembers, LightFixture, MACHINE_TICK_SECS};
 use crate::silicon::interact::{SiliconUsers, has_silicon_access};
 
 pub struct ApcWindow;
+
+/// `overload_lighting()`: `cell.use(0.02 * STANDARD_BATTERY_CHARGE)`, joules.
+const OVERLOAD_ENERGY: f64 = 0.02 * crate::inducer::STANDARD_BATTERY_CHARGE;
 
 impl UiInterface for ApcWindow {
     const NAME: &'static str = ApcUi::NAME;
@@ -347,6 +349,7 @@ pub fn apply_act(world: &mut World, client: Entity, actor: Entity, apc: Entity, 
             let value = setsubsystem(world.get::<Apc>(apc).expect("checked"), val);
             crate::wires::apc_channel(world, apc, ch, |_| value);
         }
+        ApcAct::Overload if silicon => overload_lighting(world, apc),
         ApcAct::Overload => {}
         ApcAct::Reboot => {
             if let Some(mut a) = world.get_mut::<Apc>(apc) {
@@ -355,15 +358,56 @@ pub fn apply_act(world: &mut World, client: Entity, actor: Entity, apc: Entity, 
             }
             crate::wires::apc_update(world, apc);
         }
-        ApcAct::EmergencyLighting => {
-            if let Some(mut a) = world.get_mut::<Apc>(apc) {
-                a.emergency_lights = !a.emergency_lights;
-            }
-        }
+        ApcAct::EmergencyLighting => toggle_emergency_lights(world, apc),
         ApcAct::Hack if silicon => crate::silicon::malf::start_hack(world, client, actor, apc),
         ApcAct::Occupy if silicon => crate::silicon::malf::occupy(world, client, actor, apc),
         ApcAct::Deoccupy if silicon => crate::silicon::malf::deoccupy(world, client, actor, apc),
         ApcAct::Hack | ApcAct::Occupy | ApcAct::Deoccupy => {}
+    }
+}
+
+/// The lights of the APC's area (tg `get_lights()`).
+fn area_lights(world: &World, area: Entity) -> Vec<Entity> {
+    world
+        .get::<AreaMembers>(area)
+        .map(|m| m.lights.clone())
+        .unwrap_or_default()
+}
+
+/// `ui_act("emergency_lighting")`: every area light's `no_low_power` follows the switch. A
+/// fixture built with `no_low_power` has no emergency cell here, so the flag is moot on it.
+pub fn toggle_emergency_lights(world: &mut World, apc: Entity) {
+    let Some(mut a) = world.get_mut::<Apc>(apc) else {
+        return;
+    };
+    a.emergency_lights = !a.emergency_lights;
+    let (off, area) = (a.emergency_lights, a.area);
+    for light in area_lights(world, area) {
+        if let Some(mut fixture) = world.get_mut::<LightFixture>(light) {
+            fixture.no_low_power = off;
+        }
+        super::lighting::update(world, light);
+    }
+}
+
+/// tg `overload_lighting()` and `break_lights()`: with the APC operating and not shorted, a
+/// cell holding the charge pays it and every light of the area breaks, sparking.
+pub fn overload_lighting(world: &mut World, apc: Entity) {
+    let Some(mut a) = world.get_mut::<Apc>(apc) else {
+        return;
+    };
+    if !a.operating || a.shorted {
+        return;
+    }
+    let area = a.area;
+    if a.cell
+        .as_mut()
+        .is_none_or(|c| c.take(OVERLOAD_ENERGY, false) <= 0.0)
+    {
+        return;
+    }
+    for light in area_lights(world, area) {
+        super::lighting::break_tube_lit(world, light, false, true);
     }
 }
 

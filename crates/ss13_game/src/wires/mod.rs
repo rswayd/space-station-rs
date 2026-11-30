@@ -459,4 +459,10 @@ fn init_wires(world: &mut World) {
     world.insert_batch(new);
     world.insert_batch(vendors.into_iter().map(|e| (e, VendorHack::default())));
     world.insert_resource(colors);
+    // The `cut_AI_wire` APC helper (`LateInitialize`: `target.wires.cut(WIRE_AI)`).
+    let mut marked = world.query_filtered::<Entity, With<crate::power::MapCutAiWire>>();
+    for e in marked.iter(world).collect::<Vec<_>>() {
+        world.entity_mut(e).remove::<crate::power::MapCutAiWire>();
+        cut(world, e, WIRE_AI, None);
+    }
 }
