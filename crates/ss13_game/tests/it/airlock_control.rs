@@ -358,7 +358,9 @@ fn a_delayed_unrestricted_side_opens_after_the_latch() {
     try_activate(world, door, user, false);
     assert!(world.get::<DoAfter>(user).is_some(), "holding the latch");
     assert!(world.get::<LatchHold>(user).is_some());
-    *app.world_mut().get_mut::<TilePos>(user).unwrap() = TilePos::new(7, 2, 1);
+    app.world_mut()
+        .entity_mut(user)
+        .insert(TilePos::new(7, 2, 1));
     run(&mut app, 0.2);
     let world = app.world_mut();
     assert!(world.get::<DoAfter>(user).is_none());
@@ -366,7 +368,7 @@ fn a_delayed_unrestricted_side_opens_after_the_latch() {
     assert!(world.get::<Door>(door).unwrap().denied());
     assert_eq!(state(world, door), DoorState::Closed);
 
-    *world.get_mut::<TilePos>(user).unwrap() = west;
+    world.entity_mut(user).insert(west);
     run(&mut app, 1.0);
     let world = app.world_mut();
     try_activate(world, door, user, false);
