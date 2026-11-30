@@ -16,9 +16,10 @@ use ss13_game::id_access::CardAccess;
 use ss13_game::inventory::{IdCard, Inventory, get_id};
 use ss13_game::jobs::fallback_jobs;
 use ss13_game::modpc::pda::ModularComputer;
+use ss13_game::modpc::station_ui::{JOB_PRIORITY, JobManagerData, StationScreen};
 use ss13_game::modpc::{
     CardModData, NtosData, NtosScreen, NtosUi, PC_RUNPROGRAM, PRG_ACCESS, PRG_AUTHENTICATE,
-    PRG_INSERT_ALT_ID, PRG_REMOVE_ALT_ID,
+    PRG_INSERT_ALT_ID, PRG_PRINT, PRG_REMOVE_ALT_ID,
 };
 use ss13_game::records::manifest::Manifest;
 use ss13_game::records::{
@@ -62,6 +63,7 @@ const TYPES: &str = r##"{
         "lefthand_file": { "resource": "l.dmi" }, "righthand_file": { "resource": "r.dmi" },
         "worn_icon": null, "worn_icon_state": null } },
     "/obj/item/card": { "parent": "/obj/item" },
+    "/obj/item/paper": { "parent": "/obj/item" },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "icon_state": "card_grey", "slot_flags": 256 } },
     "/obj/item/card/id/advanced": { "parent": "/obj/item/card/id" },
@@ -222,6 +224,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/machinery/door/airlock",
         ID_CONSOLE,
         RECORDS_CONSOLE,
+        "/obj/item/paper",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -691,4 +694,135 @@ impl Station {
             .map(|(_, _, p)| *p)
             .unwrap()
     }
+}
+
+impl Station {
+    fn job_screen(&self, p: usize, window: u32) -> Option<JobManagerData> {
+        match self.latest::<NtosData>(p, window)?.screen {
+            NtosScreen::Station(screen) => match *screen {
+                StationScreen::JobManager(d) => Some(d),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A sheet named `name` on the map.
+    fn paper_named(&self, name: &str) -> Option<TilePos> {
+        let world = self.server.world();
+        let mut q = world.try_query::<(&DmName, &TilePos)>()?;
+        q.iter(world).find(|(n, _)| n.name == name).map(|(_, p)| *p)
+    }
+}
+
+/// The HoP prints the access report of the assistant's card from the console's paper, then in
+/// Plexagon HR Core prioritizes the officers' job for the latejoin menu.
+#[test]
+fn id_console_prints_reports_and_prioritizes_jobs() {
+    let mut s = Station::start("id_console_print", 2);
+    let (a, h) = (0, 1);
+    let console = s.find(ID_CONSOLE);
+    let at = s.pos_of(console);
+    s.join_as(h, HOP, at.step(Dir::West));
+    s.join_as(a, ASSISTANT, at.step(Dir::East));
+
+    let hop_card = s.id_to_hand(h);
+    s.click(h, console);
+    s.run_until("the HoP's ID is in the main slot", |s| {
+        s.server
+            .world()
+            .get::<ModularComputer>(console)
+            .unwrap()
+            .stored_id
+            == Some(hop_card)
+    });
+    s.click(h, console);
+    let hop_window = s.wait_window(h, NtosUi::NAME);
+    s.act(
+        h,
+        hop_window,
+        PC_RUNPROGRAM,
+        &[("name", "plexagonidwriter")],
+    );
+    s.run_until("the ID writer runs", |s| {
+        s.card_screen(h, hop_window).is_some()
+    });
+    s.act(h, hop_window, PRG_AUTHENTICATE, &[]);
+    s.run_until("the HoP is logged in", |s| {
+        s.card_screen(h, hop_window)
+            .is_some_and(|c| c.authed_user.is_some())
+    });
+    s.click(a, console);
+    let a_window = s.wait_window(a, NtosUi::NAME);
+    let card = s.id_to_hand(a);
+    s.act(a, a_window, PRG_INSERT_ALT_ID, &[]);
+    s.run_until("the assistant's ID is in the secondary slot", |s| {
+        s.server
+            .world()
+            .get::<ModularComputer>(console)
+            .unwrap()
+            .alt_stored_id
+            == Some(card)
+    });
+
+    // The report: one sheet less in the console, the sheet on its tile.
+    let paper = s
+        .server
+        .world()
+        .get::<ModularComputer>(console)
+        .unwrap()
+        .stored_paper;
+    let owner = s
+        .server
+        .world()
+        .get::<ss13_game::outfit::IdRegistration>(card)
+        .unwrap()
+        .registered_name
+        .clone();
+    let title = format!("access report - {owner}");
+    s.act(h, hop_window, PRG_PRINT, &[]);
+    s.run_until("the report is printed", |s| s.paper_named(&title).is_some());
+    assert_eq!(s.paper_named(&title), Some(at));
+    assert_eq!(
+        s.server
+            .world()
+            .get::<ModularComputer>(console)
+            .unwrap()
+            .stored_paper,
+        paper - 1
+    );
+
+    // HR Core: the HoP's ID has `change_ids`; the officers' job gets a slot limit to prioritize.
+    s.server
+        .world_mut()
+        .resource_mut::<ss13_game::jobs::Jobs>()
+        .data
+        .jobs[OFFICER]
+        .total_positions = 5;
+    s.act(h, hop_window, PC_RUNPROGRAM, &[("name", "plexagoncore")]);
+    s.run_until("the HR app lists the officers' slots", |s| {
+        s.job_screen(h, hop_window).is_some_and(|d| {
+            d.authed
+                && d.slots
+                    .iter()
+                    .any(|j| j.title == "Security Officer" && j.total == 5)
+        })
+    });
+    s.act(
+        h,
+        hop_window,
+        JOB_PRIORITY,
+        &[("target", "Security Officer")],
+    );
+    s.run_until("the officers' job is prioritized", |s| {
+        s.job_screen(h, hop_window)
+            .is_some_and(|d| d.prioritized == ["Security Officer"])
+    });
+    assert_eq!(
+        s.server
+            .world()
+            .resource::<ss13_game::jobs::Jobs>()
+            .prioritized,
+        [OFFICER]
+    );
 }

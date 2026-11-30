@@ -23,6 +23,8 @@ pub mod ntnet;
 pub mod pda;
 #[cfg(feature = "server")]
 pub mod power;
+#[cfg(feature = "server")]
+pub mod printer;
 pub mod programs;
 #[cfg(feature = "server")]
 pub mod silicon;
@@ -527,6 +529,7 @@ pub const MINESWEEPER_CHANGE_SIZE: &str = "ChangeSize";
 pub const PRG_AUTHENTICATE: &str = "PRG_authenticate";
 pub const PRG_LOGOUT: &str = "PRG_logout";
 pub const PRG_TERMINATE: &str = "PRG_terminate";
+pub const PRG_PRINT: &str = "PRG_print";
 pub const PRG_EDIT: &str = "PRG_edit";
 pub const PRG_AGE: &str = "PRG_age";
 pub const PRG_ASSIGN: &str = "PRG_assign";

@@ -1,14 +1,16 @@
 //! Client screens of the station programs (`NtosPay`, `NtosRadar`, `NtosCyborgRemoteMonitor`,
 //! `NtosRoboControl`, `NtosRevelation`, `NtosPhysScanner`, `NtosSpectreMeter`, `NtosRobotact`,
-//! `SyndicateContractor`, `NtosFaxBond`, `NtosSupermatter`).
+//! `SyndicateContractor`, `NtosFaxBond`, `NtosSupermatter`, `NtosNetDos`, `NtosJobManager`).
 // shortcut: the radar draws the target as text (grid cell or bearing), not tgui's map with a
 // pointer image; NT Pay takes the token and the amount in one input ("TOKEN AMOUNT", sent as
 // `transfer`), since an input sends only its own text.
 
+use bevy::app::Propagate;
 use bevy::scene::{EntityScene, SceneList};
 use ss13_tgui::client::{ActOnSubmit, SetLocal, UiLocalState};
 use ss13_ui_kit::ActParams;
 use ss13_ui_kit::prelude::*;
+use ss13_ui_kit::theme::{Bold, FontPx};
 
 use super::station_ui::*;
 
@@ -164,7 +166,79 @@ pub fn screen(s: &StationScreen, local: &UiLocalState) -> Part {
         StationScreen::FaxBond(rows) => fax_bond(rows),
         StationScreen::Supermatter(d) => supermatter(d, local),
         StationScreen::Dos(d) => dos(d),
+        StationScreen::JobManager(d) => job_manager(d),
     }
+}
+
+/// A button that may be disabled.
+fn maybe_button(content: &'static str, action: &str, target: &str, disabled: bool) -> Part {
+    let action = action.to_owned();
+    let params = ActParams(vec![("target".to_owned(), target.to_owned())]);
+    Box::new(EntityScene(bsn! {
+        @ss13_ui_kit::Button { @content: content }
+        ss13_ui_kit::Button { disabled: disabled }
+        Act(action)
+        params
+    }))
+}
+
+/// tgui `NtosJobManager`: the notice without rights; else each job's priority checkbox,
+/// `current / total` and open/close, dimmed with the wait while the slots cool down.
+fn job_manager(d: &JobManagerData) -> Part {
+    if !d.authed {
+        let text = "Текущий ID не имеет прав доступа для изменения рабочих мест.".to_owned();
+        return Box::new(EntityScene(bsn! {
+            @NoticeBox Children [ Text(text) ]
+        }));
+    }
+    let mut parts: Vec<Part> = vec![line("Приоритет | Слоты".to_owned())];
+    for slot in &d.slots {
+        let checked = slot.total > 0 && d.prioritized.contains(&slot.title);
+        let icon = if checked {
+            "check-square-o"
+        } else {
+            "square-o"
+        };
+        let action = JOB_PRIORITY.to_owned();
+        let params = ActParams(vec![("target".to_owned(), slot.title.clone())]);
+        let content = slot.title.clone();
+        let disabled = slot.total <= 0;
+        let count = format!("{} / {}", slot.current, slot.total);
+        let buttons = vec![
+            maybe_button("Открыть", JOB_OPEN, &slot.title, !slot.status_open),
+            maybe_button("Закрыть", JOB_CLOSE, &slot.title, !slot.status_close),
+        ];
+        parts.push(Box::new(EntityScene(bsn! {
+            Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6) }
+            Children [
+                Node { flex_grow: 1.0 }
+                Children [
+                    @ss13_ui_kit::Button { @content: content, @icon: icon, @fluid: true }
+                    ss13_ui_kit::Button { selected: checked, disabled: disabled }
+                    Act(action)
+                    params
+                ]
+                --
+                Text(count)
+                --
+                {buttons}
+            ]
+        })));
+    }
+    if d.cooldown > 0 {
+        let wait = format!("Ожидайте: {}с", d.cooldown);
+        parts.push(Box::new(EntityScene(bsn! {
+            @Dimmer
+            Children [
+                Node Propagate::<FontPx>(FontPx(20.0)) Propagate::<Bold>(Bold(true))
+                Children [ Text(wait) ]
+            ]
+        })));
+    }
+    Box::new(EntityScene(bsn! {
+        @Section { @fill: true, @scrollable: true }
+        Children [ {parts} ]
+    }))
 }
 
 /// tgui `SyndicateContractor`: the login, the hub, the contracts and the extraction.

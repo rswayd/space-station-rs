@@ -19,6 +19,8 @@ pub mod engineering;
 #[cfg(feature = "server")]
 pub mod faxbond;
 #[cfg(feature = "server")]
+pub mod job_management;
+#[cfg(feature = "server")]
 pub mod messenger;
 #[cfg(feature = "server")]
 pub mod minesweeper;
@@ -400,10 +402,10 @@ pub const CONSOLE_ROOT: &str = "/obj/machinery/modular_computer";
 
 /// `default_programs` + `starting_programs` of a stationary console (`console_presets.dm`), the
 /// programs this port has: every one has the software hub; the identification console the chat
-/// client, the ID writer and the crew list, the command one the chat and the ID writer, the
+/// client, the ID writer, the HR app and the crew list, the command one the chat and the ID writer, the
 /// engineering one the power, alarm and supermatter monitors, the research, civilian and cargo
 /// chat ones the chat.
-// shortcut: no job management, NTNet or robot monitors, AI restorer, arcade, portrait printer or
+// shortcut: no NTNet or robot monitors, AI restorer, arcade, portrait printer or
 // cargo department chat setup.
 pub fn console_programs(path: &str) -> Option<Vec<ProgramKind>> {
     use ProgramKind::*;
@@ -411,7 +413,12 @@ pub fn console_programs(path: &str) -> Option<Vec<ProgramKind>> {
         return None;
     }
     let preset: &[ProgramKind] = if is_under_path(path, ID_CONSOLE) {
-        &[ChatClient, CardMod, CrewManifest]
+        &[
+            ChatClient,
+            CardMod,
+            Station(StationProgram::JobManagement),
+            CrewManifest,
+        ]
     } else if is_under_path(path, ENGINEERING_CONSOLE) {
         &[
             Station(StationProgram::PowerMonitor),
@@ -477,7 +484,7 @@ const STARTING_PROGRAMS: [(&str, &[ProgramKind]); 25] = {
     [
         (
             "/obj/item/modular_computer/pda/crew/heads/hop",
-            &[SecRecords],
+            &[SecRecords, Station(JobManagement)],
         ),
         (
             "/obj/item/modular_computer/pda/crew/heads/hos",
@@ -718,6 +725,12 @@ mod tests {
         assert!(has("roboticist", RoboControl) && has("roboticist", BorgMonitor));
         assert!(has("heads/rd", BorgMonitor) && has("heads/rd", ScienceHub));
         assert!(has("cargo", BudgetOrders));
+        assert!(has("heads/hop", JobManagement) && !has("heads/hos", JobManagement));
+        assert!(
+            console_programs(ID_CONSOLE)
+                .unwrap()
+                .contains(&ProgramKind::Station(JobManagement))
+        );
         // Every role's defaults fit its disk.
         for path in STARTING_PROGRAMS.iter().map(|(p, _)| *p) {
             let used: u32 = pda_programs(path).iter().map(|p| p.size()).sum();

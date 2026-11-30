@@ -122,7 +122,8 @@ pub fn build(app: &mut App) {
         Update,
         system_purges.run_if(any_with_component::<SystemPurge>),
     );
-    app.init_resource::<StationRequests>();
+    app.init_resource::<StationRequests>()
+        .init_resource::<super::job_management::LastSlotChange>();
     app.add_systems(
         Update,
         refresh
@@ -307,6 +308,9 @@ fn screen(
             StationScreen::Supermatter(Box::new(super::engineering::data(world, pc)))
         }
         StationProgram::NtnetDos => StationScreen::Dos(super::dos::data(world, pc)),
+        StationProgram::JobManagement => {
+            StationScreen::JobManager(super::job_management::data(world, pc))
+        }
         // Launchers open their own window and never come to the front.
         StationProgram::BudgetOrders
         | StationProgram::ScienceHub
@@ -710,6 +714,7 @@ pub enum StationAct {
     FaxBond(super::faxbond::FaxBondAct),
     Cims(super::engineering::CimsAct),
     Dos(super::dos::DosAct),
+    Jobs(super::job_management::JobAct),
 }
 
 impl StationAct {
@@ -733,6 +738,7 @@ impl StationAct {
             Self::FaxBond(_) => &[FaxBond],
             Self::Cims(_) => &[SupermatterMonitor],
             Self::Dos(_) => &[NtnetDos],
+            Self::Jobs(_) => &[JobManagement],
         }
     }
 }
@@ -756,6 +762,9 @@ pub fn parse(action: &str, params: &UiParams) -> Option<Result<StationAct, UiRej
     }
     if let Some(act) = super::dos::parse(action, params) {
         return Some(act.map(StationAct::Dos));
+    }
+    if let Some(act) = super::job_management::parse(action, params) {
+        return Some(act.map(StationAct::Jobs));
     }
     let text = |key: &str| params.get(key).unwrap_or_default().to_owned();
     Some(match action {
@@ -955,6 +964,7 @@ pub fn apply(
         StationAct::FaxBond(act) => super::faxbond::apply(world, pc, act),
         StationAct::Cims(act) => super::engineering::apply(world, pc, act),
         StationAct::Dos(act) => super::dos::apply(world, pc, act),
+        StationAct::Jobs(act) => super::job_management::apply(world, pc, act),
         StationAct::Paper(act) => {
             let out = crate::science::scipaper::apply(world, pc, &mut state.frontier, act);
             if let Some(line) = out.say {

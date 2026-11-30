@@ -6,9 +6,12 @@
 //! it must still be in the main slot, and its current access is authenticated again (tg keeps
 //! the login after the card leaves and never re-reads its access); a card that left or lost its
 //! rights logs the program out.
-// shortcut: no access report printing (`PRG_print`), no admin alerts or ID change logs, no
-// CentCom variant (`is_centcom`) or departmental consoles (`target_dept`); job templates are the
-// joinable jobs (tg: every station job trim with `template_access`).
+//!
+//! tg's CentCom variant (`is_centcom`) and departmental lock (`target_dept`) are never set by any
+//! type, so only the station console exists. Templates are every job trim with
+//! `template_access` (`JobsData::template`). Adding `ACCESS_CHANGE_IDS` alerts the admins
+//! (`ACCESS_ALERT_ADMINS`); the ID change logs belong to the game logs
+//! (`docs/parity/admin/logging-interview-tgs.md`).
 
 use bevy::prelude::*;
 use ss13_mapload::{DmItem, DmName};
@@ -16,8 +19,9 @@ use ss13_shared::chat::Span;
 
 use super::super::*;
 use crate::id_access::{
-    ACCESS_FLAG_NAMES, AddMode, CardAccess, CardModAuth, STATION_REGIONS, Trim, WILDCARD_FLAGS,
-    access_desc, access_flag, add_access, apply_template, authenticate, remove_access, remove_trim,
+    ACCESS_CHANGE_IDS, ACCESS_FLAG_NAMES, AddMode, CardAccess, CardModAuth, STATION_REGIONS, Trim,
+    WILDCARD_FLAGS, access_desc, access_flag, add_access, all_station_access, apply_template,
+    authenticate, remove_access, remove_trim,
 };
 use crate::inventory::{IdCard, Inventory};
 use crate::jobs::Jobs;
@@ -52,6 +56,8 @@ pub struct CardModLogin {
 pub enum CardAct {
     Authenticate,
     Logout,
+    /// `PRG_print`: the access report of the card being edited.
+    Print,
     Terminate,
     Edit(String),
     Age(u32),
@@ -77,6 +83,7 @@ pub fn parse(
         PRG_AUTHENTICATE => CardAct::Authenticate,
         PRG_LOGOUT => CardAct::Logout,
         PRG_TERMINATE => CardAct::Terminate,
+        PRG_PRINT => CardAct::Print,
         PRG_EDIT => CardAct::Edit(text("name")),
         PRG_AGE => match text("id_age").parse() {
             Ok(age) => CardAct::Age(age),
@@ -189,7 +196,7 @@ pub fn ui_data(
                 l.auth
                     .job_templates
                     .iter()
-                    .filter_map(|&j| jobs.data.jobs.get(j).map(|j| j.assignment.clone()))
+                    .filter_map(|&j| jobs.data.template(j).map(|j| j.assignment.clone()))
                     .collect()
             })
             .unwrap_or_default(),
@@ -356,6 +363,21 @@ pub fn apply(
         world.entity_mut(target).insert(CardAccess::of_type(&path));
     }
     match act {
+        CardAct::Print => {
+            let text = access_report(world, &login.authenticated_user, target);
+            let owner = world
+                .get::<IdRegistration>(target)
+                .map(|r| r.registered_name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "Unregistered".to_owned());
+            let title = format!("access report - {owner}");
+            if !crate::modpc::printer::print_text(world, console, text, &title) {
+                chat(world, client, "Printer is out of paper.");
+                return Ok(());
+            }
+            play(world, console, TERMINAL_ON, 50.0, false);
+            crate::modpc::printer::announce_print(world, console);
+        }
         CardAct::Terminate => {
             let job = world
                 .get::<CardAccess>(target)
@@ -367,7 +389,7 @@ pub fn apply(
                         .auth
                         .job_templates
                         .iter()
-                        .any(|&j| jobs.data.jobs.get(j).map(|j| &j.title) == job.as_ref())
+                        .any(|&j| jobs.data.template(j).map(|j| &j.title) == job.as_ref())
                 });
                 if !allowed {
                     chat(
@@ -439,6 +461,9 @@ pub fn apply(
                 );
                 return Err("card rejected the access");
             }
+            if access == ACCESS_CHANGE_IDS {
+                alert_admins(world, user, target, &access);
+            }
         }
         CardAct::Template(name) => {
             play(world, console, TERMINAL_TYPE, 50.0, false);
@@ -447,7 +472,7 @@ pub fn apply(
                     .auth
                     .job_templates
                     .iter()
-                    .filter_map(|&j| jobs.data.jobs.get(j))
+                    .filter_map(|&j| jobs.data.template(j))
                     .find(|j| j.assignment == name)
                     .map(Trim::of_job)
             });
@@ -459,6 +484,51 @@ pub fn apply(
         _ => unreachable!("handled above"),
     }
     Ok(())
+}
+
+/// `message_admins` for an `ACCESS_ALERT_ADMINS` access added to `card`.
+fn alert_admins(world: &mut World, user: Entity, card: Entity, access: &str) {
+    let owner = world
+        .get::<IdRegistration>(card)
+        .map(|r| r.registered_name.clone())
+        .filter(|n| !n.is_empty());
+    let whose = match owner {
+        Some(name) => format!("belonging to {name}."),
+        None => "with no registered name.".to_owned(),
+    };
+    let text = format!(
+        "{} just added {} to an ID card {whose}",
+        crate::security::name_of(world, user),
+        access_desc(access).unwrap_or(access)
+    );
+    if world.contains_resource::<bevy::ecs::message::Messages<crate::votes::AdminNotice>>() {
+        world.write_message(crate::votes::AdminNotice(text));
+    }
+}
+
+/// `PRG_print`'s report: who prepared it, the card's owner and assignment, and the
+/// descriptions of its station accesses (`REGION_ALL_STATION`) in the card's order.
+fn access_report(world: &World, prepared_by: &str, card: Entity) -> String {
+    let reg = world.get::<IdRegistration>(card);
+    let owner = reg
+        .map(|r| r.registered_name.as_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Unregistered");
+    let assignment = reg.map_or("", |r| r.assignment.as_str());
+    let mut text = format!(
+        "<h4>Access Report</h4>\n<u>Prepared By:</u> {prepared_by}<br>\n<u>For:</u> {owner}<br>\n\
+         <hr>\n<u>Assignment:</u> {assignment}<br>\n<u>Access:</u><br>\n"
+    );
+    let known = all_station_access();
+    for access in world.get::<IdCard>(card).map_or(&[][..], |c| &c.access[..]) {
+        if known.contains(&access.as_str())
+            && let Some(desc) = access_desc(access)
+        {
+            text.push(' ');
+            text.push_str(desc);
+        }
+    }
+    text
 }
 
 fn with_card<R>(
