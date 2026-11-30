@@ -324,6 +324,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/mob/living/basic/blankbody",
     "/mob/living/basic/creature",
     "/mob/living/basic/migo",
+    // `mobs::nether`: a mi-go is one in a thousand times replaced by the hatsune mi-go.
+    "/mob/living/basic/migo/hatsune",
     // `mining::necropolis`: the tendril's chest, its necropolis floor and the chests' loot
     // (`ss13_game::mining::necropolis::runtime_paths`).
     "/obj/item/shared_storage/red",

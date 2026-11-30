@@ -1,5 +1,5 @@
 //! The gorilla (`farm_animals/gorilla/gorilla.bt.json`), statue and mannequin
-//! (`space_fauna/statue/*.bt.json`), regal rat (`regal_rat/regal_rat.bt.json`), headslug and bee
+//! (`space_fauna/statue/*.bt.json`), faithless (`space_fauna/faithless.bt.json`), regal rat (`regal_rat/regal_rat.bt.json`), headslug and bee
 //! (`farm_animals/bee/*.bt.json`) controllers, with the leaves of `crate::mobs::space_fauna`,
 //! `crate::mobs::gorilla` and `crate::mobs::bees`. Left out everywhere: escape captivity,
 //! attacking obstructions; the bees' pet commands.
@@ -9,7 +9,8 @@ use super::super::bt::{Abort, Cond, Node, decorator, leaf, selector, sequence, s
 use super::super::fauna::FaunaLeaf;
 use super::super::{Key, STOP_MOVING_WHEN_PULLED};
 use super::{
-    BASIC, Built, find_food, melee_combat, move_to_and_eat, par, random_walk, run_away, under,
+    BASIC, Built, find_food, melee_combat, move_to_and_eat, par, random_walk, run_away,
+    speech_loop_of, under,
 };
 
 fn fauna(leaf_: FaunaLeaf) -> Node {
@@ -34,6 +35,8 @@ pub(super) fn build(path: &str) -> Option<Built> {
         gorilla(if is("gorilla/lesser") { 0.6 } else { 0.4 })
     } else if is("statue") {
         statue()
+    } else if is("faithless") {
+        faithless()
     } else if is("stares_at_people") {
         stares_at_people()
     } else if is("suspicious_mannequin") {
@@ -127,6 +130,45 @@ fn statue() -> Node {
             fauna(FaunaLeaf::AcquireLight {
                 key: Key::LowPriorityHunting,
             }),
+        ],
+        FIND_TARGET_RATE,
+    )
+}
+
+/// `faithless.bt.json`: fights what it sees, else smashes lit lights in view, else wanders;
+/// wails now and then.
+fn faithless() -> Node {
+    par(
+        vec![
+            selector(vec![
+                decorator(
+                    Cond::KeySet(Key::CurrentTarget),
+                    false,
+                    Abort::Both,
+                    melee_combat(Strategy::Basic),
+                ),
+                decorator(
+                    Cond::KeySet(Key::LowPriorityHunting),
+                    false,
+                    Abort::Both,
+                    sequence(vec![
+                        leaf(Behavior::MoveToTarget {
+                            key: Key::LowPriorityHunting,
+                            dist: 1,
+                            finish_on_arrival: true,
+                        }),
+                        fauna(FaunaLeaf::SmashLight {
+                            key: Key::LowPriorityHunting,
+                        }),
+                    ]),
+                ),
+                random_walk(25.0),
+            ]),
+            acquire(Strategy::Basic),
+            fauna(FaunaLeaf::AcquireLight {
+                key: Key::LowPriorityHunting,
+            }),
+            speech_loop_of(Some(speech!("faithless"))),
         ],
         FIND_TARGET_RATE,
     )

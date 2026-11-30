@@ -209,7 +209,7 @@ pub fn dir_towards(from: TilePos, to: TilePos) -> Option<Dir> {
 }
 
 /// BYOND `turn(dir, angle)` by 45 degree steps (positive counterclockwise).
-fn turn(dir: Dir, steps: i32) -> Dir {
+pub(crate) fn turn(dir: Dir, steps: i32) -> Dir {
     const RING: [Dir; 8] = [
         Dir::North,
         Dir::NorthWest,
@@ -400,6 +400,8 @@ pub(super) fn step_movers(world: &mut World) {
                 false
             }
             Next::Step(dir) => {
+                // The mi-go's `dodge`.
+                let dir = crate::mobs::nether::dodge(world, mob, from, dir);
                 order.fails = 0;
                 order.stepped = true;
                 world.write_message(MoveRequest { entity: mob, dir });

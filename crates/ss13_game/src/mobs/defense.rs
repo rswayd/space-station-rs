@@ -425,6 +425,7 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
         || super::oneoffs::pre_melee(world, attacker, target)
         || super::jungle::pre_melee(world, attacker, target)
         || super::farm::goat_pre_melee(world, attacker, target)
+        || super::nether::pre_melee(world, attacker, target)
     {
         // A suicide frog is gone with its blast.
         if let Ok(mut e) = world.get_entity_mut(attacker) {
@@ -488,6 +489,7 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
     ai::record_attacker(world, target, attacker);
     super::oneoffs::after_melee(world, attacker, target);
     super::space_fauna::after_melee(world, attacker, target);
+    super::nether::after_melee(world, attacker, target);
     super::gorilla::after_melee(world, attacker, target);
     super::bees::after_melee(world, attacker, target);
     super::jungle::after_melee(world, attacker, target);

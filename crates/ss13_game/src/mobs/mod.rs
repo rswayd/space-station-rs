@@ -41,6 +41,7 @@ pub mod illusion;
 pub mod jungle;
 pub mod lavaland;
 pub mod megafauna;
+pub mod nether;
 pub mod oneoffs;
 pub mod oozes;
 pub mod parrot;
@@ -191,6 +192,7 @@ impl Plugin for MobsServerPlugin {
         jungle::build(app);
         megafauna::build(app);
         space_fauna::build(app);
+        nether::build(app);
         snakes::build(app);
         hivebots::build(app);
         bees::build(app);
@@ -361,6 +363,7 @@ fn attach(world: &mut World, entity: Entity) {
     jungle::attach(world, entity, &def);
     megafauna::attach(world, entity, &def);
     space_fauna::attach(world, entity, &def);
+    nether::attach(world, entity, &def);
     snakes::attach(world, entity, &def);
     hivebots::attach(world, entity, &def);
     gorilla::attach(world, entity, &def);
@@ -405,7 +408,9 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
         .or_else(|| snakes::overlays(world, &basic.def.path));
     // The cream of a splat (`crate::food_items`).
     let face = crate::food_items::basic_face_overlay(world, entity);
-    if !basic.mouth && !collared && own.is_none() && face.is_none() {
+    // A ghost's hair.
+    let hair = nether::overlays(world, entity);
+    if !basic.mouth && !collared && own.is_none() && face.is_none() && hair.is_empty() {
         return;
     }
     let mouth = world
@@ -430,6 +435,7 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
                 below: false,
             })
             .chain(face)
+            .chain(hair)
             .collect();
     }
 }
@@ -651,6 +657,7 @@ fn death(world: &mut World, mob: Entity, basic: &BasicMob) {
     trader::on_death(world, def, pos);
     oneoffs::on_death(world, def, pos);
     space_fauna::on_death(world, def, pos);
+    nether::on_death(world, def, pos);
     hivebots::on_death(world, mob, pos);
     bees::on_death(world, mob, pos);
     cult_pets::on_death(world, mob, pos);

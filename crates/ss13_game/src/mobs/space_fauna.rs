@@ -432,7 +432,8 @@ pub(crate) fn acquire_light(ctx: &mut AiCtx, key: Key) -> Perform {
     }
 }
 
-/// `hunt_target/interact_with_target` on a light: the statue's blow (`obj_damage`) on it.
+/// `hunt_target/interact_with_target` on a light: the statue's (or the faithless') blow
+/// (`obj_damage`) on it.
 pub(crate) fn smash_light(ctx: &mut AiCtx, key: Key) -> Perform {
     let Some(light) = ctx.bb.entity(key) else {
         return FAIL;
