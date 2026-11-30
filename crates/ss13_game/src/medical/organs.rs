@@ -1651,6 +1651,7 @@ mod tests {
         let monkey = organ_traits("/obj/item/organ/brain/primate");
         assert!(!monkey.contains(&Trait::Literate) && !monkey.contains(&Trait::AdvancedToolUser));
         assert!(!organ_traits("/obj/item/organ/brain/primitive").contains(&Trait::Literate));
+        assert!(organ_traits("/obj/item/organ/brain/primitive").contains(&Trait::BeastEmpathy));
         assert!(organ_traits("/obj/item/organ/stomach/bone").contains(&Trait::NoHunger));
         assert!(organ_traits("/obj/item/organ/stomach/bone/plasmaman").is_empty());
     }

@@ -116,6 +116,9 @@ pub enum Trait {
     AbductorHud,
     AdvancedToolUser,
     Agender,
+    /// `TRAIT_BEAST_EMPATHY` (the primitive brain): taming +50% and naming the pet
+    /// (`crate::mobs::pets`).
+    BeastEmpathy,
     BloodClans,
     /// `TRAIT_BOMBIMMUNE` (the ascended Ash Lord, `crate::antag::heretic::paths::grants`):
     /// explosions pass it by (`EX_ACT`).
@@ -1442,7 +1445,11 @@ const ORGAN_TRAITS: [(&str, &[Trait]); 9] = [
     ("/obj/item/organ/brain/alien", &[Trait::CanStrip]),
     (
         "/obj/item/organ/brain/primitive",
-        &[Trait::AdvancedToolUser, Trait::CanStrip],
+        &[
+            Trait::AdvancedToolUser,
+            Trait::CanStrip,
+            Trait::BeastEmpathy,
+        ],
     ),
     (
         "/obj/item/organ/brain/felinid",

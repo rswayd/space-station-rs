@@ -8,6 +8,8 @@
 //! - Taming ([`Tameable`]): a mob fed its favourite food by hand (`crate::mobs::eating`) is
 //!   tamed with `tame_chance` percent, else the chance grows by `bonus_tame_chance`; the tamer
 //!   becomes a friend. Cows, pigs, ponies, carp (who then obey), parrots, dogs, mice and snakes.
+//!   A feeder with `TRAIT_BEAST_EMPATHY` (the primitive brain) gets +50% and is told "tamed",
+//!   and a tamer with it names the pet (`rename_pet`).
 //! - Pet commands ([`ObeysCommands`]): a friend in view says a command word (tg
 //!   `respond_to_command` on `COMSIG_MOB_SAY`): stay, loose, follow, attack (then point at the
 //!   victim), play dead, good boy. The command runs in the pet command subtree that heads the
@@ -15,8 +17,10 @@
 //! - Breeding ([`Breeds`]): cats and corgis look for a partner of the other sex in view (at most
 //!   3 of their kind around), walk up to it and a baby appears; then 40 s before the next.
 // shortcut: no radial menu or callouts for commands (voice and pointing only), no balloon
-// alerts (`command_feedback`), no `move`/`fetch`/trick commands, no beast empathy or pet renaming;
-// add the radial with a radial menu UI.
+// alerts (`command_feedback`), no `move`/`fetch`/trick commands; add the radial with a radial
+// menu UI.
+// tg re-asks the pet's name forever when the prompt is closed (`null` is not a valid name);
+// here only an invalid typed name re-asks.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -29,6 +33,9 @@ use super::BasicMob;
 use super::ai::{AiController, Key, Value};
 use crate::combat::CombatRng;
 use crate::health::Stat;
+
+/// `MAX_NAME_LEN`.
+const MAX_NAME_LEN: u32 = 42;
 
 /// `MOB_SIZE_HUMAN`: the size of anything that is not a basic mob.
 pub const MOB_SIZE_HUMAN: u8 = 2;
@@ -335,8 +342,81 @@ fn breeding_of(path: &str) -> Option<Breeds> {
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        (hear_commands, point_commands).after(crate::health::HealthSystems),
+        (
+            (hear_commands, point_commands).after(crate::health::HealthSystems),
+            pet_name_answers
+                .in_set(ss13_tgui::server::UiSystems::Handle)
+                .after(ss13_tgui::prompt::PromptSystems::Answer),
+        ),
     );
+}
+
+/// An open `rename_pet` prompt for `pet`.
+#[derive(Component, Clone, Copy, Debug)]
+struct PetNamePrompt {
+    pet: Entity,
+}
+
+/// `rename_pet`'s `tgui_input_text`.
+fn ask_pet_name(world: &mut World, pet: Entity, tamer: Entity) {
+    let Some(client) = crate::tools::client_of(world, tamer) else {
+        return;
+    };
+    let current = super::defense::name_of(world, pet);
+    let prompt = ss13_tgui::prompt::ask_world(
+        world,
+        ss13_tgui::prompt::Ask::new(
+            client,
+            tamer,
+            "Name pet",
+            "Choose your pet's name!",
+            ss13_tgui::prompt::PromptKind::Text {
+                default: current,
+                max_length: MAX_NAME_LEN,
+                multiline: false,
+            },
+        ),
+    );
+    world.entity_mut(prompt).insert(PetNamePrompt { pet });
+}
+
+fn pet_name_answers(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<ss13_tgui::prompt::PromptAnswered>>,
+) {
+    let answers: Vec<_> = cursor
+        .read(world.resource::<Messages<ss13_tgui::prompt::PromptAnswered>>())
+        .map(|a| (a.prompt, a.actor, a.answer.clone()))
+        .collect();
+    for (prompt, tamer, answer) in answers {
+        let Some(PetNamePrompt { pet }) = world.get::<PetNamePrompt>(prompt).copied() else {
+            continue;
+        };
+        let Some(ss13_tgui::prompt::PromptAnswer::Text(text)) = answer else {
+            continue;
+        };
+        if world.get::<BasicMob>(pet).is_none() {
+            continue;
+        }
+        rename_pet(world, pet, tamer, &text);
+    }
+}
+
+/// The rest of `rename_pet`: a valid new name replaces the pet's, an invalid one asks again.
+pub fn rename_pet(world: &mut World, pet: Entity, tamer: Entity, text: &str) {
+    let Some(name) = ss13_shared::text::sanitize_name(text, true, true) else {
+        crate::tools::tell_mob(
+            world,
+            tamer,
+            ss13_shared::chat::Span::Warning,
+            "Please enter a valid name.",
+        );
+        ask_pet_name(world, pet, tamer);
+        return;
+    };
+    if name != super::defense::name_of(world, pet) {
+        world.entity_mut(pet).insert(Name::new(name));
+    }
 }
 
 /// The pet parts of a new basic mob (`Initialize`).
@@ -464,9 +544,14 @@ pub fn try_tame(world: &mut World, mob: Entity, feeder: Entity, food_path: &str)
     if !is_tame_food(world, mob, food_path) || is_friend(world, mob, feeder) {
         return;
     }
-    let Some(chance) = world.get::<Tameable>(mob).map(|t| t.current) else {
+    let Some(mut chance) = world.get::<Tameable>(mob).map(|t| t.current) else {
         return;
     };
+    let empathy = beast_empathy(world, feeder);
+    if empathy {
+        chance += 50.0;
+    }
+    crate::balloon::balloon_alert(world, feeder, mob, "eats from your hand");
     let mut rng = CombatRng(world.resource::<CombatRng>().0);
     let tamed = rng.chance(chance);
     world.resource_mut::<CombatRng>().0 = rng.0;
@@ -476,13 +561,30 @@ pub fn try_tame(world: &mut World, mob: Entity, feeder: Entity, food_path: &str)
         }
         return;
     }
-    tame(world, mob, feeder);
+    on_tame(world, mob, feeder, empathy);
 }
 
-/// tg `tameable/on_tame`: the mob's `tamed`, then `befriend`.
+/// `HAS_TRAIT(mob, TRAIT_BEAST_EMPATHY)`.
+fn beast_empathy(world: &World, mob: Entity) -> bool {
+    crate::species::has_trait(world, mob, crate::species::Trait::BeastEmpathy)
+}
+
+/// tg `tameable/on_tame` without `inform_tamer`.
 pub fn tame(world: &mut World, mob: Entity, tamer: Entity) {
+    on_tame(world, mob, tamer, false);
+}
+
+/// tg `tameable/on_tame`: the mob's `tamed`, `befriend`, the "tamed" alert and, for a tamer
+/// with beast empathy, `rename_pet`.
+fn on_tame(world: &mut World, mob: Entity, tamer: Entity, inform: bool) {
     tamed(world, mob, tamer);
     befriend(world, mob, tamer);
+    if inform {
+        crate::balloon::balloon_alert(world, tamer, mob, "tamed");
+    }
+    if beast_empathy(world, tamer) {
+        ask_pet_name(world, mob, tamer);
+    }
     let unique = world.get::<Tameable>(mob).is_none_or(|t| t.unique);
     if unique {
         world.entity_mut(mob).remove::<Tameable>();
@@ -833,6 +935,18 @@ pub fn refresh_breed_ready(world: &World, pawn: Entity, now: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// tg `rename_pet`: a valid name replaces the pet's, an empty one leaves it.
+    #[test]
+    fn a_beast_empath_names_the_pet() {
+        let mut world = World::new();
+        let tamer = world.spawn_empty().id();
+        let pet = world.spawn(Name::new("корова")).id();
+        rename_pet(&mut world, pet, tamer, "   ");
+        assert_eq!(world.get::<Name>(pet).unwrap().as_str(), "корова");
+        rename_pet(&mut world, pet, tamer, "Бурёнка");
+        assert_eq!(world.get::<Name>(pet).unwrap().as_str(), "Бурёнка");
+    }
 
     #[test]
     fn commands_are_heard_in_speech() {
