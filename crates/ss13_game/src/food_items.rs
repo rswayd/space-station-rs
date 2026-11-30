@@ -216,6 +216,7 @@ impl Plugin for FoodItemsPlugin {
                 process_burgers,
                 drop_swordplay.run_if(any_with_component::<Swordplay>),
                 refresh_stacks.run_if(any_with_component::<PancakeStack>),
+                late_popsicle_looks.run_if(any_with_component::<PopsicleLookPending>),
             ),
         );
     }
@@ -308,7 +309,9 @@ fn initialize(add: On<Add<Food>>, items: Query<&DmItem>, mut commands: Commands)
             if let Some(mut dm) = world.get_mut::<DmFood>(food) {
                 dm.bite_consumption = volume / POPSICLE_BITE_STATES;
             }
-            popsicle_look(world, food, 0);
+            if !popsicle_look(world, food, 0) {
+                world.entity_mut(food).insert(PopsicleLookPending);
+            }
         } else if is_under(&path, MOFFIN) {
             let n = rng_range(world, 1, 3);
             set_state(world, food, &format!("moffin_{n}"));
@@ -404,8 +407,29 @@ fn popsicle_state(path: &str) -> &'static str {
         .map_or("creamsicle_o", |&(_, state)| state)
 }
 
-/// `popsicle/update_overlays`: the edible part, a smaller sprite per bite.
-fn popsicle_look(world: &mut World, food: Entity, bitecount: u32) {
+/// A popsicle spawned before its look could be drawn (a map's, ahead of the icon index and its
+/// appearance).
+#[derive(Component)]
+struct PopsicleLookPending;
+
+fn late_popsicle_looks(world: &mut World) {
+    let pending: Vec<Entity> = world
+        .query_filtered::<Entity, (With<PopsicleLookPending>, With<Appearance>)>()
+        .iter(world)
+        .collect();
+    if !world.contains_resource::<IconIndex>() {
+        return;
+    }
+    // One try once both are there: a state the icons lack stays undrawn, as in tg.
+    for food in pending {
+        popsicle_look(world, food, 0);
+        world.entity_mut(food).remove::<PopsicleLookPending>();
+    }
+}
+
+/// `popsicle/update_overlays`: the edible part, a smaller sprite per bite. False when it cannot
+/// be drawn yet.
+fn popsicle_look(world: &mut World, food: Entity, bitecount: u32) -> bool {
     let base = popsicle_state(&path_of(world, food));
     let state = if bitecount == 0 {
         base.to_owned()
@@ -413,17 +437,19 @@ fn popsicle_look(world: &mut World, food: Entity, bitecount: u32) {
         format!("{base}_{}", bitecount.min(3))
     };
     let Some(icon) = world.get::<DmAtom>(food).map(|a| a.icon.clone()) else {
-        return;
+        return false;
     };
     let Some(id) = world
         .get_resource::<IconIndex>()
         .and_then(|i| i.get(&icon, &state))
     else {
-        return;
+        return false;
     };
-    if let Some(mut look) = world.get_mut::<Appearance>(food) {
-        look.overlays = vec![Overlay::new(id)];
-    }
+    let Some(mut look) = world.get_mut::<Appearance>(food) else {
+        return false;
+    };
+    look.overlays = vec![Overlay::new(id)];
+    true
 }
 
 /// `on_craft_completion` of the snowcones and plain donuts, after the recipe's reagents.

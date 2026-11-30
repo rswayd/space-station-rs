@@ -211,15 +211,13 @@ fn pancakes_stack_onto_each_other() {
 
 #[test]
 fn foods_initialize_their_own_way() {
-    let s = start("foods_initialize_their_own_way");
+    let mut s = start("foods_initialize_their_own_way");
     // `bite_consumption = reagents.total_volume / bite_states`.
     let popsicle = item_on(&s, FOODS, "/obj/item/food/popsicle");
     assert_eq!(s.get::<DmFood>(popsicle).bite_consumption, 3.0);
-    assert_eq!(
-        s.get::<ss13_shared::Appearance>(popsicle).overlays.len(),
-        1,
-        "the creamsicle on its stick"
-    );
+    s.run_until("the creamsicle on its stick", |s| {
+        s.get::<ss13_shared::Appearance>(popsicle).overlays.len() == 1
+    });
     // `jelly/Initialize`: 3 units of berry juice on top of its food reagents.
     let donut = item_on(&s, FOODS, "/obj/item/food/donut/jelly");
     assert_eq!(
