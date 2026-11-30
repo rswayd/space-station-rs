@@ -646,6 +646,12 @@ pub struct SanitySlowdown(pub f32);
 
 /// tg `add_mood_event` on `mob` (no mood: nothing).
 pub fn add_event(world: &mut World, mob: Entity, category: &str, event: &MoodEvent) {
+    // `can_effect_mob`: pain is not felt under `TRAIT_ANALGESIA`.
+    if crate::personality::event_flags(event.id) & crate::personality::MOOD_EVENT_PAIN != 0
+        && crate::medical::surgery::analgesia(world, mob)
+    {
+        return;
+    }
     let now = world.resource::<Time>().elapsed_secs_f64();
     if let Some(mut mood) = world.get_mut::<Mood>(mob) {
         mood.add_event(now, category, event);

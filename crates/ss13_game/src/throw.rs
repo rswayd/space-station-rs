@@ -288,7 +288,7 @@ fn throw_clicks(world: &mut World, mut clicks: Local<MessageCursor<ThrowClick>>)
         let Some(path) = Trajectory::new(
             from,
             click.target_pos,
-            dm.throw_range.max(0.0) as u32,
+            dm.throw_range.max(0.0) as u32 + extra_throw_range(world, mob),
             speed,
             now * 10.0,
         ) else {
@@ -324,6 +324,15 @@ fn throw_clicks(world: &mut World, mut clicks: Local<MessageCursor<ThrowClick>>)
         // tg `quickstart`: the first tick runs at once.
         crate::legcuffs::on_thrown(world, item, from);
         fly_one(world, item, now * 10.0);
+    }
+}
+
+/// `throw_item`'s `extra_throw_range`: 2 with `TRAIT_THROWINGARM`.
+fn extra_throw_range(world: &World, mob: Entity) -> u32 {
+    if crate::quirks::throwing_arm(world, mob) {
+        2
+    } else {
+        0
     }
 }
 
@@ -364,8 +373,8 @@ fn throw_grabbed(world: &mut World, mob: Entity, from: TilePos, click: ThrowClic
     };
     let neck = grab >= crate::pull::GrabState::Neck;
     let speed = MOB_THROW_SPEED + f32::from(u8::from(neck));
-    let Some(path) = Trajectory::new(start, click.target_pos, MOB_THROW_RANGE, speed, now * 10.0)
-    else {
+    let range = MOB_THROW_RANGE + extra_throw_range(world, mob);
+    let Some(path) = Trajectory::new(start, click.target_pos, range, speed, now * 10.0) else {
         return;
     };
     let yeet = world.resource_mut::<CombatRng>().chance(0.5);
@@ -771,7 +780,7 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         // `COMSIG_MOVABLE_IMPACT` comes before the hit thing's `hitby`.
         return;
     } else if crate::minigames::basketball::hoop_hitby(world, item, hit, thrown)
-        || crate::disposals::hitby(world, item, hit)
+        || crate::disposals::hitby(world, item, hit, thrown.thrower)
         || crate::stacks::hitby(world, item, hit)
     {
     } else if world.get::<DmCloset>(hit).is_some_and(|c| !c.wall_mounted) {

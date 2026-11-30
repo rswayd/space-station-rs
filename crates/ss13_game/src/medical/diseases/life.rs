@@ -21,6 +21,8 @@ pub struct StageCtx {
     pub cure_status: f32,
     /// `TRAIT_VIRUS_RESISTANCE` (spaceacillin).
     pub virus_resistant: bool,
+    /// `TRAIT_IMMUNODEFICIENCY` (`bad_immune`: cures halved, stages twice as fast).
+    pub immunodeficient: bool,
     pub malnourished: bool,
     pub has_required_organ: bool,
     /// `get_immunity_recovery`.
@@ -73,15 +75,15 @@ pub(super) fn sleep_recovery_bonus(tile: &[String], deaf: bool) -> f32 {
 }
 
 /// The base `stage_act`: `Keep` with `true` when the symptoms act this tick.
-// shortcut: `bad_immune` is always 1 (no immunodeficiency).
 pub fn stage_act(disease: &mut Disease, ctx: &StageCtx, rng: &mut CombatRng) -> (Outcome, bool) {
     let def = disease.def();
     let slowdown = if ctx.virus_resistant { 0.5 } else { 1.0 };
+    let bad_immune = if ctx.immunodeficient { 2.0 } else { 1.0 };
     if !ctx.has_required_organ {
         return (Outcome::Cure { resistance: false }, false);
     }
     if ctx.cure_status > 0.0 {
-        let mut cure_mod = disease.cure_chance;
+        let mut cure_mod = disease.cure_chance / bad_immune;
         if disease.advance.is_some() {
             cure_mod *= 2.0 * ctx.cure_status;
         }
@@ -92,7 +94,11 @@ pub fn stage_act(disease: &mut Disease, ctx: &StageCtx, rng: &mut CombatRng) -> 
     if disease.stage == disease.max_stages {
         disease.stage_peaked = true;
     }
-    if spt_prob(rng, disease.stage_prob * slowdown * 2.0, ctx.secs) {
+    if spt_prob(
+        rng,
+        disease.stage_prob * slowdown * bad_immune * 2.0,
+        ctx.secs,
+    ) {
         if disease.half_stage {
             disease.half_stage = false;
             let next = (disease.stage + 1).min(disease.max_stages);
@@ -233,6 +239,7 @@ pub fn life(world: &mut World, mob: Entity, secs: f32) {
             secs,
             cure_status: has_cure(world, mob, &disease),
             virus_resistant: virus_resistant(world, mob),
+            immunodeficient: crate::quirks::immunodeficient(world, mob),
             malnourished,
             mood_recovery: mood_recovery(
                 world.get::<crate::mood::Mood>(mob).map(|m| m.sanity_level),

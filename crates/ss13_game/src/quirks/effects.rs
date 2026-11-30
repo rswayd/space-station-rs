@@ -20,6 +20,7 @@ pub fn booze_multiplier(world: &World, mob: Entity) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Location {
     Eyes,
+    Mask,
     Neck,
     Head,
     LeftPocket,
@@ -70,6 +71,7 @@ pub fn place_item(
         };
         let (slot, where_) = match location {
             Location::Eyes => (InventorySlot::Eyes, "на глазах"),
+            Location::Mask => (InventorySlot::Mask, "на лице"),
             Location::Neck => (InventorySlot::Neck, "на шее"),
             Location::Head => (InventorySlot::Head, "на голове"),
             Location::LeftPocket => (InventorySlot::LeftPocket, "в левом кармане"),
@@ -105,6 +107,7 @@ pub fn place_item(
         }
         match slot {
             InventorySlot::Eyes => inventory.eyes = Some(item),
+            InventorySlot::Mask => inventory.mask = Some(item),
             InventorySlot::Neck => inventory.neck = Some(item),
             InventorySlot::Head => inventory.head = Some(item),
             InventorySlot::LeftPocket => inventory.pockets[0] = Some(item),

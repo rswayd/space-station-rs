@@ -569,7 +569,8 @@ fn advance(world: &mut World, host: Entity, t: f64) {
 /// `advance_embryo_stage`'s `slowdown`.
 fn slowdown(world: &World, host: Entity) -> f64 {
     let mut s = 1.0;
-    if crate::medical::diseases::virus_resistant(world, host) {
+    let resistant = crate::medical::diseases::virus_resistant(world, host);
+    if resistant {
         s *= 2.0;
     }
     if world
@@ -577,6 +578,10 @@ fn slowdown(world: &World, host: Entity) -> f64 {
         .is_some_and(|b| path_of(world, b.0).is_some_and(|p| is_under(&p, NEST)))
     {
         s *= 0.8;
+    }
+    // "terrible immune system = doubled parasite growth".
+    if crate::quirks::immunodeficient(world, host) && !resistant {
+        s *= 0.5;
     }
     s
 }

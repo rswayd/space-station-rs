@@ -240,6 +240,10 @@ pub fn hud_data(world: &World, mob: Entity) -> FullscreenHudData {
     }
     let vision = world.get::<Vision>(mob).cloned().unwrap_or_default();
     let mut screens = damage_screens(health, stat);
+    // Numb's `TRAIT_NO_DAMAGE_OVERLAY`.
+    if crate::quirks::numb(world, mob) {
+        screens.retain(|s| s.category != ScreenCategory::Brute);
+    }
     if sight.blind {
         screens.push(FullscreenScreen {
             flicker: sight.temp_only,

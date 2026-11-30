@@ -624,10 +624,11 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
     };
     crate::modpc::pda::post_equip(world, mob, &name, &assignment);
     after_spawn(world, client, mob, &def);
+    // `/datum/preference/personality/apply_to_human` comes with the character (`copy_to`),
+    // before the quirks: Erratic keeps them as its base.
+    crate::personality::assign(world, client, mob);
     // tg `equip_characters` / `AttemptLateSpawn`: `SSquirks.AssignQuirks` after the outfit.
     crate::quirks::assign(world, client, mob);
-    // `/datum/preference/personality/apply_to_human`.
-    crate::personality::assign(world, client, mob);
     // `/datum/outfit/job/clown/post_equip`: the clown is clumsy.
     if def.outfit.as_ref().is_some_and(|o| o.path == CLOWN_OUTFIT) {
         crate::genetics::make_clown_clumsy(world, mob);

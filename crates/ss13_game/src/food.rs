@@ -15,7 +15,7 @@
 //!   results that split its reagents (`table_required`: on a table or a tray); with several
 //!   results for the tool a radial menu picks one (`ShowProcessingGui`).
 // shortcut: no food buffs, decomposition, disgust, `TRAIT_FLESH_DESIRE`/`PECKISH`, golem
-// materials, eating sounds, voracious/glutton traits or hologram food.
+// materials, eating sounds, glutton trait or hologram food.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -322,24 +322,32 @@ pub(crate) fn try_to_eat(world: &mut World, actor: Actor, eater: Entity) {
         return;
     }
     let eat_time = world.get::<DmFood>(food).map_or(10.0, |f| f.eat_time);
+    let fullness = fullness(world, eater, false) + 10.0;
+    let voracious = crate::quirks::has(world, eater, crate::quirks::Quirk::Voracious);
+    // `EAT_TIME_VORACIOUS_MULT`, or `EAT_TIME_VORACIOUS_FULL_MULT` scaled by how full one is
+    // (not when force-fed).
+    let time_mult = match voracious {
+        false => 1.0,
+        true if fullness < crate::hunger::NUTRITION_LEVEL_FAT || eater != actor.mob => 0.65,
+        true => fullness / crate::hunger::NUTRITION_LEVEL_FAT * 4.0,
+    };
     if eater == actor.mob {
         do_after(
             world,
             actor,
             eater,
-            eat_time,
+            eat_time * time_mult,
             0,
             crate::construction::Job::Food(FoodJob::Bite),
         );
         return;
     }
-    let fullness = fullness(world, eater, false) + 10.0;
     let (feeder, victim, src) = (
         name_of(world, actor.mob),
         name_of(world, eater),
         name_of(world, food),
     );
-    if fullness <= 600.0 * (1.0 + overeat_secs(world, eater) / 2000.0) {
+    if fullness <= 600.0 * (1.0 + overeat_secs(world, eater) / 2000.0) || voracious {
         visible(
             world,
             actor.mob,
@@ -367,7 +375,7 @@ pub(crate) fn try_to_eat(world: &mut World, actor: Actor, eater: Entity) {
         world,
         actor,
         eater,
-        EAT_TIME_FORCE_FEED,
+        EAT_TIME_FORCE_FEED * time_mult,
         0,
         crate::construction::Job::Food(FoodJob::Feed),
     );
@@ -457,9 +465,11 @@ fn self_bite(world: &mut World, actor: Actor) {
     let (satiety, nutrition) = world
         .get::<Hunger>(eater)
         .map_or((0.0, 0.0), |h| (h.satiety, h.nutrition));
+    let voracious = crate::quirks::has(world, eater, crate::quirks::Quirk::Voracious);
     if dm.junkiness > 0.0
         && satiety < -150.0
         && nutrition > crate::hunger::NUTRITION_LEVEL_STARVING + 50.0
+        && !voracious
     {
         tell(
             world,
@@ -470,14 +480,23 @@ fn self_bite(world: &mut World, actor: Actor) {
         return;
     }
     let (own, others) = if fullness > 600.0 * (1.0 + overeat_secs(world, eater) / 4000.0) {
-        visible(
-            world,
-            eater,
-            &format!("Вы больше не можете протолкнуть {src} себе в горло!"),
-            &format!("{user} больше не может протолкнуть {src} себе в горло!"),
-            Span::Warning,
-        );
-        return;
+        if voracious {
+            (
+                format!("Вы прожорливо проталкиваете {src} себе в горло."),
+                format!("{user} прожорливо проталкивает {src} себе в горло."),
+            )
+        } else {
+            visible(
+                world,
+                eater,
+                &format!("Вы больше не можете протолкнуть {src} себе в горло!"),
+                &format!("{user} больше не может протолкнуть {src} себе в горло!"),
+                Span::Warning,
+            );
+            return;
+        }
+    } else if fullness > 500.0 && voracious {
+        (format!("Вы {you} {src}."), format!("{user} {they} {src}."))
     } else if fullness > 500.0 {
         (
             format!("Вы неохотно {you} часть от {src}."),

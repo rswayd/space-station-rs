@@ -169,7 +169,10 @@ pub fn contact_contract(
             _ => BodyZone::LLeg,
         }
     });
-    if virus_resistant(world, mob) && rng.chance(75.0) {
+    if virus_resistant(world, mob)
+        && !crate::quirks::immunodeficient(world, mob)
+        && rng.chance(75.0)
+    {
         return false;
     }
     let inventory = world.get::<Inventory>(mob).cloned().unwrap_or_default();
@@ -318,7 +321,10 @@ pub(super) fn can_catch_airborne(world: &World, mob: Entity, rng: &mut CombatRng
     if losebreath(world, mob) >= 1.0 {
         return false;
     }
-    if virus_resistant(world, mob) && rng.chance(75.0) {
+    if virus_resistant(world, mob)
+        && !crate::quirks::immunodeficient(world, mob)
+        && rng.chance(75.0)
+    {
         return false;
     }
     !rng.chance(mouth_bio(world, mob))

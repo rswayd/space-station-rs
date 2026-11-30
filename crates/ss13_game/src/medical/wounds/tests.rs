@@ -281,6 +281,8 @@ fn worse_wounds_replace_milder_ones_and_bleeding_clots() {
         nutrition: 400.0,
         burn_damage: 0.0,
         has_blood: true,
+        virus_resistant: false,
+        immunodeficient: false,
     };
     for _ in 0..19 {
         process(&mut rng, &mut limb, BodyZone::LArm, ctx);

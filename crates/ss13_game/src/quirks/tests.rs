@@ -637,3 +637,89 @@ fn touchy_examines_only_what_it_can_touch() {
     assert!(!touchy_blocks(&world, mob, held));
     assert!(!touchy_blocks(&world, mob, mob));
 }
+
+#[test]
+fn numb_feels_no_pain_and_sees_a_healthy_hud() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world.spawn((Stat::Conscious, Mood::default())).id();
+    assert!(!crate::medical::surgery::analgesia(&world, mob));
+    assert!(add_quirk(&mut world, mob, Quirk::Numb, false, true));
+    assert!(crate::medical::surgery::analgesia(&world, mob));
+    let healthy = |w: &World| {
+        w.get::<crate::hallucination::ScrewyHud>(mob)
+            .map_or(0, |h| h.healthy)
+    };
+    assert_eq!(healthy(&world), 1);
+    // `MOOD_EVENT_PAIN` passes it by.
+    mood::add_event(&mut world, mob, "back_pain", &events::BACK_PAIN);
+    assert!(world.get::<Mood>(mob).unwrap().get("back_pain").is_none());
+    assert!(remove_quirk(&mut world, mob, Quirk::Numb));
+    assert_eq!(healthy(&world), 0);
+    assert!(!crate::medical::surgery::analgesia(&world, mob));
+    mood::add_event(&mut world, mob, "back_pain", &events::BACK_PAIN);
+    assert!(world.get::<Mood>(mob).unwrap().get("back_pain").is_some());
+}
+
+#[test]
+fn erratic_swaps_personalities_and_comes_back() {
+    use crate::personality::Personality;
+    use std::time::Duration;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world.spawn((Stat::Conscious, Mood::default())).id();
+    crate::personality::apply_to_mob(&mut world, mob, Personality::Apathetic);
+    let base = world.get::<Mood>(mob).unwrap().personalities;
+    assert!(add_quirk(&mut world, mob, Quirk::Erratic, false, true));
+    let state = |w: &World| *w.get::<ErraticState>(mob).unwrap();
+    assert_eq!(state(&world).base, base);
+    // Not before 5 minutes.
+    world
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs(4 * 60));
+    process(&mut world, mob, Quirk::Erratic, 1.0);
+    assert_eq!(state(&world).index, 0);
+    // By 10 minutes the first swap is a random set.
+    world
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs(7 * 60));
+    process(&mut world, mob, Quirk::Erratic, 1.0);
+    assert_eq!(state(&world).index, 1);
+    let picked = world.get::<Mood>(mob).unwrap().personalities;
+    let chosen: Vec<Personality> = crate::personality::PERSONALITIES
+        .iter()
+        .map(|d| d.personality)
+        .filter(|p| picked & p.bit() != 0)
+        .collect();
+    for (i, &p) in chosen.iter().enumerate() {
+        assert!(!crate::personality::is_incompatible(&chosen[i + 1..], p));
+    }
+    // The next one, 6 to 12 minutes later, is the base again.
+    world
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs(13 * 60));
+    process(&mut world, mob, Quirk::Erratic, 1.0);
+    assert_eq!(state(&world).index, 0);
+    assert_eq!(world.get::<Mood>(mob).unwrap().personalities, base);
+    assert!(remove_quirk(&mut world, mob, Quirk::Erratic));
+    assert!(world.get::<ErraticState>(mob).is_none());
+    assert_eq!(world.get::<Mood>(mob).unwrap().personalities, base);
+}
+
+#[test]
+fn body_and_illness_quirks_answer_their_checks() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world.spawn(Stat::Conscious).id();
+    assert!(!immunodeficient(&world, mob) && !throwing_arm(&world, mob));
+    assert!(!keen_nose(&world, mob));
+    for quirk in [Quirk::Immunodeficiency, Quirk::ThrowingArm, Quirk::KeenNose] {
+        assert!(add_quirk(&mut world, mob, quirk, false, true));
+    }
+    assert!(immunodeficient(&world, mob) && throwing_arm(&world, mob));
+    assert!(keen_nose(&world, mob));
+    assert_eq!(
+        filter_invalid(&names(&["Keen Nose", "Anosmia"])),
+        names(&["Keen Nose"])
+    );
+}

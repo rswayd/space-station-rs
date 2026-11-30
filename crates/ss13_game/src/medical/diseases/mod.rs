@@ -20,7 +20,7 @@
 //! - Infecting from elsewhere (events, admins, reagents): [`force_contract`] with a
 //!   [`Disease::new`] or [`Disease::random_advance`].
 //! - The health analyzer lists the diseases the scanner sees (`crate::health_scan`).
-// shortcut: no darkness or blindfold sleep bonus, no immunodeficiency/virus
+// shortcut: no darkness or blindfold sleep bonus, no virus
 // immunity traits (stasis skips `life`: `crate::medical`); no chronic or incremental-cure
 // diseases (chronic illness, asthma), no magic or floor diseases, no bites or
 // bumps spreading contact diseases, no infective items, food or blood decals, no disease
