@@ -111,6 +111,7 @@
 //! | 3192 | `power::lighting::replacer_attack_self` (the fixtures on the user's tile) |
 //! | 3193 | `mining::boulders::beacon_attack_self` (a boulder beacon calls down its next machine) |
 //! | 3194 | `closets::kinds::bodybag_attack_self` (a folded body bag unfolds) |
+//! | 3198 | `janitor::mop_attack_self` (the advanced mop's condenser switch) |
 //! | 3199 | `mining::scanners::attack_self` (the manual mining scanner pulses, the automatic ones switch) |
 //! | 3203 | `crayons::attack_self` (the stencil menu, a spray can's cap and colour) |
 //! | 3209 | `mining::devices::attack_self` (the vent pointer switches) |
@@ -369,6 +370,7 @@
 //! | 3466 | `fireplace::attack_hand` (taking a bonfire apart) |
 //! | 3467 | `science::quantum_pad::attack_hand` |
 //! | 3468 | `janitor::washer_attack_hand` (washing machine door; right click starts it) |
+//! | 3478 | `janitor::cart_attack_hand` (a janitorial cart's tools back in hand, a radial menu; right click: the mop) |
 //! | 3471 | `medical::special_traumas::stream_click` (a bluespace prophet's stream) |
 //! | 3481 | `science::anomaly_refinery::interact` (the `AnomalyRefinery` window) |
 //! | 3491 | `antag::xeno::reproduction::empty_hand` (an awake facehugger jumps at the hand) |
@@ -546,6 +548,7 @@
 //! | 2635 | `medical::brain::hit` (anything with force on a brain lying around fails it) |
 //! | 2641 | `skill_station::item_interaction` (a skillchip into the station) |
 //! | 2645 | `medical::stomach::tool_act` (a scalpel cuts a stomach lying around open, a cautery mends it) |
+//! | 2698 | `janitor::cart_item_interaction` (tools into a janitorial cart, its crowbar dump; right click: into its trash bag) |
 //! | 2700 | `wallmount::item_interaction` |
 //! | 2703 | `airlock_controllers` (any item presses an access button or console) |
 //! | 2707 | `wallmount::frames::item_interaction` (wall frames on walls, their screwdriver and wrench) |

@@ -7,19 +7,19 @@ _«Грязь и пятна (cleanables)» описано в [../effects/decals.
 Компонент очистки (швабра, мыло, тряпка, клинбот) по `do_after` смывает декали, кровь и отпечатки с тайла/предмета/моба; уборка даёт опыт навыка, ускоряющего её.
 
 - **Код:** [`/datum/component/cleaner`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/cleaner.dm#L7), [`clean()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/cleaner.dm#L94), [`/datum/element/cleaning`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/elements/cleaning.dm#L1), [`/datum/skill/cleaning`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/skills/cleaning.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: `do_after` швабры и мыла, `wash()` с `clean_type` (тайл смывает свои cleanables, космоочиститель — всё на тайле); нет навыка уборки (модификатор всегда 1), пузырей, клинбота, мытья мобов (предметы теряют кровь, отпечатки и волокна — `crates/ss13_game/src/forensics/server.rs`)
+- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/janitor.rs`: `do_after` швабры и мыла со скоростью по навыку уборки (`crate::skills`, `min(модификатор + смещение, 1)`, опыт за декали и мытьё), пузыри `bubbles` на цели и `CurrentlyCleaning` (вторая уборка той же цели не начинается), снятие по концу/прерыванию (`clean_ended`); `wash()` с `clean_type` (тайл смывает свои cleanables, космоочиститель — всё на тайле), мобы моются со всем, что держат и носят открыто (`wash_carbon`, `/mob/living/carbon/wash`), предметы теряют кровь, отпечатки и волокна (`crates/ss13_game/src/forensics/server.rs`); клинбот — `crates/ss13_game/src/bots/ai.rs` (`BotJob::Clean`)
 
 ### Швабра и ведро
 Швабру мочат в ведре/тележке (вода из реагентов) и моют пол — очищает и делает пол мокрым; продвинутая швабра сама набирает воду. Ведро для швабры с водой.
 
 - **Код:** [`/obj/item/mop`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/mop.dm#L1), [`/obj/item/mop/advanced`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/mop.dm#L77), [`/obj/structure/mop_bucket`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/janitor.dm#L3)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: ведро (100 ед., открытая ёмкость, наполняется переливанием; раковин нет), правый клик шваброй смачивает её (15 ед.), мытьё за 1,5 с смывает при ≥1 ед. чистящего реагента, `expose` ×10 мочит пол, швабра теряет 1 ед.; продвинутая швабра не набирает воду сама
+- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/janitor.rs`: ведро (100 ед., открытая ёмкость, наполняется переливанием и у раковины — `crates/ss13_game/src/plumbing.rs`), правый клик шваброй смачивает её (15 ед., звук `slosh`), мытьё за 1,5 с (продвинутая 0,8 с) смывает при ≥1 ед. чистящего реагента, `expose` ×10 мочит пол, швабра теряет round(навык, 0.1) ед.; моет и мобов; `clean_blacklist` (вёдра, раковины); продвинутая швабра (10 ед.) конденсирует 0,5 ед. воды/с, переключатель конденсатора использованием в руке (щелчок, осмотр); перенесено в medical/wounds.md: опора при ходьбе (`walking_aid`)
 
 ### Тележка уборщика
 Тележка-ведро с местами для швабры, мусорного мешка, знаков, распылителя и заменителя ламп; таскается за собой.
 
 - **Код:** [`/obj/structure/mop_bucket/janitorialcart`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/structures/janitor.dm#L53)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: работает как ведро (свой оверлей воды); мест для инструментов нет
+- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/janitor.rs` (`JaniCart`): ведро 250 ед. (свой оверлей воды), места для мешка, швабры, метлы, космоочистителя, заменителя ламп и до 4 знаков (кликом предметом, отказ при занятом месте, синий киборгов мешок не вставляется), оверлеи `cart_*`, рукой — единственная вещь или радиальное меню, ПКМ рукой — швабра, ПКМ предметом — в мусорный мешок, лом за 5 с выливает ведро на пол, осмотр содержимого; таскается обычным `pull`
 
 _«Джанимобиль (pimpin' ride)» описано в [../vehicles/vehicles.md](../vehicles/vehicles.md)._
 
@@ -27,7 +27,7 @@ _«Джанимобиль (pimpin' ride)» описано в [../vehicles/vehicl
 Мокрый пол (вода, мыльная пена, лёд, смазка) роняет бегущих (ходьба шагом защищает, кроме смазки), высыхает со временем; компонент скольжения у мыла, банановой кожуры, клоунских вещей.
 
 - **Код:** [`/datum/component/wet_floor`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/wet_floor.dm#L1), [`/datum/component/slippery`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/slippery.dm#L18), [`Slip()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/slippery.dm#L187)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: `WetFloor` с `time_left_list` и `add_wet(min, add, max)`, высыхание по температуре воздуха каждую секунду, оверлей `wet_floor_static`; бегущий стоящий моб поскальзывается (0,5 с паралича BandaStation, нокдаун 6 с, 3 с daze), шагом — нет (`ClientIntent::ToggleMoveIntent`, `WALK_DELAY` 0,4 с); нет льда, смазки как источника, скольжения по тайлам, галош, скользких мыла/кожуры, конденсации пара; у клиента нет кнопки/клавиши ходьбы; перенесено из ../effects/meteors.md: флаги `slip` бананиевого метеора — скольжение `SLIDE` на 4 клетки и поскальзывание лёжа (`SLIP_WHEN_CRAWLING`); метеор зовёт `crate::janitor::try_slip(10 с)`
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: `WetFloor` с `time_left_list` и `add_wet(min, add, max)`, высыхание по температуре воздуха каждую секунду, оверлей `wet_floor_static`; поскальзываются только карбоны (стоящий, бегущий — 0,5 с паралича BandaStation, нокдаун 6 с, 3 с daze, звук `slip.ogg`, «Вы поскользнулись на …!»), шагом — нет (`ClientIntent::ToggleMoveIntent`, кнопка HUD, `WALK_DELAY` 0,4 с); скользкие предметы на полу (`Slippery`: мыло 8 с, омега 12 с — ходьба не спасает, галоши спасают), банановая кожура — `crates/ss13_game/src/botany/produce.rs`, конденсация пара (`condensation`), иней (`TURF_WET_PERMAFROST`); нет льда как вида мокроты, смазки как своего вида скольжения, скольжения по тайлам (`SLIDE`, `force_move`), проверки гравитации, скользкости надетых предметов (`slot_whitelist`); перенесено из ../effects/meteors.md: флаги `slip` бананиевого метеора — скольжение `SLIDE` на 4 клетки и поскальзывание лёжа (`SLIP_WHEN_CRAWLING`); метеор зовёт `crate::janitor::try_slip(10 с)`
 
 ### Знаки «мокрый пол» и голобарьеры
 Знак-предупреждение (носится как костюм, ставится на пол); голопроектор уборщика ставит голографические знаки мокрого пола.
@@ -40,25 +40,25 @@ _«Джанимобиль (pimpin' ride)» описано в [../vehicles/vehicl
 
 - **Код:** [`/obj/item/soap`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/clown_items.dm#L14), [`should_clean()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/clown_items.dm#L152), [`/obj/item/soap/omega`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/clown_items.dm#L108)
 - **BandaStation:** [`modular_bandastation/aesthetics/soap/code/soap.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/aesthetics/soap/code/soap.dm#L1) — свои спрайты мыла
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: чистит тайл/декаль за `cleanspeed` своего сорта, тратит использование и крошится; не скользкое, мобов не моет
+- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/janitor.rs`: чистит тайл/декаль/предмет/моба за `cleanspeed` своего сорта (навык со смещением 0,1), тратит использование (`prob(навык)`) и крошится, число использований по сорту, на полу скользкое (8 с, омега 12 с), осмотр износа
 
 ### Космоочиститель и ранец уборщика
 Распылитель space cleaner смывает пятна на расстоянии; ранец-бак уборщика с распылителем и режимом пены.
 
 - **Код:** [`/obj/item/reagent_containers/spray/cleaner`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/reagents/reagent_containers/spray.dm#L184), [`/obj/item/watertank/janitor`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/tanks/watertank.dm#L134)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: распылитель по соседнему тайлу выпускает `amount_per_transfer_from_this` (`VAPOR`): космоочиститель ≥1 ед. смывает тайл и всё на нём, вода мочит пол; нет облачка и дальности (кликов дальше соседнего тайла нет), ранца уборщика
+- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/sprays.rs`: распылитель выпускает `amount_per_transfer_from_this` облачком (`chempuff`) на дальность по весу реагентов (рядом и вдаль, `RangedClick`), `VAPOR`: космоочиститель ≥1 ед. смывает тайл и всё на нём, вода мочит пол; `crates/ss13_game/src/watertank.rs`: ранец уборщика (500 ед. космоочистителя), насадка-распылитель 5/10 ед. на дальность 5, отдаётся в руку и возвращается в ранец
 
 ### Мусорный мешок
 Мешок собирает мелкий мусор с тайла кликом; синий мешок большей вместимости; вытряхивается в мусоропровод.
 
 - **Код:** [`/obj/item/storage/bag/trash`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/storage/bags.dm#L27)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/storage.rs`: открывается и хранит предметы как обычное хранилище; сбора с тайла нет
+- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/storage.rs`, `crates/ss13_game/src/storage_quick.rs`: хранилище мешка из конвертера (синий — своё), сбор предметов с тайла кликом по предмету с режимами сбора, вытряхивание в руке; `crates/ss13_game/src/janitor.rs`: спрайт по заполненности (`trashbag1..3`, `bluetrashbag*`), вешается на тележку; `crates/ss13_game/src/disposals/bin.rs`: клик мешком по мусорке высыпает его содержимое внутрь; при вытряхивании в другое хранилище не поместившееся высыпается на пол (`post_insertion`)
 
 ### Метла
 Двуручная метла сметает предметы с тайлов перед собой при ходьбе.
 
 - **Код:** [`/obj/item/pushbroom`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items/tools/janitorial/broom.dm#L4)
-- **Статус в ss13-rs:** ✅ есть — `crates/ss13_game/src/janitor.rs`: использование в руке упирает метлу (нужна свободная вторая рука), с упёртой метлой каждый шаг сдвигает до 20 незакреплённых предметов с нового тайла дальше по ходу (`do_sweep`, стены и плотное не пускают), клик метлой сметает предметы кликнутого тайла по направлению взгляда; нет урона 12 в двух руках, джаустинга и опоры при ходьбе (`two_handed`, `jousting`, `walking_aid` не портированы)
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/janitor.rs`: использование в руке упирает метлу (нужна свободная вторая рука), с упёртой метлой каждый шаг сдвигает до 20 незакреплённых предметов с нового тайла дальше по ходу (`do_sweep`, стены и плотное не пускают), клик метлой сметает предметы кликнутого тайла по направлению взгляда; нет урона 12 в двух руках и второй руки-заглушки (метла не на `crate::weapons::two_handed`), джаустинга (`jousting`, общий механизм ближнего боя); опора при ходьбе (`walking_aid`) перенесена в ../medical/wounds.md
 
 _«Заменитель ламп» описано в [../power/lighting.md](../power/lighting.md)._
 

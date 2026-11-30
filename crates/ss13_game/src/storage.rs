@@ -1188,6 +1188,32 @@ fn dump_content_at(
         for item in items {
             attempt_insert(world, item, dest, Some(actor.mob), true);
         }
+        // `/obj/item/storage/bag/trash/post_insertion`: what did not fit falls out onto the
+        // destination's turf.
+        if world.get::<crate::janitor::TrashBag>(storage).is_some()
+            && world
+                .get::<Stored>(storage)
+                .is_some_and(|s| !s.items().is_empty())
+            && let Some(dump_onto) = crate::explosions::turf_of(world, dest)
+        {
+            let user = crate::security::name_of(world, actor.mob);
+            crate::security::show(
+                world,
+                dump_onto,
+                crate::health::DEFAULT_MESSAGE_RANGE,
+                ss13_shared::chat::ChatChannel::Info,
+                (
+                    ss13_shared::chat::Span::Notice,
+                    format!("{user} вытряхивает всё содержимое {what} на пол."),
+                ),
+                &[(
+                    actor.mob,
+                    ss13_shared::chat::Span::Notice,
+                    format!("Остатки мусора из {what} высыпаются на пол."),
+                )],
+            );
+            remove_all(world, storage, dump_onto);
+        }
         return;
     }
     crate::tools::tell(
