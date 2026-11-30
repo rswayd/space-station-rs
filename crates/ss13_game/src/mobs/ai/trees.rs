@@ -649,9 +649,8 @@ fn generic(path: &str) -> Option<Built> {
             key: Key::CurrentTarget,
             strategy: Strategy::Basic,
         }))
-    } else if is("stickman") || is("fleshblob") || is("mad_piano") || is("faithless") {
-        // `stickman.bt.json`, `fleshblob.bt.json`, `mad_piano.bt.json`: `simple_hostile_combat`;
-        // `faithless.bt.json` without its light smashing and obstacle attacks.
+    } else if is("stickman") || is("fleshblob") || is("mad_piano") {
+        // `stickman.bt.json`, `fleshblob.bt.json`, `mad_piano.bt.json`: `simple_hostile_combat`.
         hostile_combat(25.0)
     } else if is("alien/sentinel") || is("alien/queen") {
         // `ranged_alien_combat` without the alien projectiles (not ported): they only wander.
@@ -688,6 +687,10 @@ fn generic(path: &str) -> Option<Built> {
             ],
             FIND_TARGET_RATE,
         )
+    } else if is("ghost") {
+        // `ghost.bt.json`: `simple_retaliate_combat`.
+        retaliates = true;
+        retaliate_combat()
     } else if is("clown") {
         // `clown/clown.bt.json`: `simple_retaliate_combat` and its honks.
         retaliates = true;

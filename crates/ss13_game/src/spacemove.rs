@@ -321,7 +321,7 @@ pub fn process_spacemove(world: &mut World, e: Entity, dir: Option<Dir>, continu
 }
 
 /// The early returns of `Process_Spacemove` that need no backup: pulled, thrown, not on a turf,
-/// buckled, flying.
+/// buckled, `TRAIT_SPACEWALK`, flying.
 fn holds_on(world: &World, e: Entity) -> bool {
     let Ok(entity) = world.get_entity(e) else {
         return true;
@@ -330,6 +330,7 @@ fn holds_on(world: &World, e: Entity) -> bool {
         || entity.contains::<crate::throw::Thrown>()
         || entity.contains::<crate::closets::InCloset>()
         || entity.contains::<crate::medical::surgery::Buckled>()
+        || entity.contains::<crate::mobs::nether::Spacewalk>()
         || crate::multiz::flies(world, e)
 }
 

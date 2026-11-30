@@ -1763,6 +1763,8 @@ pub enum DoorJob {
     Unres,
     /// `try_to_crowbar`: the crowbar taking the electronics out of a stripped airlock.
     RemoveElectronics,
+    /// `door_pryer/open_door`: a basic mob forcing a powered airlock ([`door_pryer`]).
+    MobPry,
 }
 
 /// Items with `force_opens` that pry powered airlocks: the jaws of life and their subtypes.
@@ -1930,6 +1932,134 @@ pub fn alien_pry(world: &mut World, actor: crate::tools::Actor, target: Entity) 
         );
     }
     true
+}
+
+/// tg `/datum/element/door_pryer` `on_attack` by a basic mob's unarmed attack on an airlock:
+/// out of combat mode a closed airlock is opened (unpowered: forced at once; the mob's access
+/// allows it: normally), else pried for `pry_ds` (`open_door`). True when the click is taken
+/// (combat mode and open doors are left to the attack).
+// shortcut: no `AIRLOCK_PRY_DAMAGE` (doors have no integrity yet, "Повреждение и ЭМИ шлюза").
+pub fn door_pryer(
+    world: &mut World,
+    actor: crate::tools::Actor,
+    target: Entity,
+    pry_ds: f32,
+) -> bool {
+    use ss13_shared::chat::{ChatChannel, Span};
+    let powered = world.get::<Unpowered>(target).is_none();
+    let Some(door) = world.get::<Door>(target) else {
+        return false;
+    };
+    if door.kind != DoorKind::Airlock || door.state != DoorState::Closed {
+        return false;
+    }
+    let sealed = door.locked || door.welded || door.seal.is_some();
+    let has_power = door.has_power(powered);
+    let allowed = door.allows(None);
+    if world.get::<crate::tools::DoAfter>(actor.mob).is_some() {
+        crate::balloon::balloon_alert(world, actor.mob, actor.mob, "занят!");
+        return true;
+    }
+    if world
+        .get::<crate::combat::CombatMode>(actor.mob)
+        .is_some_and(|c| c.0)
+    {
+        return false;
+    }
+    if sealed {
+        crate::balloon::balloon_alert(world, actor.mob, target, "заблокирован!");
+        return true;
+    }
+    let Some(&pos) = world.get::<TilePos>(target) else {
+        return true;
+    };
+    let (user, name) = (
+        ss13_chat::capitalize(&crate::security::name_of(world, actor.mob)),
+        crate::security::name_of(world, target),
+    );
+    if !has_power || allowed {
+        with_door(world, target, |door, appearance, ctx| {
+            let opened = ctx.open(door, appearance, !has_power);
+            ((), opened)
+        });
+        if !has_power {
+            let chat = crate::pull::visible_message(
+                world,
+                pos,
+                ChatChannel::Info,
+                (Span::Warning, format!("{user} вскрывает {name}.")),
+                &[],
+            );
+            for message in chat {
+                world.write_message(message);
+            }
+        }
+        return true;
+    }
+    let chat = crate::pull::visible_message(
+        world,
+        pos,
+        ChatChannel::Info,
+        (Span::Warning, format!("{user} начинает вскрывать {name}!")),
+        &[],
+    );
+    for message in chat {
+        world.write_message(message);
+    }
+    crate::sound::playsound(
+        world,
+        crate::sound::PlaySound::new(
+            pos,
+            "sound/machines/airlock/airlock_alien_prying.ogg",
+            100.0,
+            true,
+        ),
+    );
+    crate::balloon::balloon_alert(world, actor.mob, target, "вскрываем...");
+    crate::tools::do_after(
+        world,
+        actor,
+        target,
+        pry_ds,
+        0,
+        crate::construction::Job::Door(DoorJob::MobPry),
+    );
+    true
+}
+
+/// The end of [`DoorJob::MobPry`]: a still unbolted airlock opens with `BYPASS_DOOR_CHECKS`.
+fn complete_mob_pry(world: &mut World, mob: Entity, target: Entity) {
+    use ss13_shared::chat::{ChatChannel, Span};
+    let opened = with_door(world, target, |door, appearance, ctx| {
+        if door.kind != DoorKind::Airlock || door.locked {
+            return (false, false);
+        }
+        let opened = ctx.open_bypass(door, appearance);
+        if opened {
+            door.sound = Some(DoorSound::Forced);
+        }
+        (opened, opened)
+    });
+    let Some(&pos) = world
+        .get::<TilePos>(target)
+        .filter(|_| opened == Some(true))
+    else {
+        return;
+    };
+    let (user, name) = (
+        ss13_chat::capitalize(&crate::security::name_of(world, mob)),
+        crate::security::name_of(world, target),
+    );
+    let chat = crate::pull::visible_message(
+        world,
+        pos,
+        ChatChannel::Info,
+        (Span::Warning, format!("{user} вскрывает {name}.")),
+        &[],
+    );
+    for message in chat {
+        world.write_message(message);
+    }
 }
 
 /// The end of [`DoorJob::Pry`]: still a closed, unbolted, unwelded airlock (re-checked after the
@@ -2100,6 +2230,7 @@ pub fn complete(world: &mut World, _client: Entity, mob: Entity, target: Entity,
         DoorJob::Pry { tool } => return complete_pry(world, mob, target, tool),
         DoorJob::Unres => return complete_unres(world, mob, target),
         DoorJob::RemoveElectronics => return complete_remove_electronics(world, mob, target),
+        DoorJob::MobPry => return complete_mob_pry(world, mob, target),
         DoorJob::Reinforce { .. } | DoorJob::Shield { .. } => {
             return crate::airlock_security::complete(world, mob, target, job);
         }
