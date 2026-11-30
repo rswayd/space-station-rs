@@ -46,7 +46,7 @@ const WABBAJACK: &str = "/obj/item/gun/magic/staff/chaos/true_wabbajack";
 /// `CHEESE_SACRIFICE_GOAL`, `GRAND_RUNE_INVOKES_TO_COMPLETE`.
 const CHEESE_GOAL: u32 = 50;
 const INVOKES: u32 = 3;
-const FINALE_COUNT: u32 = 7;
+pub(super) const FINALE_COUNT: u32 = 7;
 const WARNING_POTENCY: u32 = 3;
 const IMMINENT_POTENCY: u32 = 6;
 /// `BASE_INVOKE_TIME`, `ADD_INVOKE_TIME`, deciseconds.
@@ -168,6 +168,8 @@ const CHEESE_WORDS: [&str; 3] = [
 #[derive(Component, Clone, Debug, Default)]
 pub struct GrandRitual {
     pub target_area: Option<Entity>,
+    /// `initial(target_area.name)`, for the info panel.
+    pub target_name: String,
     pub times_completed: u32,
     pub drew_finale: bool,
     pub cheese_total: u32,
@@ -373,10 +375,11 @@ fn set_new_area(world: &mut World, mob: Entity) {
         .resource_mut::<crate::combat::CombatRng>()
         .range(0, areas.len() as u32 - 1) as usize;
     let area = areas[i].0;
+    let name = crate::shuttle::area_name(world, area);
     if let Some(mut ritual) = world.get_mut::<GrandRitual>(mob) {
         ritual.target_area = Some(area);
+        ritual.target_name = name.clone();
     }
-    let name = crate::shuttle::area_name(world, area);
     chat_to(
         world,
         mob,

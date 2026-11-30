@@ -247,6 +247,8 @@ pub fn add_wizard(world: &mut World, mob: Entity) -> bool {
             school: None,
             objectives,
             purchases: Vec::new(),
+            imposter: false,
+            can_assign_self_objectives: true,
         },
         AntagHudData {
             hud_icon,
@@ -256,13 +258,13 @@ pub fn add_wizard(world: &mut World, mob: Entity) -> bool {
     greet(world, mob, None);
     if let Some(client) = client {
         world.write_message(OpenUi::new::<AntagHudUi>(client, mob, mob, ""));
-        world.write_message(OpenUi::new::<WizardInfoWindow>(
+        world.write_message(OpenUi::new::<AntagInfoWizardUi>(
             client,
             mob,
             mob,
             WIZARD_NAME,
         ));
-        rename_prompt(world, client, mob);
+        rename_prompt(world, client, mob, WIZARD_NAME);
     }
     info!("{mob} is a wizard");
     true
@@ -340,6 +342,14 @@ pub(super) fn greet(world: &mut World, mob: Entity, lesson: Option<String>) {
             format!("Вы - {}.", wizard.antag_name()),
         ),
     }
+    announce_objectives(world, mob);
+}
+
+/// `/datum/mind/proc/announce_objectives`.
+pub(super) fn announce_objectives(world: &mut World, mob: Entity) {
+    let Some(wizard) = world.get::<Wizard>(mob).cloned() else {
+        return;
+    };
     chat_to(world, mob, Span::Notice, "Ваши текущие задачи:");
     for (i, o) in wizard.objectives.iter().enumerate() {
         line(
@@ -354,13 +364,13 @@ pub(super) fn greet(world: &mut World, mob: Entity, lesson: Option<String>) {
 }
 
 /// `rename_wizard`.
-pub(super) fn rename_prompt(world: &mut World, client: Entity, mob: Entity) {
+pub(super) fn rename_prompt(world: &mut World, client: Entity, mob: Entity, antag_name: &str) {
     let default = name_of(world, mob);
     let ask = Ask::new(
         client,
         mob,
         "Смена имени",
-        format!("Ваше имя - {WIZARD_NAME}. Вы хотите изменить его на другое?"),
+        format!("Ваше имя - {antag_name}. Вы хотите изменить его на другое?"),
         PromptKind::Text {
             default: default.clone(),
             max_length: MAX_NAME_LEN,
@@ -410,6 +420,8 @@ pub fn add_apprentice(world: &mut World, mob: Entity, master: Entity, school: Sc
                 text: format!("Защищайте волшебника - {master_name}."),
             }],
             purchases: Vec::new(),
+            imposter: false,
+            can_assign_self_objectives: false,
         },
         AntagHudData {
             hud_icon,
@@ -419,6 +431,8 @@ pub fn add_apprentice(world: &mut World, mob: Entity, master: Entity, school: Sc
     greet(world, mob, Some(school.lesson(&master_name)));
     if let Some(client) = client {
         world.write_message(OpenUi::new::<AntagHudUi>(client, mob, mob, ""));
+        // The apprentice keeps `allow_rename`.
+        rename_prompt(world, client, mob, APPRENTICE_NAME);
     }
     if let Some(&pos) = world.get::<TilePos>(mob) {
         crate::sound::playsound(
@@ -428,4 +442,161 @@ pub fn add_apprentice(world: &mut World, mob: Entity, master: Entity, school: Sc
     }
     info!("{mob} is the {} apprentice of {master}", school.key());
     true
+}
+
+/// `/datum/round_event/wizard/imposter/start` for the wizard `master`: in smoke on its tile, the
+/// chosen player's new body with the wizard's look and species (`copy_dna(SE|SPECIES)`) is its
+/// imposter. `None` when the wizard is no body on a tile.
+pub fn spawn_imposter(
+    world: &mut World,
+    master: Entity,
+    chosen: crate::ghost_poll::Candidate,
+) -> Option<Entity> {
+    let pos = crate::explosions::turf_of(world, master)?;
+    let look = world.get::<HumanLook>(master).cloned()?;
+    crate::effects::smoke::do_smoke(
+        world,
+        0,
+        pos,
+        Some(0),
+        crate::effects::smoke::SmokeKind::Basic,
+    );
+    let name = name_of(world, master);
+    let mob = crate::server::spawn_mob(world, chosen.client, pos, name);
+    let species = look.species;
+    world.entity_mut(mob).insert(look);
+    crate::species::set_species(world, mob, species);
+    add_imposter(world, mob, master);
+    info!("{mob} is an imposter of the wizard {master}");
+    Some(mob)
+}
+
+/// `add_antag_datum(/datum/antagonist/wizard/apprentice/imposter)`: dressed in fresh copies of
+/// the master's headset, jumpsuit, shoes, suit, hat and back (`equip_wizard`), Ethereal Jaunt,
+/// Teleport and Blink, "protect the wizard"; no rename, no outfit, no lair.
+pub fn add_imposter(world: &mut World, mob: Entity, master: Entity) -> bool {
+    if world.get::<Wizard>(mob).is_some() || world.get::<Health>(mob).is_none() {
+        return false;
+    }
+    let client = world.get::<PlayerMob>(mob).map(|p| p.client);
+    let key = client
+        .and_then(|c| world.get::<ClientToken>(c))
+        .map(|t| t.0.clone())
+        .unwrap_or_default();
+    if let Some(theirs) = world.get::<Inventory>(master).cloned() {
+        let copy = |world: &mut World, item: Option<Entity>| {
+            let path = crate::construction::path_of(world, item?)?;
+            carried(world, mob, &path)
+        };
+        let mut inv = world.get::<Inventory>(mob).cloned().unwrap_or_default();
+        inv.ears = copy(world, theirs.ears);
+        inv.uniform = copy(world, theirs.uniform);
+        inv.shoes = copy(world, theirs.shoes);
+        inv.suit = copy(world, theirs.suit);
+        inv.head = copy(world, theirs.head);
+        inv.back = copy(world, theirs.back);
+        world.entity_mut(mob).insert(inv);
+        crate::inventory::refresh_look(world, mob);
+    }
+    for spell in [Spell::EtherealJaunt, Spell::Teleport, Spell::Blink] {
+        crate::spells::learn(world, mob, spell);
+    }
+    let master_name = name_of(world, master);
+    let hud_icon = hud_icon(world, "apprentice");
+    world.entity_mut(mob).insert((
+        Wizard {
+            key,
+            master: Some(master),
+            school: None,
+            objectives: vec![WizardObjective::Protect {
+                target: master,
+                text: format!("Защищайте волшебника - {master_name}."),
+            }],
+            purchases: Vec::new(),
+            imposter: true,
+            can_assign_self_objectives: false,
+        },
+        AntagHudData {
+            hud_icon,
+            ..default()
+        },
+    ));
+    greet(world, mob, None);
+    chat_to(
+        world,
+        mob,
+        Span::Bold,
+        "Обманите и запутайте экипаж, чтобы отвести злобу от вашего прекрасного оригинала!",
+    );
+    announce_objectives(world, mob);
+    if let Some(client) = client {
+        world.write_message(OpenUi::new::<AntagHudUi>(client, mob, mob, ""));
+        play_to(world, client, "sound/effects/magic.ogg");
+    }
+    true
+}
+
+/// `add_antag_datum(/datum/antagonist/wizard_minion, wiz_team)`: `mob` serves the wizard
+/// `master` ("Служи ..."), on its team's HUD. `false` when `master` is no wizard or `mob` is
+/// one already.
+pub fn add_minion(world: &mut World, mob: Entity, master: Entity) -> bool {
+    let team_master = world
+        .get::<Wizard>(master)
+        .map(|w| w.master.unwrap_or(master));
+    let Some(team_master) = team_master else {
+        return false;
+    };
+    if world.get::<Wizard>(mob).is_some() || world.get::<WizardMinion>(mob).is_some() {
+        return false;
+    }
+    let client = world.get::<PlayerMob>(mob).map(|p| p.client);
+    let key = client
+        .and_then(|c| world.get::<ClientToken>(c))
+        .map(|t| t.0.clone())
+        .unwrap_or_default();
+    let hud_icon = hud_icon(world, "apprentice");
+    let master_name = name_of(world, team_master);
+    let objective = format!("Служи {master_name}");
+    world.entity_mut(mob).insert(WizardMinion {
+        key,
+        master: team_master,
+        objective: objective.clone(),
+    });
+    if world.get::<AntagHudData>(mob).is_none() {
+        world.entity_mut(mob).insert(AntagHudData {
+            hud_icon,
+            ..default()
+        });
+    }
+    // `/datum/antagonist/greet`, then the custom objective.
+    chat_to(world, mob, Span::Bold, format!("Вы - {MINION_NAME}."));
+    chat_to(world, mob, Span::Notice, "Ваши текущие задачи:");
+    line(
+        world,
+        mob,
+        vec![
+            ChatSegment::new(Span::Bold, format!("{OBJECTIVE_NAME} #1")),
+            ChatSegment::new(Span::Plain, format!(": {objective}")),
+        ],
+    );
+    if let Some(client) = client {
+        world.write_message(OpenUi::new::<AntagHudUi>(client, mob, mob, ""));
+    }
+    info!("{mob} serves the wizard {team_master}");
+    true
+}
+
+/// `SEND_SOUND(mob, sound(...))`: only its player hears it.
+fn play_to(world: &mut World, client: Entity, file: &str) {
+    if world.contains_resource::<Messages<ss13_net::sound::server::SendSound>>() {
+        world.write_message(ss13_net::sound::server::SendSound {
+            client,
+            sound: ss13_shared::protocol::SoundEvent {
+                file: file.into(),
+                volume: 100.0,
+                speed: 1.0,
+                offset: None,
+            },
+        });
+    }
 }

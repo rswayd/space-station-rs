@@ -667,6 +667,10 @@ fn spawn_guardian(
         Span::Notice,
         format!("{} {}", theme.name(), texts(theme).success),
     );
+    // `guardian_creator/wizard/spawn_guardian`: a wizard's guardian joins its team.
+    if is_under(creator_path, WIZARD_CREATOR) {
+        crate::antag::wizard::server::add_minion(world, guardian, user);
+    }
     Some(guardian)
 }
 

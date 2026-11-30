@@ -5,7 +5,12 @@
 //!
 //! - `Spellbook` (`Spellbook/index.tsx`): the entries by category with their cost, cooldown and
 //!   whether they need the robes; `act('purchase', { spellref })`, `act('refund', { spellref })`.
-//! - The info panel is tg's default `AntagInfoGeneric` (name and objectives).
+//! - `AntagInfoWizard` (`AntagInfoWizard.tsx`): the objectives, the "Declare Personal Quest"
+//!   button (`act('change_objectives')`), the Grand Ritual's progress and the book's guide.
+//! - `AntagInfoDemon` (`AntagInfoDemon.tsx`): the slaughter and laughter demons' panel
+//!   (`crate::antag::slaughter`).
+//! - The book's loadouts (`act('purchase_loadout', { id })`) and randomizing
+//!   (`act('semirandomize')`, `act('randomize')`).
 //! - The teleport destinations, the apprentice's school and the wizard's name are tgui prompts.
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +29,74 @@ pub const ROLE_WIZARD_MIDROUND: &str = "Wizard (Midround)";
 /// `act('purchase', { spellref })`, `act('refund', { spellref })`.
 pub const PURCHASE: &str = "purchase";
 pub const REFUND: &str = "refund";
+pub const PURCHASE_LOADOUT: &str = "purchase_loadout";
+pub const SEMIRANDOMIZE: &str = "semirandomize";
+pub const RANDOMIZE: &str = "randomize";
+/// `/datum/antagonist/ui_act` `change_objectives`.
+pub const CHANGE_OBJECTIVES: &str = "change_objectives";
+
+/// The wizard's (and apprentice's) info panel.
+pub struct AntagInfoWizardUi;
+
+impl UiInterface for AntagInfoWizardUi {
+    const NAME: &'static str = "AntagInfoWizard";
+    type Data = WizardRitualInfo;
+    type StaticData = WizardInfo;
+}
+
+/// `/datum/antagonist/wizard/ui_static_data`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardInfo {
+    pub objectives: Vec<crate::antag::ObjectiveInfo>,
+    pub can_change_objective: bool,
+}
+
+/// `ui_data` `ritual`: `next_area` is empty without a ritual (the apprentice's).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardRitualInfo {
+    pub remaining: u32,
+    pub next_area: String,
+}
+
+/// The contract of apprenticeship (`ApprenticeContract.tsx`): `act('buy', { school })`.
+pub struct ApprenticeContractUi;
+
+impl UiInterface for ApprenticeContractUi {
+    const NAME: &'static str = "ApprenticeContract";
+    type Data = ();
+    type StaticData = ();
+}
+
+pub const BUY: &str = "buy";
+/// `ALL_APPRENTICE_TYPES`, the window's order.
+pub const APPRENTICE_SCHOOLS: [&str; 4] = ["destruction", "bluespace", "healing", "robeless"];
+
+/// The slaughter and laughter demons' info panel.
+pub struct AntagInfoDemonUi;
+
+impl UiInterface for AntagInfoDemonUi {
+    const NAME: &'static str = "AntagInfoDemon";
+    type Data = ();
+    type StaticData = DemonInfo;
+}
+
+/// `/datum/antagonist/slaughter/ui_static_data`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DemonInfo {
+    pub fluff: String,
+    pub objectives: Vec<crate::antag::ObjectiveInfo>,
+    pub explain_attack: bool,
+}
+
+/// A book loadout (`Loadouts.tsx` `SingleLoadout`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadoutInfo {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub blurb: String,
+    pub icon: String,
+}
 
 /// The wizard's spellbook.
 pub struct SpellbookUi;
@@ -56,6 +129,11 @@ pub struct SpellbookStatic {
     pub entries: Vec<SpellbookEntry>,
     /// The categories in the book's order.
     pub categories: Vec<String>,
+    /// `initial(uses) + semi_random_bonus`, `initial(uses) + full_random_bonus`.
+    pub semi_random_bonus: u32,
+    pub full_random_bonus: u32,
+    /// The loadouts whose entries are all in the book.
+    pub loadouts: Vec<LoadoutInfo>,
 }
 
 /// `ui_data`, with the entries' `times` and `cooldown` (tg sends them as static data).

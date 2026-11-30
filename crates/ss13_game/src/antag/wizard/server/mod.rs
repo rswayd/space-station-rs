@@ -15,29 +15,39 @@
 //!   (robe, hat, magic sandals, light purple jumpsuit, headset, the staff in the left hand, the
 //!   scroll in the right pocket, a backpack with the survival box and the spellbook bound to the
 //!   wizard), the objectives (`create_objectives`: kill and escape 30%, steal and escape 30%,
-//!   kill, steal and survive 25%, hijack 15%), the greeting, the wizard HUD icon, the info panel
-//!   and the rename prompt (a random name from `strings/names/wizard*.txt` by default).
+//!   kill, steal and survive 25%, hijack 15%), the greeting, the wizard HUD icon, the
+//!   `AntagInfoWizard` panel (objectives, "Declare Personal Quest" once:
+//!   [`submit_custom_objective`], the Grand Ritual's progress) and the rename prompt (a random
+//!   name from `strings/names/wizard*.txt` by default).
 //! - **The spellbook** ([`Spellbook`]): 10 points; the entries below (the ported spells and
 //!   artefacts), each spell up to its `spell_max_level`, buying a known spell levels it up; spells
-//!   are refunded (`level × cost`) only in the den. The book opens only for its owner (an unbound
-//!   book binds to whoever uses it first).
+//!   are refunded (`level × cost`) only in the den; a contract or demon bottle used on the book
+//!   gives its points back ([`give_back`]). With every point left: the loadouts
+//!   ([`wizard_loadout`], those whose entries are all in the book), semi-random (an offensive and
+//!   a mobility entry first) and full random buys with 2 and 5 bonus points; each ends refunds.
+//!   The book opens only for its owner (an unbound book binds to whoever uses it first).
 //! - **The scroll** ([`crate::spells::effects::TeleportScroll`]): used in hand, the area
 //!   teleport without invocation or robes, 4 uses (an apprentice's: 1), then it crumbles.
-//! - **The contract** ([`ApprenticeContract`]): used in hand, the school (destruction,
-//!   bluespace, healing, robeless); a ghost who wants `ROLE_WIZARD_MIDROUND` becomes the
-//!   apprentice next to the wizard ([`add_apprentice`]): the apprentice outfit (no book, no staff,
-//!   a one-use scroll), the school's spells, "protect the wizard".
+//! - **The contract** ([`ApprenticeContract`]): used in hand, the `ApprenticeContract` window's
+//!   school (destruction, bluespace, healing, robeless); the ghosts who want
+//!   `ROLE_WIZARD_MIDROUND` are polled for 15 s and one who signed up becomes the apprentice in
+//!   smoke where the contract is ([`add_apprentice`]): the apprentice outfit (no book, no staff,
+//!   a one-use scroll), the school's spells, "protect the wizard", the rename prompt.
+//! - **The team** (`/datum/team/wizard`): apprentices, imposters ([`add_imposter`], the Imposter
+//!   Wizard event: copies of the master's clothes, Jaunt, Teleport and Blink) and minions
+//!   ([`add_minion`], `/datum/antagonist/wizard_minion`: a wizard's guardian) see each other's
+//!   HUD icons (`crate::antag::hud`, [`team_master`]) and are listed under their master at round
+//!   end.
 //! - **Rituals** (`spellbook_entries/summons.dm`), only in books prepared in a high chaos round
 //!   (dynamic tier 4): Summon Guns (once; a gun for everyone, survivalists 10% of the time,
 //!   `crate::antag::survivalist`) and Summon Events (each cast turns on or intensifies wizard
 //!   mode, `crate::events::controller::summon_events`).
-//! - [`roundend_report`]: each wizard, its objectives and what it bought.
-// shortcut: no perks, Summon Magic or Ghosts or other summons, challenges, loadouts or randomized books, no team
-// HUD between a wizard and its apprentices, no imposters or academy wizards; the book refunds
-// no contract or bottles; the apprentice is the first willing ghost (tg polls them for 15 s);
-// the robeless school's mindswap is not ported (only Knock). Entries whose mechanics are missing
-// (mutate, rod form, mindswap, time stop, shapeshift, lichdom, the hammers, ...) are not in the
-// book.
+//! - [`roundend_report`]: each wizard, its objectives and what it bought; a team's members.
+//! - `/datum/antagonist/wizard/academy` has no port: nothing in tg creates it.
+// shortcut: the robeless school teaches only Knock until mindswap is ported (`spells.md`).
+// Entries whose mechanics are missing (mutate, rod form, mindswap, time stop, lichdom, the
+// hammers, perks, the other summons and challenges, ...) are not in the book; their loadouts
+// appear with them.
 
 use std::path::PathBuf;
 
@@ -57,13 +67,15 @@ use ss13_tgui::prompt::{Ask, PromptAnswer, PromptAnswered, PromptKind, PromptSys
 use ss13_tgui::server::{AppTguiExt, OpenUi, ServerUi, UiActed, UiParams, UiReject, UiSystems};
 
 use super::{
-    PURCHASE, REFUND, ROLE_WIZARD_MIDROUND, SpellbookData, SpellbookEntry, SpellbookStatic,
-    SpellbookUi,
+    AntagInfoWizardUi, ApprenticeContractUi, BUY, CHANGE_OBJECTIVES, LoadoutInfo, PURCHASE,
+    PURCHASE_LOADOUT, RANDOMIZE, REFUND, ROLE_WIZARD_MIDROUND, SEMIRANDOMIZE, SpellbookData,
+    SpellbookEntry, SpellbookStatic, SpellbookUi, WizardInfo, WizardRitualInfo,
 };
 use crate::antag::objectives::{
     Objective, ObjectiveKind, RoundEnd, considered_alive, find_steal_target, find_target,
 };
-use crate::antag::{AntagHudData, AntagHudUi, BrotherInfo, ObjectiveInfo};
+use crate::antag::{AntagHudData, AntagHudUi, ObjectiveInfo};
+use crate::ghost_poll::{self, PollSpec};
 use crate::health::{Health, Stat};
 use crate::human::HumanLook;
 use crate::inventory::{CarriedBy, Inventory};
@@ -88,6 +100,14 @@ pub use spellbook::*;
 /// `name = "\proper Космический Волшебник"`, the apprentice's `name`.
 pub const WIZARD_NAME: &str = "Космический Волшебник";
 pub const APPRENTICE_NAME: &str = "Ученик мага";
+pub const IMPOSTER_NAME: &str = "Волшебник-самозванец";
+pub const MINION_NAME: &str = "Помощник волшебника";
+/// `default_custom_objective`, `CUSTOM_OBJECTIVE_MAX_LENGTH`.
+const DEFAULT_CUSTOM_OBJECTIVE: &str =
+    "Продемонстрируйте свои невероятные и разрушительные магические способности.";
+const CUSTOM_OBJECTIVE_MAX_LENGTH: u32 = 300;
+/// The contract's `poll_time`.
+const APPRENTICE_POLL_SECS: f64 = 15.0;
 /// `roundend_category`.
 pub const ROUNDEND_CATEGORY: &str = "Волшебники/Ведьмы";
 const OBJECTIVE_NAME: &str = "Задача";
@@ -515,6 +535,88 @@ pub const ENTRIES: [EntryDef; 34] = [
     },
 ];
 
+/// A `wizard_loadout` (`Loadouts.tsx` `SingleLoadout`): the entries bought and how often.
+#[derive(Clone, Copy, Debug)]
+pub struct LoadoutDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub author: &'static str,
+    pub blurb: &'static str,
+    pub icon: &'static str,
+    pub entries: &'static [(&'static str, u32)],
+}
+
+/// `WIZARD_LOADOUT_*`, the book's order.
+pub const LOADOUTS: [LoadoutDef; 4] = [
+    LoadoutDef {
+        id: "loadout_classic",
+        name: "Классический Волшебник",
+        author: "Архиканцлер Грей",
+        blurb: "Это классический волшебник, безумно популярный в 2550-х годах. Включает \
+                Fireball, Magic Missile, Ei Nath и Ethereal Jaunt. Каждую часть этого набора \
+                легко использовать.",
+        icon: "fire",
+        entries: &[
+            ("/datum/spellbook_entry/fireball", 1),
+            ("/datum/spellbook_entry/magicm", 1),
+            ("/datum/spellbook_entry/disintegrate", 1),
+            ("/datum/spellbook_entry/jaunt", 2),
+        ],
+    },
+    LoadoutDef {
+        id: "loadout_hammer",
+        name: "Сила Мьёльнира",
+        author: "Егудиэль Миродрожатель",
+        blurb: "Сила могучего Мьёльнира! Лучше не терять его. Этот набор включает Summon Item, \
+                Mutate, Blink, Force Wall, Tesla Blast и Mjolnir. Mutate - ваша утилита в этом \
+                случае.",
+        icon: "hammer",
+        entries: &[
+            ("/datum/spellbook_entry/item/mjolnir", 1),
+            ("/datum/spellbook_entry/summonitem", 1),
+            ("/datum/spellbook_entry/mutate", 1),
+            ("/datum/spellbook_entry/forcewall", 1),
+            ("/datum/spellbook_entry/blink", 1),
+            ("/datum/spellbook_entry/teslablast", 1),
+        ],
+    },
+    LoadoutDef {
+        id: "loadout_army",
+        name: "Фантастическая Армия",
+        author: "Просперо Зачарованный Камень",
+        blurb: "Зачем убивать, когда другие с радостью сделают это за вас? Примите хаос: \
+                Soulshards, Staff of Change, Necro Stone, Teleport и Jaunt!",
+        icon: "pastafarianism",
+        entries: &[
+            ("/datum/spellbook_entry/item/soulstones", 1),
+            ("/datum/spellbook_entry/item/staffchange", 1),
+            ("/datum/spellbook_entry/item/necrostone", 1),
+            ("/datum/spellbook_entry/teleport", 1),
+            ("/datum/spellbook_entry/jaunt", 1),
+        ],
+    },
+    LoadoutDef {
+        id: "loadout_tap",
+        name: "Похититель Душ",
+        author: "Том Пустой",
+        blurb: "Примите тьму и воспользуйтесь своей душой. Используйте мощные заклинания, такие \
+                как Ei Nath, меняя тела с Mind Swap и начиная Soul Tap заново.",
+        icon: "skull",
+        entries: &[
+            ("/datum/spellbook_entry/tap", 1),
+            ("/datum/spellbook_entry/disintegrate", 1),
+            ("/datum/spellbook_entry/fleshtostone", 1),
+            ("/datum/spellbook_entry/mindswap", 1),
+            ("/datum/spellbook_entry/knock", 1),
+            ("/datum/spellbook_entry/teleport", 1),
+        ],
+    },
+];
+
+/// `semi_random_bonus`, `full_random_bonus`.
+pub const SEMI_RANDOM_BONUS: u32 = 2;
+pub const FULL_RANDOM_BONUS: u32 = 5;
+
 pub fn entry(id: &str) -> Option<(usize, &'static EntryDef)> {
     ENTRIES.iter().enumerate().find(|(_, e)| e.id == id)
 }
@@ -596,6 +698,8 @@ pub enum WizardObjective {
     },
     /// `on_ritual_complete`: "Завершите Великий ритуал не менее семи раз."
     RitualDone,
+    /// `submit_player_objective`'s `/datum/objective/custom` (always completed).
+    Custom(String),
 }
 
 impl WizardObjective {
@@ -605,6 +709,7 @@ impl WizardObjective {
             Self::Survive => "Оставайтесь в живых до самого конца.".to_owned(),
             Self::Protect { text, .. } => text.clone(),
             Self::RitualDone => "Завершите Великий ритуал не менее семи раз.".to_owned(),
+            Self::Custom(text) => text.clone(),
         }
     }
 
@@ -612,47 +717,72 @@ impl WizardObjective {
         match self {
             Self::Common(o) => o.check_completion(world, &[owner], end),
             Self::Survive => considered_alive(world, owner),
-            Self::RitualDone => true,
+            Self::RitualDone | Self::Custom(_) => true,
             Self::Protect { target, .. } => considered_alive(world, *target),
         }
     }
 }
 
-/// The wizard (or apprentice) antagonist datum, on its body.
+/// The wizard (or apprentice, or imposter) antagonist datum, on its body.
 #[derive(Component, Clone, Debug)]
 pub struct Wizard {
     pub key: String,
-    /// The apprentice's `master`.
+    /// The apprentice's (and imposter's) `master`.
     pub master: Option<Entity>,
     pub school: Option<School>,
     pub objectives: Vec<WizardObjective>,
     /// `GLOB.wizard_spellbook_purchases_by_key`: entry name and times.
     pub purchases: Vec<(&'static str, u32)>,
+    /// `/datum/antagonist/wizard/apprentice/imposter`.
+    pub imposter: bool,
+    /// `can_assign_self_objectives`: only the wizard itself, once.
+    pub can_assign_self_objectives: bool,
 }
 
 impl Wizard {
     pub fn antag_name(&self) -> &'static str {
-        if self.master.is_some() {
+        if self.imposter {
+            IMPOSTER_NAME
+        } else if self.master.is_some() {
             APPRENTICE_NAME
         } else {
             WIZARD_NAME
         }
     }
 
-    fn info(&self) -> BrotherInfo {
-        BrotherInfo {
-            antag_name: self.antag_name().to_owned(),
-            objectives: self
-                .objectives
-                .iter()
-                .enumerate()
-                .map(|(i, o)| ObjectiveInfo {
-                    count: i as u32 + 1,
-                    explanation: o.explanation(),
-                    complete: false,
-                })
-                .collect(),
-        }
+    fn objective_infos(&self) -> Vec<ObjectiveInfo> {
+        self.objectives
+            .iter()
+            .enumerate()
+            .map(|(i, o)| ObjectiveInfo {
+                count: i as u32 + 1,
+                explanation: o.explanation(),
+                complete: false,
+            })
+            .collect()
+    }
+}
+
+/// `/datum/antagonist/wizard_minion`: served the wizard `master` (a necromantic stone's thrall,
+/// a wizard's guardian).
+#[derive(Component, Clone, Debug)]
+pub struct WizardMinion {
+    pub key: String,
+    pub master: Entity,
+    /// "Служи <master>".
+    pub objective: String,
+}
+
+/// The wizard team `mob` belongs to, by its master wizard (`wiz_team.master_wizard`).
+pub fn team_master(
+    mob: Entity,
+    wizard: Option<&Wizard>,
+    minion: Option<&WizardMinion>,
+) -> Option<Entity> {
+    match (wizard, minion) {
+        (Some(w), _) => Some(w.master.unwrap_or(mob)),
+        (None, Some(m)) => Some(m.master),
+        (None, None) => None,
     }
 }
 
@@ -683,6 +813,14 @@ impl Spellbook {
     pub fn offers(&self, i: usize) -> bool {
         self.entries().any(|(j, _)| j == i)
     }
+
+    /// Every entry of `loadout` is in the book (the others come with their ports).
+    pub fn has_loadout(&self, loadout: &LoadoutDef) -> bool {
+        loadout
+            .entries
+            .iter()
+            .all(|(id, _)| entry(id).is_some_and(|(i, _)| self.offers(i)))
+    }
 }
 
 impl Default for Spellbook {
@@ -702,6 +840,28 @@ impl Default for Spellbook {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ApprenticeContract {
     pub used: bool,
+    /// Calling an apprentice (the ghost poll is open).
+    pub polling: bool,
+}
+
+impl ServerUi for ApprenticeContractUi {
+    type Source = &'static ApprenticeContract;
+    type UserParam = ();
+    type Act = School;
+
+    fn static_data(_: &ApprenticeContract) {}
+
+    fn data(_: &ApprenticeContract, _: Entity, _: &()) {}
+
+    fn parse_act(action: &str, params: &UiParams) -> Result<School, UiReject> {
+        if action != BUY {
+            return Err(UiReject::UnknownAction);
+        }
+        params
+            .get("school")
+            .and_then(|k| School::ALL.into_iter().find(|s| s.key() == k))
+            .ok_or_else(|| UiReject::BadParams("school: expected an apprentice school".into()))
+    }
 }
 
 /// Insert before `GameServerPlugin` to say where the den template comes from.
@@ -740,32 +900,74 @@ struct WizardRng(Rng);
 enum WizardPrompt {
     /// `rename_wizard`: the default name.
     Rename,
-    /// The contract's school.
-    Contract { contract: Entity },
+    /// `submit_player_objective`.
+    CustomObjective,
 }
 
 #[derive(Component, Clone, Debug)]
 struct RenameDefault(String);
 
-/// The wizard's info panel (tg's default `AntagInfoGeneric`).
-pub struct WizardInfoWindow;
+/// A minion's panel (tg's default `AntagInfoGeneric`).
+pub struct MinionInfoWindow;
 
-impl UiInterface for WizardInfoWindow {
+impl UiInterface for MinionInfoWindow {
     const NAME: &'static str = crate::antag::cult::AntagInfoGenericUi::NAME;
     type Data = ();
-    type StaticData = BrotherInfo;
+    type StaticData = crate::antag::BrotherInfo;
 }
 
-impl ServerUi for WizardInfoWindow {
-    type Source = &'static Wizard;
+impl ServerUi for MinionInfoWindow {
+    type Source = &'static WizardMinion;
     type UserParam = ();
     type Act = ();
 
-    fn static_data(wizard: &Wizard) -> BrotherInfo {
-        wizard.info()
+    fn static_data(minion: &WizardMinion) -> crate::antag::BrotherInfo {
+        crate::antag::BrotherInfo {
+            antag_name: MINION_NAME.to_owned(),
+            objectives: vec![ObjectiveInfo {
+                count: 1,
+                explanation: minion.objective.clone(),
+                complete: false,
+            }],
+        }
     }
 
-    fn data(_: &Wizard, _: Entity, _: &()) {}
+    fn data(_: &WizardMinion, _: Entity, _: &()) {}
+}
+
+/// A parsed `AntagInfoWizard` act.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangeObjectives;
+
+impl ServerUi for AntagInfoWizardUi {
+    type Source = (&'static Wizard, Option<&'static ritual::GrandRitual>);
+    type UserParam = ();
+    type Act = ChangeObjectives;
+
+    fn static_data((wizard, _): (&Wizard, Option<&ritual::GrandRitual>)) -> WizardInfo {
+        WizardInfo {
+            objectives: wizard.objective_infos(),
+            can_change_objective: wizard.can_assign_self_objectives,
+        }
+    }
+
+    fn data(
+        (_, ritual): (&Wizard, Option<&ritual::GrandRitual>),
+        _: Entity,
+        _: &(),
+    ) -> WizardRitualInfo {
+        ritual.map_or_else(WizardRitualInfo::default, |r| WizardRitualInfo {
+            remaining: ritual::FINALE_COUNT.saturating_sub(r.times_completed),
+            next_area: r.target_name.clone(),
+        })
+    }
+
+    fn parse_act(action: &str, _: &UiParams) -> Result<ChangeObjectives, UiReject> {
+        match action {
+            CHANGE_OBJECTIVES => Ok(ChangeObjectives),
+            _ => Err(UiReject::UnknownAction),
+        }
+    }
 }
 
 /// A parsed spellbook act.
@@ -773,6 +975,9 @@ impl ServerUi for WizardInfoWindow {
 pub enum SpellbookAct {
     Purchase(String),
     Refund(String),
+    Loadout(&'static str),
+    SemiRandomize,
+    Randomize,
 }
 
 impl ServerUi for SpellbookUi {
@@ -804,6 +1009,19 @@ impl ServerUi for SpellbookUi {
                 })
                 .collect(),
             categories,
+            semi_random_bonus: SPELLBOOK_USES + SEMI_RANDOM_BONUS,
+            full_random_bonus: SPELLBOOK_USES + FULL_RANDOM_BONUS,
+            loadouts: LOADOUTS
+                .iter()
+                .filter(|l| book.has_loadout(l))
+                .map(|l| LoadoutInfo {
+                    id: l.id.to_owned(),
+                    name: l.name.to_owned(),
+                    author: l.author.to_owned(),
+                    blurb: l.blurb.to_owned(),
+                    icon: l.icon.to_owned(),
+                })
+                .collect(),
         }
     }
 
@@ -837,6 +1055,13 @@ impl ServerUi for SpellbookUi {
         match action {
             PURCHASE => spellref().map(SpellbookAct::Purchase),
             REFUND => spellref().map(SpellbookAct::Refund),
+            PURCHASE_LOADOUT => params
+                .get("id")
+                .and_then(|id| LOADOUTS.iter().find(|l| l.id == id))
+                .map(|l| SpellbookAct::Loadout(l.id))
+                .ok_or_else(|| UiReject::BadParams("id: expected a loadout".into())),
+            SEMIRANDOMIZE => Ok(SpellbookAct::SemiRandomize),
+            RANDOMIZE => Ok(SpellbookAct::Randomize),
             _ => Err(UiReject::UnknownAction),
         }
     }
@@ -883,6 +1108,15 @@ impl Plugin for WizardPlugin {
             runic::held_on_target(w, c)
         });
         app.add_click_handler(ClickPhase::EmptyHand, 3451, ritual::interact);
+        // A contract or demon bottle on the spellbook gives its points back.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 3461, |w, c| {
+            c.held
+                .is_some_and(|held| give_back(w, c.mob, c.target, held))
+        });
+        app.add_click_handler(ClickPhase::OtherHand, 1701, |w, c| {
+            c.held
+                .is_some_and(|held| give_back(w, c.mob, c.target, held))
+        });
         if !app.world().contains_resource::<WizardConfig>() {
             app.init_resource::<WizardConfig>();
         }
@@ -898,7 +1132,9 @@ impl Plugin for WizardPlugin {
             app.insert_resource(DenCandidate(den));
         }
         app.register_ui::<SpellbookUi>()
-            .register_ui::<WizardInfoWindow>()
+            .register_ui::<AntagInfoWizardUi>()
+            .register_ui::<ApprenticeContractUi>()
+            .register_ui::<MinionInfoWindow>()
             .init_resource::<WizardDen>()
             .add_systems(Startup, (load_names, find_den))
             .add_systems(Update, adopt_items)
@@ -906,6 +1142,8 @@ impl Plugin for WizardPlugin {
                 Update,
                 (
                     open_info,
+                    info_acts,
+                    contract_acts,
                     book_acts,
                     prompt_answers.after(PromptSystems::Answer),
                     ritual::buttons,
