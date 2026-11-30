@@ -115,6 +115,8 @@ pub struct Closet {
     pub max_mob_size: u8,
     /// `door_anim_time`, deciseconds.
     pub door_anim_time: f32,
+    /// `door_anim_angle`, `door_anim_squish`, `door_hinge_x`.
+    pub door_swing: visuals::DoorSwing,
     /// `is_animating_door`: the door overlays wait for the end of [`visuals::animate_door`].
     pub animating_door: bool,
     /// `message_cooldown` of "the door won't budge", seconds of game time.
@@ -173,6 +175,7 @@ impl Closet {
                 dm.max_mob_size.min(u32::from(u8::MAX)) as u8
             },
             door_anim_time: dm.door_anim_time,
+            door_swing: visuals::DoorSwing::from_dm(dm),
             animating_door: false,
             message_cooldown: 0.0,
             dense_when_open: dm.dense_when_open,
@@ -279,6 +282,8 @@ struct ClosetSprites {
     /// (`[icon_state]_back`).
     door_front: Option<IconStateId>,
     door_back: Option<IconStateId>,
+    /// `animate_door`'s `mask_icon`: what keeps the closing door's contents within the closet.
+    door_mask: Option<IconStateId>,
     closed: Option<IconStateId>,
     open: Option<IconStateId>,
     door_open: Option<IconStateId>,
@@ -334,6 +339,11 @@ impl ClosetSprites {
             base: get(base),
             door_front: get(&format!("{front}_door")),
             door_back: get(&format!("{}_back", atom.icon_state)),
+            door_mask: if dm.has_closed_overlay {
+                get(&format!("{door}_door"))
+            } else {
+                get(&atom.icon_state)
+            },
             closed: None,
             open: None,
             door_open: overlay(
@@ -1737,6 +1747,52 @@ mod tests {
             world.resource_mut::<Messages<PlaySound>>().drain().count(),
             0
         );
+    }
+
+    /// tg `animate_door(closing)`: the contents show as clones masked by the door's sprite,
+    /// the mask moved back by the clone's pixel offset, gone with the door.
+    #[test]
+    fn a_closing_door_sweeps_masked_clones_of_the_contents_in() {
+        use crate::effects::temp_visual::TempVisual;
+        use ss13_shared::Filter;
+        let mut world = world();
+        world.init_resource::<Time>();
+        let c = closet(
+            &mut world,
+            DmCloset {
+                door_anim_time: 2.0,
+                opened: true,
+                ..default()
+            },
+        );
+        let mask = IconStateId(7);
+        world.get_mut::<Closet>(c).unwrap().sprites.door_mask = Some(mask);
+        let thing = item(&mut world, false);
+        let mut look = appearance();
+        look.icon_state = IconStateId(3);
+        look.pixel_offset = [3, -2];
+        world.entity_mut(thing).insert(look);
+
+        assert!(close(&mut world, c));
+        assert!(holds(&world, c, thing));
+        let clones: Vec<(Appearance, TilePos, f64)> = world
+            .query::<(&Appearance, &TilePos, &TempVisual)>()
+            .iter(&world)
+            .map(|(a, p, t)| (a.clone(), *p, t.until))
+            .collect();
+        assert_eq!(clones.len(), 1);
+        let (clone, pos, until) = &clones[0];
+        assert_eq!((clone.icon_state, *pos), (IconStateId(3), POS));
+        assert_eq!(
+            clone.filters,
+            [Filter::AlphaMask {
+                mask,
+                offset: [-3, 2],
+                inverse: false
+            }]
+        );
+        assert!(clone.layer.0 > OBJ_LAYER && (until - 0.2).abs() < 1e-9);
+        assert_eq!(clone.mouse_opacity, ss13_shared::MouseOpacity::Transparent);
     }
 
     #[test]

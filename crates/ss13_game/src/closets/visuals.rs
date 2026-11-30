@@ -1,31 +1,35 @@
 //! Closets in motion and from inside (server):
 //!
 //! - The door swings open or shut (tg `animate_door`): over `door_anim_time` the door sprite
-//!   (`[icon_door || icon_state]_door`) turns about its hinge up to 140°, its back
-//!   (`[icon_state]_back`) showing past 90°, as two temporary visuals on the closet's tile; the
-//!   closet's own door overlays wait for the end (`is_animating_door`).
+//!   (`[icon_door || icon_state]_door`) turns about its hinge up to `door_anim_angle`, squished
+//!   as it turns (`door_anim_squish`), its back (`[icon_state]_back`) showing past 90°, as two
+//!   temporary visuals on the closet's tile; the closet's own door overlays wait for the end
+//!   (`is_animating_door`). A closing door sweeps clones of the contents in, each clipped to
+//!   the closet by an alpha mask (`/obj/effect/appearance_clone/closet_item`).
 //! - A closet someone is breaking out of shakes every second (`check_if_shake`, `Shake`).
 //! - The mobs inside a closed closet see it grayed with its contents and a faint door
 //!   (`/datum/closet_see_inside`), as an alternate appearance only they get.
-// shortcut: the door turns without its vertical squish (`door_anim_squish`: a shear, which
-// `AnimationStep` cannot express), and a closing door shows no clones of the contents; the
-// inside view is a snapshot taken at closing, without the mask that keeps the contents within
-// the closet's outline. Add with filters and shears in the animation contract.
+// shortcut: the inside view is a snapshot taken at closing, without the mask that keeps the
+// contents within the closet's outline (`closet_see_inside_mask.dmi` moved 3 px down, on the
+// contents only): here they are overlays of the gray closet, which an appearance filter would
+// clip too, and an overlay mask has no offset; add with either in the contract.
 
 use bevy::prelude::*;
+use ss13_mapload::DmCloset;
 use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
 use ss13_shared::appearance::Overlay;
-use ss13_shared::{Appearance, Dir, Facing, Layer, MouseOpacity, TilePos};
+use ss13_shared::{Appearance, Dir, Facing, Filter, Layer, MouseOpacity, TilePos};
 
-use super::{BELOW_OBJ_LAYER, Closet, InCloset};
+use super::{BELOW_OBJ_LAYER, Closet, InCloset, OBJ_LAYER};
 use crate::alt_appearance::{Seers, add_alt_appearance, remove_alt_appearance};
 use crate::construction::Job;
 use crate::effects::temp_visual::{ABOVE_MOB_LAYER, TempVisual};
 use crate::storage::Stored;
 use crate::tools::DoAfter;
 
-/// `door_anim_angle`, `door_hinge_x` (pixels from the sprite's center).
+/// tg defaults of `door_anim_angle`, `door_anim_squish`, `door_hinge_x`.
 const DOOR_ANGLE: f32 = 140.0;
+const DOOR_SQUISH: f32 = 0.2;
 const DOOR_HINGE_X: f32 = -6.5;
 /// `world.tick_lag`: the door takes one step per tick.
 const TICK_LAG_DS: f32 = 0.5;
@@ -46,27 +50,63 @@ pub struct DoorAnimating {
     until: f64,
 }
 
-/// One tick of the door (`get_door_transform(angle)` without the shear): its horizontal
-/// scale and offset, and whether its front shows (`angle < 90`).
+/// How a closet's door swings: `door_anim_angle` (degrees), `door_anim_squish`,
+/// `door_hinge_x` (pixels from the sprite's center).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DoorSwing {
+    pub angle: f32,
+    pub squish: f32,
+    pub hinge_x: f32,
+}
+
+impl Default for DoorSwing {
+    fn default() -> Self {
+        Self {
+            angle: DOOR_ANGLE,
+            squish: DOOR_SQUISH,
+            hinge_x: DOOR_HINGE_X,
+        }
+    }
+}
+
+impl DoorSwing {
+    /// 0 is an unconverted var: no closet type sets one of these to 0.
+    pub fn from_dm(dm: &DmCloset) -> Self {
+        let or = |v: f32, default: f32| if v == 0.0 { default } else { v };
+        Self {
+            angle: or(dm.door_anim_angle, DOOR_ANGLE),
+            squish: or(dm.door_anim_squish, DOOR_SQUISH),
+            hinge_x: or(dm.door_hinge_x, DOOR_HINGE_X),
+        }
+    }
+}
+
+/// One tick of the door (`get_door_transform(angle)`): its horizontal scale, vertical shear
+/// and offset, and whether its front shows (`angle < 90`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DoorFrame {
     pub scale_x: f32,
-    pub offset_x: f32,
+    pub skew_y: f32,
+    pub offset: [f32; 2],
     pub front: bool,
 }
 
 /// `animate_door`'s ticks, `0 to door_anim_time / world.tick_lag`.
-pub fn door_frames(time_ds: f32, closing: bool) -> Vec<DoorFrame> {
+pub fn door_frames(swing: DoorSwing, time_ds: f32, closing: bool) -> Vec<DoorFrame> {
     let steps = (time_ds / TICK_LAG_DS).round().max(1.0) as u32;
+    let h = swing.hinge_x;
     (0..=steps)
         .map(|step| {
             let t = step as f32 / steps as f32;
-            let angle = DOOR_ANGLE * if closing { 1.0 - t } else { t };
-            let cos = angle.to_radians().cos();
-            // `Translate(-hinge) * Scale(cos) * Translate(hinge)`: the hinge stays put.
+            let angle = swing.angle * if closing { 1.0 - t } else { t };
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let skew_y = -sin * swing.squish;
+            // `Translate(-hinge) * matrix(cos, 0, 0, skew, 1, 0) * Translate(hinge)`: the hinge
+            // stays put, so the shear's lift at the hinge is taken back.
             DoorFrame {
                 scale_x: cos,
-                offset_x: DOOR_HINGE_X * (1.0 - cos),
+                skew_y,
+                offset: [h * (1.0 - cos), -skew_y * h],
                 front: angle < 90.0,
             }
         })
@@ -79,8 +119,9 @@ pub fn door_animations(frames: &[DoorFrame]) -> [TransformAnimation; 2] {
     [true, false].map(|front| {
         let alpha = |f: &DoorFrame| if f.front == front { 255 } else { 0 };
         let at = |f: &DoorFrame, alpha: Option<u8>, time_ds: f32| AnimationStep {
-            offset: [f.offset_x, 0.0],
+            offset: f.offset,
             scale: [f.scale_x, 1.0],
+            skew: [0.0, f.skew_y],
             alpha,
             ..AnimationStep::rest(time_ds)
         };
@@ -104,6 +145,8 @@ pub(super) fn animate_door(world: &mut World, closet: Entity, closing: bool) {
         return;
     }
     let time = state.door_anim_time;
+    let swing = state.door_swing;
+    let mask = state.sprites.door_mask;
     let sides = [
         (state.sprites.door_front, true),
         (state.sprites.door_back, false),
@@ -116,7 +159,12 @@ pub(super) fn animate_door(world: &mut World, closet: Entity, closing: bool) {
     };
     let now = world.resource::<Time>().elapsed_secs_f64();
     let until = now + f64::from(time) / 10.0;
-    let [front_anim, back_anim] = door_animations(&door_frames(time, closing));
+    // Float layers follow the closet's layer once `update_appearance` has run.
+    let closet_layer = if closing { OBJ_LAYER } else { BELOW_OBJ_LAYER };
+    if closing && let Some(mask) = mask {
+        clone_contents(world, closet, pos, mask, closet_layer, until);
+    }
+    let [front_anim, back_anim] = door_animations(&door_frames(swing, time, closing));
     for ((sprite, front), anim) in sides.into_iter().zip([front_anim, back_anim]) {
         let Some(icon_state) = sprite else {
             continue;
@@ -126,7 +174,7 @@ pub(super) fn animate_door(world: &mut World, closet: Entity, closing: bool) {
         let layer = if front {
             ABOVE_MOB_LAYER
         } else {
-            look.layer.0 + 0.01
+            closet_layer + 0.01
         };
         let visual = world
             .spawn((
@@ -141,6 +189,8 @@ pub(super) fn animate_door(world: &mut World, closet: Entity, closing: bool) {
                     mouse_opacity: MouseOpacity::Transparent,
                     glide: 0,
                     scale: [1.0, 1.0],
+                    filters: vec![],
+                    maptext: None,
                     ..look.clone()
                 },
                 ss13_net::server::Networked,
@@ -154,6 +204,54 @@ pub(super) fn animate_door(world: &mut World, closet: Entity, closing: bool) {
         .expect("checked above")
         .animating_door = true;
     world.entity_mut(closet).insert(DoorAnimating { until });
+}
+
+/// The contents a closing door sweeps in: clones of their looks at the closet, under the
+/// door's back (`FLOAT_LAYER - 1`), each masked to the closet with the mask moved back by the
+/// clone's own pixel offset; gone with the door (`end_door_animation`).
+fn clone_contents(
+    world: &mut World,
+    closet: Entity,
+    pos: TilePos,
+    mask: ss13_shared::IconStateId,
+    closet_layer: f32,
+    until: f64,
+) {
+    let mut contents: Vec<Entity> = world
+        .get::<Stored>(closet)
+        .map(|s| s.items().to_vec())
+        .unwrap_or_default();
+    contents.extend(super::mobs_inside(world, closet));
+    for e in contents {
+        let Some(seen) = world.get::<Appearance>(e) else {
+            continue;
+        };
+        let mut look = seen.clone();
+        // A mob inside is drawn transparent; the clone shows it as it was.
+        if let Some(inside) = world.get::<InCloset>(e) {
+            look.color = inside.look.0;
+        }
+        look.layer = Layer(closet_layer + 0.005);
+        look.mouse_opacity = MouseOpacity::Transparent;
+        look.glide = 0;
+        look.filters.push(Filter::AlphaMask {
+            mask,
+            offset: [-look.pixel_offset[0], -look.pixel_offset[1]],
+            inverse: false,
+        });
+        let facing = world
+            .get::<Facing>(e)
+            .copied()
+            .unwrap_or(Facing(Dir::South));
+        world.spawn((
+            Name::new("closet item clone"),
+            pos,
+            facing,
+            look,
+            ss13_net::server::Networked,
+            TempVisual { until },
+        ));
+    }
 }
 
 /// tg `end_door_animation`: the door overlays come back.
@@ -301,32 +399,49 @@ mod tests {
 
     #[test]
     fn the_door_turns_about_its_hinge_and_shows_its_back_past_90() {
-        let frames = door_frames(2.0, false);
+        let swing = DoorSwing::default();
+        let frames = door_frames(swing, 2.0, false);
         assert_eq!(frames.len(), 5, "4 ticks of 0.5 ds");
         assert_eq!(
             frames[0],
             DoorFrame {
                 scale_x: 1.0,
-                offset_x: 0.0,
+                skew_y: 0.0,
+                offset: [0.0, 0.0],
                 front: true
             }
         );
         let last = frames[4];
         assert!(!last.front && (last.scale_x - (-0.766)).abs() < 0.01);
-        // The hinge (x = -6.5) stays where it is.
+        // `-sin(140°) * 0.2`.
+        assert!((last.skew_y - (-0.1286)).abs() < 1e-3, "{last:?}");
+        // The hinge (x = -6.5, y = 0) stays where it is: shear, then scale, then offset.
         for f in &frames {
-            assert!((DOOR_HINGE_X * f.scale_x + f.offset_x - DOOR_HINGE_X).abs() < 1e-4);
+            let (x, y) = (DOOR_HINGE_X, 0.0);
+            let y = y + f.skew_y * x;
+            let x = x * f.scale_x;
+            assert!((x + f.offset[0] - DOOR_HINGE_X).abs() < 1e-4, "{f:?}");
+            assert!((y + f.offset[1]).abs() < 1e-4, "{f:?}");
         }
         assert_eq!(
             frames.iter().map(|f| f.front).collect::<Vec<_>>(),
             [true, true, true, false, false]
         );
-        let closing = door_frames(2.0, true);
+        let closing = door_frames(swing, 2.0, true);
         assert!(!closing[0].front && closing[4].front && closing[4].scale_x == 1.0);
+        // A freezer's door stops at 123°.
+        let freezer = DoorSwing {
+            angle: 123.0,
+            squish: 0.22,
+            ..swing
+        };
+        let end = door_frames(freezer, 2.0, false)[4];
+        assert!((end.scale_x - 123f32.to_radians().cos()).abs() < 1e-4);
 
         let [front, back] = door_animations(&frames);
         assert_eq!(front.steps[0].alpha, Some(255));
         assert_eq!(back.steps[0].alpha, Some(0));
+        assert_eq!(front.steps.last().unwrap().skew, [0.0, last.skew_y]);
         // The switch to the back is instant, before the step into 105°.
         let switch = front.steps.iter().position(|s| s.alpha == Some(0)).unwrap();
         assert_eq!(front.steps[switch].time_ds, 0.0);
