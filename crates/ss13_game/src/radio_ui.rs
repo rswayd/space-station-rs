@@ -13,8 +13,7 @@ impl UiInterface for RadioUi {
     type StaticData = ();
 }
 
-/// `/obj/item/radio/ui_data`, without the loud mode and subspace switch (no radio here has
-/// them).
+/// `/obj/item/radio/ui_data`, without the subspace switch (no cyborg radios here).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RadioData {
     pub broadcasting: bool,
@@ -27,6 +26,9 @@ pub struct RadioData {
     /// The key channels and whether each is listened to.
     pub channels: Vec<(String, bool)>,
     pub headset: bool,
+    /// The loud mode can be switched; `use_command` is it.
+    pub command: bool,
+    pub use_command: bool,
 }
 
 pub const FREQUENCY: &str = "frequency";
@@ -34,6 +36,7 @@ pub const TUNE_TO_CHANNEL: &str = "tune_to_channel";
 pub const LISTEN: &str = "listen";
 pub const BROADCAST: &str = "broadcast";
 pub const CHANNEL: &str = "channel";
+pub const COMMAND: &str = "command";
 /// Params of [`FREQUENCY`]: `adjust` steps (±1 = ±0.1, ±0.2...: tg `adjust * 10` deci-units on
 /// a kHz value), `tune` a frequency in kHz.
 pub const ADJUST: &str = "adjust";
@@ -123,6 +126,21 @@ mod client_side {
             false,
             speaker,
         ));
+        let loud = data.command.then(|| {
+            let label = if data.use_command {
+                "High volume ON"
+            } else {
+                "High volume OFF"
+            };
+            EntityScene(act(
+                "bullhorn",
+                label.to_owned(),
+                COMMAND,
+                Vec::new(),
+                false,
+                data.use_command,
+            ))
+        });
         let channels: Vec<_> = data
             .channels
             .iter()
@@ -159,7 +177,7 @@ mod client_side {
                     Children [ {tuner} ]
                     --
                     Node { flex_direction: FlexDirection::Row, margin: UiRect::top(px(4)) }
-                    Children [ {mic} -- {speaker} ]
+                    Children [ {mic} -- {speaker} -- {loud} ]
                 ]
                 --
                 {channel_section}

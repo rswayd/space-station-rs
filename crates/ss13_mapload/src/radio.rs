@@ -5,7 +5,7 @@
 //! `recalculateChannels()` merges them. Only radio types get [`DmRadio`].
 //!
 //! Map var edits of `frequency`, `broadcasting`, `listening`, `freerange`, `on`,
-//! `canhear_range` and `subspace_transmission` are supported; `keyslot` edits are not.
+//! `canhear_range`, `subspace_transmission` and `command` are supported; `keyslot` edits are not.
 
 use bevy::prelude::*;
 use serde_json::Value;
@@ -41,6 +41,8 @@ pub struct DmRadio {
     pub canhear_range: f64,
     pub subspace_transmission: bool,
     pub freerange: bool,
+    /// The loud mode can be switched (`use_command`).
+    pub command: bool,
     /// `special_channels` of the radio and its keys (`RADIO_SPECIAL_*`).
     pub special_channels: u8,
     /// The keys' channels in tg order (`keyslot` first, then `keyslot2`).
@@ -53,7 +55,7 @@ enum Kind {
     Flag,
 }
 
-const VARS: [(&str, Kind); 7] = [
+const VARS: [(&str, Kind); 8] = [
     ("on", Kind::Flag),
     ("frequency", Kind::Num),
     ("broadcasting", Kind::Flag),
@@ -61,6 +63,7 @@ const VARS: [(&str, Kind); 7] = [
     ("canhear_range", Kind::Num),
     ("subspace_transmission", Kind::Flag),
     ("freerange", Kind::Flag),
+    ("command", Kind::Flag),
 ];
 
 /// Converter fields of `path`: every radio type carries its resolved vars and channels, so a

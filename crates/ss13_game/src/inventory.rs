@@ -787,6 +787,10 @@ fn apply(world: &mut World, client: Entity, action: Action) {
             {
                 // The Geiger counter's level is cleared.
             } else if let Some(item) = inventory.slot(slot)
+                && crate::radio::click_alt(world, client, item)
+            {
+                // A command headset switches its loud mode.
+            } else if let Some(item) = inventory.slot(slot)
                 && crate::service::server::click_alt(world, client, mob, item)
             {
                 // A paper is folded into a plane.
