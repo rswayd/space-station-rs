@@ -924,7 +924,9 @@ pub(crate) fn pick_up(world: &mut World, mob: Entity, target: Entity, hand: usiz
     };
     let pickable = entity.get::<DmItem>().is_some_and(DmItem::pickable)
         && entity.contains::<TilePos>()
-        && !entity.contains::<CarriedBy>();
+        && !entity.contains::<CarriedBy>()
+        // `monkeycube/attempt_pickup`: not while it expands.
+        && !entity.contains::<crate::food::CubeExpanding>();
     if !pickable || !crate::medical::bodyparts::has_hand(world, mob, hand) {
         return;
     }

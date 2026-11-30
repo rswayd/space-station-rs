@@ -442,7 +442,13 @@ pub struct TraitorMail {
 
 /// From `crate::disposals` after a letter is unwrapped into `mob`'s hands: armed counterfeit
 /// mail uses each item (`after_unwrap`: `attack_self`).
-pub(crate) fn after_unwrap(world: &mut World, mob: Entity, armed: bool, items: &[Entity]) {
+pub(crate) fn after_unwrap(
+    world: &mut World,
+    mob: Entity,
+    armed: bool,
+    letter: &str,
+    items: &[Entity],
+) {
     if !armed {
         return;
     }
@@ -453,6 +459,10 @@ pub(crate) fn after_unwrap(world: &mut World, mob: Entity, armed: bool, items: &
         return;
     };
     for &item in items {
+        // `COMSIG_ITEM_IN_UNWRAPPED_TRAITOR_MAIL`: a monkey cube expands instead.
+        if crate::food::unwrapped_in_traitor_mail(world, mob, letter, item) {
+            continue;
+        }
         let Some(inventory) = world.get::<crate::inventory::Inventory>(mob) else {
             return;
         };

@@ -145,8 +145,9 @@ pub(super) fn complete_unwrap(world: &mut World, mob: Entity, parcel: Entity) {
         };
         crate::storage::put_in_hands(world, mob, &inventory, item);
     }
+    let letter = crate::chem::name_of(world, parcel);
     world.despawn(parcel);
-    crate::cargo::mail::after_unwrap(world, mob, armed, &contents);
+    crate::cargo::mail::after_unwrap(world, mob, armed, &letter, &contents);
 }
 
 /// `delivery/item_interaction` with a tagger (sets `sort_tag`) and
