@@ -2,12 +2,13 @@
 //! the holder's words bold, then needs 5 s to recharge; two pair pinpointers from one box are
 //! linked, and one turned on points at the other; a flashlight used in hand lights its holder
 //! and goes out again; a tape put into a recorder records what is said and plays it back with
-//! its tape time.
+//! its tape time; a forcefield projector raises a dense field after 1 s and drops it again.
 
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use ss13_game::devices::flashlight::Flashlight;
+use ss13_game::devices::forcefield::{Forcefield, ForcefieldProjector};
 use ss13_game::devices::taperecorder::{Tape, TapeRecorder};
 use ss13_game::devices::{Megaphone, PairPinpointer};
 use ss13_game::inventory::{CarriedBy, Inventory};
@@ -44,6 +45,12 @@ const TYPES: &str = r##"{
         "slot_flags": 0, "inhand_icon_state": null, "w_class": 2,
         "lefthand_file": { "resource": "l.dmi" }, "righthand_file": { "resource": "r.dmi" },
         "worn_icon": null, "worn_icon_state": null } },
+    "/obj/item/forcefield_projector": { "parent": "/obj/item", "declared_vars": {
+        "name": "проектор силового поля", "icon_state": "signmaker_forcefield" } },
+    "/obj/structure": { "parent": "/obj", "declared_vars": { "anchored": 1 } },
+    "/obj/structure/projected_forcefield": { "parent": "/obj/structure", "declared_vars": {
+        "name": "силовое поле", "icon": { "resource": "e.dmi" }, "icon_state": "forcefield",
+        "density": 1 } },
     "/obj/item/megaphone": { "parent": "/obj/item", "declared_vars": {
         "name": "мегафон", "icon_state": "megaphone" } },
     "/obj/item/flashlight": { "parent": "/obj/item", "declared_vars": {
@@ -97,7 +104,7 @@ const TYPES: &str = r##"{
 
 /// Rows top-down, the last line is y = 1. The spawn `s` (2,2), a megaphone `M` (3,3), a box of
 /// pair pinpointers `P` (5,2), a flashlight `F` (5,3), an empty tape recorder `R` (3,2), a tape
-/// `T` (4,2).
+/// `T` (4,2), a forcefield projector `G` (6,3).
 const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "f" = (/turf/open/floor,/area/space)
 "s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/space)
@@ -106,16 +113,19 @@ const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "F" = (/obj/item/flashlight,/turf/open/floor,/area/space)
 "R" = (/obj/item/taperecorder/empty,/turf/open/floor,/area/space)
 "T" = (/obj/item/tape,/turf/open/floor,/area/space)
+"G" = (/obj/item/forcefield_projector,/turf/open/floor,/area/space)
 
 (1,1,1) = {"
 wwwwwww
-wfMfFfw
+wfMfFGw
 wsRTPfw
 wwwwwww
 "}
 "##;
 
-const STATES: [(&str, &str); 23] = [
+const STATES: [(&str, &str); 25] = [
+    ("i.dmi", "signmaker_forcefield"),
+    ("e.dmi", "forcefield"),
     ("v.dmi", "taperecorder_empty"),
     ("v.dmi", "taperecorder_idle"),
     ("v.dmi", "taperecorder_recording"),
@@ -151,6 +161,8 @@ fn fixture_assets() -> PathBuf {
         "/obj/item/storage/box/pinpointer_pairs",
         "/obj/item/taperecorder/empty",
         "/obj/item/tape",
+        "/obj/item/forcefield_projector",
+        "/obj/structure/projected_forcefield",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -446,4 +458,45 @@ fn tape_recorder_records_and_plays_back() {
     s.run_until("the playback ends", |s| {
         !s.get::<TapeRecorder>(recorder).playing
     });
+}
+
+#[test]
+fn forcefield_projector_raises_and_drops_a_field() {
+    let mut s = Station::start();
+    s.0.without_mood();
+    let projector = s.items("/obj/item/forcefield_projector")[0];
+    let megaphone = s.items("/obj/item/megaphone")[0];
+    s.run_until("set up", |s| {
+        s.try_get::<ForcefieldProjector>(projector).is_some()
+    });
+    s.give(projector);
+    // The megaphone's tile (3,3), next to the spawn: a field after `creation_time`.
+    s.click(0, megaphone);
+    s.run_until("a field", |s| {
+        s.get::<ForcefieldProjector>(projector).fields.len() == 1
+    });
+    let field = s.get::<ForcefieldProjector>(projector).fields[0];
+    assert_eq!(s.get::<Forcefield>(field).generator, projector);
+    assert_eq!(s.get::<TilePos>(field), &TilePos::new(3, 3, 1));
+    assert!(s.try_get::<ss13_world::Density>(field).is_some());
+
+    // A second click there (the click cooldown waived): refused, the field stays alone.
+    let mob = s.mob();
+    s.server
+        .world_mut()
+        .entity_mut(mob)
+        .remove::<ss13_game::combat::NextMove>();
+    s.click(0, megaphone);
+    s.run_until("refused", |s| {
+        s.heard(Span::Warning, "уже есть силовое поле") == 1
+    });
+    assert_eq!(s.get::<ForcefieldProjector>(projector).fields.len(), 1);
+
+    // Used in hand: every field goes.
+    let slot = s.active_slot();
+    s.send(0, ClientIntent::ClickSlot(slot));
+    s.run_until("the field is gone", |s| {
+        s.server.world().get_entity(field).is_err()
+    });
+    assert!(s.get::<ForcefieldProjector>(projector).fields.is_empty());
 }
