@@ -197,6 +197,8 @@ pub enum AlertCategory {
     Disgust,
     /// `/atom/movable/screen/alert/penthrite` (`crate::medical::c2`), the base `template` state.
     Penthrite,
+    /// `/atom/movable/screen/alert/status_effect/temporary_xray` (`crate::antag::heretic`).
+    TemporaryXray,
 }
 
 /// One thrown alert: its type's base `icon_state` and `severity` (0: none).
@@ -262,6 +264,9 @@ impl Alert {
             // tg has it only in English.
             AlertCategory::Penthrite => {
                 return ("Strong Heartbeat", "Your heart beats with great force!");
+            }
+            AlertCategory::TemporaryXray => {
+                return ("Прозрение Древних", "Вы видите проблеск чего-то нового...");
             }
             AlertCategory::ShoesUntied => {
                 return (

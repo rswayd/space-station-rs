@@ -175,11 +175,12 @@ fn neck_path(world: &World, mob: Entity) -> Option<(Entity, String)> {
     Some((item, path_of(world, item)?))
 }
 
-/// What the heretic amulets and the brew of dusk and dawn add to [`crate::vision::worn_vision`]:
-/// (thermal, x-ray).
+/// What the heretic amulets, the brew of dusk and dawn and an influence's x-ray add to
+/// [`crate::vision::worn_vision`]: (thermal, x-ray).
 pub fn heretic_vision(world: &World, mob: Entity) -> (bool, bool) {
     let mut thermal = false;
-    let mut xray = world.get::<DuskAndDawn>(mob).is_some();
+    let mut xray =
+        world.get::<DuskAndDawn>(mob).is_some() || world.get::<super::EldritchXray>(mob).is_some();
     if let Some((_, path)) = neck_path(world, mob)
         && world.get::<HumanLook>(mob).is_some()
     {
