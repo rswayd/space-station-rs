@@ -1778,6 +1778,9 @@ pub const EVENT_RUNTIME_TYPES: &[&str] = &[
     "/mob/living/basic/snail",
     "/mob/living/basic/spider/giant",
     "/mob/living/basic/spider/maintenance",
+    // `SSminor_mapping.vermin_chances` (`ss13_game::mobs::spawn`).
+    "/mob/living/basic/stoat",
+    "/mob/living/basic/stoat/kit",
     "/mob/living/basic/trooper/syndicate/melee/space",
     "/mob/living/basic/trooper/syndicate/melee/space/stormtrooper",
     "/mob/living/basic/trooper/syndicate/ranged/space",
