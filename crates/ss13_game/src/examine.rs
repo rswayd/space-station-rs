@@ -308,6 +308,8 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::effects::mines::examine_lines(world, examiner, target, &mut lines);
     crate::medical::liver::examine_lines(world, examiner, target, &mut lines);
     crate::medical::brain::examine_lines(world, target, &mut lines);
+    crate::events::meteors::examine_lines(world, examiner, target, &mut lines);
+    crate::station_goals::examine_lines(world, target, &mut lines);
     (name, lines)
 }
 

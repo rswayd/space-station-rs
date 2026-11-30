@@ -497,7 +497,13 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 548] = [
+    pub const GAME_CODE: [&str; 552] = [
+        // `ss13_game::events::meteors`: the frozen carp's, bananium and electromagnetic meteors' and
+        // the dark matt-eor's sounds, a power-fist deflecting a meteor.
+        "sound/mobs/humanoids/ethereal/ethereal_revive_fail.ogg",
+        "sound/items/weapons/zapbang.ogg",
+        "sound/effects/curse/curse1.ogg",
+        "sound/items/weapons/resonator_blast.ogg",
         "sound/ambience/misc/ambiatm1.ogg",
         "sound/effects/cloth_rip.ogg",
         "sound/items/tools/rcdscan.ogg",

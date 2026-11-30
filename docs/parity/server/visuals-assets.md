@@ -25,7 +25,7 @@ _«Освещение» описано в [../effects/lighting.md](../effects/li
 Рендер по плоскостям (мир, свет, эмиссив, игровой мир, HUD, runechat), мастер-плоскости с фильтрами, мульти-Z.
 
 - **Код:** [`code/_onclick/hud/rendering`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/_onclick/hud/rendering)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_render/src/order.rs` (порядок по plane/layer): нет фильтров мастер-плоскостей и мульти-Z
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_render/src/order.rs` (порядок по plane/layer): нет фильтров мастер-плоскостей и мульти-Z; перенесено из ../effects/meteors.md: кольцо искажения тёмного маттеора (`warp_effect` на `DISPLACEMENT_PLANE`, сжатие-расширение каждую секунду); кончик луча `Beam` (`crate::effects::temp_visual::beam`) сжимается, а не обрезается `DrawBox` с мягким краем; бесконечные анимации (покачивание спутника `animate(loop = -1)`) — событие, их не видит тот, кто подошёл позже
 
 ### Доставка ассетов
 `SSassets`/`SSasset_loading`/`SSearly_assets`: спрайтшиты и файлы для TGUI и чата, отправка через browse_rsc или CDN (webroot), кэш; greyscale-генерация иконок (`SSgreyscale`).

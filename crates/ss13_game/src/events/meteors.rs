@@ -7,25 +7,32 @@
 //! 0.1 s (tg `move_towards`, `delay = 1`). Entering a tile rams it (`ram_turf`: `ex_act` with
 //! the meteor's `hitpwr`) and, off space, takes a hit 10% of the time; a dense thing in the way
 //! is bumped: rammed, and a hit taken. Out of hits it drops its ore and goes off (its
-//! `meteor_effect`: an [`explosion`](crate::explosions::explosion) for the bigger ones).
+//! `meteor_effect`: an [`explosion`](crate::explosions::explosion) for the bigger ones; a
+//! `heavy` one shakes every screen on its level and is heard there). It spins a turn a second,
+//! a bump plays its `meteorsound`; the ion, tunguska and dark ones leave sparks behind, meaty
+//! ones bleed and leave gibs.
 //!
-//! A meteor can be punched or batted away by an athlete or broken up with a mining tool
-//! (`meteor_combat`: [`punch`], [`attacked`]); the meteor mode ([`MeteorMode`]) throws meteors
-//! every second until stopped.
+//! A meteor can be punched or batted away by an athlete, sent off with a power-fist or broken
+//! up with a mining tool (`meteor_combat`: [`punch`], [`attacked`]); the meteor mode
+//! ([`MeteorMode`]) throws meteors every second until stopped.
 //!
 //! Cost: a wave keeps up to ~100 meteors in flight, 10 steps per second each, every step one
-//! tile lookup; far below a millisecond per tick.
+//! tile lookup and one appearance change (the spin, replicated to its viewers); far below a
+//! millisecond per tick.
 
 use crate::construction::is_space;
+use bevy::ecs::message::Messages;
 use bevy::prelude::*;
 use ss13_mapload::{DmName, IconIndex};
 use ss13_net::server::Networked;
+use ss13_net::sound::server::SendSound;
 use ss13_shared::appearance::{Layer, MouseOpacity};
 use ss13_shared::{Appearance, IconStateId, TilePos};
 use ss13_world::{Density, SpatialIndex};
 
 use super::controller::{EventRng, EventState, RoundEvent, pick_weight, station_levels};
 use crate::construction::{path_of, spawn_obj, spawn_stack, turf_at};
+use crate::effects::gibs::Gibspawner;
 use crate::explosions::ex_act::{ex_act_movable, ex_act_tile, ex_act_turf};
 use crate::explosions::{Explosion, Severity, explosion};
 use crate::obj_damage::is_under;
@@ -47,6 +54,8 @@ const ICON: &str = "icons/obj/meteor.dmi";
 const EDGE: i32 = 8 + 5;
 /// `move_towards` with `delay = 1` decisecond.
 const MOVE_SECS: f64 = 0.1;
+/// `SpinAnimation(speed = 10)`: 360 degrees a second, in 10 steps.
+const SPIN_STEP_DEGREES: u16 = 36;
 /// `DEFAULT_METEOR_LIFETIME` (deciseconds), the move loop's timeout.
 const LIFETIME_SECS: f64 = 180.0;
 /// `/obj/effect` on `GAME_PLANE`, `OBJ_LAYER`.
@@ -68,18 +77,34 @@ enum Special {
     Cluster,
     /// 35% to teleport up to 6 tiles away after a bump.
     Bluespace,
-    /// Phases through everything, knocks mobs down and takes a hit on every tile.
+    /// Phases through everything, knocks mobs down and takes a hit on every tile; going off
+    /// it blows its horn and throws everything around away.
     Banana,
-    /// Rams nothing on moving; a bump `ex_act`s only what it hit.
+    /// Rams nothing on moving (it bleeds there instead); a bump `ex_act`s only what it hit.
     Meaty,
-    /// `meteor/emp/meteor_effect`: `empulse(src, 3, 8)`.
+    /// Leaves ion sparks behind; `meteor/emp/meteor_effect`: `empulse(src, 3, 8)`.
     Emp,
-    /// 20% to explode on a bump.
+    /// Leaves spooky lights behind; 20% to explode on a bump.
     Tunguska,
     /// `meteor/sand/ram_turf`: spares hard walls (`hardness <= 25`) and `EVENT_PROTECTED` areas.
     Sand,
-    /// Sets red alert while it flies; missing the station restores the level.
+    /// Sets red alert while it flies, throws quantum sparks; missing the station restores the
+    /// level.
     DarkMatteor,
+    /// Going off, leaves radioactive goo on 70% of the floors within 2 tiles.
+    Irradiated,
+}
+
+/// `setup_extra_drops()` and the frozen carp's `Initialize`: `meteordrop` of one meteor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Extra {
+    None,
+    /// `meaty`: a random mutant slab and a random tongue.
+    Meaty,
+    /// `meaty/xeno`: every alien organ.
+    Xeno,
+    /// `carp`: 2% a megacarp instead.
+    Carp,
 }
 
 /// One `/obj/effect/meteor` subtype.
@@ -87,47 +112,64 @@ enum Special {
 pub struct MeteorKind {
     pub path: &'static str,
     name: &'static str,
+    desc: &'static str,
     icon_state: &'static str,
     color: Option<[u8; 4]>,
     hits: i32,
     hitpwr: Severity,
     dropamt: u32,
     drops: &'static [&'static str],
+    extra: Extra,
     /// `explosion(devastation, heavy, light, flame, flash)` of `meteor_effect` (a `null`
     /// flame range is the light range).
     blast: Option<[i32; 5]>,
     /// `PASSGRILLE` (space dust).
     pass_grille: bool,
+    /// `meteorsound`: on a bump, and to the whole level when a `heavy` one goes off.
+    sound: &'static str,
+    /// `heavy`: going off shakes every screen on the level.
+    heavy: bool,
+    /// `meaty/ram_turf`: the blood it leaves on every tile off space it enters.
+    blood: Option<&'static str>,
+    /// `meaty/make_debris`: its gib spawner.
+    gibs: Option<Gibspawner>,
     /// `signature`: what "detected" it in the Stray Meteor announcement.
     signature: &'static str,
     special: Special,
 }
 
+const METEOR_IMPACT: &str = "sound/effects/meteorimpact.ogg";
+const BAMF: &str = "sound/effects/bamf.ogg";
+
 const fn kind(path: &'static str, name: &'static str, icon_state: &'static str) -> MeteorKind {
     MeteorKind {
         path,
         name,
+        desc: "You should probably run instead of gawking at this.",
         icon_state,
         color: None,
         hits: 4,
         hitpwr: Severity::Heavy,
         dropamt: 2,
         drops: &[ORE_IRON],
+        extra: Extra::None,
         blast: None,
         pass_grille: false,
+        sound: METEOR_IMPACT,
+        heavy: false,
+        blood: None,
+        gibs: None,
         signature: "движения",
         special: Special::None,
     }
 }
 
-// shortcut: no screen shake or impact sound for `heavy` meteors, no spin animation, no
-// greenglow from irradiated ones, no zap sound of electromagnetic ones and no carp from frozen ones
-// (no simple mobs); bananium ones do not throw things around.
 static DUST: MeteorKind = MeteorKind {
     hits: 1,
     hitpwr: Severity::Light,
     drops: &["/obj/item/stack/ore/glass"],
     pass_grille: true,
+    sound: "sound/items/weapons/gun/smg/shot.ogg",
     ..kind("/obj/effect/meteor/dust", "space dust", "dust")
 };
 static MEDIUM: MeteorKind = MeteorKind {
@@ -137,43 +179,66 @@ static MEDIUM: MeteorKind = MeteorKind {
 };
 static BIG: MeteorKind = MeteorKind {
     hits: 6,
+    heavy: true,
     dropamt: 4,
     blast: Some([1, 2, 3, 3, 4]),
     ..kind("/obj/effect/meteor/big", "big meteor", "large")
 };
 static FLAMING: MeteorKind = MeteorKind {
+    desc: "A veritable shooting star, both beautiful and frightening. You should probably keep \
+           your distance from this.",
     hits: 5,
+    heavy: true,
+    sound: BAMF,
     drops: &["/obj/item/stack/ore/plasma"],
     blast: Some([1, 2, 3, 5, 4]),
     signature: "тепла",
     ..kind("/obj/effect/meteor/flaming", "flaming meteor", "flaming")
 };
 static IRRADIATED: MeteorKind = MeteorKind {
+    desc: "An irradiated chunk of space rock. You could probably stop and appreciate its \
+           incandescent green glow, if it weren't moving so fast.",
+    heavy: true,
     hits: 9,
     drops: &["/obj/item/stack/ore/uranium"],
     blast: Some([0, 1, 3, 3, 6]),
     signature: "радиации",
+    special: Special::Irradiated,
     ..kind("/obj/effect/meteor/irradiated", "glowing meteor", "glowing")
 };
 static CLUSTER: MeteorKind = MeteorKind {
+    desc: "A cluster of densely packed rocks, with a volatile core. You should probably get out \
+           of the way.",
     hits: 9,
+    heavy: true,
+    sound: "sound/effects/break_stone.ogg",
     blast: Some([0, 2, 3, 3, 4]),
     signature: "артиллерии",
     special: Special::Cluster,
     ..kind("/obj/effect/meteor/cluster", "cluster meteor", "sharp")
 };
-static CLUSTER_FRAGMENT: MeteorKind = kind(
-    "/obj/effect/meteor/cluster_fragment",
-    "cluster meteor fragment",
-    "dust",
-);
+static CLUSTER_FRAGMENT: MeteorKind = MeteorKind {
+    desc: "A fast-moving fragment of exploded cluster-rock.",
+    ..kind(
+        "/obj/effect/meteor/cluster_fragment",
+        "cluster meteor fragment",
+        "dust",
+    )
+};
+pub const CARP_MOB: &str = "/mob/living/basic/carp";
+const MEGACARP: &str = "/mob/living/basic/carp/mega";
 static CARP: MeteorKind = MeteorKind {
+    desc: "Am I glad he's frozen in there, and that we're out here.",
+    sound: "sound/mobs/humanoids/ethereal/ethereal_revive_fail.ogg",
     dropamt: 1,
-    drops: &[],
+    drops: &[CARP_MOB],
+    extra: Extra::Carp,
     signature: "рыболовства",
     ..kind("/obj/effect/meteor/carp", "frozen carp", "carp")
 };
 static BLUESPACE: MeteorKind = MeteorKind {
+    desc: "A large geode containing bluespace dust at its core, hurtling through space. That's \
+           the stuff the crew are here to research. How convenient for them.",
     hits: 12,
     dropamt: 3,
     drops: &["/obj/item/stack/ore/bluespace_crystal"],
@@ -186,14 +251,17 @@ static BLUESPACE: MeteorKind = MeteorKind {
     )
 };
 static BANANA: MeteorKind = MeteorKind {
+    desc: "Maybe it's a chunk blasted off of the legendary Clown Planet... How annoying.",
     hits: 175,
     dropamt: 4,
     drops: &["/obj/item/stack/ore/bananium"],
+    sound: "sound/items/bikehorn.ogg",
     signature: "комедии",
     special: Special::Banana,
     ..kind("/obj/effect/meteor/banana", "bananium meteor", "bananium")
 };
 static EMP: MeteorKind = MeteorKind {
+    desc: "It radiates with captive energy, ready to be let loose upon the world.",
     hits: 6,
     signature: "электромагнитных помех",
     special: Special::Emp,
@@ -209,22 +277,32 @@ const MEATY_DROPS: &[&str] = &[
     "/obj/item/organ/lungs",
     "/obj/item/organ/appendix",
 ];
+const BLOOD: &str = "/obj/effect/decal/cleanable/blood";
 static MEATY: MeteorKind = MeteorKind {
+    desc: "Just... don't think too hard about where this thing came from.",
     hits: 2,
+    heavy: true,
+    sound: "sound/effects/blob/blobattack.ogg",
     drops: MEATY_DROPS,
+    extra: Extra::Meaty,
+    blood: Some(BLOOD),
+    gibs: Some(Gibspawner::Generic),
     signature: "кулинарных ингридиентов",
     special: Special::Meaty,
     ..kind("/obj/effect/meteor/meaty", "meaty ore", "meateor")
 };
 /// `/obj/effect/meteor/meaty/changeling`: carries a space changeling ([`MeteorCargo`]); not in
-/// any wave.
+/// any wave. Its `ram_turf` does nothing at all (no blood).
 pub static CHANGELING: MeteorKind = MeteorKind {
     hits: 1,
     hitpwr: Severity::Light,
+    heavy: false,
+    blood: None,
     signature: "ксенобиологических форм жизни",
     ..MeteorKind {
         path: "/obj/effect/meteor/meaty/changeling",
         name: "unsettlingly meaty meteor",
+        desc: "A tightly packed knit of flesh and skin, pulsating with life.",
         icon_state: "changeling",
         ..MEATY
     }
@@ -235,6 +313,9 @@ static MEATY_XENO: MeteorKind = MeteorKind {
         "/obj/item/food/meat/slab/xeno",
         "/obj/item/organ/tongue/alien",
     ],
+    extra: Extra::Xeno,
+    blood: Some("/obj/effect/decal/cleanable/blood/xeno"),
+    gibs: Some(Gibspawner::Xeno),
     signature: "экзотических кулинарных ингридиентов",
     ..MeteorKind {
         path: "/obj/effect/meteor/meaty/xeno",
@@ -242,13 +323,30 @@ static MEATY_XENO: MeteorKind = MeteorKind {
     }
 };
 static TUNGUSKA: MeteorKind = MeteorKind {
+    desc: "Your life briefly passes before your eyes the moment you lay them on this \
+           monstrosity.",
     hits: 30,
     hitpwr: Severity::Devastate,
+    heavy: true,
+    sound: BAMF,
     drops: &["/obj/item/stack/ore/plasma"],
     blast: Some([5, 10, 15, 15, 20]),
     signature: "армаггедона",
     special: Special::Tunguska,
     ..kind("/obj/effect/meteor/tunguska", "tunguska meteor", "flaming")
+};
+/// `/obj/effect/meteor/pumpkin`: its `meteorsound` is `SFX_HALLUCINATION_I_M_HERE`.
+static PUMPKIN: MeteorKind = MeteorKind {
+    desc: "THE PUMPKING'S COMING!",
+    hits: 10,
+    heavy: true,
+    dropamt: 1,
+    drops: &[
+        "/obj/item/clothing/head/utility/hardhat/pumpkinhead",
+        "/obj/item/food/grown/pumpkin",
+    ],
+    sound: "hallucination_i_m_here",
+    ..kind("/obj/effect/meteor/pumpkin", "PUMPKING", "spooky")
 };
 
 static SAND: MeteorKind = MeteorKind {
@@ -256,13 +354,20 @@ static SAND: MeteorKind = MeteorKind {
     hitpwr: Severity::Light,
     dropamt: 0,
     drops: &[],
+    sound: "sound/items/dodgeball.ogg",
     special: Special::Sand,
     ..kind("/obj/effect/meteor/sand", "space sand", "dust")
 };
-// shortcut: no warp ring or quantum sparks around the dark matt-eor (visual only).
+// shortcut: no warp ring around the dark matt-eor (`warp_effect` on `DISPLACEMENT_PLANE`):
+// master-plane filters are not drawn (server/visuals-assets.md, "Плоскости и мастер-плоскости").
 static DARK_MATTEOR_KIND: MeteorKind = MeteorKind {
+    desc: "The most widely accepted theory is that dark matter is made up of weakly interacting \
+           massive particles (WIMPs). But seeing this malevolent force of imminent death careening \
+           towards you, gotta admit, it doesn't look so WIMPy anymore...",
     hits: 15,
     hitpwr: Severity::Devastate,
+    heavy: true,
+    sound: "sound/effects/curse/curse1.ogg",
     dropamt: 1,
     drops: &[DARK_MATTER_SINGULARITY],
     signature: "темной материи",
@@ -274,8 +379,72 @@ static DARK_MATTEOR_KIND: MeteorKind = MeteorKind {
     )
 };
 
+/// `subtypesof(/obj/item/food/meat/slab/human/mutant)`.
+const MUTANT_SLABS: &[&str] = &[
+    "/obj/item/food/meat/slab/human/mutant/ethereal",
+    "/obj/item/food/meat/slab/human/mutant/fly",
+    "/obj/item/food/meat/slab/human/mutant/golem",
+    "/obj/item/food/meat/slab/human/mutant/golem/adamantine",
+    "/obj/item/food/meat/slab/human/mutant/lizard",
+    "/obj/item/food/meat/slab/human/mutant/moth",
+    "/obj/item/food/meat/slab/human/mutant/plant",
+    "/obj/item/food/meat/slab/human/mutant/shadow",
+    "/obj/item/food/meat/slab/human/mutant/skeleton",
+    "/obj/item/food/meat/slab/human/mutant/slime",
+    "/obj/item/food/meat/slab/human/mutant/zombie",
+];
+/// `typesof(/obj/item/organ/tongue)`.
+const TONGUES: &[&str] = &[
+    "/obj/item/organ/tongue",
+    "/obj/item/organ/tongue/abductor",
+    "/obj/item/organ/tongue/alien",
+    "/obj/item/organ/tongue/bone",
+    "/obj/item/organ/tongue/bone/plasmaman",
+    "/obj/item/organ/tongue/carp",
+    "/obj/item/organ/tongue/cat",
+    "/obj/item/organ/tongue/corrupt",
+    "/obj/item/organ/tongue/dullahan",
+    "/obj/item/organ/tongue/ethereal",
+    "/obj/item/organ/tongue/ethereal/lustrous",
+    "/obj/item/organ/tongue/fish",
+    "/obj/item/organ/tongue/fish/inky",
+    "/obj/item/organ/tongue/fly",
+    "/obj/item/organ/tongue/ghost",
+    "/obj/item/organ/tongue/golem",
+    "/obj/item/organ/tongue/gondola",
+    "/obj/item/organ/tongue/jelly",
+    "/obj/item/organ/tongue/lizard",
+    "/obj/item/organ/tongue/lizard/silver",
+    "/obj/item/organ/tongue/monkey",
+    "/obj/item/organ/tongue/moth",
+    "/obj/item/organ/tongue/mush",
+    "/obj/item/organ/tongue/pod",
+    "/obj/item/organ/tongue/rat",
+    "/obj/item/organ/tongue/robot",
+    "/obj/item/organ/tongue/shadow",
+    "/obj/item/organ/tongue/skrell",
+    "/obj/item/organ/tongue/snail",
+    "/obj/item/organ/tongue/stoat",
+    "/obj/item/organ/tongue/tajaran",
+    "/obj/item/organ/tongue/vulpkanin",
+    "/obj/item/organ/tongue/zombie",
+];
+/// `subtypesof(/obj/item/organ/alien)`.
+const ALIEN_ORGANS: &[&str] = &[
+    "/obj/item/organ/alien/acid",
+    "/obj/item/organ/alien/eggsac",
+    "/obj/item/organ/alien/hivenode",
+    "/obj/item/organ/alien/neurotoxin",
+    "/obj/item/organ/alien/plasmavessel",
+    "/obj/item/organ/alien/plasmavessel/large",
+    "/obj/item/organ/alien/plasmavessel/large/queen",
+    "/obj/item/organ/alien/plasmavessel/small",
+    "/obj/item/organ/alien/plasmavessel/small/tiny",
+    "/obj/item/organ/alien/resinspinner",
+];
+
 /// Every ported meteor type, for lookups by path.
-static KINDS: [&MeteorKind; 16] = [
+static KINDS: [&MeteorKind; 18] = [
     &DUST,
     &MEDIUM,
     &BIG,
@@ -292,6 +461,8 @@ static KINDS: [&MeteorKind; 16] = [
     &TUNGUSKA,
     &SAND,
     &DARK_MATTEOR_KIND,
+    &PUMPKIN,
+    &CHANGELING,
 ];
 
 type Wave = &'static [(&'static MeteorKind, i64)];
@@ -318,7 +489,6 @@ pub static METEORS_THREATENING: Wave = &[
     (&BLUESPACE, 2),
     (&EMP, 2),
 ];
-// shortcut: no Halloween (`meteorsSPOOKY` instead of the catastrophic list): no holidays yet.
 pub static METEORS_CATASTROPHIC: Wave = &[
     (&MEDIUM, 5),
     (&BIG, 75),
@@ -333,6 +503,7 @@ pub static METEORS_CATASTROPHIC: Wave = &[
 pub static MEATEORS: Wave = &[(&MEATY, 5), (&MEATY_XENO, 1)];
 pub static METEORS_DUST: Wave = &[(&DUST, 1)];
 pub static METEORS_SANDSTORM: Wave = &[(&SAND, 45), (&DUST, 5)];
+pub static METEORS_SPOOKY: Wave = &[(&PUMPKIN, 1)];
 static DARK_MATTEORS: Wave = &[(&DARK_MATTEOR_KIND, 1)];
 pub static METEORS_STRAY: Wave = &[
     (&MEDIUM, 15),
@@ -359,6 +530,8 @@ pub struct Meteor {
     pub kind: &'static MeteorKind,
     pub hits: i32,
     pub dest: TilePos,
+    /// `meteordrop` with its `setup_extra_drops`.
+    pub drops: Vec<&'static str>,
     towards: Towards,
     next_move: f64,
     expires: f64,
@@ -437,8 +610,17 @@ pub fn make_threatening(_: &mut World) -> Box<dyn RoundEvent> {
     wave(METEORS_THREATENING, announce_meteors)
 }
 
-pub fn make_catastrophic(_: &mut World) -> Box<dyn RoundEvent> {
-    wave(METEORS_CATASTROPHIC, announce_meteors)
+/// `determine_wave_type` of "catastrophic": the pumpkings' on Halloween.
+pub fn catastrophic_wave(world: &World) -> Wave {
+    if super::holidays::check_holidays(world, super::holidays::HALLOWEEN) {
+        METEORS_SPOOKY
+    } else {
+        METEORS_CATASTROPHIC
+    }
+}
+
+pub fn make_catastrophic(world: &mut World) -> Box<dyn RoundEvent> {
+    wave(catastrophic_wave(world), announce_meteors)
 }
 
 pub fn make_meaty(_: &mut World) -> Box<dyn RoundEvent> {
@@ -825,12 +1007,13 @@ pub fn spawn_meteor_at(
         .and_then(|i| i.get(ICON, kind.icon_state))
         .unwrap_or(IconStateId(u32::MAX));
     let now = world.resource::<Time>().elapsed_secs_f64();
+    let drops = meteor_drops(world, kind);
     let entity = world
         .spawn((
             Name::new(kind.path),
             DmName {
                 name: kind.name.to_owned(),
-                desc: String::new(),
+                desc: kind.desc.to_owned(),
             },
             start,
             Appearance {
@@ -851,6 +1034,7 @@ pub fn spawn_meteor_at(
                 kind,
                 hits: kind.hits,
                 dest: goal,
+                drops,
                 towards: Towards::new(start, goal),
                 next_move: now + MOVE_SECS,
                 expires: now + LIFETIME_SECS,
@@ -867,6 +1051,26 @@ pub fn spawn_meteor_at(
         world.entity_mut(entity).insert(DarkMatteor { previous });
     }
     Some(entity)
+}
+
+/// `meteordrop` after `setup_extra_drops` (and the frozen carp's megacarp roll).
+fn meteor_drops(world: &mut World, kind: &MeteorKind) -> Vec<&'static str> {
+    let mut drops = kind.drops.to_vec();
+    let mut rng = world.resource_mut::<EventRng>();
+    match kind.extra {
+        Extra::None => {}
+        Extra::Meaty => {
+            drops.extend(rng.pick(MUTANT_SLABS).copied());
+            drops.extend(rng.pick(TONGUES).copied());
+        }
+        Extra::Xeno => drops.extend_from_slice(ALIEN_ORGANS),
+        Extra::Carp => {
+            if rng.0.prob(2.0) {
+                drops = vec![MEGACARP];
+            }
+        }
+    }
+    drops
 }
 
 /// The mobs inside a changeling meteor (tg its `contents`) and its `landing_target`. They ride
@@ -1044,6 +1248,10 @@ pub(super) fn move_meteors(world: &mut World) {
                 break;
             }
             world.get_mut::<Meteor>(e).expect("meteor").next_move += MOVE_SECS;
+            // `SpinAnimation()`: a turn a second, kept with the moves (one every 0.1 s).
+            if let Some(mut look) = world.get_mut::<Appearance>(e) {
+                look.rotation = (look.rotation + SPIN_STEP_DEGREES) % 360;
+            }
             step(world, e);
         }
     }
@@ -1079,6 +1287,35 @@ fn step(world: &mut World, e: Entity) {
     world.entity_mut(e).insert(next);
     carry_cargo(world, e, next);
     moved(world, e, next);
+    if world.get_entity(e).is_ok() {
+        trail(world, kind, next);
+    }
+}
+
+const EFFECTS_DMI: &str = "icons/effects/effects.dmi";
+
+/// The `Move()` overrides: what a meteor leaves behind on every tile it moved to.
+fn trail(world: &mut World, kind: &MeteorKind, pos: TilePos) {
+    use crate::effects::temp_visual::{Visual, spawn};
+    match kind.special {
+        // `/obj/effect/temp_visual/impact_effect/ion`.
+        Special::Emp => {
+            spawn(world, pos, Visual::new(EFFECTS_DMI, "shieldsparkles", 0.6));
+        }
+        // `/obj/effect/temp_visual/revenant`.
+        Special::Tunguska => {
+            spawn(world, pos, Visual::new(EFFECTS_DMI, "purplesparkles", 1.0));
+        }
+        // `spark_spread/quantum(src, 4, TRUE)`.
+        Special::DarkMatteor => crate::effects::particles::start(
+            world,
+            crate::effects::particles::Kind::QuantumSparks,
+            4,
+            true,
+            pos,
+        ),
+        _ => {}
+    }
 }
 
 /// The first dense thing on `pos` this meteor cannot pass (`PASSTABLE`, dust `PASSGRILLE`).
@@ -1124,7 +1361,15 @@ fn bump(world: &mut World, e: Entity, blocker: Entity, pos: TilePos) {
                 ex_act_movable(world, blocker, kind.hitpwr);
             }
         }
-        _ => ram_turf(world, e, pos, kind),
+        _ => {
+            ram_turf(world, e, pos, kind);
+            if let Some(&here) = world.get::<TilePos>(e) {
+                crate::sound::playsound(
+                    world,
+                    crate::sound::PlaySound::new(here, kind.sound, 40.0, true),
+                );
+            }
+        }
     }
     get_hit(world, e);
     if world.get_entity(e).is_err() {
@@ -1135,16 +1380,12 @@ fn bump(world: &mut World, e: Entity, blocker: Entity, pos: TilePos) {
     };
     match kind.special {
         Special::Bluespace if world.resource_mut::<EventRng>().0.prob(35.0) => {
-            // `do_teleport(src, get_turf(src), 6)`.
-            let rng = &mut world.resource_mut::<EventRng>().0;
-            let to = TilePos::new(
-                here.x + rng.range(-6, 6) as i32,
-                here.y + rng.range(-6, 6) as i32,
-                here.z,
-            );
-            if world.resource::<SpatialIndex>().in_bounds(to) {
-                world.entity_mut(e).insert(to);
-            }
+            let tele = crate::teleport::Tele {
+                precision: 6,
+                sound_in: Some(PHASE_IN),
+                ..default()
+            };
+            crate::teleport::do_teleport(world, e, here, tele);
         }
         Special::Tunguska if world.resource_mut::<EventRng>().0.prob(20.0) => {
             explosion(
@@ -1157,27 +1398,78 @@ fn bump(world: &mut World, e: Entity, blocker: Entity, pos: TilePos) {
     }
 }
 
+const PHASE_IN: &str = "sound/effects/phasein.ogg";
+
 /// `ram_turf`: `ex_act` of the tile with the meteor's `hitpwr`.
 fn ram_turf(world: &mut World, e: Entity, pos: TilePos, kind: &MeteorKind) {
     match kind.special {
-        // shortcut: no blood decals from meaty ores.
-        Special::Meaty => {}
-        // `slip(100)`: 10 s down; then a hit on every tile it passes.
+        // `meaty/ram_turf`: only blood, and only off space.
+        Special::Meaty => {
+            if let Some(blood) = kind.blood
+                && !is_space(world, pos)
+            {
+                spawn_obj(world, blood, pos);
+            }
+        }
+        // `banana/ram_turf`: `slip(100)` of every mob there, then a hit on every tile it passes.
         Special::Banana => {
-            let mobs: Vec<Entity> = world
-                .resource::<SpatialIndex>()
-                .on_tile(pos)
-                .iter()
-                .copied()
-                .filter(|&m| world.get::<crate::health::Health>(m).is_some())
-                .collect();
-            for mob in mobs {
-                crate::status_effects::knockdown(world, mob, 10.0, 0.0);
+            for mob in living_on(world, pos) {
+                crate::janitor::try_slip(world, mob, (10.0, false));
+                let who = crate::security::name_of(world, mob);
+                slams(
+                    world,
+                    mob,
+                    format!("{} honks {who} to the floor!", kind.name),
+                    format!(
+                        "{} harmlessly passes through you, knocking you over.",
+                        kind.name
+                    ),
+                );
             }
             get_hit(world, e);
         }
         Special::Sand if sand_spares(world, pos) => {}
-        _ => ex_act_tile(world, pos, kind.hitpwr),
+        _ => {
+            // "first yell at mobs about them dying horribly".
+            for mob in living_on(world, pos) {
+                let who = crate::security::name_of(world, mob);
+                slams(
+                    world,
+                    mob,
+                    format!("{} slams into {who}.", kind.name),
+                    format!("{} slams into you!.", kind.name),
+                );
+            }
+            ex_act_tile(world, pos, kind.hitpwr);
+        }
+    }
+}
+
+fn living_on(world: &World, pos: TilePos) -> Vec<Entity> {
+    world
+        .resource::<SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .copied()
+        .filter(|&m| world.get::<crate::health::Health>(m).is_some())
+        .collect()
+}
+
+/// `thing.visible_message(span_warning(others), span_userdanger(own))`.
+fn slams(world: &mut World, mob: Entity, others: String, own: String) {
+    use ss13_shared::chat::{ChatChannel, Span};
+    let Some(&pos) = world.get::<TilePos>(mob) else {
+        return;
+    };
+    let personal = [(mob, Span::BoldWarning, own)];
+    for message in crate::pull::visible_message(
+        world,
+        pos,
+        ChatChannel::Local,
+        (Span::Warning, others),
+        &personal,
+    ) {
+        world.write_message(message);
     }
 }
 
@@ -1233,6 +1525,7 @@ fn get_hit(world: &mut World, e: Entity) {
         return;
     }
     let kind = meteor.kind;
+    let drops = std::mem::take(&mut meteor.drops);
     let Some(&pos) = world.get::<TilePos>(e) else {
         return;
     };
@@ -1241,27 +1534,39 @@ fn get_hit(world: &mut World, e: Entity) {
         cargo.landed = true;
     }
     world.despawn(e);
-    make_debris(world, kind, pos);
+    make_debris(world, kind, &drops, pos);
     meteor_effect(world, kind, pos);
 }
 
 /// `make_debris()`: `dropamt` picks from `meteordrop` (every drop is in
-/// `ss13_mapload::runtime::EVENT_RUNTIME_TYPES`, so the real assets have its prototype).
-fn make_debris(world: &mut World, kind: &MeteorKind, pos: TilePos) {
+/// `ss13_mapload::runtime::EVENT_RUNTIME_TYPES`, so the real assets have its prototype); a
+/// meaty one adds its gibs.
+fn make_debris(world: &mut World, kind: &MeteorKind, drops: &[&'static str], pos: TilePos) {
     for _ in 0..kind.dropamt {
-        let Some(&path) = world.resource_mut::<EventRng>().pick(kind.drops) else {
-            return;
+        let Some(&path) = world.resource_mut::<EventRng>().pick(drops) else {
+            break;
         };
         if is_under(path, "/obj/item/stack") {
             spawn_stack(world, path, pos, 1);
+        } else if is_under(path, "/mob") {
+            crate::mobs::spawn::spawn_mob(world, path, pos);
         } else {
             spawn_obj(world, path, pos);
         }
+    }
+    if let Some(gibs) = kind.gibs {
+        crate::effects::gibs::spawn_gibs(world, gibs, pos);
     }
 }
 
 /// `meteor_effect()`.
 fn meteor_effect(world: &mut World, kind: &MeteorKind, pos: TilePos) {
+    if kind.heavy {
+        heavy_impact(world, kind, pos);
+    }
+    if kind.special == Special::Banana {
+        banana_blast(world, pos);
+    }
     if kind.special == Special::Cluster {
         let size = world.resource::<SpatialIndex>().level_size(pos.z);
         for _ in 0..CLUSTER_COUNT {
@@ -1280,12 +1585,148 @@ fn meteor_effect(world: &mut World, kind: &MeteorKind, pos: TilePos) {
             .cause("meteor");
         explosion(world, pos, ex);
     }
+    if kind.special == Special::Irradiated {
+        irradiate(world, pos);
+    }
     if kind.special == Special::Emp {
+        let zap = crate::sound::PlaySound::new(pos, "sound/items/weapons/zapbang.ogg", 100.0, true)
+            .extrarange(-1.0);
+        crate::sound::playsound(world, zap);
         world.write_message(crate::emp::Empulse {
             epicenter: pos,
             heavy: 3,
             light: 8,
         });
+    }
+}
+
+/// The base `meteor_effect` of a `heavy` meteor: every player on its level feels the screen
+/// shake (less from over 20 tiles) and hears the impact from its direction, all at one random
+/// pitch.
+// Cost: once per heavy meteor going off, one pass over the players.
+fn heavy_impact(world: &mut World, kind: &MeteorKind, pos: TilePos) {
+    // shortcut: ghosts orbiting the meteor (`SSaugury` watchers) are shaken too; augury is not
+    // ported (ghosts group).
+    let file = if world.contains_resource::<crate::sound::Sfx>()
+        && world.contains_resource::<crate::sound::SoundRng>()
+    {
+        world.resource_scope(|world, mut rng: Mut<crate::sound::SoundRng>| {
+            crate::sound::pick_sfx(
+                world.resource::<crate::sound::Sfx>(),
+                &mut rng.0,
+                kind.sound,
+            )
+        })
+    } else {
+        kind.sound.to_owned()
+    };
+    let frequency = world.resource_mut::<EventRng>().0.range(32000, 55000) as f32;
+    let speed = crate::sound::speed_of(frequency);
+    let mut players = world.query::<(Entity, &crate::server::PlayerMob)>();
+    let players: Vec<(Entity, Entity)> = players.iter(world).map(|(m, p)| (m, p.client)).collect();
+    let can_send = world.contains_resource::<Messages<SendSound>>();
+    for (mob, client) in players {
+        let Some(at) = crate::explosions::turf_of(world, mob).filter(|p| p.z == pos.z) else {
+            continue;
+        };
+        let dist = at.chebyshev(pos).unwrap_or(0);
+        let (duration, strength) = if dist > 20 { (2.0, 1.0) } else { (4.0, 3.0) };
+        super::earthquake::shake_camera(world, client, duration, strength);
+        // `playsound_local(src.loc, null, 50, TRUE, frequency, 10)`: no falloff, but the air
+        // between still carries it or not.
+        if !can_send || crate::sound::mob_is_deaf(world, mob) {
+            continue;
+        }
+        let (dx, dy) = (pos.x - at.x, pos.y - at.y);
+        let distance = ((dx * dx + dy * dy) as f32).sqrt();
+        let pressure = |p: TilePos| match world.get_resource::<ss13_atmos::Atmos>() {
+            Some(atmos) => atmos.pressure(p),
+            None => Some(crate::sound::ONE_ATMOSPHERE),
+        };
+        let volume = 50.0 * crate::sound::pressure_factor(pressure(at), pressure(pos), distance);
+        if volume <= 0.0 {
+            continue;
+        }
+        world.write_message(SendSound {
+            client,
+            sound: ss13_shared::protocol::SoundEvent {
+                file: file.clone(),
+                volume,
+                speed,
+                offset: Some([dx as i16, dy as i16]),
+            },
+        });
+    }
+}
+
+/// `meteor/banana/meteor_effect`: the air horn, and everything loose in view within 4 tiles
+/// thrown 5 tiles away from it.
+fn banana_blast(world: &mut World, pos: TilePos) {
+    let horn = crate::sound::PlaySound::new(pos, "sound/items/airhorn/airhorn.ogg", 100.0, true)
+        .extrarange(-1.0);
+    crate::sound::playsound(world, horn);
+    let mut tiles = Vec::new();
+    {
+        let index = world.resource::<SpatialIndex>();
+        let opaque = |dx: i32, dy: i32| {
+            index
+                .on_tile(TilePos::new(pos.x + dx, pos.y + dy, pos.z))
+                .iter()
+                .any(|&e| world.get::<ss13_mapload::Opaque>(e).is_some())
+        };
+        crate::silicon::cameras::view(4, opaque, |dx, dy| {
+            tiles.push(TilePos::new(pos.x + dx, pos.y + dy, pos.z));
+        });
+    }
+    for tile in tiles {
+        let Some(dir) = crate::pull::dir_between(pos, tile) else {
+            continue;
+        };
+        let things: Vec<Entity> = world
+            .resource::<SpatialIndex>()
+            .on_tile(tile)
+            .iter()
+            .copied()
+            .filter(|&e| loose(world, e))
+            .collect();
+        let edge = (0..5).fold(tile, |p, _| p.step(dir));
+        for thing in things {
+            let mob = world.get::<crate::health::Health>(thing).is_some();
+            if crate::throw::throw_at(world, thing, edge, 5, 1.0) && mob {
+                world
+                    .entity_mut(thing)
+                    .insert(crate::throw::ThrownMob::default());
+            }
+        }
+    }
+}
+
+/// A movable `safe_throw_at` moves: a mob, an item or an unanchored object, not an effect.
+fn loose(world: &World, e: Entity) -> bool {
+    if world.get::<crate::health::Health>(e).is_some()
+        || world.get::<ss13_mapload::DmItem>(e).is_some()
+    {
+        return true;
+    }
+    world.get::<ss13_mapload::DmObj>(e).is_some_and(|o| {
+        !is_under(&o.path, "/obj/effect") && !crate::obj_damage::anchored(world, e)
+    })
+}
+
+const RADIOACTIVE_GOO: &str = "/obj/effect/decal/cleanable/greenglow/radioactive";
+
+/// `meteor/irradiated/meteor_effect`: radioactive goo on 70% of the floors within 2 tiles.
+fn irradiate(world: &mut World, pos: TilePos) {
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let tile = TilePos::new(pos.x + dx, pos.y + dy, pos.z);
+            let floor = turf_at(world, tile)
+                .and_then(|t| path_of(world, t))
+                .is_some_and(|p| is_under(&p, "/turf/open/floor"));
+            if floor && world.resource_mut::<EventRng>().0.prob(70.0) {
+                spawn_obj(world, RADIOACTIVE_GOO, tile);
+            }
+        }
     }
 }
 
@@ -1304,12 +1745,34 @@ const BASEBALL_BAT: &str = "/obj/item/melee/baseball_bat";
 const SKILL_EXPERT: u8 = 5;
 const PICKAXE_SOUND: &str = "sound/effects/pickaxe/picaxe1.ogg";
 const BAT_SOUND: &str = "sound/items/baseballhit.ogg";
+const RESONATOR_BLAST: &str = "sound/items/weapons/resonator_blast.ogg";
+/// `/obj/item/melee/powerfist` `gas_per_fist`.
+const FIST_GAS: f64 = 3.0;
 /// `SFX_PUNCH`.
 const PUNCH_SOUND: &str = "punch";
 
 fn meteor_sound(world: &mut World, meteor: Entity, sound: &str, vol: f32) {
     if let Some(&pos) = world.get::<TilePos>(meteor) {
         crate::sound::playsound(world, crate::sound::PlaySound::new(pos, sound, vol, true));
+    }
+}
+
+/// `/obj/effect/meteor/examine`: a legendary athlete is not impressed.
+// shortcut: no meteor examine achievement (achievements are not ported, round group).
+pub fn examine_lines(
+    world: &World,
+    examiner: Entity,
+    target: Entity,
+    lines: &mut Vec<crate::examine::Line>,
+) {
+    if world.get::<Meteor>(target).is_some()
+        && crate::skills::level(world, examiner, crate::skills::Skill::Athletics)
+            >= crate::skills::LEVEL_LEGENDARY
+    {
+        lines.push((
+            ss13_shared::chat::Span::Notice,
+            "On second thought, it doesn't look too tough.".to_owned(),
+        ));
     }
 }
 
@@ -1333,8 +1796,8 @@ pub fn punch(world: &mut World, mob: Entity, meteor: Entity) -> bool {
 }
 
 /// `/datum/component/meteor_combat/on_attacked`: a mining tool breaks the meteor into its
-/// debris; an expert athlete's baseball bat sends it away. False lets the click go on.
-// shortcut: no power fist (not ported).
+/// debris; an expert athlete's baseball bat or a power-fist with 3 strokes of gas sends it
+/// away. False lets the click go on (also after "too heavy" and the fist's complaints, as tg).
 pub fn attacked(
     world: &mut World,
     client: Entity,
@@ -1350,24 +1813,59 @@ pub fn attacked(
         .is_some_and(|t| t.behaviour == TOOL_MINING)
     {
         let pos = world.get::<TilePos>(meteor).copied();
+        let drops = world
+            .get::<Meteor>(meteor)
+            .map(|m| m.drops.clone())
+            .unwrap_or_default();
         meteor_sound(world, meteor, PICKAXE_SOUND, 50.0);
         world.despawn(meteor);
         if let Some(pos) = pos {
-            make_debris(world, kind, pos);
+            make_debris(world, kind, &drops, pos);
         }
         return true;
     }
-    if path_of(world, item).is_some_and(|p| is_under(&p, BASEBALL_BAT)) {
+    let warn = |world: &mut World, text: String| {
+        crate::tools::tell(world, client, ss13_shared::chat::Span::Warning, text);
+    };
+    let path = path_of(world, item).unwrap_or_default();
+    if is_under(&path, BASEBALL_BAT) {
         if crate::skills::level(world, mob, crate::skills::Skill::Athletics) < SKILL_EXPERT {
-            crate::tools::tell(
-                world,
-                client,
-                ss13_shared::chat::Span::Warning,
-                format!("The {} is too heavy for you!", kind.name),
-            );
-            return true;
+            warn(world, format!("The {} is too heavy for you!", kind.name));
+            return false;
         }
         meteor_sound(world, meteor, BAT_SOUND, 100.0);
+        redirect(world, meteor, mob);
+        return true;
+    }
+    if is_under(&path, crate::weapons::special::POWERFIST) {
+        let fist = world
+            .get::<DmName>(item)
+            .map(|n| crate::vending::plain_name(&n.name).to_owned())
+            .unwrap_or_default();
+        let tank = world
+            .get::<crate::weapons::special::PowerFist>(item)
+            .and_then(|f| f.tank)
+            .filter(|&t| world.get::<crate::internals::TankAir>(t).is_some());
+        let Some(tank) = tank else {
+            warn(world, format!("The {fist} has no gas tank!"));
+            return false;
+        };
+        // `remove_air(gas_per_fist * 3)`: the HIGH_PRESSURE stroke, whatever the setting.
+        let wanted = FIST_GAS * 3.0;
+        let used = world
+            .get_mut::<crate::internals::TankAir>(tank)
+            .and_then(|mut t| t.air.remove(wanted));
+        if used.is_none_or(|g| (g.total_moles() - wanted).abs() > 1e-4) {
+            warn(
+                world,
+                format!(
+                    "The {fist} didn't have enough gas to budge the {}!",
+                    kind.name
+                ),
+            );
+            return false;
+        }
+        meteor_sound(world, meteor, RESONATOR_BLAST, 50.0);
         redirect(world, meteor, mob);
         return true;
     }
@@ -1548,6 +2046,21 @@ mod tests {
     }
 
     #[test]
+    fn heavy_meaty_and_spooky_kinds_follow_tg() {
+        let heavy: Vec<&str> = KINDS.iter().filter(|k| k.heavy).map(|k| k.path).collect();
+        assert_eq!(heavy.len(), 9, "{heavy:?}");
+        assert!(!CHANGELING.heavy && CHANGELING.blood.is_none());
+        assert_eq!(CHANGELING.gibs, Some(Gibspawner::Generic));
+        assert_eq!(MEATY_XENO.gibs, Some(Gibspawner::Xeno));
+        assert_eq!(METEORS_SPOOKY.len(), 1);
+        assert_eq!(PUMPKIN.hits, 10);
+        assert_eq!(
+            kind_by_path("/obj/effect/meteor/pumpkin").unwrap().name,
+            "PUMPKING"
+        );
+    }
+
+    #[test]
     fn wall_hardness_spares_reinforced_walls_from_sand() {
         assert_eq!(wall_hardness("/turf/closed/wall"), Some(40));
         assert_eq!(wall_hardness("/turf/closed/wall/r_wall"), Some(10));
@@ -1604,6 +2117,11 @@ mod tests {
         let missing: Vec<&str> = KINDS
             .iter()
             .flat_map(|k| k.drops.iter().copied())
+            .chain(MUTANT_SLABS.iter().copied())
+            .chain(TONGUES.iter().copied())
+            .chain(ALIEN_ORGANS.iter().copied())
+            .chain([MEGACARP, BLOOD, RADIOACTIVE_GOO])
+            .chain(MEATY_XENO.blood)
             .filter(|p| !registry.contains(p))
             .collect();
         assert!(

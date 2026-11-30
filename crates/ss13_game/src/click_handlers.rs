@@ -470,6 +470,7 @@
 //! | 1500 | `bots::construction::item_interaction` |
 //! | 1505 | `extinguisher::refill_click` (a tank refills it) |
 //! | 1537 | `devices::jammer::interact_with_atom` (the directed disruptor wave) |
+//! | 1547 | `station_goals::multitool_act` (a multitool reads a satellite's id and mode) |
 //! | 1527 | `science::ordnance_machines::item_interaction` (data disks into the doppler array and tank compressor, tanks into the compressor, doppler wrench) |
 //! | 1535 | `chem_machines::item_interaction` (containers, fuel, condensers, droppers and syringes, tools refused while working, wrenches) |
 //! | 1549 | `eng_machines::manufactorio::item_interaction` (wrench, router, unloader, lathe and sorter multitool, sorter item filter, storage unit screwdriver) |
@@ -477,7 +478,7 @@
 //! | 1511 | `mobs::lavaland::minebot` (a welder repairs a minebot) |
 //! | 1516 | `mobs::lavaland::basilisk::welded` (a welder heats a basilisk up; the click goes on) |
 //! | 1515 | `cargo::black_market::ltsrbt_item` (an item into the open LTSRBT, money restocking the market) |
-//! | 1519 | `events::meteors::attacked` (a mining tool breaks a meteor, a baseball bat sends it away) |
+//! | 1519 | `events::meteors::attacked` (a mining tool breaks a meteor, a baseball bat or a power-fist sends it away) |
 //! | 1555 | `inducer::interact_with_atom` (charging a cell) |
 //! | 1557 | `telecomms_config` (a multitool on a telecomms machine opens its window) |
 //! | 1559 | `eng_machines::modular_shield::item_interaction` (multitool buffer, connect, link; panel-open wrench turn) |

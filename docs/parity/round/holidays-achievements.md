@@ -11,7 +11,7 @@
 Награды (achievements) и счётчики (scores) за профессии, боссов, мафию, навыки, разное; хранятся в БД (см. ../persistence-sql/); окно достижений; секция в отчёте раунда; медали через хаб BYOND.
 
 - **Код:** [`/datum/award`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/achievements/_awards.dm#L1), [`/datum/award/achievement`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/achievements/_awards.dm#L84), [`/datum/award/score`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/achievements/_awards.dm#L137), [`/datum/achievement_data`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/achievements/_achievement_data.dm#L2), [`job_achievements.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/achievements/job_achievements.dm#L1), [`boss_achievements.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/achievements/boss_achievements.dm#L1); tgui: [`Achievements.tsx`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/Achievements.tsx)
-- **Статус в ss13-rs:** ❌ нет
+- **Статус в ss13-rs:** ❌ нет; перенесено из ../effects/meteors.md: ачивки `meteor_punch` (удар кулаком, `crate::events::meteors::punch`; не за песок и не за админский спавн) и `meteor_examine` (осмотр, `examine_lines`; не за песок и метеор генокрада)
 
 ### Админ-панель достижений
 Выдача и отзыв достижений игрокам.

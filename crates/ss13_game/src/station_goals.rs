@@ -17,9 +17,10 @@
 //! - The DNA vault (`/datum/station_goal/dna_vault`): samples of animals, plants and humans
 //!   gathered with DNA probes into a vault (`crate::genetics::dna_vault`).
 //! - [`on_report`]: a goal's supply packs become orderable with the report.
+//! - A satellite has its `id` (in spawn order) for the multitool readout ([`multitool_act`]);
+//!   an active one bobs; a meteor shield's examine tells whether it is on and, emagged, hisses.
 // shortcut: the bluespace artillery is not offered (its machines and parts are not ported); no
-// beam visual or explosion visual, no examine lines or multitool
-// readout of satellites, no admin goals panel (the toggle is [`set_completed`]).
+// admin goals panel (the toggle is [`set_completed`]).
 
 use crate::construction::is_space;
 use std::collections::HashSet;
@@ -27,6 +28,7 @@ use std::collections::HashSet;
 use bevy::prelude::*;
 use ss13_mapload::spawner::Rng;
 use ss13_mapload::{DmAtom, DmObj, IconIndex, MapSeed, Opaque};
+use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
 use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, Span};
 use ss13_shared::{Appearance, TilePos};
 use ss13_world::SpatialIndex;
@@ -43,6 +45,9 @@ pub const METEOR_SHIELD: &str = "/obj/machinery/satellite/meteor_shield";
 pub const KILL_RANGE: i32 = 14;
 /// `/datum/station_goal/station_shield` `coverage_goal`.
 pub const COVERAGE_GOAL: usize = 500;
+const SAT_BEAM: &str = "sat_beam";
+/// `Beam(time = 5)`.
+const BEAM_SECS: f64 = 0.5;
 /// `toggle`'s `do_after(user, 2 SECONDS)`, deciseconds.
 const TOGGLE_DELAY_DS: f32 = 20.0;
 /// `METEOR_SHIELD_EMAG_COOLDOWN`, seconds.
@@ -168,6 +173,10 @@ pub struct Satellite {
     pub active: bool,
 }
 
+/// `/obj/machinery/satellite` `id`: `global_id++` at `Initialize`.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SatelliteId(pub u32);
+
 /// A meteor shield's `obj_flags & EMAGGED`.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EmaggedShield;
@@ -194,8 +203,14 @@ impl Plugin for StationGoalsPlugin {
         if !app.world().contains_resource::<StationGoalsConfig>() {
             app.init_resource::<StationGoalsConfig>();
         }
+        // A multitool reads a satellite's id and mode.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 1547, |w, c| {
+            c.held
+                .is_some_and(|h| multitool_act(w, c.client, h, c.target))
+        });
         app.init_resource::<StationGoals>()
             .init_resource::<ShieldEmags>()
+            .add_observer(number_satellite)
             .add_systems(Update, (shield_meteors, forget_destroyed_shields).chain());
     }
 }
@@ -328,6 +343,92 @@ pub fn goal_report(world: &mut World) -> Vec<ChatMessage> {
         .collect()
 }
 
+/// `/obj/machinery/satellite/Initialize`: `id = global_id++`.
+fn number_satellite(
+    add: On<Add<DmObj>>,
+    objs: Query<&DmObj>,
+    mut next: Local<u32>,
+    mut commands: Commands,
+) {
+    if objs
+        .get(add.entity)
+        .is_ok_and(|o| is_under(&o.path, SATELLITE))
+    {
+        commands.entity(add.entity).try_insert(SatelliteId(*next));
+        *next += 1;
+    }
+}
+
+/// `/obj/machinery/satellite/multitool_act`.
+pub fn multitool_act(world: &mut World, client: Entity, held: Entity, target: Entity) -> bool {
+    if !is_satellite(world, target)
+        || !matches!(
+            crate::tools::tool_of(world, held),
+            Some((crate::tools::ToolKind::Multitool, _))
+        )
+    {
+        return false;
+    }
+    let id = world.get::<SatelliteId>(target).map_or(0, |i| i.0);
+    let mode = if active(world, target) {
+        "PRIMARY"
+    } else {
+        "STANDBY"
+    };
+    let debug = if world.get::<EmaggedShield>(target).is_some() {
+        "DEBUG_MODE //"
+    } else {
+        ""
+    };
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("// NTSAT-{id} // Mode : {mode} //{debug}"),
+    );
+    true
+}
+
+/// `/obj/machinery/satellite/meteor_shield/examine`.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    if !takes_emag(world, target) {
+        return;
+    }
+    let emagged = world.get::<EmaggedShield>(target).is_some();
+    let text = |s: &str| s.to_owned();
+    if active(world, target) {
+        lines.push((
+            Span::Notice,
+            text("Устройство активно. Вы можете отключить его, взаимодействуя с ним."),
+        ));
+        lines.push(if emagged {
+            (
+                Span::Warning,
+                text(
+                    "Вместо обычных звуковых сигналов оно издаёт странное постоянное шипение \
+                     белого шума…",
+                ),
+            )
+        } else {
+            (
+                Span::Notice,
+                text("Оно периодически подаёт звуковые сигналы, поддерживая связь со спутниковой сетью."),
+            )
+        });
+    } else {
+        lines.push((
+            Span::Notice,
+            text("Устройство отключено. Вы можете активировать его, взаимодействуя с ним."),
+        ));
+        if emagged {
+            lines.push((
+                Span::Warning,
+                text("Но что-то в нём кажется подозрительным..."),
+            ));
+        }
+    }
+}
+
 pub fn is_satellite(world: &World, e: Entity) -> bool {
     world
         .get::<DmObj>(e)
@@ -412,6 +513,19 @@ pub fn toggle(world: &mut World, target: Entity, client: Option<Entity>) -> bool
     if let (Some(id), Some(mut appearance)) = (id, world.get_mut::<Appearance>(target)) {
         appearance.icon_state = id;
     }
+    // `set_anchored`: `animate(src, pixel_y = 2, time = 10, loop = -1)` while active.
+    let bob = if on {
+        Animation::Transform(TransformAnimation {
+            steps: vec![AnimationStep {
+                offset: [0.0, 2.0],
+                ..AnimationStep::rest(10.0)
+            }],
+            loops: 0,
+        })
+    } else {
+        Animation::StopTransforms
+    };
+    crate::animation::play(world, target, bob);
     update_coverage(world);
     true
 }
@@ -508,8 +622,11 @@ fn shield_meteors(world: &mut World) {
         if in_reach.is_empty() {
             continue;
         }
+        // `beam_from.Beam(get_turf(meteor), icon_state = "sat_beam", time = 5)`.
+        let (first_sat, first) = in_reach[0];
+        crate::effects::temp_visual::beam(world, first, pos, SAT_BEAM, BEAM_SECS);
         if !crate::events::meteors::is_dark_matteor(world, meteor) {
-            crate::events::meteors::retarget_cargo(world, meteor, in_reach[0].1);
+            crate::events::meteors::retarget_cargo(world, meteor, first);
             world.despawn(meteor);
             continue;
         }
@@ -529,6 +646,19 @@ fn shield_meteors(world: &mut World) {
             ) {
                 world.write_message(message);
             }
+            if sat != first_sat {
+                crate::effects::temp_visual::beam(world, at, pos, SAT_BEAM, BEAM_SECS);
+            }
+            // `new /obj/effect/temp_visual/explosion/fast(get_turf(defender))`.
+            let blast = crate::effects::temp_visual::Visual {
+                offset: [-32, -32],
+                ..crate::effects::temp_visual::Visual::new(
+                    "icons/effects/96x96.dmi",
+                    "explosionfast",
+                    0.4,
+                )
+            };
+            crate::effects::temp_visual::spawn(world, at, blast);
             world.despawn(sat);
             shields.retain(|&(s, _)| s != sat);
         }
