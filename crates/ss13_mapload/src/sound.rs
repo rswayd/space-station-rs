@@ -351,7 +351,7 @@ pub mod files {
     ];
     /// Looping sounds (`ss13_game::looping_sound::defs`): every start, mid and end sound of
     /// the loops with an owner in the game (machines, storms, mobs).
-    pub const LOOPING: [&str; 142] = [
+    pub const LOOPING: [&str; 146] = [
         "sound/ambience/misc/ticking_clock.ogg",
         "sound/ambience/weather/ashstorm/inside/active_end.ogg",
         "sound/ambience/weather/ashstorm/inside/active_mid1.ogg",
@@ -493,6 +493,10 @@ pub mod files {
         "sound/mobs/humanoids/human/gag_vomit/gag3.ogg",
         "sound/mobs/humanoids/human/gag_vomit/gag4.ogg",
         "sound/mobs/humanoids/human/gag_vomit/gag5.ogg",
+        "sound/mobs/non-humanoids/cyborg/wash1.ogg",
+        "sound/mobs/non-humanoids/cyborg/wash2.ogg",
+        "sound/mobs/non-humanoids/cyborg/wash_end.ogg",
+        "sound/mobs/non-humanoids/cyborg/wash_start.ogg",
         "sound/music/antag/heretic/VoidsEmbrace.ogg",
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test

@@ -20,6 +20,7 @@
 //! | 89 | `device_wires::attack_self` (an unscrewed radio shows its wires) |
 //! | 100 | `atmos` analyzer scans the user's turf |
 //! | 150 | `silicon::mmi::attack_self` |
+//! | 152 | `silicon::borg_upgrades::attack_self` (the reclassification board takes a name) |
 //! | 160 | `silicon::aicard::attack_self` |
 //! | 165 | `silicon::pai::attack_self` (the pAI card's menu) |
 //! | 199 | `smoking::attack_self` (lighters before `tools`, the battery lighter, putting out smokables, emptying pipes and vapes) |

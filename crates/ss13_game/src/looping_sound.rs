@@ -659,6 +659,24 @@ pub mod defs {
         falloff_distance: 1.0,
         ..BASE
     };
+    /// The janitor cyborg's auto-wash (`crate::silicon::auto_wash`).
+    pub const WASH: LoopDef = LoopDef {
+        path: "/datum/looping_sound/wash",
+        mid_sounds: &[
+            ("sound/mobs/non-humanoids/cyborg/wash1.ogg", 1),
+            ("sound/mobs/non-humanoids/cyborg/wash2.ogg", 1),
+        ],
+        mid_length: 1.5,
+        start_volume: Some(100.0),
+        start_sound: Some("sound/mobs/non-humanoids/cyborg/wash_start.ogg"),
+        start_length: 3.6,
+        end_volume: Some(100.0),
+        end_sound: Some("sound/mobs/non-humanoids/cyborg/wash_end.ogg"),
+        vary: true,
+        extra_range: 5.0,
+        use_sound_tokens: true,
+        ..BASE
+    };
 }
 
 /// A listener of a token, by client.

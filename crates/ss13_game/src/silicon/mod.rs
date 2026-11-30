@@ -10,7 +10,8 @@
 //! - [`alarms`] (server): station alarms, their silicon listeners and the alert console;
 //! - [`cyborg`] (server): cyborgs, their models, cell and the recharging station;
 //!   [`chassis`] (server): the cover and its lock, the cell slot, emags, lockdown, the
-//!   cyborg's law display; [`borg_upgrades`] (server): upgrade boards; [`robotics`] (server):
+//!   cyborg's law display; [`auto_wash`] (server): the janitor cyborg's auto-wash;
+//!   [`borg_upgrades`] (server): upgrade boards; [`robotics`] (server):
 //!   the robotics control console;
 //! - [`laws`] (server): lawsets, the round default, lawsync; [`law_rack`] (server): law racks,
 //!   their modules and the silicons linked to them; [`state_laws`] (server): stating laws aloud,
@@ -69,6 +70,8 @@ pub mod aicard;
 pub mod airlock;
 #[cfg(feature = "server")]
 pub mod alarms;
+#[cfg(feature = "server")]
+pub mod auto_wash;
 #[cfg(feature = "server")]
 pub mod borg_upgrades;
 #[cfg(feature = "server")]
