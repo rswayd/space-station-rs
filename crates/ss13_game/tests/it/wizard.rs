@@ -539,6 +539,21 @@ fn wizard_buys_teleports_casts_and_takes_an_apprentice() {
         assert!(clouds > 0, "smoke");
     }
 
+    // Sacred Flame (no robes needed): fire stacks on everyone around, the caster lit.
+    {
+        let world = s.server.world_mut();
+        ss13_game::spells::learn(world, wizard, Spell::SacredFlame);
+        assert!(cast(
+            world,
+            client,
+            wizard,
+            Spell::SacredFlame,
+            CastOn::Caster
+        ));
+        let fire = world.get::<ss13_game::fire::FireStacks>(wizard).unwrap();
+        assert!(fire.on_fire && fire.stacks > 0.0, "the caster burns");
+    }
+
     let report = roundend_report(s.server.world_mut(), RoundEnd::default());
     let text: Vec<String> = report
         .iter()
