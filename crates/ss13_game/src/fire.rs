@@ -330,6 +330,8 @@ pub fn fire_act(world: &mut World, thing: Entity, temperature: f64) {
         // Snap pops pop.
     } else if crate::grenades::fire_act(world, thing) {
         // Firecrackers go off.
+    } else if crate::mining::ores::fire_act(world, thing) {
+        // Ore melts, maybe into sheets.
     } else if world.get::<DmObj>(thing).is_some() {
         obj_fire_act(world, thing, temperature);
     }

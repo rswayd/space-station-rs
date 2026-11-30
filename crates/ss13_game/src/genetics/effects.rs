@@ -365,6 +365,9 @@ pub fn hulk_clicks(
         }
         let handled = if world.get::<Health>(target).is_some() {
             hulk_mob(world, mob, target)
+        } else if crate::mining::rocks::attack_hulk(world, click.client, mob, target) {
+            // `/turf/closed/mineral/attack_hulk`.
+            true
         } else if let Some(build) = world.get::<ss13_mapload::DmTurfBuild>(target)
             && build.path.starts_with("/turf/closed/wall")
         {

@@ -1268,6 +1268,10 @@ pub(super) fn structure_click(
     if caste.adult() && crate::doors::alien_pry(world, actor, target) {
         return;
     }
+    // `/turf/closed/mineral/attack_alien`.
+    if caste.adult() && crate::mining::rocks::attack_alien(world, client, mob, target) {
+        return;
+    }
     // `/obj/attack_alien` (`attack_generic`), not for loose items.
     if world.get::<ss13_mapload::DmItem>(target).is_some() {
         return;

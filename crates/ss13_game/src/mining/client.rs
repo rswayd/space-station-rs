@@ -1,10 +1,10 @@
-//! The mining windows (client): tgui `OreBox.tsx`, `OreRedemptionMachine.tsx`,
+//! The mining windows (client): tgui `OreBox.tsx`, `OreContainer.tsx`, `OreRedemptionMachine.tsx`,
 //! `ProduceConsole.tsx` and `StackingConsole.jsx`. The data is in [`super`], the server halves
 //! in [`super::rocks`], [`super::orm`], [`super::console`] and [`super::stacking`].
 //!
 //! Client-only state (`useState`): the ORM's materials/alloys tab, the console's tab and
 //! category ([`UiLocalState`] keys).
-// shortcut: no search bars, compact/condensed toggles, the ORM's custom release amount input
+// shortcut: no search bars (the ore container's too), compact/condensed toggles, the ORM's custom release amount input
 // (`[Max: n]` releases the maximum) or free-use counters.
 
 use bevy::scene::EntityScene;
@@ -24,6 +24,7 @@ pub struct MiningClientPlugin;
 impl Plugin for MiningClientPlugin {
     fn build(&self, app: &mut App) {
         app.register_ui_view::<OreBoxUi>()
+            .register_ui_view::<OreContainerUi>()
             .register_ui_view::<OrmUi>()
             .register_ui_view::<ProduceConsoleUi>()
             .register_ui_view::<StackingConsoleUi>();
@@ -99,6 +100,67 @@ fn ore_box_view(data: &OreBoxData) -> impl Scene + use<> {
             @Section
             Children [
                 Text("Ores can be loaded here via a mining satchel or by hand. Boulders can also be stored here.\nGibtonite is not accepted.")
+            ]
+        ]
+    }
+}
+
+// --- Ore container ---------------------------------------------------------------------------
+
+impl ClientUi for OreContainerUi {
+    const WIDTH: f32 = 550.0;
+    const HEIGHT: f32 = 400.0;
+
+    fn content(_: &(), data: &OreContainerData) -> impl Scene {
+        ore_container_view(data)
+    }
+}
+
+fn ore_container_view(data: &OreContainerData) -> impl Scene + use<> {
+    let cells: Vec<_> = data
+        .ores
+        .iter()
+        .map(|ore| {
+            let image = sprite(ore.icon);
+            // `Orename`: the first word of the title-cased name.
+            let name = title_case(&ore.name)
+                .split(' ')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let amount = format!("Amount: {}", ore.amount);
+            let params = ActParams(vec![(ORE_REFERENCE.to_owned(), ore.id.clone())]);
+            let cell_name = Name::new(format!("ore container: {}", ore.name));
+            bsn! {
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    margin: UiRect::all(px(4)),
+                }
+                cell_name
+                Children [
+                    Node { width: px(64), height: px(64) } Children [ {image} ]
+                    --
+                    Text(name)
+                    --
+                    Text(amount)
+                    --
+                    @ss13_ui_kit::Button { @content: "Withdraw" }
+                    ss13_ui_kit::Button { color: UiColor::Transparent }
+                    Act({WITHDRAW.to_owned()})
+                    params
+                ]
+            }
+        })
+        .collect();
+    bsn! {
+        @WindowContent
+        Children [
+            @Section { @title: "Stock", @scrollable: true }
+            Node { flex_grow: 1.0, min_height: px(0) }
+            Children [
+                Node { flex_wrap: FlexWrap::Wrap }
+                Children [ {cells} ]
             ]
         ]
     }

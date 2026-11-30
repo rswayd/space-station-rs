@@ -163,6 +163,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/stack/ore/bananium",
     "/obj/item/stack/ore/titanium",
     "/obj/item/stack/ore/slag",
+    // `mining::ores`: a crystal broken off a bluespace polycrystal.
+    "/obj/item/stack/ore/bluespace_crystal/refined",
     "/obj/machinery/brm",
     "/obj/machinery/bouldertech/refinery",
     "/obj/machinery/bouldertech/refinery/smelter",

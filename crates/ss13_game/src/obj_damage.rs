@@ -853,6 +853,7 @@ pub fn deconstruct(world: &mut World, target: Entity, disassembled: bool) {
         || crate::wallmount::cabinets::deconstruct(world, target, pos, disassembled)
         || crate::flora::deconstruct(world, target, &obj)
         || crate::mining::beacons::deconstruct(world, target, &obj, pos)
+        || crate::mining::ores::deconstruct(world, &obj, pos)
         || crate::defenses::barricades::deconstruct(world, &obj, pos)
         || crate::chem_machines::separator::deconstruct(world, target, &obj, pos)
         || crate::antag::ashwalker::deconstruct(world, &obj, pos)

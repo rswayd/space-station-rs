@@ -9,7 +9,8 @@
 //! armour plates ([`explorer`]), fulton extraction ([`fulton`]) and the necropolis tendrils with
 //! their chests ([`necropolis`]), the lazarus injector ([`devices`]), the ore vents with their
 //! wave defense ([`vents`]), boulders with the BRM, the refinery and the smelter
-//! ([`boulders`]).
+//! ([`boulders`]), ore veins in random rock ([`veins`]), ore stacks' own behaviour and the ore
+//! container ([`ores`]).
 //! This module holds the windows' data, which both halves share; the client views are in
 //! [`client`].
 //!
@@ -50,6 +51,8 @@ pub mod modkits;
 #[cfg(feature = "server")]
 pub mod necropolis;
 #[cfg(feature = "server")]
+pub mod ores;
+#[cfg(feature = "server")]
 pub mod orm;
 #[cfg(feature = "server")]
 pub mod resonator;
@@ -59,6 +62,8 @@ pub mod rocks;
 pub mod scanners;
 #[cfg(feature = "server")]
 pub mod stacking;
+#[cfg(feature = "server")]
+pub mod veins;
 #[cfg(feature = "server")]
 pub mod vents;
 
@@ -122,6 +127,17 @@ impl bevy::prelude::Plugin for MiningServerPlugin {
             c.held
                 .is_some_and(|h| crate::mining::hand_interaction(w, c.client, c.mob, h, c.target))
         });
+        // An empty hand on a bluespace polycrystal in the other hand: a crystal breaks off.
+        app.add_click_handler(ClickPhase::OtherHand, 1459, |w, c| {
+            c.held.is_none()
+                && crate::mining::ores::break_off_crystal(
+                    w,
+                    c.client,
+                    c.mob,
+                    c.target,
+                    c.active_hand,
+                )
+        });
         app.add_plugins((
             rocks::RocksPlugin,
             orm::OrmPlugin,
@@ -142,6 +158,7 @@ impl bevy::prelude::Plugin for MiningServerPlugin {
             vents::VentsPlugin,
             boulders::BouldersPlugin,
             scanners::ScannersPlugin,
+            ores::OresPlugin,
         ));
     }
 }
@@ -161,6 +178,7 @@ pub fn interact(
         || stacking::interact(world, client, mob, target)
         || beacons::interact(world, client, mob, target)
         || fulton::interact(world, client, mob, target)
+        || ores::container_interact(world, client, mob, target)
 }
 
 /// The mining `item_interaction`s of a held item: digging, ore into the ORM or an ore box,
@@ -174,6 +192,7 @@ pub fn item_interaction(
     target: bevy::prelude::Entity,
 ) -> bool {
     orm::item_interaction(world, held, target)
+        || ores::container_interaction(world, mob, held, target)
         || vents::item_interaction(world, client, mob, held, target)
         || boulders::item_interaction(world, client, mob, held, target)
         || devices::item_interaction(world, mob, held, target)
@@ -261,6 +280,34 @@ pub struct OreBoxData {
 }
 
 pub const REMOVE_ALL: &str = "removeall";
+
+/// tgui `OreContainer`.
+pub struct OreContainerUi;
+
+impl UiInterface for OreContainerUi {
+    const NAME: &'static str = "OreContainer";
+    type Data = OreContainerData;
+    type StaticData = ();
+}
+
+/// An `ores` entry of the ore container.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OreContainerEntry {
+    /// `REF(ore_item)`: the `reference` act param.
+    pub id: String,
+    pub name: String,
+    pub amount: u32,
+    pub icon: Option<ProductIcon>,
+}
+
+/// `/obj/structure/ore_container/ui_data`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OreContainerData {
+    pub ores: Vec<OreContainerEntry>,
+}
+
+pub const WITHDRAW: &str = "withdraw";
+pub const ORE_REFERENCE: &str = "reference";
 
 /// tgui `OreRedemptionMachine`.
 pub struct OrmUi;

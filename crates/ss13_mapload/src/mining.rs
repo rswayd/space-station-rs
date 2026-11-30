@@ -45,20 +45,208 @@ pub const MODKIT_COMPONENT: &str = "dm_modkit";
 pub const STACKER_COMPONENT: &str = "dm_stacker";
 pub const DIGGABLE_COMPONENT: &str = "dm_diggable";
 
-/// tg `/turf/closed/mineral/random/mineral_chances()`: what a random rock rolls (weights).
-// shortcut: the subtypes' own tables (`high_chance`, `low_chance`, volcanic, snow) and the
-// April Fools bananium are not ported; every random rock uses the base table.
-pub const RANDOM_ORES: [(&str, u32); 9] = [
-    ("/obj/item/stack/ore/bluespace_crystal", 1),
-    ("/obj/item/stack/ore/diamond", 2),
-    ("/obj/item/stack/ore/gold", 8),
-    ("/obj/item/stack/ore/iron", 18),
-    ("/obj/item/stack/ore/plasma", 12),
-    ("/obj/item/stack/ore/silver", 8),
-    ("/obj/item/stack/ore/titanium", 8),
-    ("/obj/item/stack/ore/uranium", 5),
-    (GIBTONITE_TURF, 4),
+const BLUESPACE: &str = "/obj/item/stack/ore/bluespace_crystal";
+const DIAMOND: &str = "/obj/item/stack/ore/diamond";
+const GOLD: &str = "/obj/item/stack/ore/gold";
+const IRON: &str = "/obj/item/stack/ore/iron";
+const PLASMA: &str = "/obj/item/stack/ore/plasma";
+const SILVER: &str = "/obj/item/stack/ore/silver";
+const TITANIUM: &str = "/obj/item/stack/ore/titanium";
+const URANIUM: &str = "/obj/item/stack/ore/uranium";
+/// `check_holidays(APRIL_FOOLS) ? 3 : 0` of the base table.
+pub const BANANIUM: &str = "/obj/item/stack/ore/bananium";
+pub const BANANIUM_APRIL_WEIGHT: f32 = 3.0;
+/// What `/turf/closed/mineral/random/labormineral` rolls instead of ore: a wall with a boulder.
+pub const GULAG_BOULDER: &str = "/obj/item/boulder/gulag";
+const GIB_VOLCANIC: &str = "/turf/closed/mineral/gibtonite/volcanic";
+const GIB_ICEMOON: &str = "/turf/closed/mineral/gibtonite/ice/icemoon";
+
+/// tg `/turf/closed/mineral/random/mineral_chances()`: the base table (bananium only on April
+/// Fools, [`BANANIUM`]).
+pub const RANDOM_ORES: [(&str, f32); 9] = [
+    (BLUESPACE, 1.0),
+    (DIAMOND, 2.0),
+    (GOLD, 8.0),
+    (IRON, 18.0),
+    (PLASMA, 12.0),
+    (SILVER, 8.0),
+    (TITANIUM, 8.0),
+    (URANIUM, 5.0),
+    (GIBTONITE_TURF, 4.0),
 ];
+
+const HIGH_CHANCE: &[(&str, f32)] = &[
+    (BLUESPACE, 20.0),
+    (DIAMOND, 30.0),
+    (GOLD, 45.0),
+    (PLASMA, 50.0),
+    (SILVER, 50.0),
+    (TITANIUM, 45.0),
+    (URANIUM, 35.0),
+];
+
+/// The `mineral_chances()` overrides, the most specific type first.
+const MINERAL_TABLES: &[(&str, &[(&str, f32)])] = &[
+    (
+        "/turf/closed/mineral/random/labormineral/ice",
+        &[
+            (GULAG_BOULDER, 30.0),
+            (GOLD, 10.0),
+            (IRON, 25.0),
+            (PLASMA, 20.0),
+            (SILVER, 20.0),
+            (GIB_ICEMOON, 2.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/labormineral",
+        &[
+            (GULAG_BOULDER, 30.0),
+            (GOLD, 10.0),
+            (IRON, 25.0),
+            (PLASMA, 20.0),
+            (SILVER, 20.0),
+            (GIB_VOLCANIC, 2.0),
+        ],
+    ),
+    ("/turf/closed/mineral/random/snow/high_chance", HIGH_CHANCE),
+    (
+        "/turf/closed/mineral/random/snow/underground",
+        &[
+            (BANANIUM, 1.0),
+            (BLUESPACE, 2.0),
+            (DIAMOND, 4.0),
+            (GOLD, 20.0),
+            (IRON, 10.0),
+            (PLASMA, 14.0),
+            (SILVER, 24.0),
+            (TITANIUM, 22.0),
+            (URANIUM, 10.0),
+            (GIB_ICEMOON, 2.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/snow",
+        &[
+            (BLUESPACE, 1.0),
+            (DIAMOND, 2.0),
+            (GOLD, 8.0),
+            (IRON, 22.0),
+            (PLASMA, 12.0),
+            (SILVER, 8.0),
+            (TITANIUM, 11.0),
+            (URANIUM, 5.0),
+            (GIB_ICEMOON, 2.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/volcanic/red_rock",
+        &[
+            (GOLD, 2.0),
+            (IRON, 32.0),
+            (PLASMA, 6.0),
+            (SILVER, 14.0),
+            (TITANIUM, 25.0),
+            (URANIUM, 3.0),
+            ("/turf/closed/mineral/gibtonite/volcanic/red_rock", 1.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/volcanic/shale",
+        &[
+            (BLUESPACE, 1.5),
+            (DIAMOND, 3.0),
+            (GOLD, 12.0),
+            (IRON, 10.0),
+            (PLASMA, 28.0),
+            (SILVER, 4.0),
+            (TITANIUM, 8.0),
+            (URANIUM, 14.0),
+            ("/turf/closed/mineral/gibtonite/volcanic/shale", 3.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/volcanic",
+        &[
+            (BLUESPACE, 1.0),
+            (DIAMOND, 2.0),
+            (GOLD, 8.0),
+            (IRON, 16.0),
+            (PLASMA, 10.0),
+            (SILVER, 8.0),
+            (TITANIUM, 11.0),
+            (URANIUM, 7.0),
+            (GIB_VOLCANIC, 2.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/high_chance/volcanic",
+        &[
+            (BLUESPACE, 1.0),
+            (DIAMOND, 30.0),
+            (GOLD, 45.0),
+            (PLASMA, 50.0),
+            (SILVER, 50.0),
+            (TITANIUM, 45.0),
+            (URANIUM, 35.0),
+        ],
+    ),
+    ("/turf/closed/mineral/random/high_chance", HIGH_CHANCE),
+    (
+        "/turf/closed/mineral/random/low_chance",
+        &[
+            (BLUESPACE, 1.0),
+            (DIAMOND, 1.0),
+            (GOLD, 4.0),
+            (IRON, 30.0),
+            (PLASMA, 10.0),
+            (SILVER, 6.0),
+            (TITANIUM, 4.0),
+            (URANIUM, 2.0),
+            (GIBTONITE_TURF, 2.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/stationside",
+        &[
+            (DIAMOND, 1.0),
+            (GOLD, 3.0),
+            (IRON, 30.0),
+            (PLASMA, 3.0),
+            (SILVER, 4.0),
+            (TITANIUM, 5.0),
+            (URANIUM, 1.0),
+        ],
+    ),
+    (
+        "/turf/closed/mineral/random/jungle",
+        &[
+            (BLUESPACE, 1.0),
+            (DIAMOND, 1.0),
+            (GOLD, 10.0),
+            (IRON, 40.0),
+            (PLASMA, 20.0),
+            (SILVER, 12.0),
+            (TITANIUM, 11.0),
+            (URANIUM, 5.0),
+        ],
+    ),
+];
+
+/// tg `mineral_chances()` of the random rock type `path`: its own table or the nearest
+/// ancestor's, else the base [`RANDOM_ORES`] (weights; a `/turf` entry is a gibtonite wall, a
+/// boulder one a wall holding a boulder).
+pub fn mineral_chances(path: &str) -> &'static [(&'static str, f32)] {
+    MINERAL_TABLES
+        .iter()
+        .find(|(root, _)| is_under(path, root))
+        .map_or(&RANDOM_ORES[..], |(_, table)| table)
+}
+
+/// `path` rolls the base table (with April Fools' bananium).
+pub fn uses_base_table(path: &str) -> bool {
+    !MINERAL_TABLES.iter().any(|(root, _)| is_under(path, root))
+}
 
 /// `/turf/closed/mineral` vars.
 #[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
@@ -75,6 +263,8 @@ pub struct DmMineral {
     pub mineral_chance: f32,
     /// A `/turf/closed/mineral/gibtonite`.
     pub gibtonite: bool,
+    /// `/turf/closed/mineral/random::exposure_based`: the odds follow the distance to open air.
+    pub exposure_based: bool,
     /// `scan_state`: its `icons/effects/ore_visuals.dmi` state under a scan (empty: none).
     pub scan_state: String,
 }
@@ -99,6 +289,15 @@ pub struct DmOre {
     pub refined_type: String,
     /// `scan_state`: what a rock that turns to this ore shows under a scan (`change_ore`).
     pub scan_state: String,
+    /// `spread_chance`, percent: a random rock of it spreads a vein.
+    pub spread_chance: f32,
+    /// `vein_type`: `cluster`, `scatter`, `plain`, `branch` (empty: none).
+    pub vein_type: String,
+    /// `vein_distance`: the distance from open air it is likeliest at.
+    pub vein_distance: i32,
+    /// `min_vein_size`, `max_vein_size`.
+    pub min_vein_size: i32,
+    pub max_vein_size: i32,
 }
 
 /// `/obj/machinery/mineral/ore_redemption` vars.
@@ -210,6 +409,7 @@ pub fn mineral(types: &DmTypes, path: &str) -> Option<DmMineral> {
         weak_turf: truthy(types.resolved(path, "weak_turf")),
         mineral_chance: n("mineral_chance"),
         gibtonite: is_under(path, GIBTONITE_TURF),
+        exposure_based: truthy(types.resolved(path, "exposure_based")),
         scan_state: string(types.resolved(path, "scan_state")),
     })
 }
@@ -233,6 +433,11 @@ pub fn ore(types: &DmTypes, path: &str) -> Option<DmOre> {
         points: num(types.resolved(path, "points")).unwrap_or(0.0) as f32,
         refined_type: path_of(types, path, "refined_type"),
         scan_state: string(types.resolved(path, "scan_state")),
+        spread_chance: num(types.resolved(path, "spread_chance")).unwrap_or(0.0) as f32,
+        vein_type: string(types.resolved(path, "vein_type")),
+        vein_distance: num(types.resolved(path, "vein_distance")).unwrap_or(1.0) as i32,
+        min_vein_size: num(types.resolved(path, "min_vein_size")).unwrap_or(1.0) as i32,
+        max_vein_size: num(types.resolved(path, "max_vein_size")).unwrap_or(2.0) as i32,
     })
 }
 
@@ -451,7 +656,7 @@ pub fn order_console(types: &DmTypes, path: &str) -> Option<DmOrderConsole> {
 }
 
 /// What mining spawns at runtime for the `needed` types: the ores and floors of mineral walls
-/// (random ones roll [`RANDOM_ORES`]), gibtonite, ores' refined sheets and what the order
+/// (random ones roll [`mineral_chances`]), gibtonite, ores' refined sheets and what the order
 /// consoles sell.
 pub fn mining_closure<'a>(
     types: &DmTypes,
@@ -475,7 +680,10 @@ pub fn mining_closure<'a>(
                 ores.push(rock.mineral_type);
             }
             if rock.mineral_chance > 0.0 {
-                ores.extend(RANDOM_ORES.iter().map(|(p, _)| (*p).to_owned()));
+                ores.extend(mineral_chances(path).iter().map(|(p, _)| (*p).to_owned()));
+                if uses_base_table(path) {
+                    ores.push(BANANIUM.to_owned());
+                }
             }
             if rock.gibtonite || rock.mineral_chance > 0.0 {
                 out.insert(GIBTONITE_ITEM.to_owned());
@@ -521,6 +729,7 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             ext(c, "weak_turf", ron(&m.weak_turf)),
             ext(c, "mineral_chance", ron(&m.mineral_chance)),
             ext(c, "gibtonite", ron(&m.gibtonite)),
+            ext(c, "exposure_based", ron(&m.exposure_based)),
             ext(c, "scan_state", ron(&m.scan_state)),
         ]);
     }
@@ -538,6 +747,11 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             ext(c, "points", ron(&o.points)),
             ext(c, "refined_type", ron(&o.refined_type)),
             ext(c, "scan_state", ron(&o.scan_state)),
+            ext(c, "spread_chance", ron(&o.spread_chance)),
+            ext(c, "vein_type", ron(&o.vein_type)),
+            ext(c, "vein_distance", ron(&o.vein_distance)),
+            ext(c, "min_vein_size", ron(&o.min_vein_size)),
+            ext(c, "max_vein_size", ron(&o.max_vein_size)),
         ]);
     }
     if let Some(r) = redemption(types, path) {
@@ -651,6 +865,27 @@ mod tests {
         "/turf/closed/mineral/iron": { "parent": "/turf/closed/mineral", "declared_vars": {
             "mineral_type": { "path": "/obj/item/stack/ore/iron" }, "scan_state": "rock_iron" } }
     } }"##;
+
+    #[test]
+    fn random_rocks_take_their_nearest_table() {
+        let shale = mineral_chances("/turf/closed/mineral/random/volcanic/shale");
+        assert_eq!(shale[0], (BLUESPACE, 1.5));
+        // `labormineral/volcanic` inherits `labormineral`'s.
+        let labor = mineral_chances("/turf/closed/mineral/random/labormineral/volcanic");
+        assert_eq!(labor[0], (GULAG_BOULDER, 30.0));
+        assert_eq!(labor.last(), Some(&(GIB_VOLCANIC, 2.0)));
+        // `high_chance/volcanic` has its own, ahead of `high_chance`'s.
+        let hv = mineral_chances("/turf/closed/mineral/random/high_chance/volcanic");
+        assert_eq!(hv[0], (BLUESPACE, 1.0));
+        assert_eq!(
+            mineral_chances("/turf/closed/mineral/random"),
+            &RANDOM_ORES[..]
+        );
+        assert!(uses_base_table("/turf/closed/mineral/random"));
+        assert!(!uses_base_table(
+            "/turf/closed/mineral/random/stationside/asteroid"
+        ));
+    }
 
     #[test]
     fn rocks_ores_and_the_mining_catalogue() {
