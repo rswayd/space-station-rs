@@ -78,7 +78,7 @@ TGUI `Uplink`: категории, поиск, компактный режим, 
 
 - **Код:** [`/datum/uplink_item/stealthy_weapons`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_items/stealthy.dm#L5)
 - **BandaStation:** [`stealthy.dm#L63`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_items/stealthy.dm#L63), [`holster_uniform`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/uplink_items/code/stealthy.dm#L1) — скрытая кобура-аксессуар
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/syndie_items.rs`: энергокинжал (ручка ↔ клинок 18 урона), сонная ручка (укол вводит 20 хлоралгидрата, 15 мутотоксина, 10 тиризена), свиток спящего карпа (`crates/ss13_game/src/martial/`); нет дротикового пистолета, карпа, помады, ядов, глушителя, оригами, мини-арбалета, дубинки контрактора, кобуры
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/syndie_items.rs`: энергокинжал (ручка ↔ клинок 18 урона), сонная ручка (укол вводит 20 хлоралгидрата, 15 мутотоксина, 10 тиризена), свиток спящего карпа (`crates/ss13_game/src/martial/`); нет дротикового пистолета, карпа, помады, ядов, глушителя, оригами (книга даёт `TRAIT_PAPER_MASTER`: бумага складывается в `/obj/item/paperplane/syndicate`, его ловля в полёте; сам самолётик — `crates/ss13_game/src/service/office.rs`; перенесено из [paperwork.md](../service/paperwork.md)), мини-арбалета, дубинки контрактора, кобуры
 
 ### Категория «Опасное оружие»
 Пистолеты (Donksoft, Макаров, револьвер), метательное оружие, энергомеч и двойной энергомеч, силовой кулак, перчатки Северной звезды, голопаразиты.
