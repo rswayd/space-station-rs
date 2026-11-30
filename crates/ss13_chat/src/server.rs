@@ -361,7 +361,10 @@ impl Codewords {
                 });
                 if let Some((len, span)) = found {
                     if plain_from < at {
-                        segments.push(ChatSegment::new(segment.span, &text[plain_from..at]));
+                        segments.push(
+                            ChatSegment::new(segment.span, &text[plain_from..at])
+                                .with_also(segment.also),
+                        );
                     }
                     segments.push(ChatSegment::new(span, &text[at..at + len]));
                     at += len;
@@ -371,7 +374,9 @@ impl Codewords {
                 }
             }
             if plain_from < text.len() {
-                segments.push(ChatSegment::new(segment.span, &text[plain_from..]));
+                segments.push(
+                    ChatSegment::new(segment.span, &text[plain_from..]).with_also(segment.also),
+                );
             }
         }
         ChatMessage {
@@ -727,7 +732,7 @@ fn say_verb(text: &str) -> &'static str {
 /// `Имя говорит, "текст"`, as tg's `compose_message` lays it out. The player's text is one
 /// segment, never parsed: anything markup-like in it is shown as typed.
 pub fn say_message(name: &str, text: &str) -> ChatMessage {
-    quote_message(name, say_verb(text), text, Span::Say)
+    quote_message(name, say_verb(text), text, (Span::Say, None))
 }
 
 /// [`say_message`] of a speaker with its own `verb_say`, `verb_ask`, `verb_exclaim` and
@@ -743,27 +748,32 @@ pub fn say_message_verbs(name: &str, text: &str, verbs: [&str; 4]) -> ChatMessag
     } else {
         say
     };
-    quote_message(name, verb, text, Span::Say)
+    quote_message(name, verb, text, (Span::Say, None))
 }
 
 /// `Имя шепчет, "текст"` in italics (tg `verb_whisper`, `SPAN_ITALICS`).
 pub fn whisper_message(name: &str, text: &str) -> ChatMessage {
-    quote_message(name, WHISPER_VERB, text, Span::Italics)
+    quote_message(name, WHISPER_VERB, text, (Span::Italics, None))
 }
 
 /// [`whisper_message`] with another verb (the last words).
 pub fn whisper_message_verb(name: &str, verb: &str, text: &str) -> ChatMessage {
-    quote_message(name, verb, text, Span::Italics)
+    quote_message(name, verb, text, (Span::Italics, None))
 }
 
-fn quote_message(name: &str, verb: &str, text: &str, span: Span) -> ChatMessage {
+fn quote_message(
+    name: &str,
+    verb: &str,
+    text: &str,
+    (span, also): (Span, Option<Span>),
+) -> ChatMessage {
     ChatMessage {
         channel: ChatChannel::Local,
         segments: vec![
             ChatSegment::new(Span::Name, name),
-            ChatSegment::new(span, format!(" {verb}, \"")),
-            ChatSegment::new(span, text),
-            ChatSegment::new(span, "\""),
+            ChatSegment::new(span, format!(" {verb}, \"")).with_also(also),
+            ChatSegment::new(span, text).with_also(also),
+            ChatSegment::new(span, "\"").with_also(also),
         ],
     }
 }
@@ -1423,7 +1433,9 @@ fn handle_say(
             let hearers = hearers_within(HEARING_RANGE)
                 .into_iter()
                 .map(|(c, _, body)| (c, understand(body)));
-            let span = voices.get(speaker).map_or(Span::Say, |v| v.0);
+            let span = voices
+                .get(speaker)
+                .map_or((Span::Say, None), |v| (v.0, v.1));
             let verb = say_verb(&message);
             for heard in split_heard(seed, spoken_in, &message, hearers) {
                 for &hearer in &heard.clients {

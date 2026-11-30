@@ -1016,9 +1016,10 @@ fn on_activation(world: &mut World, control: Entity, module: Entity) {
             world.entity_mut(wearer).insert(ModNightVision);
         }
         Kind::Megaphone => {
-            world
-                .entity_mut(wearer)
-                .insert((ModMegaphone { control, module }, VoiceSpan(MEGAPHONE_VOICE)));
+            world.entity_mut(wearer).insert((
+                ModMegaphone { control, module },
+                VoiceSpan(MEGAPHONE_VOICE, None),
+            ));
         }
         Kind::ReagentScanner { advanced } => {
             world

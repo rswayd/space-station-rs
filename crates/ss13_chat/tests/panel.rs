@@ -159,14 +159,14 @@ fn long_cyrillic_message_wraps_into_styled_rows() {
     // The lines put back together are the message; spans survive the breaks.
     let joined: String = shown
         .iter()
-        .flat_map(|l| l.pieces.iter().map(|(_, t)| t.as_str()))
+        .flat_map(|l| l.pieces.iter().map(|(_, _, t)| t.as_str()))
         .collect();
     assert_eq!(joined, format!("Капитан говорит, \"{text}\""));
-    assert_eq!(shown[0].pieces[0], (Span::Name, "Капитан".to_string()));
+    assert_eq!(shown[0].pieces[0], (Span::Name, None, "Капитан".to_string()));
     assert!(
         shown[1..]
             .iter()
-            .all(|l| l.pieces.iter().all(|(s, _)| *s == Span::Say))
+            .all(|l| l.pieces.iter().all(|(s, _, _)| *s == Span::Say))
     );
     // An unbreakable run of 150 letters is split anywhere (`word-wrap: break-word`).
     assert!(
@@ -175,7 +175,7 @@ fn long_cyrillic_message_wraps_into_styled_rows() {
             .unwrap()
             .pieces
             .iter()
-            .all(|(_, t)| t.chars().count() < 150)
+            .all(|(_, _, t)| t.chars().count() < 150)
     );
     // Every line is drawn: one row per line, its pieces as `TextSpan`s.
     assert_eq!(rows(&mut app), shown.len());
@@ -241,7 +241,7 @@ fn highlights_and_font_size_reach_the_rows() {
         .iter()
         .zip(&line.marks)
         .filter(|(_, m)| m.is_some())
-        .map(|((_, t), _)| t.as_str())
+        .map(|((_, _, t), _)| t.as_str())
         .collect();
     assert_eq!(marked, ["капитан"]);
     // A bigger font: rows are laid out again, taller.
@@ -279,7 +279,7 @@ fn multi_line_messages_get_one_row_per_line() {
     let shown = app.world().resource::<ChatView>().lines();
     let texts: Vec<String> = shown
         .iter()
-        .map(|l| l.pieces.iter().map(|(_, t)| t.as_str()).collect())
+        .map(|l| l.pieces.iter().map(|(_, _, t)| t.as_str()).collect())
         .collect();
     assert_eq!(
         texts,

@@ -85,7 +85,7 @@ pub fn export_html(log: &ChatLog, filter: ChannelSet, font_size: f32, line_heigh
             if segment.text.is_empty() {
                 continue;
             }
-            let s = style::span_style_in(segment.span, outer);
+            let s = style::segment_style(segment.span, segment.also, outer);
             let mut css = format!("color:{}", css_color(s.color));
             if s.bold {
                 css.push_str(";font-weight:bold");

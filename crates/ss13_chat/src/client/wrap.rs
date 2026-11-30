@@ -7,7 +7,7 @@ use bevy::text::{FontCx, LayoutCx};
 use parley::{FontFamily, FontStyle, FontWeight, OverflowWrap, StyleProperty};
 use ss13_shared::chat::ChatSegment;
 
-use super::style::span_style;
+use super::style::segment_style;
 
 /// Byte ranges of `text` (the segments concatenated), one per line, for lines at most `width`
 /// logical px wide; a `\n` ends a line and belongs to none (a row drawn with it would be two
@@ -34,7 +34,7 @@ pub(crate) fn break_lines(
     for segment in segments {
         let range = start..start + segment.text.len();
         start = range.end;
-        let style = span_style(segment.span);
+        let style = segment_style(segment.span, segment.also, None);
         // Sized runs widen their line: they break it where the drawn row does.
         if style.size != 1.0 {
             builder.push(

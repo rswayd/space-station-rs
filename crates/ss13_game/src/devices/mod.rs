@@ -146,14 +146,14 @@ pub struct Megaphone {
 }
 
 impl Megaphone {
-    /// tg `voicespan`.
-    pub fn voice(&self) -> Span {
+    /// tg `voicespan`: its first class and a second one.
+    pub fn voice(&self) -> (Span, Option<Span>) {
         if self.emagged {
-            Span::ReallyBig
+            (Span::ReallyBig, Some(Span::UserDanger))
         } else if self.clown {
-            Span::Clown
+            (Span::Clown, None)
         } else {
-            Span::CommandHeadset
+            (Span::CommandHeadset, None)
         }
     }
 }
@@ -163,7 +163,7 @@ pub fn is_megaphone(world: &World, item: Entity) -> bool {
     world.get::<Megaphone>(item).is_some()
 }
 
-/// `/obj/item/megaphone/emag_act`: once, the voice becomes `SPAN_REALLYBIG`; the holder's voice
+/// `/obj/item/megaphone/emag_act`: once, the voice becomes `SPAN_REALLYBIG` `userdanger`; the holder's voice
 /// follows on the next update ([`megaphone_voices`]).
 pub fn emag_megaphone(world: &mut World, mob: Entity, item: Entity) -> bool {
     let Some(mut megaphone) = world.get_mut::<Megaphone>(item) else {
@@ -313,7 +313,7 @@ fn megaphone_voices(
     }
     // After every removal: a mob swapping one megaphone for another keeps its voice.
     for (mob, voice) in given {
-        commands.entity(mob).try_insert(VoiceSpan(voice));
+        commands.entity(mob).try_insert(VoiceSpan(voice.0, voice.1));
     }
 }
 

@@ -172,7 +172,8 @@ fn fixture_assets() -> PathBuf {
     write_fixture(&dir, TYPES, &used, &STATES, &[("map.dmm", MAP)])
 }
 
-/// Every chat line the client got, as its segments.
+/// Every chat line the client got, as its segments; a segment with a second class is listed
+/// once per class.
 #[derive(Resource, Default)]
 struct Heard(Vec<Vec<(Span, String)>>);
 
@@ -182,7 +183,11 @@ fn record(mut chat: MessageReader<ChatReceived>, mut heard: ResMut<Heard>) {
             message
                 .segments
                 .iter()
-                .map(|s| (s.span, s.text.clone()))
+                .flat_map(|s| {
+                    std::iter::once(s.span)
+                        .chain(s.also)
+                        .map(|span| (span, s.text.clone()))
+                })
                 .collect(),
         );
     }
@@ -342,6 +347,7 @@ fn megaphone_and_pair_pinpointers() {
     s.run_until("a really big line", |s| {
         s.heard(Span::ReallyBig, "Тревога") == 1
     });
+    assert_eq!(s.heard(Span::UserDanger, "Тревога"), 1);
 
     // The two pinpointers of the box track each other.
     s.run_until("linked", |s| {

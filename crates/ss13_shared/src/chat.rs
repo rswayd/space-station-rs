@@ -152,6 +152,9 @@ pub enum NameShine {
 pub struct ChatSegment {
     pub span: Span,
     pub text: String,
+    /// A second class on the same element, combined as the browser does (tg `SPEECH_SPANS` is a
+    /// list: the emagged megaphone's `<span class='reallybig userdanger'>`); `None` = only `span`.
+    pub also: Option<Span>,
 }
 
 impl ChatSegment {
@@ -159,7 +162,14 @@ impl ChatSegment {
         Self {
             span,
             text: text.into(),
+            also: None,
         }
+    }
+
+    /// `span` plus a second class `also`.
+    pub fn with_also(mut self, also: Option<Span>) -> Self {
+        self.also = also;
+        self
     }
 }
 

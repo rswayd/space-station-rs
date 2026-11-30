@@ -65,7 +65,8 @@ pub const SCROLL_TRACKING_TOLERANCE: f32 = LINE_HEIGHT / 2.0;
 pub struct ChatLine {
     /// The [`ChatEntry`] it belongs to.
     pub id: u64,
-    pub pieces: Vec<(Span, String)>,
+    /// Text pieces: their span, second class and text.
+    pub pieces: Vec<(Span, Option<Span>, String)>,
     /// The highlight color of each piece (tgui-panel `Chat__highlight`).
     pub marks: Vec<Option<Color>>,
     /// `ChatMessage--highlighted`: the whole message's highlight color.
@@ -620,8 +621,14 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// `TextFont` of a span, as a scene patch (`TextFont` holds asset handles and is a template).
-fn span_font(span: Span, outer: Option<Span>, size: f32, mark: Option<Color>) -> impl Scene {
-    let style = style::span_style_in(span, outer);
+fn span_font(
+    span: Span,
+    also: Option<Span>,
+    outer: Option<Span>,
+    size: f32,
+    mark: Option<Color>,
+) -> impl Scene {
+    let style = style::segment_style(span, also, outer);
     let size = size * style.size;
     let weight = if style.bold {
         FontWeight::BOLD
@@ -657,7 +664,7 @@ pub struct ChatEmoji {
 /// A run of a row: its text pieces, or one emoji; a link's run is a button whose click is
 /// `link:<id>` ([`on_act`]).
 fn run_scene(
-    texts: Vec<(Span, String, Option<Color>)>,
+    texts: Vec<(Span, Option<Span>, String, Option<Color>)>,
     emoji: Option<IconStateId>,
     link: Option<u32>,
     outer: Option<Span>,
@@ -665,17 +672,17 @@ fn run_scene(
 ) -> impl Scene {
     let spans: Vec<_> = texts
         .into_iter()
-        .map(|(span, text, mark)| {
+        .map(|(span, also, text, mark)| {
             let shine = super::donor::shine_patch(span);
             // `.Chat__highlight`: the highlight color over a 15% wash of it.
             let wash = mark.map(|c| bsn! { TextBackgroundColor({c.with_alpha(0.15)}) });
-            bsn! { TextSpan(text) @span_font(span, outer, size, mark) @{shine} @{wash} }
+            bsn! { TextSpan(text) @span_font(span, also, outer, size, mark) @{shine} @{wash} }
         })
         .collect();
     let text = (!spans.is_empty()).then(|| {
         bsn! {
             Children [
-                Text("") @span_font(Span::Plain, None, size, None) TextLayout::no_wrap()
+                Text("") @span_font(Span::Plain, None, None, size, None) TextLayout::no_wrap()
                 Children [ {spans} ]
             ]
         }
@@ -710,7 +717,7 @@ fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
         let outer = line.outer;
         let mut runs = Vec::new();
         let mut texts = Vec::new();
-        for (i, (span, text)) in line.pieces.iter().enumerate() {
+        for (i, (span, also, text)) in line.pieces.iter().enumerate() {
             let mark = line.marks.get(i).copied().flatten();
             match *span {
                 // A whole `:name:`; half of one broken over two lines stays text.
@@ -739,14 +746,14 @@ fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
                         ));
                     }
                     runs.push(run_scene(
-                        vec![(*span, text.clone(), mark)],
+                        vec![(*span, *also, text.clone(), mark)],
                         None,
                         Some(id),
                         outer,
                         size,
                     ));
                 }
-                _ => texts.push((*span, text.clone(), mark)),
+                _ => texts.push((*span, *also, text.clone(), mark)),
             }
         }
         if !texts.is_empty() {
@@ -773,7 +780,7 @@ fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
                 }
                 BackgroundColor(style::BADGE_BACKGROUND)
                 Children [
-                    Text(label) @span_font(Span::Plain, None, size * 0.7, Some(Color::WHITE)) TextLayout::no_wrap()
+                    Text(label) @span_font(Span::Plain, None, None, size * 0.7, Some(Color::WHITE)) TextLayout::no_wrap()
                 ]
             ]
         }
@@ -909,14 +916,14 @@ fn wrap_entry(
                     .filter(|&p| p > cut && p < b)
                     .min()
                     .unwrap_or(b);
-                pieces.push((segment.span, text[cut..next].to_string()));
+                pieces.push((segment.span, segment.also, text[cut..next].to_string()));
                 piece_marks.push(marks.at(cut));
                 cut = next;
             }
         }
         let scale = pieces
             .iter()
-            .map(|(span, _)| style::span_size(*span))
+            .map(|(span, also, _)| style::segment_style(*span, *also, None).size)
             .fold(1.0, f32::max);
         let tall = rows_for(scale);
         lines.push(Arc::new(ChatLine {

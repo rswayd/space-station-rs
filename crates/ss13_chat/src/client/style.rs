@@ -140,6 +140,23 @@ pub fn span_style_in(span: Span, outer: Option<Span>) -> SpanStyle {
     style
 }
 
+/// The style of a segment with classes `span` and `also` nested in `outer`, combined as the
+/// browser does: `also`'s color if it has one, bold or italic from either, and the larger
+/// `font-size` (tg's size classes, `.reallybig`, come after the colored ones in the stylesheet).
+pub fn segment_style(span: Span, also: Option<Span>, outer: Option<Span>) -> SpanStyle {
+    let mut style = span_style_in(span, outer);
+    if let Some(also) = also {
+        let extra = span_style(also);
+        if extra.color != CHAT_TEXT {
+            style.color = extra.color;
+        }
+        style.bold |= extra.bold;
+        style.italic |= extra.italic;
+        style.size = style.size.max(extra.size);
+    }
+    style
+}
+
 /// The span a whole message is nested in: the radio class of a radio line.
 pub fn outer_span(message: &ss13_shared::chat::ChatMessage) -> Option<Span> {
     (message.channel == ss13_shared::chat::ChatChannel::Radio)
@@ -172,5 +189,12 @@ mod tests {
         assert_eq!(span_style_in(Span::Warning, outer).color, RED);
         let local = ChatMessage::simple(ChatChannel::Local, Span::Radio, "x");
         assert_eq!(outer_span(&local), None);
+    }
+
+    #[test]
+    fn an_emagged_megaphone_is_really_big_and_user_danger() {
+        let s = segment_style(Span::ReallyBig, Some(Span::UserDanger), None);
+        assert_eq!((s.color, s.bold, s.size), (RED, true, 2.45));
+        assert_eq!(segment_style(Span::Say, None, None), span_style(Span::Say));
     }
 }
