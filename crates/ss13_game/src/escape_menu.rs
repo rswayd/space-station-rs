@@ -9,7 +9,10 @@
 //!   and how many players are online; [`WHO`] opens the Who window.
 //! - Who ([`WhoUi`]) lists the keys of the clients online and the viewer's own key; it refreshes
 //!   by itself (tgui autoupdate) and on [`UPDATE`].
-// shortcut: the menu has no settings, leave-body, suicide or disconnect buttons, no admin list
+//! - "Ghost" ([`GHOST`], BandaStation's leave-body page) is the living mob's ghost verb
+//!   (`crate::ghost::ghost_verb`), shown while the client is in a living mob
+//!   ([`EscapeMenuData::can_leave_body`]).
+// shortcut: the menu has no settings, suicide or disconnect buttons, no admin list
 // and no server (IC) time (the port has no station clock apart from the shift time); admin help
 // is the `ss13_admin` F1 window. Who has no ping (the transport does not measure it per client)
 // and no admin mode (status, roles, follow, smite: the admin panel's player list has them).
@@ -39,6 +42,15 @@ impl UiInterface for EscapeMenuUi {
 
 /// [`EscapeMenuUi`]'s act: open the Who window.
 pub const WHO: &str = "who";
+/// [`EscapeMenuUi`]'s act: the leave-body page's "Ghost".
+pub const GHOST: &str = "ghost";
+
+/// [`EscapeMenuUi`]'s acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAct {
+    Who,
+    Ghost,
+}
 
 /// BandaStation's escape menu data without the admin list and the server time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +59,8 @@ pub struct EscapeMenuData {
     /// `round_timestamp()`; `None`: "Pre-Game".
     pub shift_time: Option<String>,
     pub players: u32,
+    /// `isliving(client.mob)`.
+    pub can_leave_body: bool,
 }
 
 pub struct WhoUi;
@@ -184,9 +198,22 @@ mod server {
             station_name: crate::round::station_name(world),
             shift_time: started.then(|| crate::records::manifest::round_timestamp(world)),
             players: clients.len() as u32,
+            can_leave_body: false,
         };
+        let living: std::collections::HashSet<Entity> = world
+            .query_filtered::<(Entity, &crate::server::PlayerMob), (
+                With<crate::health::Stat>,
+                Without<crate::ghost::Ghost>,
+            )>()
+            .iter(world)
+            .map(|(_, p)| p.client)
+            .collect();
         let mut hosts = world.query::<&mut MenuHost>();
         for mut host in hosts.iter_mut(world) {
+            let menu = EscapeMenuData {
+                can_leave_body: living.contains(&host.client),
+                ..menu.clone()
+            };
             let who = WhoData {
                 user: keys.get(&host.client).cloned().unwrap_or_default(),
                 clients: clients.clone(),
@@ -221,7 +248,7 @@ mod server {
     impl ServerUi for EscapeMenuUi {
         type Source = &'static MenuHost;
         type UserParam = ();
-        type Act = ();
+        type Act = MenuAct;
 
         fn static_data(_: &MenuHost) {}
 
@@ -229,11 +256,11 @@ mod server {
             host.menu.clone()
         }
 
-        fn parse_act(action: &str, _: &UiParams) -> Result<(), UiReject> {
-            if action == WHO {
-                Ok(())
-            } else {
-                Err(UiReject::UnknownAction)
+        fn parse_act(action: &str, _: &UiParams) -> Result<MenuAct, UiReject> {
+            match action {
+                WHO => Ok(MenuAct::Who),
+                GHOST => Ok(MenuAct::Ghost),
+                _ => Err(UiReject::UnknownAction),
             }
         }
     }
@@ -259,12 +286,14 @@ mod server {
         }
     }
 
-    /// Esc opens the menu, its Who button the Who window; only on the client's own host.
+    /// Esc opens the menu, its Who button the Who window, its Ghost button the ghost verb (on
+    /// whatever mob the client is in now); only on the client's own host.
     fn menu_acts(
         mut opens: MessageReader<UiActed<EscapeButtonUi>>,
         mut whos: MessageReader<UiActed<EscapeMenuUi>>,
         hosts: Query<&MenuHost>,
         mut open: MessageWriter<OpenUi>,
+        mut commands: Commands,
     ) {
         let own =
             |client: Entity, source: Entity| hosts.get(source).is_ok_and(|h| h.client == client);
@@ -276,7 +305,15 @@ mod server {
             }
         }
         for act in whos.read() {
-            if own(act.client, act.source) {
+            if !own(act.client, act.source) {
+                continue;
+            }
+            if act.act == MenuAct::Ghost {
+                let client = act.client;
+                commands.queue(move |world: &mut World| {
+                    crate::ghost::ghost_verb(world, client);
+                });
+            } else {
                 open.write(OpenUi::new::<WhoUi>(
                     act.client,
                     act.client,

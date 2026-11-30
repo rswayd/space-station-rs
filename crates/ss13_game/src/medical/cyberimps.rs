@@ -1441,6 +1441,12 @@ fn revive_dead(world: &mut World, implant: Entity, mob: Entity, now: f64) {
         &format!("Тело {user} содрогается в конвульсиях."),
         Span::Warning,
     );
+    let implant_name = name_of(world, implant);
+    crate::ghost::notify_revival(
+        world,
+        mob,
+        &format!("You are being revived by {implant_name}!"),
+    );
     crate::ghost::return_to_body(world, mob);
     organs::set_heartattack(world, mob, false);
     super::defib::revive(world, mob);

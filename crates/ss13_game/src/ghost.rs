@@ -10,6 +10,11 @@
 //! - moves one tile per tick in any direction, through walls (`abstract_move`), within the map;
 //! - has no hands, no health and no clicks (it is not a living mob).
 //!
+//! A living player leaves its body through the escape menu's "Ghost" (tg `/mob/living/verb/ghost`,
+//! [`ghost_verb`]): in crit it succumbs first; a dead mob ghosts as above, a living one only after
+//! confirming, and that ghost can never re-enter ([`abandon_body`]: tg `ghostize(FALSE)`).
+//! Revival attempts tell the body's ghost ([`notify_revival`]) with a link back in.
+//!
 //! The body stays where it died, without a client. A client that disconnects as a ghost loses the
 //! ghost; its body stays. The windows the body had open close (tg `SStgui.on_logout`): a ghost
 //! works none of its body's windows or buttons; back in the body, its HUD windows reopen.
@@ -17,13 +22,20 @@
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use ss13_mapload::IconIndex;
+use ss13_net::chat::server::SendChat;
 use ss13_net::server::{ControlledEntity, Invisibility, Networked, SeeInvisible, Sight, Viewer};
+use ss13_net::sound::server::SendSound;
+use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, Span};
+use ss13_shared::protocol::SoundEvent;
 use ss13_shared::protocol::TICK_DURATION;
 use ss13_shared::ui::UiStatus;
 use ss13_shared::{Appearance, Dir, Facing, IconStateId, Layer, TilePos};
+use ss13_tgui::prompt::{Ask, PromptAnswer, PromptAnswered, PromptKind, PromptSystems, ask_world};
 use ss13_tgui::server::{OpenUi, UiSystems, UiWindow};
 use ss13_world::{SpatialIndex, WorldSystems};
 
+use crate::examine::{ChatLinkClicked, ChatLinkSystems, chat_link};
+use crate::health::Stat;
 use crate::hud::{
     AlertHudData, AlertHudUi, HealthHudData, HealthHudUi, HudData, HungerHudData, HungerHudUi,
 };
@@ -91,7 +103,15 @@ impl Plugin for GhostServerPlugin {
                     .chain()
                     .in_set(WorldSystems::Movement),
             )
-            .add_systems(Update, close_foreign_windows.in_set(UiSystems::StatusHook));
+            .add_systems(Update, close_foreign_windows.in_set(UiSystems::StatusHook))
+            .add_systems(
+                Update,
+                ghost_confirmations
+                    .in_set(UiSystems::Handle)
+                    .after(PromptSystems::Answer)
+                    .run_if(resource_exists::<Messages<PromptAnswered>>),
+            )
+            .add_systems(Update, reenter_links.after(ChatLinkSystems));
     }
 }
 
@@ -131,6 +151,139 @@ pub fn ghostize_client(world: &mut World, client: Entity) -> Option<Entity> {
         .remove::<(PlayerMob, MoveQueue, HudData, HealthHudData)>();
     info!("client {client} ghosted from {body} at {pos:?} as {ghost}");
     Some(ghost)
+}
+
+/// tg `notify_revival` default message and sound.
+pub const REVIVAL_MESSAGE: &str =
+    "Кто-то пытается оживить вас. Вернитесь в свой труп, если хотите оживления!";
+pub const REVIVAL_SOUND: &str = "sound/effects/genetics.ogg";
+/// The chat link of [`notify_revival`] (tg `?src=ghost;reenter=1`).
+const REENTER_TOPIC: &str = "ghost:reenter";
+
+/// The confirmation of a living mob's "Ghost" (tg `tgui_alert` "Confirm Ghost Observe").
+#[derive(Component, Clone, Copy, Debug)]
+struct GhostConfirm {
+    mob: Entity,
+}
+
+/// tg `/mob/living/verb/ghost` of `client`'s mob: a mob in crit succumbs; a dead one ghosts and
+/// may come back; a living one is asked first and its ghost never may. False when the client's
+/// mob is no living mob (a ghost, the lobby, a silicon eye without `Stat`).
+pub fn ghost_verb(world: &mut World, client: Entity) -> bool {
+    let Some(mob) = world.resource::<Players>().mob(client) else {
+        return false;
+    };
+    if world.get::<Ghost>(mob).is_some() {
+        return false;
+    }
+    let Some(&stat) = world.get::<Stat>(mob) else {
+        return false;
+    };
+    if stat != Stat::Conscious && stat != Stat::Dead {
+        crate::death::succumb(world, mob, false);
+    }
+    if world.get::<Stat>(mob) == Some(&Stat::Dead) {
+        return ghostize_client(world, client).is_some();
+    }
+    let prompt = ask_world(
+        world,
+        Ask::new(
+            client,
+            mob,
+            "Confirm Ghost Observe",
+            "Are you sure you want to ghost? You won't be able to re-enter your body!",
+            PromptKind::Alert {
+                buttons: vec!["Ghost".to_owned(), "Stay in Body".to_owned()],
+                autofocus: true,
+            },
+        ),
+    );
+    world.entity_mut(prompt).insert(GhostConfirm { mob });
+    true
+}
+
+/// "Ghost" pressed: the client still controls that mob (checked again, the prompt may be old).
+fn ghost_confirmations(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswered>>) {
+    let answers: Vec<(Entity, Entity, Option<PromptAnswer>)> = cursor
+        .read(world.resource::<Messages<PromptAnswered>>())
+        .map(|a| (a.prompt, a.client, a.answer.clone()))
+        .collect();
+    for (prompt, client, answer) in answers {
+        let Some(confirm) = world.get::<GhostConfirm>(prompt).copied() else {
+            continue;
+        };
+        if answer == Some(PromptAnswer::Button(0))
+            && world.resource::<Players>().mob(client) == Some(confirm.mob)
+        {
+            abandon_body(world, client);
+        }
+    }
+}
+
+/// tg `ghostize(can_reenter_corpse = FALSE)`: the ghost keeps no tie to the body (its mind is
+/// `null`), so nothing brings it back; its time of death is now.
+pub fn abandon_body(world: &mut World, client: Entity) -> Option<Entity> {
+    let ghost = ghostize_client(world, client)?;
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    world.get_mut::<Ghost>(ghost)?.body = None;
+    if let Some(mut settings) = world.get_mut::<crate::ghost_verbs::GhostSettings>(ghost) {
+        settings.died_at = now;
+    }
+    Some(ghost)
+}
+
+/// tg `notify_revival(message)` -> `send_revival_notification`: the ghost that left `body` (not a
+/// DNR one) is told, gets a link back in and hears [`REVIVAL_SOUND`]. Returns that ghost.
+// shortcut: no `/atom/movable/screen/alert/revival` (a ghost has no alert HUD of its own; the
+// chat link does its click) and no window flash; add them with the ghost's own alerts.
+pub fn notify_revival(world: &mut World, body: Entity, message: &str) -> Option<Entity> {
+    let ghost = crate::medical::brainmob::ghost_of(world, body)?;
+    let client = world.get::<PlayerMob>(ghost)?.client;
+    let link = chat_link(world, client, REENTER_TOPIC);
+    for segment in [
+        ChatSegment::new(Span::BoldNotice, message),
+        ChatSegment::new(Span::Link(link), "(Нажмите, чтобы вернуться в тело)"),
+    ] {
+        world.write_message(SendChat {
+            clients: vec![client],
+            message: ChatMessage {
+                channel: ChatChannel::System,
+                segments: vec![segment],
+            },
+        });
+    }
+    if world.contains_resource::<Messages<SendSound>>() {
+        world.write_message(SendSound {
+            client,
+            sound: SoundEvent {
+                file: REVIVAL_SOUND.into(),
+                volume: 100.0,
+                speed: 1.0,
+                offset: None,
+            },
+        });
+    }
+    Some(ghost)
+}
+
+/// tg observer `Topic(reenter)`: the link re-enters the corpse, checked as the verb.
+fn reenter_links(world: &mut World, mut cursor: Local<MessageCursor<ChatLinkClicked>>) {
+    let Some(messages) = world.get_resource::<Messages<ChatLinkClicked>>() else {
+        return;
+    };
+    let clients: Vec<Entity> = cursor
+        .read(messages)
+        .filter(|c| c.topic == REENTER_TOPIC)
+        .map(|c| c.client)
+        .collect();
+    for client in clients {
+        let Some(ghost) = world.resource::<Players>().mob(client) else {
+            continue;
+        };
+        if world.get::<Ghost>(ghost).is_some() {
+            crate::ghost_verbs::reenter_corpse(world, ghost);
+        }
+    }
 }
 
 /// A ghost for `client` at `pos`, which the client now controls and sees through (its view box
@@ -334,5 +487,91 @@ fn move_ghosts(
         if index.in_bounds(to) {
             commands.entity(ghost).insert(to);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<Players>();
+        world.init_resource::<Time>();
+        world.init_resource::<Messages<OpenUi>>();
+        world.init_resource::<Messages<SendChat>>();
+        world.init_resource::<Messages<SendSound>>();
+        world
+    }
+
+    /// A client in a mob of `stat`.
+    fn player(world: &mut World, stat: Stat) -> (Entity, Entity) {
+        let client = world.spawn_empty().id();
+        let mob = world
+            .spawn((
+                Name::new("mob"),
+                stat,
+                TilePos::new(2, 2, 1),
+                PlayerMob { client },
+                MoveQueue::default(),
+            ))
+            .id();
+        world.resource_mut::<Players>().set_mob(client, mob);
+        (client, mob)
+    }
+
+    #[test]
+    fn a_dead_mob_ghosts_at_once_and_may_come_back() {
+        let mut world = world();
+        let (client, body) = player(&mut world, Stat::Dead);
+        assert!(ghost_verb(&mut world, client));
+        let ghost = world.resource::<Players>().mob(client).unwrap();
+        assert_eq!(world.get::<Ghost>(ghost).and_then(|g| g.body), Some(body));
+        assert!(!ghost_verb(&mut world, client), "a ghost has no ghost verb");
+    }
+
+    #[test]
+    fn a_living_mob_is_asked_and_its_ghost_never_comes_back() {
+        let mut world = world();
+        let (client, body) = player(&mut world, Stat::Conscious);
+        assert!(ghost_verb(&mut world, client));
+        assert_eq!(
+            world.resource::<Players>().mob(client),
+            Some(body),
+            "asked first"
+        );
+        let mut asked = world.query::<&GhostConfirm>();
+        assert_eq!(
+            asked.iter(&world).map(|c| c.mob).collect::<Vec<_>>(),
+            [body]
+        );
+        let ghost = abandon_body(&mut world, client).unwrap();
+        assert!(world.get::<Ghost>(ghost).unwrap().body.is_none());
+        assert!(world.get::<PlayerMob>(body).is_none());
+        assert!(notify_revival(&mut world, body, REVIVAL_MESSAGE).is_none());
+    }
+
+    #[test]
+    fn the_ghost_of_a_body_hears_of_its_revival_with_a_link_back() {
+        let mut world = world();
+        let (client, body) = player(&mut world, Stat::Dead);
+        let ghost = ghostize_client(&mut world, client).unwrap();
+        assert_eq!(
+            notify_revival(&mut world, body, REVIVAL_MESSAGE),
+            Some(ghost)
+        );
+        let chats = world.resource::<Messages<SendChat>>();
+        let segments: Vec<Span> = chats
+            .iter_current_update_messages()
+            .flat_map(|c| c.message.segments.iter().map(|s| s.span))
+            .collect();
+        assert!(segments.contains(&Span::BoldNotice));
+        assert!(segments.iter().any(|s| matches!(s, Span::Link(_))));
+        let sounds = world.resource::<Messages<SendSound>>();
+        assert!(
+            sounds
+                .iter_current_update_messages()
+                .any(|s| s.client == client && s.sound.file == REVIVAL_SOUND)
+        );
     }
 }

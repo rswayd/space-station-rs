@@ -394,6 +394,9 @@ pub(super) fn preop(world: &mut World, actor: Actor, mob: Entity, op: Op, zone: 
     };
     visible_range(world, actor.mob, &own, &others, Span::Notice, 1);
     pain(world, mob, &hurt);
+    if op == Op::Revival {
+        crate::ghost::notify_revival(world, mob, "Кто‑то пытается дать разряд вашему мозгу.");
+    }
 }
 
 /// tg `display_pain`: nothing for the unconscious; a dull tingle under analgesia, and maybe for

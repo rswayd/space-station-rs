@@ -338,6 +338,7 @@ pub fn paddles_attack(
     }
     // tg grabs the ghost back into a body that can be revived before the shock.
     if world.get::<Stat>(target) == Some(&Stat::Dead) && revivable(world, target).is_ok() {
+        crate::ghost::notify_revival(world, target, "Your heart is being defibrillated!");
         crate::ghost::return_to_body(world, target);
     }
     visible(

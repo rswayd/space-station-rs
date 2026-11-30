@@ -252,6 +252,8 @@ fn menu(data: &EscapeMenuData, local: &UiLocalState) -> impl Scene + use<> {
         .map(|category| kind_volume_row(category, local))
         .collect();
     let who = WHO.to_owned();
+    let ghost = GHOST.to_owned();
+    let cannot_leave = !data.can_leave_body;
     bsn! {
         @WindowContent
         Children [
@@ -279,6 +281,10 @@ fn menu(data: &EscapeMenuData, local: &UiLocalState) -> impl Scene + use<> {
                 Children [
                     @ss13_ui_kit::Button { @icon: "users", @content: "Кто онлайн", @fluid: true }
                     Act(who)
+                    --
+                    @ss13_ui_kit::Button { @icon: "ghost", @content: "Призрак", @fluid: true }
+                    ss13_ui_kit::Button { disabled: cannot_leave }
+                    Act(ghost)
                     --
                     {help}
                 ]

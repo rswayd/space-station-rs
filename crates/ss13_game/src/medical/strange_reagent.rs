@@ -98,15 +98,11 @@ pub fn expose(world: &mut World, mob: Entity, volume: f32) {
         return;
     }
     say(world, format!("Тело {name} начинает биться в конвульсиях!"));
-    // `notify_revival`: the ghost hears it.
-    if let Some(ghost) = crate::mind::get_ghost(world, mob, false) {
-        crate::tools::tell_mob(
-            world,
-            ghost,
-            Span::BoldNotice,
-            "Ваше тело оживляют странным реагентом! Вернитесь в тело, если хотите ожить.",
-        );
-    }
+    crate::ghost::notify_revival(
+        world,
+        mob,
+        "Ваше тело оживляют странным реагентом! Вернитесь в тело, если хотите ожить.",
+    );
     crate::animation::do_jitter_animation(world, mob, 10.0);
     let start = world.resource::<Time>().elapsed_secs_f64();
     world.entity_mut(mob).insert(StrangeRevival {
