@@ -31,10 +31,28 @@ impl Plugin for SpriteFxPlugin {
         // components stay inspectable.
         if app.is_plugin_added::<bevy::sprite_render::SpriteRenderPlugin>() {
             app.add_plugins(SpriteMaterialPlugin::<SpriteFx>::default());
+            app.add_systems(Startup, warm_up);
         } else {
             app.init_asset::<SpriteFx>();
         }
     }
+}
+
+/// Bevy compiles a material's pipeline in the background the first time a sprite needs it,
+/// which takes longer than the sprites that need this one live (a closing closet's content
+/// clones: 0.15 s): until then they are not drawn. A transparent sprite that is always drawn
+/// gets the pipeline compiled at startup.
+fn warm_up(mut commands: Commands) {
+    commands.spawn((
+        Name::new("sprite fx warm-up"),
+        Sprite {
+            color: Color::NONE,
+            custom_size: Some(Vec2::ONE),
+            ..default()
+        },
+        Fx::default(),
+        bevy::camera::visibility::NoFrustumCulling,
+    ));
 }
 
 /// A mask on a sprite: drawn only where `state` is opaque (or, `inverse`, where it is not).
