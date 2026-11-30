@@ -123,7 +123,7 @@ wwwww
 "}
 "##;
 
-const STATES: [(&str, &str); 14] = [
+const STATES: [(&str, &str); 17] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -138,6 +138,9 @@ const STATES: [(&str, &str); 14] = [
     ("i.dmi", "paper_stamp-qm"),
     ("i.dmi", "paperplane"),
     ("i.dmi", "paperplane_stamp-qm"),
+    ("i.dmi", "paper_bin1"),
+    ("i.dmi", "paper_bin0"),
+    ("i.dmi", "paper_bin_overlay"),
 ];
 
 const PAPER: &str = "/obj/item/paper";
@@ -388,12 +391,15 @@ fn folders_hold_paperwork_are_renamed_and_cut() {
     let mut lines = Vec::new();
     let mob = s.players[0].mob;
     ss13_game::service::paperwork_examine_lines(s.server.world(), mob, folder, &mut lines);
-    assert!(
-        lines
-            .iter()
-            .any(|(_, t)| t == "Right-click to remove paperwork documents."),
-        "{lines:?}"
-    );
+    let name = s
+        .server
+        .world()
+        .get::<ss13_mapload::DmName>(work)
+        .unwrap()
+        .name
+        .clone();
+    let hint = format!("Right-click to remove {name}.");
+    assert!(lines.iter().any(|(_, t)| *t == hint), "{lines:?}");
     // A right click with an empty hand takes it back out.
     s.empty_hand();
     let right = ClickModifiers {
