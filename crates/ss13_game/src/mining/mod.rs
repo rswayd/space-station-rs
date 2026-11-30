@@ -15,8 +15,8 @@
 //! [`client`].
 //!
 //! The mining level loads with the station (`ss13_mapload::MiningLevel`) and the mining
-//! shuttles fly there (`crate::mining_shuttles`). The processing unit and the unloading machine
-//! are not ported.
+//! shuttles fly there (`crate::mining_shuttles`). The furnace with its console and the unloading
+//! machine: [`processing`].
 
 use serde::{Deserialize, Serialize};
 use ss13_tgui::UiInterface;
@@ -54,6 +54,8 @@ pub mod necropolis;
 pub mod ores;
 #[cfg(feature = "server")]
 pub mod orm;
+#[cfg(feature = "server")]
+pub mod processing;
 #[cfg(feature = "server")]
 pub mod resonator;
 #[cfg(feature = "server")]
@@ -159,6 +161,7 @@ impl bevy::prelude::Plugin for MiningServerPlugin {
             boulders::BouldersPlugin,
             scanners::ScannersPlugin,
             ores::OresPlugin,
+            processing::ProcessingPlugin,
         ));
     }
 }
@@ -179,6 +182,7 @@ pub fn interact(
         || beacons::interact(world, client, mob, target)
         || fulton::interact(world, client, mob, target)
         || ores::container_interact(world, client, mob, target)
+        || processing::interact(world, client, mob, target)
 }
 
 /// The mining `item_interaction`s of a held item: digging, ore into the ORM or an ore box,
@@ -429,6 +433,42 @@ pub const PURCHASE: &str = "purchase";
 pub const EXPRESS: &str = "express";
 pub const TARGET: &str = "target";
 pub const AMT: &str = "amt";
+
+/// tgui `ProcessingConsole`.
+pub struct ProcessingConsoleUi;
+
+impl UiInterface for ProcessingConsoleUi {
+    const NAME: &'static str = "ProcessingConsole";
+    type Data = ProcessingData;
+    type StaticData = ();
+}
+
+/// A material or alloy row of the processing console (`DisplayRow`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessingRow {
+    /// The material index (`setMaterial` `value`) or the design index (`setAlloy` `new_alloy`).
+    pub id: u32,
+    pub name: String,
+    /// Whole sheets stored (materials only).
+    pub sheets: Option<u32>,
+    pub icon: Option<ProductIcon>,
+    pub selected: bool,
+}
+
+/// `/obj/machinery/mineral/processing_unit/ui_data`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessingData {
+    pub materials: Vec<ProcessingRow>,
+    pub alloys: Vec<ProcessingRow>,
+    /// `on`.
+    pub state: bool,
+}
+
+pub const SET_MATERIAL: &str = "setMaterial";
+pub const SET_ALLOY: &str = "setAlloy";
+pub const TOGGLE: &str = "toggle";
+pub const MATERIAL_VALUE: &str = "value";
+pub const NEW_ALLOY: &str = "new_alloy";
 
 /// tgui `StackingConsole`.
 pub struct StackingConsoleUi;

@@ -2,7 +2,8 @@
 //! chunk per unit over one (at most 9) and drops them as it shrinks; fire melts it; any blast
 //! blows sand away; an ash storm makes sand on the ground fade out; an ore container takes ore
 //! and gives a stack back onto the user's tile; a crystal breaks off a polycrystal into the
-//! empty hand.
+//! empty hand; ore updates reach the requests consoles that take them; the furnace melts sheets
+//! from its input tile and puts its material out while on, the unloader moves ore along.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -75,6 +76,16 @@ const TYPES: &str = r##"{
     "/obj/structure/ore_container/food_trough/raptor_trough": {
         "parent": "/obj/structure/ore_container/food_trough",
         "declared_vars": { "name": "raptor trough" } },
+    "/obj/machinery": { "parent": "/obj", "declared_vars": { "anchored": 1, "density": 1,
+        "icon": { "resource": "m.dmi" }, "icon_state": "machine" } },
+    "/obj/machinery/mineral": { "parent": "/obj/machinery", "declared_vars": {
+        "input_dir": 1, "output_dir": 2 } },
+    "/obj/machinery/mineral/processing_unit": { "parent": "/obj/machinery/mineral",
+        "declared_vars": { "name": "furnace" } },
+    "/obj/machinery/mineral/processing_unit_console": { "parent": "/obj/machinery/mineral",
+        "declared_vars": { "name": "production machine console" } },
+    "/obj/machinery/mineral/unloading_machine": { "parent": "/obj/machinery/mineral",
+        "declared_vars": { "name": "unloading machine", "input_dir": 8, "output_dir": 4 } },
     "/mob": { "parent": "/atom/movable", "declared_vars": { "layer": 4, "density": 1 } },
     "/obj/item/card": { "parent": "/obj/item" },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
@@ -117,6 +128,24 @@ wwwwww
 "}
 "##;
 
+/// The furnace `P` (3,4) with its console `C` (4,4), the unloader `U` (6,2).
+const FURNACE_MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
+"f" = (/turf/open/floor,/area/space)
+"s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/space)
+"P" = (/obj/machinery/mineral/processing_unit,/turf/open/floor,/area/space)
+"C" = (/obj/machinery/mineral/processing_unit_console,/turf/open/floor,/area/space)
+"U" = (/obj/machinery/mineral/unloading_machine,/turf/open/floor,/area/space)
+
+(1,1,1) = {"
+wwwwwwww
+wsfffffw
+wfPCfffw
+wffffffw
+wffffUfw
+wwwwwwww
+"}
+"##;
+
 const FLOOR: TilePos = TilePos::new(2, 2, 1);
 const NEXT_TO_TROUGH: TilePos = TilePos::new(3, 2, 1);
 const TROUGH_AT: TilePos = TilePos::new(4, 2, 1);
@@ -124,7 +153,8 @@ const IRON_ORE: &str = "/obj/item/stack/ore/iron";
 const SAND: &str = "/obj/item/stack/ore/glass";
 const POLYCRYSTAL: &str = "/obj/item/stack/sheet/bluespace_crystal";
 
-const STATES: [(&str, &str); 5] = [
+const STATES: [(&str, &str); 6] = [
+    ("m.dmi", "machine"),
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -143,12 +173,21 @@ fn fixture_assets() -> PathBuf {
         "/obj/item/stack/sheet/mineral/wood",
         "/obj/item/stack/sheet/bluespace_crystal",
         "/obj/structure/ore_container/food_trough/raptor_trough",
+        "/obj/machinery/mineral/processing_unit",
+        "/obj/machinery/mineral/processing_unit_console",
+        "/obj/machinery/mineral/unloading_machine",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
         "/area/space",
     ];
-    write_fixture(&dir, TYPES, &used, &STATES, &[("map.dmm", MAP)])
+    write_fixture(
+        &dir,
+        TYPES,
+        &used,
+        &STATES,
+        &[("map.dmm", MAP), ("furnace.dmm", FURNACE_MAP)],
+    )
 }
 
 fn spawn(app: &mut App, path: &str, at: TilePos, amount: u32) -> Entity {
@@ -313,5 +352,99 @@ fn ore_updates_reach_only_the_consoles_that_take_them() {
             .unwrap()
             .messages
             .is_empty()
+    );
+}
+
+fn iron_research() -> ss13_game::science::techweb::ResearchDb {
+    use ss13_mapload::research::{MaterialDef, ResearchData};
+    ss13_game::science::techweb::ResearchDb::new(ResearchData {
+        materials: vec![MaterialDef {
+            id: "/datum/material/iron".into(),
+            name: "iron".into(),
+            sheet_type: Some("/obj/item/stack/sheet/iron".into()),
+            color: None,
+        }],
+        stacks: vec![(
+            "/obj/item/stack/sheet/iron".into(),
+            vec![("/datum/material/iron".into(), 100.0)],
+        )],
+        ..default()
+    })
+}
+
+#[test]
+fn the_furnace_melts_and_casts_and_the_unloader_moves_ore() {
+    use ss13_game::mining::processing::{self, ProcessingAct, ProcessingConsole, ProcessingUnit};
+    let assets = fixture_assets();
+    let mut app = testing::server_app(fixture_map(&assets, &["furnace.dmm"]), |app| {
+        app.insert_resource(iron_research());
+    });
+    app.update();
+    let (furnace_at, console_at) = (TilePos::new(3, 4, 1), TilePos::new(4, 4, 1));
+    let find = |app: &App, pos: TilePos, f: &dyn Fn(&World, Entity) -> bool| {
+        let world = app.world();
+        world
+            .resource::<SpatialIndex>()
+            .on_tile(pos)
+            .iter()
+            .copied()
+            .find(|&e| f(world, e))
+    };
+    let furnace = find(&app, furnace_at, &|w, e| {
+        w.get::<ProcessingUnit>(e).is_some()
+    })
+    .expect("furnace set up");
+    let console = find(&app, console_at, &|w, e| {
+        w.get::<ProcessingConsole>(e).is_some()
+    })
+    .expect("console linked");
+    assert_eq!(
+        app.world().get::<ProcessingConsole>(console).map(|c| c.0),
+        Some(furnace)
+    );
+
+    // Three sheets on the input tile (north) go into the furnace.
+    let sheets = spawn(
+        &mut app,
+        "/obj/item/stack/sheet/iron",
+        TilePos::new(3, 5, 1),
+        3,
+    );
+    app.update();
+    app.update();
+    assert!(app.world().get_entity(sheets).is_err(), "melted in");
+    let store = app
+        .world()
+        .get::<ss13_game::science::lathe::MaterialStore>(furnace)
+        .unwrap();
+    assert_eq!(store.amounts, vec![300]);
+
+    // On: a sheet a step onto the output tile (south), then off when empty.
+    processing::apply(app.world_mut(), furnace, ProcessingAct::Toggle);
+    for _ in 0..testing::steps(1.5) {
+        app.update();
+    }
+    let world = app.world();
+    let cast: u32 = world
+        .resource::<SpatialIndex>()
+        .on_tile(TilePos::new(3, 3, 1))
+        .iter()
+        .filter(|&&e| {
+            world
+                .get::<DmItem>(e)
+                .is_some_and(|i| i.path == "/obj/item/stack/sheet/iron")
+        })
+        .map(|&e| stack_amount(world, e))
+        .sum();
+    assert_eq!(cast, 3);
+    assert!(!app.world().get::<ProcessingUnit>(furnace).unwrap().on);
+
+    // The unloader takes ore from the west onto the east.
+    let ore = spawn(&mut app, IRON_ORE, TilePos::new(5, 2, 1), 2);
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().get::<TilePos>(ore),
+        Some(&TilePos::new(7, 2, 1))
     );
 }

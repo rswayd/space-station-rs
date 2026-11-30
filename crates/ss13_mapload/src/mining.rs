@@ -36,6 +36,11 @@ pub const MODKIT_ROOT: &str = "/obj/item/borg/upgrade/modkit";
 /// of the mining console.
 pub const MINING_VOUCHER_SETS: &str = "/datum/voucher_set/mining";
 pub const STACKER_ROOT: &str = "/obj/machinery/mineral/stacking_machine";
+/// The furnace of the classic mining chain (`machine_processing.dm`).
+pub const PROCESSING_ROOT: &str = "/obj/machinery/mineral/processing_unit";
+pub const UNLOADER_ROOT: &str = "/obj/machinery/mineral/unloading_machine";
+/// The mineral machines whose input and output directions [`DmStacker`] carries.
+const MINERAL_IO_ROOTS: [&str; 3] = [STACKER_ROOT, PROCESSING_ROOT, UNLOADER_ROOT];
 
 pub const MINERAL_COMPONENT: &str = "dm_mineral";
 pub const ORE_COMPONENT: &str = "dm_ore";
@@ -377,7 +382,8 @@ pub struct DmModkit {
     pub damage_modifier: f32,
 }
 
-/// `/obj/machinery/mineral/stacking_machine` vars (map edits override them).
+/// `/obj/machinery/mineral/stacking_machine` vars, and the directions of the processing unit
+/// and the unloading machine (map edits override them).
 #[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
 pub struct DmStacker {
     /// BYOND dir bits.
@@ -483,7 +489,8 @@ pub fn modkit(types: &DmTypes, path: &str) -> Option<DmModkit> {
 }
 
 pub fn stacker(types: &DmTypes, path: &str) -> Option<DmStacker> {
-    if !is_under(path, STACKER_ROOT) || !types.types.contains_key(path) {
+    if !MINERAL_IO_ROOTS.iter().any(|root| is_under(path, root)) || !types.types.contains_key(path)
+    {
         return None;
     }
     let n = |var: &str, default: f64| num(types.resolved(path, var)).unwrap_or(default);
@@ -501,7 +508,7 @@ pub fn ext_field(
     value: crate::value::Val,
 ) -> Result<Field, crate::value::Skip> {
     use crate::value::{Skip, Val};
-    let component = if is_under(path, STACKER_ROOT) {
+    let component = if MINERAL_IO_ROOTS.iter().any(|root| is_under(path, root)) {
         STACKER_COMPONENT
     } else if is_under(path, ORM_ROOT) && var == "input_dir" {
         ORM_COMPONENT
@@ -511,7 +518,7 @@ pub fn ext_field(
     let key = match var {
         "input_dir" => "input_dir",
         "output_dir" if component == STACKER_COMPONENT => "output_dir",
-        "stack_amt" if component == STACKER_COMPONENT => "stack_amt",
+        "stack_amt" if is_under(path, STACKER_ROOT) => "stack_amt",
         _ => return Err(Skip::UnknownVar),
     };
     let Val::Num(n) = value else {

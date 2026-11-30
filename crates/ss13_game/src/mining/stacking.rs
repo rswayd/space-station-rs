@@ -86,10 +86,15 @@ impl Plugin for StackingPlugin {
 fn setup_stackers(world: &mut World) {
     let mut query =
         world.query_filtered::<(Entity, &DmStacker, Option<&TilePos>), With<ss13_world::Mapped>>();
-    let machines: Vec<(Entity, DmStacker, Option<TilePos>)> = query
+    let mut machines: Vec<(Entity, DmStacker, Option<TilePos>)> = query
         .iter(world)
         .map(|(e, dm, p)| (e, dm.clone(), p.copied()))
         .collect();
+    // `DmStacker` also carries the processing unit's and the unloader's directions.
+    machines.retain(|(e, ..)| {
+        crate::construction::path_of(world, *e)
+            .is_some_and(|p| is_under(&p, ss13_mapload::mining::STACKER_ROOT))
+    });
     for (e, dm, pos) in &machines {
         let silo = silo_on(world, pos.map(|p| p.z));
         let input = Dir::from_bits(dm.input_dir).unwrap_or(Dir::East);

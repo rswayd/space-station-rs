@@ -108,21 +108,10 @@ fn setup_orms(world: &mut World) {
 
 /// An ORM's live state, at map load or built from a frame (`crate::machine_frame`).
 pub fn setup(world: &mut World, orm: Entity) {
-    let Some((materials, alloys)) = world.get_resource::<ResearchDb>().map(|db| {
-        let alloys: Vec<usize> = db
-            .designs
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| {
-                d.build_type & build_type::SMELTER != 0
-                    && d.build_path.is_some()
-                    && !d.material_requirements
-                    && d.category.iter().any(|c| c == INITIAL)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        (db.materials.len(), alloys)
-    }) else {
+    let Some((materials, alloys)) = world
+        .get_resource::<ResearchDb>()
+        .map(|db| (db.materials.len(), smelter_alloys(db)))
+    else {
         return;
     };
     let Some(requires_silo) = world.get::<DmOreRedemption>(orm).map(|d| d.requires_silo) else {
@@ -145,6 +134,22 @@ pub fn setup(world: &mut World, orm: Entity) {
         let size = (LOCAL_SHEETS * SHEET_MATERIAL_AMOUNT) as u32 * materials as u32;
         entity.insert(MaterialStore::new(materials, Some(size)));
     }
+}
+
+/// `/datum/techweb/autounlocking/smelter`'s designs: the `SMELTER` ones of the initial
+/// category (design indices).
+pub fn smelter_alloys(db: &ResearchDb) -> Vec<usize> {
+    db.designs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            d.build_type & build_type::SMELTER != 0
+                && d.build_path.is_some()
+                && !d.material_requirements
+                && d.category.iter().any(|c| c == INITIAL)
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// The ore silo on level `z`, if any (`GLOB.ore_silo_default` of the station).
