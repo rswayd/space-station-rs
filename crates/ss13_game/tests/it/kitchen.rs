@@ -829,6 +829,9 @@ fn soda_shake_crush_and_shaker_labels() {
             .add_reagent(&chem, cola, 20.0, 300.0, None, None, true, false);
         shaker
     };
+    s.run_until("the shaker is replicated", |s| {
+        s.net_id(0, shaker).is_some()
+    });
     s.take(shaker);
     let slot = s.active_slot();
     s.send(0, ss13_shared::protocol::ClientIntent::AltClickSlot(slot));
