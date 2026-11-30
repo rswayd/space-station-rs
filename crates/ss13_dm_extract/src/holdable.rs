@@ -53,20 +53,35 @@ pub(crate) fn holdable(env: &Environment) -> Holdable {
 
 /// The last `set_holdable(...)` statement of `code`, through `if` and other blocks.
 fn scan(env: &Environment, code: &[Spanned<Statement>]) -> Option<HoldLists> {
+    scan_with(env, code, &mut BTreeMap::new())
+}
+
+/// `locals`: the proc's `var/x = <list>` seen so far (`/datum/storage/duffel/syndicate`'s
+/// `var/static/list/exception_type_list`).
+fn scan_with<'a>(
+    env: &Environment,
+    code: &'a [Spanned<Statement>],
+    locals: &mut BTreeMap<String, &'a Expression>,
+) -> Option<HoldLists> {
     let mut found = None;
     for statement in code {
         match &statement.elem {
+            Statement::Var(var) => {
+                if let Some(value) = &var.value {
+                    locals.insert(var.name.to_string(), value);
+                }
+            }
             Statement::Expr(e) => {
                 if let Some(args) = call_args(e) {
-                    found = Some(lower(env, args, statement.location));
+                    found = Some(lower(env, args, statement.location, locals));
                 }
             }
             Statement::If { arms, else_arm } => {
                 for (_, block) in arms {
-                    found = scan(env, block).or(found);
+                    found = scan_with(env, block, locals).or(found);
                 }
                 if let Some(block) = else_arm {
-                    found = scan(env, block).or(found);
+                    found = scan_with(env, block, locals).or(found);
                 }
             }
             _ => {}
@@ -124,7 +139,12 @@ fn call_args(e: &Expression) -> Option<&[Expression]> {
     }
 }
 
-fn lower(env: &Environment, args: &[Expression], location: dm::Location) -> HoldLists {
+fn lower(
+    env: &Environment,
+    args: &[Expression],
+    location: dm::Location,
+    locals: &BTreeMap<String, &Expression>,
+) -> HoldLists {
     let mut lists = HoldLists::default();
     for (index, arg) in args.iter().enumerate() {
         let (name, value) = match arg {
@@ -146,6 +166,10 @@ fn lower(env: &Environment, args: &[Expression], location: dm::Location) -> Hold
         };
         let Some(slot) = ARGS.iter().position(|a| *a == name) else {
             continue;
+        };
+        let value = match value.as_term() {
+            Some(Term::Ident(local)) => locals.get(local.as_str()).copied().unwrap_or(value),
+            _ => value,
         };
         match types(env, value, location) {
             Some(list) => {

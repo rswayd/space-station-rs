@@ -565,6 +565,9 @@ pub fn finish_item(world: &mut World, item: Entity, depth: u32) {
         {
             world.entity_mut(item).insert(hold);
         }
+        if let Some(p) = path.as_deref() {
+            initialize_numerical_stacking(world, item, p);
+        }
         world.entity_mut(item).insert(storage);
         populate_storage(world, item, depth);
         let extra = path.map_or(&[][..], |p| {
@@ -610,8 +613,6 @@ const MATPOUCH_HOLDABLES: [&str; 20] = [
 /// What BandaStation storages set on their `atom_storage` in their own `Initialize`, which the
 /// converter does not read (it reads the storage datum): the limits change in place, the lists
 /// come back.
-// shortcut: no `numerical_stacking` (the pouch's grid shows each stack, not one cell per type
-// with its total); add with the storage grid's numbered display.
 fn initialize_storage(path: &str, storage: &mut Storage) -> Option<ss13_mapload::DmHoldable> {
     let only = |roots: &[&str]| ss13_mapload::DmHoldable {
         can_hold: roots.iter().map(|r| (*r).to_owned()).collect(),
@@ -628,7 +629,25 @@ fn initialize_storage(path: &str, storage: &mut Storage) -> Option<ss13_mapload:
         storage.max_slots = 2;
         return Some(only(&MATPOUCH_HOLDABLES));
     }
+    if ss13_mapload::fidelity::is_under(path, MINER_MODKITS) {
+        return Some(only(&[
+            "/obj/item/borg/upgrade/modkit",
+            "/obj/item/crusher_trophy",
+        ]));
+    }
     None
+}
+
+const MINER_MODKITS: &str = "/obj/item/storage/box/miner_modkits";
+
+/// `atom_storage.numerical_stacking = TRUE` of the pouch's and the modkit box's `Initialize`.
+fn initialize_numerical_stacking(world: &mut World, item: Entity, path: &str) {
+    if (ss13_mapload::fidelity::is_under(path, MATERIAL_POUCH)
+        || ss13_mapload::fidelity::is_under(path, MINER_MODKITS))
+        && let Some(mut dm) = world.get_mut::<DmStorage>(item)
+    {
+        dm.numerical_stacking = true;
+    }
 }
 
 /// tg `/obj/item/storage/Initialize` -> `PopulateContents`.
@@ -759,10 +778,82 @@ pub fn attempt_insert(
         return false;
     }
     put_inside(world, item, storage);
-    if feedback {
-        storage_sound(world, storage, StorageSound::Insert);
-    }
+    item_insertion_feedback(world, user, item, storage, feedback);
     true
+}
+
+/// tg `item_insertion_feedback(user, thing, override = !feedback)`.
+fn item_insertion_feedback(
+    world: &mut World,
+    user: Option<Entity>,
+    item: Entity,
+    storage: Entity,
+    feedback: bool,
+) {
+    let Some(dm) = world.get::<DmStorage>(storage).cloned() else {
+        return;
+    };
+    if dm.animated {
+        animate_parent(world, storage);
+    }
+    if !feedback || dm.silent {
+        return;
+    }
+    storage_sound(world, storage, StorageSound::Insert);
+    let Some(user) = user else {
+        return;
+    };
+    let (who, thing, into) = (
+        crate::chem::name_of(world, user),
+        crate::chem::name_of(world, item),
+        crate::chem::name_of(world, storage),
+    );
+    let prep = &dm.insert_preposition;
+    if !dm.silent_for_user {
+        crate::tools::tell_mob(
+            world,
+            user,
+            ss13_shared::chat::Span::Notice,
+            format!("Вы помещаете {thing} {prep} {into}."),
+        );
+    }
+    // `in_range(user, viewing) || thing.w_class >= WEIGHT_CLASS_NORMAL`.
+    let Some(at) = crate::explosions::turf_of(world, user) else {
+        return;
+    };
+    let range = if w_class(world, item) >= 3 {
+        crate::health::DEFAULT_MESSAGE_RANGE
+    } else {
+        1
+    };
+    let clients = crate::obj_damage::clients_in_range(world, at, range, &[user]);
+    if !clients.is_empty() {
+        let text = format!(
+            "{} помещает {thing} {prep} {into}.",
+            ss13_shared::capitalize(&who)
+        );
+        world.write_message(ss13_net::chat::server::SendChat {
+            clients,
+            message: crate::chem::line(ss13_shared::chat::Span::Notice, &text),
+        });
+    }
+}
+
+/// tg `animate_parent`: a squish to 1.07 x 0.9 over 1.5 ds, back over 2.
+fn animate_parent(world: &mut World, storage: Entity) {
+    use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
+    let squish = AnimationStep {
+        scale: [1.07, 0.9],
+        ..AnimationStep::rest(1.5)
+    };
+    crate::animation::play(
+        world,
+        storage,
+        Animation::Transform(TransformAnimation {
+            steps: vec![squish, AnimationStep::rest(2.0)],
+            loops: 1,
+        }),
+    );
 }
 
 /// When a `/datum/storage` makes a sound.
@@ -917,11 +1008,37 @@ fn view_data(world: &World, storage: Entity) -> StorageData {
             icon_state: a.icon_state,
             color: a.color,
         }),
+        number: 1,
     };
-    let items = world
-        .get::<Stored>(storage)
-        .map(|s| s.items().iter().map(|&e| item(e)).collect())
-        .unwrap_or_default();
+    let contents = world.get::<Stored>(storage).map_or(&[][..], |s| s.items());
+    let mut items: Vec<StoredItem> = Vec::with_capacity(contents.len());
+    if numerical_stacking(world, storage) {
+        // tg `process_numerical_display`: keyed by `"[type]-[name]"`, the first item shown.
+        let mut groups: Vec<((String, String), usize)> = Vec::new();
+        for &e in contents {
+            let key = (
+                world
+                    .get::<DmItem>(e)
+                    .map(|i| i.path.clone())
+                    .unwrap_or_default(),
+                crate::chem::name_of(world, e),
+            );
+            let amount = crate::tools::stack_amount(world, e);
+            let found = groups.iter().find(|(k, _)| *k == key).map(|g| g.1);
+            match found {
+                Some(at) => items[at].number += amount,
+                None => {
+                    groups.push((key, items.len()));
+                    items.push(StoredItem {
+                        number: amount,
+                        ..item(e)
+                    });
+                }
+            }
+        }
+    } else {
+        items.extend(contents.iter().map(|&e| item(e)));
+    }
     StorageData {
         title: world
             .get::<DmName>(storage)
@@ -932,6 +1049,12 @@ fn view_data(world: &World, storage: Entity) -> StorageData {
             .map_or(0, |s| s.max_slots.min(u32::from(u8::MAX)) as u8),
         items,
     }
+}
+
+fn numerical_stacking(world: &World, storage: Entity) -> bool {
+    world
+        .get::<DmStorage>(storage)
+        .is_some_and(|d| d.numerical_stacking)
 }
 
 /// Recomputes open views (a handful of players at a time, each up to ~21 items) and refreshes
@@ -1031,7 +1154,10 @@ fn storage_acts(world: &mut World, mut acts: Local<MessageCursor<UiActed<Storage
                 }
             }
             StorageAct::Move(item, to) => {
-                if world.get::<StoredIn>(item).is_some_and(|s| s.0 == storage) {
+                // tg `mousedrop_receive`: no reordering of counted slots.
+                if world.get::<StoredIn>(item).is_some_and(|s| s.0 == storage)
+                    && !numerical_stacking(world, storage)
+                {
                     move_within(world, storage, item, to);
                 }
             }
@@ -1255,6 +1381,9 @@ pub fn remove_all(world: &mut World, storage: Entity, at: TilePos) {
         .get::<Stored>(storage)
         .map(|s| s.items().to_vec())
         .unwrap_or_default();
+    if world.get::<DmStorage>(storage).is_some_and(|d| d.animated) {
+        animate_parent(world, storage);
+    }
     for item in items {
         take_out(world, item, at);
         let offset = world
@@ -1550,6 +1679,89 @@ mod tests {
         assert_eq!(
             fits(&BACKPACK, 4, &[], Some(&BOX), item(1)),
             Err(Refusal::Outer)
+        );
+    }
+
+    #[test]
+    fn numerical_stacking_shows_one_slot_per_type_and_name_with_counts() {
+        let mut world = World::new();
+        let item = |path: &str| DmItem {
+            path: path.into(),
+            ..default()
+        };
+        let pouch = world
+            .spawn(DmStorage {
+                numerical_stacking: true,
+                ..default()
+            })
+            .id();
+        let iron = world
+            .spawn((
+                item("/obj/item/stack/sheet/iron"),
+                crate::tools::Stack { amount: 20 },
+                StoredIn(pouch),
+            ))
+            .id();
+        let glass = world
+            .spawn((item("/obj/item/stack/sheet/glass"), StoredIn(pouch)))
+            .id();
+        world.spawn((
+            item("/obj/item/stack/sheet/iron"),
+            crate::tools::Stack { amount: 5 },
+            StoredIn(pouch),
+        ));
+        let counts = |world: &World, storage: Entity| -> Vec<(u64, u32)> {
+            view_data(world, storage)
+                .items
+                .iter()
+                .map(|i| (i.key, i.number))
+                .collect()
+        };
+        assert_eq!(
+            counts(&world, pouch),
+            [(iron.to_bits(), 25), (glass.to_bits(), 1)]
+        );
+        world.entity_mut(pouch).insert(DmStorage::default());
+        assert_eq!(counts(&world, pouch).len(), 3);
+    }
+
+    #[test]
+    fn an_insertion_tells_the_user_with_the_storage_preposition() {
+        use ss13_net::chat::server::SendChat;
+        let mut world = World::new();
+        world.init_resource::<Messages<SendChat>>();
+        let client = world.spawn_empty().id();
+        let mob = world
+            .spawn((crate::server::PlayerMob { client }, Name::new("Боб")))
+            .id();
+        let tray = world
+            .spawn((
+                Name::new("поднос"),
+                Storage {
+                    max_slots: 7,
+                    max_specific_storage: 3,
+                    max_total_storage: 14,
+                },
+                DmStorage {
+                    insert_preposition: "на".into(),
+                    ..default()
+                },
+            ))
+            .id();
+        let pie = world.spawn((Name::new("пирог"), DmItem::default())).id();
+        assert!(attempt_insert(&mut world, pie, tray, Some(mob), true));
+        let said: Vec<String> = world
+            .resource_mut::<Messages<SendChat>>()
+            .drain()
+            .map(|m| m.message.segments[0].text.clone())
+            .collect();
+        assert_eq!(said, ["Вы помещаете пирог на поднос."]);
+        world.get_mut::<DmStorage>(tray).unwrap().silent_for_user = true;
+        let cake = world.spawn((Name::new("торт"), DmItem::default())).id();
+        assert!(attempt_insert(&mut world, cake, tray, Some(mob), true));
+        assert_eq!(
+            world.resource_mut::<Messages<SendChat>>().drain().count(),
+            0
         );
     }
 }

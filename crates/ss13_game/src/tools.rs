@@ -690,6 +690,9 @@ fn run_do_afters(world: &mut World) {
             if let Job::Door(crate::doors::DoorJob::Unres) = action.job {
                 crate::doors::unres_interrupted(world, mob, action.target);
             }
+            if let Job::Interact(crate::drag::DragJob::Zipper { zip, .. }) = action.job {
+                crate::duffelbag::failed(world, mob, zip);
+            }
             continue;
         }
         if now >= action.ends_at {
