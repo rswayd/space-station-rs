@@ -223,3 +223,23 @@ fn dragging_title_bar_moves_and_grip_resizes() {
     // Width is clamped to the minimum; height grows by 20 logical px.
     assert_eq!((node.width, node.height), (Val::Px(150.0), Val::Px(320.0)));
 }
+
+#[test]
+fn button_icon_rotates_and_goes_after_the_content() {
+    let mut app = app();
+    let world = app.world_mut();
+    let button = world
+        .spawn_scene(bsn! {
+            @Button { @content: "+5", @icon: "redo-alt", @icon_rotation: 45.0, @icon_right: true }
+        })
+        .unwrap()
+        .id();
+    world.flush();
+
+    let parts = children(world, button);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(text_under(world, parts[0]), ["+5"]);
+    let icon = only_with::<ss13_ui_kit::icon::IconGlyph>(world, &children(world, parts[1]));
+    let rotation = world.get::<bevy::ui::UiTransform>(icon).unwrap().rotation;
+    assert!((rotation.as_degrees() - 45.0).abs() < 1e-3);
+}
