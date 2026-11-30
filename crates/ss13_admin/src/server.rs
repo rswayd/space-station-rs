@@ -900,13 +900,11 @@ fn answer(world: &mut World, client: Entity, request: AdminRequest) -> AnswerRes
                 .get::<Ghost>(mob)
                 .map_or(Some(mob), |g| g.body.or(dnr))
                 .ok_or("Призрака нельзя вылечить.")?;
-            let Some(health) = world.get::<Health>(body).cloned() else {
+            if world.get::<Health>(body).is_none() {
                 return Err("Это не живое существо.".into());
-            };
-            // shortcut: tg `revive(ADMIN_HEAL_ALL)` also clears status effects; here damage,
-            // blood, wounds, organs, limbs, stat and the breath alerts.
-            world.entity_mut(body).insert(health.healed());
-            ss13_game::medical::heal_all(world, body);
+            }
+            // tg `revive(ADMIN_HEAL_ALL)`.
+            ss13_game::medical::fully_heal(world, body, ss13_game::medical::heal::ADMIN_ALL);
             if world.get::<Stat>(body) == Some(&Stat::Dead) {
                 ss13_game::medical::defib::revive(world, body);
             } else {

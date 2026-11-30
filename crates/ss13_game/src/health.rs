@@ -395,6 +395,19 @@ impl Health {
         }
     }
 
+    /// tg `set_brute_loss(0)`, `set_fire_loss(0)`, `set_tox_loss(0)`, `set_oxy_loss(0)`
+    /// (`forced`); stamina lives in `crate::status_effects`.
+    pub fn clear(&mut self, kind: DamageType) {
+        match kind {
+            DamageType::Brute => self.parts.iter_mut().for_each(|p| p.brute = 0.0),
+            DamageType::Burn => self.parts.iter_mut().for_each(|p| p.burn = 0.0),
+            DamageType::Tox => self.tox = 0.0,
+            DamageType::Oxy => self.oxy = 0.0,
+            DamageType::Stamina => {}
+        }
+        self.sync();
+    }
+
     fn sync(&mut self) {
         self.brute = precise(self.parts.iter().map(|p| p.brute).sum());
         self.burn = precise(self.parts.iter().map(|p| p.burn).sum());
