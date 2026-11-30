@@ -85,6 +85,8 @@ const COLOUR: [u8; 3] = [0xFF, 0xD0, 0x4F];
 const RED: [u8; 3] = [0xAA, 0x2C, 0x16];
 const TESLA_COLOUR: [u8; 3] = [0x00, 0xFF, 0xFF];
 const SINGULARITY_LIGHT_COLOUR: [u8; 3] = [0x40, 0x00, 0x60];
+/// `SUPERMATTER_SINGULARITY_RAYS_COLOUR`.
+const SINGULARITY_RAYS_COLOUR: [u8; 3] = [0x75, 0x00, 0x00];
 
 /// tg `/datum/sm_gas`: what a gas does to the crystal, per unit of its share of the absorbed
 /// moles.
@@ -1407,6 +1409,7 @@ fn update_looks(world: &mut World, e: Entity) {
             }
         }
     }
+    sm_filters(world, e);
     if let Some((range, power, color)) = light
         && let Some(mut optics) = world.get_mut::<Optics>(e)
     {
@@ -1419,6 +1422,49 @@ fn update_looks(world: &mut World, e: Entity) {
         if optics.light != new {
             optics.light = new;
         }
+    }
+}
+
+/// `delamination_strategy.filters(src)`: the rays, sized by the energy and shaped by the
+/// damage, and the singularity strategy's outline.
+// shortcut: the rays' offset runs 0 to 10 over 10 s and jumps back (tg goes back to 0 over the
+// next 10 s), and the strategies' `layer` filters (the singularity's final countdown icon, the
+// tesla's energy ball) are not drawn: no layer filter in `Filter`.
+// Cost: once per crystal process; the filter is rewritten only when a value changes.
+fn sm_filters(world: &mut World, e: Entity) {
+    let Some(sm) = world.get::<Supermatter>(e) else {
+        return;
+    };
+    let c = &sm.crystal;
+    let [r, g, b] = match c.delam {
+        Delam::Singularity => SINGULARITY_RAYS_COLOUR,
+        Delam::Tesla => TESLA_COLOUR,
+        _ if c.gas_heat_power_generation > 0.8 => RED,
+        _ => COLOUR,
+    };
+    let rays = ss13_shared::Filter::Rays {
+        size: (c.internal_energy / 50.0).clamp(1.0, 100.0) as f32,
+        color: [r, g, b, 255],
+        density: c.damage.clamp(12.0, 100.0) as f32,
+        threshold: 0.5,
+        factor: (c.damage / 10.0).clamp(1.0, 10.0) as f32,
+        center: [0.0, 0.0],
+        offset: ss13_shared::FilterCycle {
+            from: 0.0,
+            to: 10.0,
+            cycle_ds: 100.0,
+        },
+        underlay: false,
+    };
+    let singularity = c.delam == Delam::Singularity;
+    crate::filters::add_filter(world, e, "ray", 1.0, rays);
+    if singularity {
+        let [r, g, b] = SINGULARITY_LIGHT_COLOUR;
+        let outline = crate::filters::outline(1.0, [r, g, b, 255]);
+        crate::filters::add_filter(world, e, "outline", 2.0, outline);
+    } else {
+        // `singularity/on_deselect`.
+        crate::filters::remove_filter(world, e, "outline");
     }
 }
 

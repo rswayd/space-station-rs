@@ -539,14 +539,13 @@ fn cast_realignment(world: &mut World, client: Entity, mob: Entity) {
     world.entity_mut(mob).insert(Realigning {
         until: t + REALIGN_SECS,
     });
-    // shortcut: the outline's alpha does not pulse (`animate(filter, alpha = 127 / 63)` loop); it
-    // stays at 127. Upgrade with filter animations in the contract.
+    // `animate(filter, alpha = 127, time = 1 SECONDS, loop = -1)`, then 63 over 2 s.
     crate::filters::add_filter(
         world,
         mob,
         REALIGN_FILTER,
         2.0,
-        crate::filters::outline(2.0, [0xd6, 0xe3, 0xe7, 127]),
+        crate::filters::pulsing_outline(2.0, [0xd6, 0xe3, 0xe7, 255], [127, 63], [10.0, 20.0]),
     );
     status_effects::set_timed(world, mob, Timed::Pacify, REALIGN_SECS as f32, true);
     crate::tools::tell(world, client, Span::Notice, "Мы начинаем выравнивать себя.");

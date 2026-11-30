@@ -527,14 +527,15 @@ pub fn add_irradiated(world: &mut World, target: Entity) {
         clean_until: 0.0,
     });
     // `create_glow`.
-    // shortcut: the glow's alpha does not pulse (`start_glow_loop`: 110 / 40); it keeps its first
-    // value. Upgrade with filter animations in the contract.
+    // `start_glow_loop`: 110 over 1.5 s, 40 over 2.5 s.
+    // shortcut: the loop starts at once, not 0.1-1.9 s later (tg's random start that keeps
+    // several glows out of step).
     crate::filters::add_filter(
         world,
         target,
         RAD_GLOW,
         2.0,
-        crate::filters::outline(2.0, [0x39, 0xff, 0x14, 0x30]),
+        crate::filters::pulsing_outline(2.0, [0x39, 0xff, 0x14, 0x30], [110, 40], [15.0, 25.0]),
     );
     if is_human(world, target) {
         damage(world, target, DamageType::Tox, IMMEDIATE_TOX);

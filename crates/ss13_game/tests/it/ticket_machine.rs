@@ -203,6 +203,16 @@ fn a_ticket_is_taken_served_and_dispersed() {
     s.run_until("the machine shows 1", |s| {
         maptext(&*s, machine) == Some(("1".into(), [9, 10]))
     });
+    // The machine's `maptext_height = 26`; the ticket keeps BYOND's 32; both top-aligned.
+    let layout = |s: &Station, e: Entity| {
+        s.get::<ss13_shared::Appearance>(e)
+            .maptext
+            .as_ref()
+            .map(|m| (m.height, m.valign))
+    };
+    let top = ss13_shared::MaptextVAlign::Top;
+    assert_eq!(layout(&s, machine), Some((26, top)));
+    assert_eq!(layout(&s, ticket), Some((32, top)));
 
     serve_next(s.server.world_mut(), None);
     assert!(s.tickets().is_empty(), "the served ticket disperses");

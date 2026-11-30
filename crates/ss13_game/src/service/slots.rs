@@ -933,6 +933,23 @@ pub fn finish_spinning(world: &mut World, machine: Entity) {
         false,
     );
     if won {
+        // `jackpot_rays` (`COLOR_RED_LIGHT`), the offset to 10 over 3 s, gone after 3 s.
+        let rays = ss13_shared::Filter::Rays {
+            size: 40.0,
+            color: [0xff, 0x33, 0x33, 255],
+            density: 4.0,
+            threshold: 0.5,
+            factor: 15.0,
+            center: [0.0, 14.0],
+            offset: ss13_shared::FilterCycle {
+                from: 0.0,
+                to: 10.0,
+                cycle_ds: 30.0,
+            },
+            underlay: false,
+        };
+        crate::filters::add_filter(world, machine, "jackpot_rays", 3.0, rays);
+        crate::filters::remove_filter_in(world, machine, "jackpot_rays", WIN_SECS);
         sound_at(
             world,
             machine,

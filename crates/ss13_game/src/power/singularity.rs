@@ -357,8 +357,21 @@ impl Plugin for SingularityPlugin {
             (adopt_singularities, singularity_tick)
                 .chain()
                 .after(super::PowerSystems),
-        );
+        )
+        .add_observer(tear_wibbles);
     }
+}
+
+/// `start_disaster`: `apply_wibbly_filters(src)`.
+fn tear_wibbles(add: On<Add<Singularity>>, sings: Query<&Singularity>, mut commands: Commands) {
+    if !sings
+        .get(add.entity)
+        .is_ok_and(|s| matches!(s.kind, SingKind::Tear { .. }))
+    {
+        return;
+    }
+    let tear = add.entity;
+    commands.queue(move |world: &mut World| crate::filters::apply_wibbly_filters(world, tear));
 }
 
 /// A new `/obj/singularity` or `/obj/reality_tear` (map, spawn) gets its state

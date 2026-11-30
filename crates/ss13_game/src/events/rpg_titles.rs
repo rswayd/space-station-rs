@@ -18,10 +18,11 @@ use crate::jobs::{Jobs, PlayerJob};
 use crate::server::PlayerMob;
 
 pub const RPG_TITLES: &str = "RPG Titles";
-/// `maptext_width = max(maptext_width, 112)`, `maptext_x = -38`; `maptext_y = -32` with
-/// `vertical-align: top` in a 32-pixel box: one 7-pixel line just under the tile.
+/// `maptext_width = max(maptext_width, 112)`, `maptext_height = max(maptext_height, 32)`,
+/// `maptext_x = -38`, `maptext_y = -32`: the box just under the tile.
 const WIDTH: u16 = 112;
-const OFFSET: [i16; 2] = [-38, -7];
+const HEIGHT: u16 = 32;
+const OFFSET: [i16; 2] = [-38, -32];
 
 pub fn make_rpg_titles(_: &mut World) -> Box<dyn RoundEvent> {
     Box::new(Titles)
@@ -78,7 +79,8 @@ pub fn give_title(world: &mut World, mob: Entity) {
             offset: OFFSET,
             width: WIDTH,
             centered: true,
-            height: 32,
+            height: HEIGHT,
+            // `vertical-align: top`.
             valign: ss13_shared::MaptextVAlign::Top,
         }),
     );
@@ -175,7 +177,9 @@ mod tests {
             .and_then(|n| n.parse().ok())
             .expect(&maptext.text);
         assert!((1..=100).contains(&level));
-        assert_eq!(maptext.offset, OFFSET);
+        assert_eq!(maptext.offset, [-38, -32]);
+        assert_eq!((maptext.width, maptext.height), (112, 32));
+        assert_eq!(maptext.valign, ss13_shared::MaptextVAlign::Top);
         assert!(maptext.centered);
     }
 }

@@ -8,7 +8,7 @@
 // spans and an animated offset to `Maptext` if the long messages matter.
 
 use bevy::prelude::*;
-use ss13_shared::{Appearance, Maptext};
+use ss13_shared::{Appearance, Maptext, MaptextVAlign};
 
 /// The `.maptext` class colour (white).
 pub const WHITE: [u8; 4] = [255, 255, 255, 255];
@@ -18,11 +18,14 @@ pub const DEFAULT_WIDTH: u16 = 32;
 /// `header_text_color`.
 pub const DISPLAY_BLUE: [u8; 4] = [0x22, 0xCC, 0xFF, 0xFF];
 pub const DISPLAY_PURPLE: [u8; 4] = [0x5D, 0x5D, 0xFC, 0xFF];
-/// `LINE1_X`; `LINE2_Y` with `valign="top"` in a 32-pixel box: the bottom of the second line
-/// (12pt TinyUnicode, 7-pixel lines), as a bottom-aligned box's corner.
-const LINES_OFFSET: [i16; 2] = [1, 32 - 11 - 7];
+/// `LINE1_X`, `LINE1_Y`: the first line's box; the second (`LINE2_Y`, 7 pixels lower) is the
+/// next line of the same text.
+const LINES_OFFSET: [i16; 2] = [1, -4];
+/// BYOND's default `maptext_height`.
+pub const DEFAULT_HEIGHT: u16 = 32;
 
-/// tg `MAPTEXT(text)`: white, left-aligned, at `offset` (`maptext_x`, `maptext_y`).
+/// tg `MAPTEXT(text)`: white, left-aligned at the top of a `width` x 32 box at `offset`
+/// (`maptext_x`, `maptext_y`).
 pub fn plain(text: impl Into<String>, offset: [i16; 2], width: u16) -> Maptext {
     Maptext {
         text: text.into(),
@@ -30,8 +33,8 @@ pub fn plain(text: impl Into<String>, offset: [i16; 2], width: u16) -> Maptext {
         offset,
         width,
         centered: false,
-        height: 32,
-        valign: ss13_shared::MaptextVAlign::Top,
+        height: DEFAULT_HEIGHT,
+        valign: MaptextVAlign::Top,
     }
 }
 
@@ -49,8 +52,9 @@ pub fn status_lines(line1: &str, line2: &str, text: [u8; 4], header: [u8; 4]) ->
         offset: LINES_OFFSET,
         width: DEFAULT_WIDTH,
         centered: true,
-        height: 32,
-        valign: ss13_shared::MaptextVAlign::Top,
+        height: DEFAULT_HEIGHT,
+        // `generate_text`'s `valign="top"`.
+        valign: MaptextVAlign::Top,
     })
 }
 
@@ -81,6 +85,9 @@ mod tests {
         assert_eq!(m.text, "CELL 1\n04:59");
         assert_eq!(m.color, DISPLAY_BLUE);
         assert!(m.centered);
+        // The first line's `maptext_y = LINE1_Y`, top-aligned in BYOND's 32-pixel box.
+        assert_eq!(m.offset, [1, -4]);
+        assert_eq!((m.height, m.valign), (32, MaptextVAlign::Top));
         let h = status_lines("-ETA-", "01:00", DISPLAY_BLUE, DISPLAY_PURPLE).unwrap();
         assert_eq!(h.color, DISPLAY_PURPLE);
     }

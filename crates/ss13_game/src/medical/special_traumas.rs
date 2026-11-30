@@ -13,7 +13,7 @@
 // shortcut: no psychotic brawling (needs its martial art), primal instincts (no monkey AI for
 // humans) or fire-axe adoration; godwoken speaks without the voice of god's commands (not
 // ported); the phantoms' images exist only for a player owner; the stalker's heartbeat plays
-// once instead of looping; no wibbly filter on the streams; tenacity's `TRAIT_ANALGESIA`
+// once instead of looping; tenacity's `TRAIT_ANALGESIA`
 // (no pain system); PTSD gives no `desensitized` status effect and no stray bullet.
 
 use bevy::prelude::*;
@@ -391,7 +391,7 @@ fn spawn_stream(world: &mut World, owner: Entity, pos: TilePos, now: f64) -> Ent
         .get_resource::<IconIndex>()
         .and_then(|i| i.get(STREAM_ICON.0, STREAM_ICON.1))
         .unwrap_or(IconStateId(u32::MAX));
-    world
+    let stream = world
         .spawn((
             Name::new("bluespace stream"),
             pos,
@@ -418,7 +418,10 @@ fn spawn_stream(world: &mut World, owner: Entity, pos: TilePos, now: f64) -> Ent
                 expires_at: now + STREAM_SECS,
             },
         ))
-        .id()
+        .id();
+    // `generate_image`: the image's.
+    crate::filters::apply_wibbly_filters(world, stream);
+    stream
 }
 
 /// A stream lasts 30 s and takes its twin along (`Destroy`).

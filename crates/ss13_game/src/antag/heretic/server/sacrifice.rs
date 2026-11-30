@@ -130,6 +130,7 @@ pub(super) fn sacrifice_process(world: &mut World, mob: Entity, victim: Entity) 
         );
         chat_to(world, mob, Span::Mansus, "Your patrons are rapturous!");
         crate::health::gib(world, victim);
+        reveal_rune(world, mob);
         info!("heretic {mob} sacrificed the cultist {victim}");
         return;
     }
@@ -138,6 +139,24 @@ pub(super) fn sacrifice_process(world: &mut World, mob: Entity, victim: Entity) 
     info!("heretic {mob} sacrificed {victim} (head: {head})");
     if !begin_sacrifice(world, mob, victim) {
         disembowel(world, victim);
+    }
+}
+
+/// `locate() in range(2, user)`'s rune: `gender_reveal(outline_color = COLOR_CULT_RED)`, the
+/// rune neither floating nor raised.
+fn reveal_rune(world: &mut World, mob: Entity) {
+    let Some(&at) = world.get::<TilePos>(mob) else {
+        return;
+    };
+    let mut q = world.query_filtered::<(Entity, &TilePos), With<TransmutationRune>>();
+    let rune = q
+        .iter(world)
+        .filter(|(_, p)| at.chebyshev(**p).is_some_and(|d| d <= 2))
+        .map(|(e, _)| e)
+        .min();
+    if let Some(rune) = rune {
+        let cult_red = [0x96, 0x00, 0x00, 255];
+        crate::filters::gender_reveal(world, rune, Some(cult_red), None, 10.0);
     }
 }
 

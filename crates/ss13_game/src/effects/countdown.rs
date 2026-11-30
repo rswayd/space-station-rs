@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use ss13_mapload::DmObj;
 use ss13_mapload::fidelity::{IconIndex, is_under};
 use ss13_net::server::{Invisibility, Networked};
-use ss13_shared::{Appearance, Layer, Maptext, MouseOpacity, TilePos};
+use ss13_shared::{Appearance, Layer, Maptext, MaptextVAlign, MouseOpacity, TilePos};
 
 use crate::antag::nukeop::bomb::NuclearBomb;
 use crate::events::anomalies::Anomaly;
@@ -63,6 +63,15 @@ impl CountdownKind {
     /// `<div align='center'>` in the subtype's `get_value`.
     fn centered(self) -> bool {
         matches!(self, Self::Supermatter | Self::Doomsday)
+    }
+
+    /// The `valign` of the subtype's `get_value` (BYOND's default: top).
+    fn valign(self) -> MaptextVAlign {
+        match self {
+            Self::Supermatter => MaptextVAlign::Bottom,
+            Self::Doomsday => MaptextVAlign::Middle,
+            _ => MaptextVAlign::Top,
+        }
     }
 }
 
@@ -241,8 +250,8 @@ fn tick_countdowns(world: &mut World) {
             offset: [0, 0],
             width: crate::maptext::DEFAULT_WIDTH,
             centered: kind.centered(),
-            height: 32,
-            valign: ss13_shared::MaptextVAlign::Top,
+            height: crate::maptext::DEFAULT_HEIGHT,
+            valign: kind.valign(),
         });
         crate::maptext::set(world, countdown, maptext);
         if let Some(mut c) = world.get_mut::<Countdown>(countdown) {
@@ -319,6 +328,15 @@ mod tests {
             .unwrap()
             .color;
         assert_eq!(color, [0x81, 0xFF, 0x14, 0xFF]);
+        let valign = world
+            .get::<Appearance>(countdown)
+            .unwrap()
+            .maptext
+            .as_ref()
+            .map(|m| (m.height, m.valign));
+        assert_eq!(valign, Some((32, MaptextVAlign::Top)));
+        assert_eq!(CountdownKind::Supermatter.valign(), MaptextVAlign::Bottom);
+        assert_eq!(CountdownKind::Doomsday.valign(), MaptextVAlign::Middle);
 
         world.despawn(nuke);
         tick_countdowns(&mut world);
