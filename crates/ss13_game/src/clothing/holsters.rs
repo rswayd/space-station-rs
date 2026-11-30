@@ -644,7 +644,10 @@ mod tests {
         let pistol = item(world, "/obj/item/gun/ballistic/automatic/pistol", 2);
         world.entity_mut(revolver).insert(StoredIn(detective));
         world.flush();
-        assert_eq!(world.get::<StoredIn>(revolver), Some(&StoredIn(detective)));
+        assert_eq!(
+            world.get::<StoredIn>(revolver).map(|s| s.0),
+            Some(detective)
+        );
         world.entity_mut(pistol).insert(StoredIn(detective));
         world.flush();
         assert!(world.get::<StoredIn>(pistol).is_none());
