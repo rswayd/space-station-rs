@@ -17,7 +17,10 @@
 //!   [`super::veins`]. A wall holding a gulag boulder drops it when drilled.
 //! - A golem's fists dig any wall in `tool_mine_speed` (`TRAIT_FIST_MINING`); a Hulk tears one
 //!   apart in 1.25 times that with a roar on the radio, an adult alien claws one apart in it;
-//!   `drill_aoe` drills a wall caught in an area blast by its hardness.
+//!   `drill_aoe` drills a wall caught in an area blast by its hardness; a blob drills one with
+//!   `prob(50 × hardness)`, acid scrapes one away, a C-4 charge planted on one drills it.
+//! - The very strong rock (`/turf/closed/mineral/strong`): only a human master miner digs it,
+//!   into 5 adamantine (10%: mythril) and 100 experience; explosions and acid leave it be.
 //! - Gibtonite: digging it starts a chain reaction (`explosive_reaction`): a pulse every 0.5 s
 //!   for `det_time` (8-10) pulses, then `explosion(1, 3, 5)`; digging it again while active blows
 //!   it at once (`explosion(1, 2, 5)`). A mining scanner on it stops the reaction (`defuse`); a
@@ -90,6 +93,9 @@ const EQUIPMENT_PRESSURE: f64 = 50.0;
 const PULSE_SECS: f64 = 0.5;
 const BREAK_STONE: &str = "sound/effects/break_stone.ogg";
 const METEOR_IMPACT: &str = "sound/effects/meteorimpact.ogg";
+const STRONG_ROCK: &str = "/turf/closed/mineral/strong";
+const MYTHRIL: &str = "/obj/item/stack/sheet/mineral/mythril";
+const ADAMANTINE: &str = "/obj/item/stack/sheet/mineral/adamantine";
 /// `attack_hulk`'s `pick(...)`, said with the radio prefix.
 const HULK_ROARS: [&str; 5] = [
     ";RAAAAAAAARGH!",
@@ -220,6 +226,9 @@ pub fn item_interaction(
             return true;
         }
         if is_mining_tool(world, held) {
+            if is_strong(world, target) && !strong_rock_allows(world, client, mob) {
+                return true;
+            }
             manual_mine(world, actor, target);
             return true;
         }
@@ -518,6 +527,10 @@ pub fn gets_drilled(world: &mut World, pos: TilePos, user: Option<Entity>) {
         scrape_away(world, pos, false);
         return;
     }
+    if is_strong(world, wall) {
+        strong_drilled(world, pos, user);
+        return;
+    }
     let boulder = world
         .get::<super::veins::WallBoulder>(wall)
         .map(|b| b.0.clone());
@@ -653,12 +666,15 @@ fn gibtonite_pulses(world: &mut World) {
 /// tg `/turf/closed/mineral/ex_act`: harder rocks resist light and heavy blasts. True when the
 /// turf of `pos` is a mineral wall.
 pub fn ex_act(world: &mut World, pos: TilePos, severity: Severity) -> bool {
-    let Some(speed) = turf_at(world, pos)
-        .and_then(|t| world.get::<DmMineral>(t))
-        .map(|m| m.tool_mine_speed)
+    let Some((wall, speed)) =
+        turf_at(world, pos).and_then(|t| Some((t, world.get::<DmMineral>(t)?.tool_mine_speed)))
     else {
         return false;
     };
+    // `strong/ex_act`: untouched.
+    if is_strong(world, wall) {
+        return true;
+    }
     let hardness = BASE_MINE_SPEED / speed.max(1.0);
     let drilled = match severity {
         Severity::Devastate => true,
@@ -673,6 +689,102 @@ pub fn ex_act(world: &mut World, pos: TilePos, severity: Severity) -> bool {
         gets_drilled(world, pos, None);
     }
     true
+}
+
+/// `ex_act(severity, target)` with the wall itself as the target (a C-4 charge planted on it):
+/// drilled whatever the severity. True when `pos` holds a mineral wall.
+pub fn ex_act_targeted(world: &mut World, pos: TilePos) -> bool {
+    let Some(wall) = turf_at(world, pos).filter(|&t| world.get::<DmMineral>(t).is_some()) else {
+        return false;
+    };
+    if !is_strong(world, wall) {
+        gets_drilled(world, pos, None);
+    }
+    true
+}
+
+/// `/turf/closed/mineral/blob_act`: `prob(50 × hardness)` drilled. True when `wall` is a
+/// mineral wall.
+pub fn blob_act(world: &mut World, wall: Entity) -> bool {
+    let Some(speed) = world.get::<DmMineral>(wall).map(|m| m.tool_mine_speed) else {
+        return false;
+    };
+    let Some(&pos) = world.get::<TilePos>(wall) else {
+        return true;
+    };
+    let chance = 50.0 * BASE_MINE_SPEED / speed.max(1.0);
+    if world
+        .get_resource_mut::<crate::combat::CombatRng>()
+        .is_some_and(|mut rng| rng.chance(chance))
+    {
+        gets_drilled(world, pos, None);
+    }
+    true
+}
+
+/// `/turf/closed/mineral/acid_melt`: scraped away (the strong rock resists). True when `pos`
+/// held a mineral wall.
+pub fn acid_melt(world: &mut World, pos: TilePos) -> bool {
+    let Some(wall) = turf_at(world, pos).filter(|&t| world.get::<DmMineral>(t).is_some()) else {
+        return false;
+    };
+    if !is_strong(world, wall) {
+        super::scanners::clear_overlays(world, pos);
+        scrape_away(world, pos, false);
+    }
+    true
+}
+
+/// `/turf/closed/mineral/strong`.
+pub fn is_strong(world: &World, wall: Entity) -> bool {
+    obj_path(world, wall).is_some_and(|p| is_under(&p, STRONG_ROCK))
+}
+
+fn master_miner(world: &World, mob: Entity) -> bool {
+    world.get::<crate::human::HumanLook>(mob).is_some()
+        && crate::skills::level(world, mob, crate::skills::Skill::Mining)
+            >= crate::skills::LEVEL_MASTER
+}
+
+/// `strong/item_interaction`: only a human master miner may try. tg's skill check
+/// (`!level >= SKILL_LEVEL_MASTER`) never refuses; the intended one is used.
+fn strong_rock_allows(world: &mut World, client: Entity, mob: Entity) -> bool {
+    if world.get::<crate::human::HumanLook>(mob).is_none() {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Только более развитый вид мог бы разбить такую скалу!",
+        );
+        return false;
+    }
+    if !master_miner(world, mob) {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Скала кажется слишком прочной. Может, получится, когда стану мастером горного дела.",
+        );
+        return false;
+    }
+    true
+}
+
+/// `strong/gets_drilled`: only by a human master miner, into 5 adamantine (10%: mythril) and
+/// 100 mining experience.
+// shortcut: no `legendary_miner` award (achievements are not ported).
+fn strong_drilled(world: &mut World, pos: TilePos, user: Option<Entity>) {
+    let Some(user) = user.filter(|&u| master_miner(world, u)) else {
+        return;
+    };
+    let mythril = world
+        .get_resource_mut::<crate::combat::CombatRng>()
+        .is_some_and(|mut rng| rng.chance(10.0));
+    super::scanners::clear_overlays(world, pos);
+    scrape_away(world, pos, false);
+    spawn_stack(world, if mythril { MYTHRIL } else { ADAMANTINE }, pos, 5);
+    playsound(world, PlaySound::new(pos, BREAK_STONE, 50.0, true));
+    crate::skills::adjust_experience(world, user, crate::skills::Skill::Mining, 100.0, false);
 }
 
 fn is_gibtonite_ore(world: &World, e: Entity) -> bool {

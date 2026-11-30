@@ -858,6 +858,10 @@ pub fn blob_act(world: &mut World, blob_pos: TilePos, thing: Entity) {
         crate::obj_damage::take_damage(world, thing, OBJ_BLOB_ACT_DAMAGE, DamageType::Brute);
         return;
     }
+    // `/turf/closed/mineral/blob_act`.
+    if crate::mining::rocks::blob_act(world, thing) {
+        return;
+    }
     // `/turf/closed/wall/blob_act`: half the time the wall comes down.
     if let (Some(build), Some(pos)) = (world.get::<DmTurfBuild>(thing), pos)
         && is_under(&build.path, WALL)

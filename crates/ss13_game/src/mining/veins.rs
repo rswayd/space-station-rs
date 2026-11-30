@@ -328,6 +328,10 @@ fn spawn_ore(world: &mut World, rng: &mut Rng, rocks: &mut Rocks, pos: TilePos, 
 
 /// `change_ore`: the wall now holds `ore` (1-5 of it when `random`).
 pub fn change_ore(world: &mut World, rng: &mut Rng, rock: Entity, ore: &str, random: bool) {
+    // `gibtonite/change_ore`: nothing.
+    if world.get::<DmMineral>(rock).is_some_and(|m| m.gibtonite) {
+        return;
+    }
     if is_under(ore, "/obj/item/boulder") {
         if let Some(mut m) = world.get_mut::<DmMineral>(rock) {
             m.scan_state = "rock_boulder".to_owned();

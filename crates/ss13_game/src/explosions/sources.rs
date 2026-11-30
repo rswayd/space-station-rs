@@ -720,7 +720,10 @@ fn detonate(world: &mut World, item: Entity, c: Charge) {
         if world.get::<crate::health::Health>(target).is_none() {
             // `EX_ACT(target, EXPLODE_HEAVY, target)`.
             if world.get::<ss13_mapload::Turf>(target).is_some() {
-                if let Some(pos) = location {
+                // `mineral/ex_act(severity, target == src)`: a mineral wall is drilled.
+                if let Some(pos) = location
+                    && !crate::mining::rocks::ex_act_targeted(world, pos)
+                {
                     super::ex_act::ex_act_turf(world, pos, Severity::Heavy);
                 }
             } else {

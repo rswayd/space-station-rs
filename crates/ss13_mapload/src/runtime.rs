@@ -165,6 +165,9 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/stack/ore/slag",
     // `mining::ores`: a crystal broken off a bluespace polycrystal.
     "/obj/item/stack/ore/bluespace_crystal/refined",
+    // `mining::rocks`: what the very strong rock drops.
+    "/obj/item/stack/sheet/mineral/mythril",
+    "/obj/item/stack/sheet/mineral/adamantine",
     "/obj/machinery/brm",
     "/obj/machinery/bouldertech/refinery",
     "/obj/machinery/bouldertech/refinery/smelter",
