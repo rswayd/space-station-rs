@@ -14,23 +14,31 @@
 //!   welder repairs it (4 s). BandaStation platforms come apart with a screwdriver into their
 //!   sheets (4, a corner 2); tg platforms with a right click: screwdriver 2 s, wrench 4 s.
 //! - A full-tile window shows its cracks (`damage75/50/25` of `structures.dmi`). A damaged paper
-//!   frame lets the light through until it is patched with paper (2 s, +4 integrity each); a hot
-//!   item sets it on fire.
+//!   frame lets the light through and shows its paper torn (`paper-torn`, else `paper-whole`,
+//!   drawn under the frame) until it is patched with paper (2 s, +4 integrity each); a hot item
+//!   sets it on fire.
 //! - A window breaks into its glass's shards and glass decal (and rods if reinforced); a paper
 //!   frame into wood and 1-4 sheets of natural paper.
 //! - Spray-painted a dark colour a full-tile window turns opaque, any other colour clears it, as
 //!   does scrubbing it (`on_painted`, `wash`).
 //! - The hardened shuttle window takes no welder, screwdriver, wrench or crowbar
 //!   (`tool_blocker`).
-// shortcut: a paper frame draws no `paper-torn`/`paper-whole` overlay: tg draws it under the
-// frame (`ABOVE_OBJ_LAYER - 0.1`) and an `Overlay` has no layer of its own; add with one.
+//! - Railings let airborne movers over them both ways (`railing/CanPass`, `on_exit`:
+//!   `MOVETYPES_NOT_TOUCHING_GROUND`): railings are [`FlyOver`], and a mob that flies
+//!   ([`crate::multiz::flies`]) or floats without gravity ([`crate::spacemove::Weightless`], tg
+//!   `TRAIT_MOVE_FLOATING` from `NO_GRAVITY_TRAIT`) is [`Airborne`].
+// shortcut: `Airborne` is refreshed before each step a mover asks for in the tick's input
+// (after `forward_moves`) and when weightlessness or a basic mob comes or goes, not when a trait
+// alone changes; a step requested by a system unordered with that one sees the previous state.
+// Make flight a component of its own when traits are.
 
+use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
 use ss13_mapload::{DmAtom, DmBorder, DmObj, IconIndex, Opaque};
 use ss13_net::chat::server::SendChat;
 use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, Span};
 use ss13_shared::{Appearance, Dir, Facing, Layer, Overlay, TilePos};
-use ss13_world::SpatialIndex;
+use ss13_world::{Airborne, FlyOver, MoveRequest, SpatialIndex, WorldSystems};
 
 use crate::combat::{CLICK_CD_MELEE, CombatMode, CombatRng, NextMove};
 use crate::construction::{Job, spawn_obj, spawn_stack};
@@ -63,6 +71,8 @@ const RODS: &str = "/obj/item/stack/rods";
 const IRON: &str = "/obj/item/stack/sheet/iron";
 const WOOD: &str = "/obj/item/stack/sheet/mineral/wood";
 const STRUCTURES_DMI: &str = "icons/obj/structures.dmi";
+/// The paper frame's paper (`paperframe::torn`, `paperframe::paper`).
+const STRUCTURE_VARIATIONS_DMI: &str = "icons/obj/smooth_structures/structure_variations.dmi";
 
 /// `BLOCKS_CONSTRUCTION_DIR` (`obj_flags`).
 const BLOCKS_CONSTRUCTION_DIR: u32 = 1 << 10;
@@ -113,7 +123,91 @@ impl Plugin for WindowStructuresPlugin {
             c.held
                 .is_some_and(|h| item_interaction(w, c.client, c.mob, h, c.target, c.modifiers))
         });
-        app.add_observer(dir_layer_on_add);
+        app.add_observer(dir_layer_on_add)
+            .add_observer(railing_fly_over)
+            .add_observer(
+                |add: On<Add<crate::spacemove::Weightless>>, mut commands: Commands| {
+                    queue_airborne(&mut commands, add.entity);
+                },
+            )
+            .add_observer(
+                |remove: On<Remove<crate::spacemove::Weightless>>, mut commands: Commands| {
+                    queue_airborne(&mut commands, remove.entity);
+                },
+            )
+            .add_observer(
+                |add: On<Add<crate::mobs::BasicMob>>, mut commands: Commands| {
+                    queue_airborne(&mut commands, add.entity);
+                },
+            )
+            .add_systems(ss13_world::MapInit, mapped_paper_frames)
+            .add_systems(
+                Update,
+                airborne_movers
+                    .after(crate::server::forward_moves)
+                    .before(WorldSystems::Movement),
+            );
+    }
+}
+
+/// `paperframe/Initialize` of the mapped ones: the icons are known only once the maps are in.
+fn mapped_paper_frames(world: &mut World) {
+    let frames: Vec<Entity> = world
+        .query_filtered::<(Entity, &DmObj), With<ss13_world::Mapped>>()
+        .iter(world)
+        .filter(|(_, o)| is_under(&o.path, PAPERFRAME))
+        .map(|(e, _)| e)
+        .collect();
+    for e in frames {
+        refresh(world, e);
+    }
+}
+
+/// `railing/CanPass` and `on_exit` let airborne movers through: every railing (the types whose
+/// border blocks every `dir` bit: [`DmBorder::any_bit`]) is [`FlyOver`].
+fn railing_fly_over(add: On<Add<DmBorder>>, borders: Query<&DmBorder>, mut commands: Commands) {
+    if borders.get(add.entity).is_ok_and(|b| b.any_bit) {
+        commands.entity(add.entity).try_insert(FlyOver);
+    }
+}
+
+/// tg `movement_type & MOVETYPES_NOT_TOUCHING_GROUND`: flying or floating without gravity.
+pub fn airborne(world: &World, e: Entity) -> bool {
+    world.get::<crate::spacemove::Weightless>(e).is_some() || crate::multiz::flies(world, e)
+}
+
+fn queue_airborne(commands: &mut Commands, e: Entity) {
+    // Queued: on removal the component is still there while the observer runs.
+    commands.queue(move |world: &mut World| sync_airborne(world, e));
+}
+
+/// [`Airborne`] of `e` as [`airborne`] says.
+pub fn sync_airborne(world: &mut World, e: Entity) {
+    let Ok(entity) = world.get_entity(e) else {
+        return;
+    };
+    let has = entity.contains::<Airborne>();
+    let wants = airborne(world, e);
+    if wants && !has {
+        world.entity_mut(e).insert(Airborne);
+    } else if has && !wants {
+        world.entity_mut(e).remove::<Airborne>();
+    }
+}
+
+/// Each mover that asks to step this tick is checked first: O(requests).
+fn airborne_movers(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<MoveRequest>>,
+    mut batch: Local<Vec<Entity>>,
+) {
+    batch.extend(
+        cursor
+            .read(world.resource::<Messages<MoveRequest>>())
+            .map(|r| r.entity),
+    );
+    for e in batch.drain(..) {
+        sync_airborne(world, e);
     }
 }
 
@@ -650,6 +744,10 @@ fn dir_layer_on_add(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: Comm
     if is_under(&obj.path, WOODEN_FENCE) || is_under(&obj.path, BANDA_PLATFORM) {
         commands.queue(move |world: &mut World| dir_layer(world, e));
     }
+    // `paperframe/Initialize`: `update_appearance`, its paper.
+    if is_under(&obj.path, PAPERFRAME) {
+        commands.queue(move |world: &mut World| refresh(world, e));
+    }
 }
 
 /// `wooden_fence/adjust_dir_layer` (facing north: `MOB_LAYER`) and the BandaStation platform's
@@ -816,41 +914,56 @@ fn glass_material(path: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// `window/update_overlays` (the cracks of a full-tile window) and `paperframe/update_appearance`
-/// (opaque only while whole), after the window's integrity changed.
+/// `window/update_overlays` (the cracks of a full-tile window), `paperframe/update_overlays`
+/// (its paper, whole or torn, under the frame: `ABOVE_OBJ_LAYER - 0.1` below the window's
+/// `ABOVE_OBJ_LAYER`) and `paperframe/update_appearance` (opaque only while whole), after the
+/// window's integrity changed or it was made (no [`Integrity`] yet: whole).
 pub fn refresh(world: &mut World, window: Entity) {
-    let (Some(obj), Some(integrity)) = (
-        world.get::<DmObj>(window).cloned(),
-        world.get::<Integrity>(window).copied(),
-    ) else {
+    let Some(obj) = world.get::<DmObj>(window).cloned() else {
         return;
     };
+    let current = world
+        .get::<Integrity>(window)
+        .map_or(obj.max_integrity, |i| i.current);
     if !is_under(&obj.path, WINDOW) || !obj.fulltile || obj.max_integrity <= 0.0 {
         return;
     }
-    if is_under(&obj.path, PAPERFRAME) {
-        set_opaque(world, window, integrity.current >= obj.max_integrity);
+    let paper = is_under(&obj.path, PAPERFRAME);
+    let whole = current >= obj.max_integrity;
+    if paper {
+        set_opaque(world, window, whole);
     }
     let Some(icons) = world.get_resource::<IconIndex>() else {
         return;
     };
-    let cracks: Vec<_> = [25, 50, 75]
+    let paper_states =
+        ["paper-whole", "paper-torn"].map(|s| icons.get(STRUCTURE_VARIATIONS_DMI, s));
+    let stale: Vec<_> = [25, 50, 75]
         .map(|n| icons.get(STRUCTURES_DMI, &format!("damage{n}")))
         .into_iter()
+        .chain(paper_states)
         .flatten()
         .collect();
-    let crack = crack_state(integrity.current / obj.max_integrity)
+    let crack = crack_state(current / obj.max_integrity)
         .and_then(|n| icons.get(STRUCTURES_DMI, &format!("damage{n}")));
+    let paper_overlay = paper
+        .then(|| paper_states[usize::from(!whole)])
+        .flatten()
+        .map(|id| Overlay {
+            below: true,
+            ..Overlay::new(id)
+        });
     let Some(appearance) = world.get::<Appearance>(window) else {
         return;
     };
     let mut overlays: Vec<Overlay> = appearance
         .overlays
         .iter()
-        .filter(|o| !cracks.contains(&o.icon_state))
+        .filter(|o| !stale.contains(&o.icon_state))
         .cloned()
         .collect();
     overlays.extend(crack.map(Overlay::new));
+    overlays.extend(paper_overlay);
     if appearance.overlays != overlays
         && let Some(mut appearance) = world.get_mut::<Appearance>(window)
     {

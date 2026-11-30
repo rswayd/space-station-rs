@@ -154,6 +154,11 @@ pub struct DmCloset {
     pub max_mob_size: u32,
     /// `door_anim_time`, deciseconds (0: no door animation).
     pub door_anim_time: f32,
+    /// `door_anim_angle` (degrees), `door_anim_squish`, `door_hinge_x` (pixels from the
+    /// sprite's center); 0: not converted, the game takes tg's defaults.
+    pub door_anim_angle: f32,
+    pub door_anim_squish: f32,
+    pub door_hinge_x: f32,
 }
 
 /// The lock of a `/obj/item/storage/lockbox` type (`req_access`, the `icon_*` states);
@@ -351,6 +356,13 @@ const CLOSET_VARS: [(&str, &str); 21] = [
 ];
 /// Closet count vars.
 const CLOSET_COUNTS: [&str; 3] = ["storage_capacity", "material_drop_amount", "max_mob_size"];
+/// Closet float vars (the door animation).
+const CLOSET_FLOATS: [&str; 4] = [
+    "door_anim_time",
+    "door_anim_angle",
+    "door_anim_squish",
+    "door_hinge_x",
+];
 /// Closet type path vars.
 const CLOSET_PATHS: [&str; 2] = ["material_drop", "cutting_tool"];
 
@@ -438,12 +450,10 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
                 out.push(ext("dm_closet", var, (n.max(0.0) as u32).to_string()));
             }
         }
-        if let Some(n) = value(CLOSET_ROOT, "door_anim_time").and_then(|v| num(Some(v))) {
-            out.push(ext(
-                "dm_closet",
-                "door_anim_time",
-                format!("{:?}", n as f32),
-            ));
+        for var in CLOSET_FLOATS {
+            if let Some(n) = value(CLOSET_ROOT, var).and_then(|v| num(Some(v))) {
+                out.push(ext("dm_closet", var, format!("{:?}", n as f32)));
+            }
         }
         for var in CLOSET_PATHS {
             if let Some(path) = value(CLOSET_ROOT, var).and_then(type_path) {
@@ -1108,7 +1118,8 @@ mod tests {
             "open_sound_volume": 35, "close_sound_volume": 50, "can_weld_shut": 1,
             "material_drop": { "path": "/obj/item/stack/sheet/iron" }, "material_drop_amount": 2,
             "cutting_tool": { "path": "/obj/item/weldingtool" }, "max_mob_size": 2,
-            "door_anim_time": 2 } },
+            "door_anim_time": 2, "door_anim_angle": 140, "door_anim_squish": 0.2,
+            "door_hinge_x": -6.5 } },
         "/obj/structure/closet/cabinet": { "parent": "/obj/structure/closet", "declared_vars": {
             "open_sound": { "resource": "sound/machines/closet/wooden_closet_open.ogg" },
             "open_sound_volume": 25 } },
@@ -1260,6 +1271,8 @@ mod tests {
             "{root}"
         );
         assert!(root.contains("door_anim_time: 2.0"), "{root}");
+        assert!(root.contains("door_anim_squish: 0.2"), "{root}");
+        assert!(root.contains("door_hinge_x: -6.5"), "{root}");
         assert_eq!(
             storage_limits(&types, "/obj/item/storage/backpack"),
             Some(DmStorage {
