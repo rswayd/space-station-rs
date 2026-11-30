@@ -1194,6 +1194,9 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // Smooth-Headed's wig, Fluoride Stare's saline (its dropper is listed with the chemistry).
     "/obj/item/clothing/head/wig/natural",
     "/obj/item/reagent_containers/cup/bottle/salglu_solution",
+    // Immunodeficiency's mask and immune boosters.
+    "/obj/item/clothing/mask/surgical",
+    "/obj/item/storage/pill_bottle/immunodeficiency",
     "/obj/item/storage/fancy/cigarettes",
     "/obj/item/storage/fancy/cigarettes/cigpack_midori",
     "/obj/item/storage/fancy/cigarettes/cigpack_uplift",

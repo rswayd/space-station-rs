@@ -1503,6 +1503,8 @@ fn life_tick(world: &mut World, mob: Entity, secs: f32, now: f64) {
         .map_or(0.0, |h| h.nutrition);
     let health = entity.get::<Health>().cloned().unwrap_or_default();
     let has_blood = entity.get::<blood::Blood>().is_some_and(|b| b.volume > 0.0);
+    let virus_resistant = diseases::virus_resistant(world, mob);
+    let immunodeficient = crate::quirks::immunodeficient(world, mob);
     let Some(mut limbs) = entity.get::<wounds::Limbs>().cloned() else {
         return;
     };
@@ -1517,6 +1519,8 @@ fn life_tick(world: &mut World, mob: Entity, secs: f32, now: f64) {
             nutrition,
             burn_damage: health.part(zone).burn,
             has_blood,
+            virus_resistant,
+            immunodeficient,
         };
         for effect in wounds::process(&mut rng, limbs.limb_mut(zone), zone, ctx) {
             effects.push((zone, effect));

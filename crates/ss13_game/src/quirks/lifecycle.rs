@@ -373,6 +373,8 @@ pub fn add_quirk(
             }
         }
         Quirk::BodyPurist => update_cybernetics(world, mob),
+        Quirk::Numb => numb_hud(world, mob, true),
+        Quirk::Erratic => erratic_add(world, mob),
         Quirk::Junkie | Quirk::Smoker | Quirk::Alcoholic => addict_add(world, mob, quirk),
         Quirk::MedicineAllergy | Quirk::FoodAllergy => allergy_add(world, mob, quirk),
         // `post_add`: the policy line.
@@ -491,6 +493,25 @@ pub fn add_quirk(
             }
             Quirk::TinMan => tin_man(world, mob),
             Quirk::Photographer => photographer(world, mob),
+            Quirk::Immunodeficiency => {
+                give_item(
+                    world,
+                    mob,
+                    SURGICAL_MASK,
+                    &[Location::Mask, Location::Backpack, Location::Hands],
+                );
+                give_item(
+                    world,
+                    mob,
+                    IMMUNE_BOOSTERS,
+                    &[
+                        Location::LeftPocket,
+                        Location::RightPocket,
+                        Location::Backpack,
+                        Location::Hands,
+                    ],
+                );
+            }
             Quirk::FluorideStare => {
                 for path in [SALINE_BOTTLE, DROPPER] {
                     give_item(
@@ -655,6 +676,8 @@ pub fn remove_quirk(world: &mut World, mob: Entity, quirk: Quirk) -> bool {
             }
         }
         Quirk::Jolly => mood::clear_event(world, mob, "jolly"),
+        Quirk::Numb => numb_hud(world, mob, false),
+        Quirk::Erratic => erratic_remove(world, mob),
         Quirk::Depression => mood::clear_event(world, mob, "depression"),
         Quirk::BadBack => mood::clear_event(world, mob, "back_pain"),
         Quirk::Mute | Quirk::Pacifist | Quirk::SoftSpoken => traumas::refresh(world, mob),

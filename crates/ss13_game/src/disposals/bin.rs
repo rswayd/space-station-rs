@@ -537,9 +537,10 @@ pub fn item_interaction(
     true
 }
 
-/// `bin/hitby` (75% that a thrown item lands inside) and `delivery_chute/Bumped` (from its
-/// front side, in it goes and it flushes). True when `hit` is a disposal machine.
-pub fn hitby(world: &mut World, item: Entity, hit: Entity) -> bool {
+/// `bin/hitby` (75% that a thrown item lands inside, always from a `TRAIT_THROWINGARM`
+/// thrower) and `delivery_chute/Bumped` (from its front side, in it goes and it flushes). True
+/// when `hit` is a disposal machine.
+pub fn hitby(world: &mut World, item: Entity, hit: Entity, thrower: Option<Entity>) -> bool {
     let Some(state) = world.get::<DisposalBin>(hit).cloned() else {
         return false;
     };
@@ -558,9 +559,10 @@ pub fn hitby(world: &mut World, item: Entity, hit: Entity) -> bool {
         return true;
     }
     let (thing, bin) = (name(world, item), name(world, hit));
-    let lands = world
-        .resource_mut::<crate::combat::CombatRng>()
-        .chance(THROW_IN_CHANCE);
+    let lands = thrower.is_some_and(|t| crate::quirks::throwing_arm(world, t))
+        || world
+            .resource_mut::<crate::combat::CombatRng>()
+            .chance(THROW_IN_CHANCE);
     let text = if lands {
         put_inside(world, item, hit);
         format!("{thing} попадает в {bin}.")

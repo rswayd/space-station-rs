@@ -1818,9 +1818,60 @@ pub fn can_see_reagents(world: &World, mob: Entity) -> bool {
             .is_some_and(|c| c.reagent_scanner)
 }
 
-/// tg `/atom/examine` for reagents (`TRANSPARENT`, `AMOUNT_VISIBLE`) and the transfer amount
-/// hint of `/obj/item/reagent_containers/examine`.
+/// tg `/atom/examine` for reagents (`TRANSPARENT`, `AMOUNT_VISIBLE`), the transfer amount
+/// hint of `/obj/item/reagent_containers/examine` and a keen nose's sniff.
 pub fn examine_lines(
+    world: &World,
+    examiner: Entity,
+    target: Entity,
+    lines: &mut Vec<(Span, String)>,
+) {
+    reagent_examine_lines(world, examiner, target, lines);
+    if crate::quirks::keen_nose(world, examiner)
+        && let Some(line) = sniff_examine(world, examiner, target)
+    {
+        lines.push(line);
+    }
+}
+
+/// `/atom/get_sniff_examine`: what a held open container smells like, by its reagents' tastes
+/// at a 10% detection threshold.
+// shortcut: nutriment smells of its own taste, not of the food it came from (the reagent keeps
+// no taste data here).
+fn sniff_examine(world: &World, sniffer: Entity, target: Entity) -> Option<(Span, String)> {
+    if !crate::throw::is_carbon(world, sniffer) || crate::quirks::anosmic(world, sniffer) {
+        return None;
+    }
+    let h = holder(world, target)?;
+    if !h.is_open_container() || h.total_volume <= 0.0 {
+        return None;
+    }
+    let held = world
+        .get::<crate::inventory::Inventory>(sniffer)
+        .is_some_and(|i| i.hands.contains(&Some(target)));
+    let head = world
+        .get::<crate::medical::wounds::Limbs>(sniffer)
+        .is_none_or(|l| !l.limb(crate::zone::BodyZone::Head).missing);
+    if !held || !head {
+        return None;
+    }
+    let src = name_of(world, target);
+    if crate::clothing::cover::mouth_covered(world, sniffer).is_some() {
+        return Some((
+            Span::Warning,
+            format!("Вы не можете уловить запах {src}, пока ваше лицо закрыто."),
+        ));
+    }
+    let chem = world.get_resource::<Chem>()?;
+    let bite: Vec<(u16, f32)> = h.reagents.iter().map(|r| (r.id, r.volume)).collect();
+    let smell = crate::food::taste_message(&chem.0, &bite, &[], 10.0);
+    Some((
+        Span::Notice,
+        format!("Вы улавливаете запах {src}. Он напоминает {smell}."),
+    ))
+}
+
+fn reagent_examine_lines(
     world: &World,
     examiner: Entity,
     target: Entity,

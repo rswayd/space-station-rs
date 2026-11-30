@@ -475,8 +475,12 @@ pub(super) const ANALGESICS: [&str; 12] = [
     "/datum/reagent/drug/maint/sludge",
 ];
 
-/// `HAS_TRAIT(mob, TRAIT_ANALGESIA)` from what is metabolizing in its blood.
+/// `HAS_TRAIT(mob, TRAIT_ANALGESIA)`: Numb, or what is metabolizing in its blood.
 pub fn analgesia(world: &World, mob: Entity) -> bool {
+    // Numb's `TRAIT_ANALGESIA`.
+    if crate::quirks::numb(world, mob) {
+        return true;
+    }
     let (Some(reagents), Some(chem)) = (
         world.get::<crate::chem::MobReagents>(mob),
         world.get_resource::<crate::chem::Chem>(),

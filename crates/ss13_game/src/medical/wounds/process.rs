@@ -23,6 +23,9 @@ pub struct TickCtx {
     pub nutrition: f32,
     pub burn_damage: f32,
     pub has_blood: bool,
+    /// `TRAIT_VIRUS_RESISTANCE` and `TRAIT_IMMUNODEFICIENCY` (burn sanitization and infection).
+    pub virus_resistant: bool,
+    pub immunodeficient: bool,
 }
 
 /// tg `handle_process` of every wound on `limb` (one `Life()` tick). Wounds that heal are
@@ -216,6 +219,19 @@ pub(super) fn process_burn(
         effects.push(TickEffect::Tox(0.25 * secs));
         return true;
     }
+    {
+        let wound = &mut limb.wounds[i];
+        if ctx.virus_resistant {
+            wound.sanitization += 0.9;
+        }
+        if ctx.immunodeficient {
+            wound.infection += 0.05;
+            wound.sanitization = (wound.sanitization - 0.15).max(0.0);
+            if wound.def().infection_rate + wound.infection_rate_bonus <= 0.15 && rng.chance(50.0) {
+                wound.infection_rate_bonus += 0.001;
+            }
+        }
+    }
     let mut dummy = Vec::new();
     let gauzed = limb.gauze.is_some();
     let bandage = limb
@@ -253,7 +269,7 @@ pub(super) fn process_burn(
             (wound.sanitization - WOUND_BURN_SANITIZATION_RATE * bandage * secs).max(0.0);
         return true;
     }
-    wound.infection += wound.def().infection_rate * secs;
+    wound.infection += (wound.def().infection_rate + wound.infection_rate_bonus) * secs;
     let infection = wound.infection;
     if infection <= WOUND_INFECTION_MODERATE {
         return true;

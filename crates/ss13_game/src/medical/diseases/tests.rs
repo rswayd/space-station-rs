@@ -5,6 +5,7 @@ fn ctx() -> StageCtx {
         secs: 2.0,
         cure_status: 0.0,
         virus_resistant: false,
+        immunodeficient: false,
         malnourished: false,
         has_required_organ: true,
         immunity_recovery: 0.0,
@@ -146,4 +147,24 @@ fn vomiting_drains_heals_tox_stuns_and_upsets() {
         0,
         0.1
     ));
+}
+
+#[test]
+fn immunodeficiency_halves_cures() {
+    let cures = |immunodeficient: bool| {
+        let mut rng = CombatRng(11);
+        let c = StageCtx {
+            cure_status: 1.0,
+            immunodeficient,
+            ..ctx()
+        };
+        (0..2000)
+            .filter(|_| {
+                let mut cold = Disease::new(Kind::Cold);
+                stage_act(&mut cold, &c, &mut rng).0 == (Outcome::Cure { resistance: true })
+            })
+            .count()
+    };
+    let (healthy, weak) = (cures(false), cures(true));
+    assert!(weak * 3 < healthy * 2, "{weak} vs {healthy}");
 }

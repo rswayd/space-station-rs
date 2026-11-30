@@ -204,6 +204,8 @@ pub struct Wound {
     pub flesh_healing: f32,
     pub infection: f32,
     pub sanitization: f32,
+    /// What `TRAIT_IMMUNODEFICIENCY` added to the type's `infection_rate`.
+    pub infection_rate_bonus: f32,
     pub strikes_to_lose_limb: u32,
     pub threshold_penalty: f32,
     /// tg `disabling` (live: splints and infection change it).
@@ -229,6 +231,7 @@ impl Wound {
             flesh_healing: 0.0,
             infection: 0.0,
             sanitization: 0.0,
+            infection_rate_bonus: 0.0,
             strikes_to_lose_limb: 3,
             threshold_penalty: def.threshold_penalty,
             disabling: def.disabling,

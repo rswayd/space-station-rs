@@ -327,3 +327,145 @@ pub fn dropped_into_eyes(world: &mut World, mob: Entity, saline: f32) {
         blinking.warn_dying = false;
     }
 }
+
+/// `HAS_TRAIT(mob, TRAIT_IMMUNODEFICIENCY)`.
+pub fn immunodeficient(world: &World, mob: Entity) -> bool {
+    has(world, mob, Quirk::Immunodeficiency)
+}
+
+/// `HAS_TRAIT(mob, TRAIT_THROWINGARM)`.
+pub fn throwing_arm(world: &World, mob: Entity) -> bool {
+    has(world, mob, Quirk::ThrowingArm)
+}
+
+/// `HAS_TRAIT(mob, TRAIT_KEEN_NOSE)`.
+pub fn keen_nose(world: &World, mob: Entity) -> bool {
+    has(world, mob, Quirk::KeenNose)
+}
+
+/// Numb's `TRAIT_ANALGESIA` and `TRAIT_NO_DAMAGE_OVERLAY`.
+pub fn numb(world: &World, mob: Entity) -> bool {
+    has(world, mob, Quirk::Numb)
+}
+
+/// `/datum/quirk/numb/add` and `remove`: the `fake_healthy` screwy HUD.
+pub(super) fn numb_hud(world: &mut World, mob: Entity, on: bool) {
+    crate::hallucination::screwy(world, mob, |hud| {
+        hud.healthy = if on {
+            hud.healthy.saturating_add(1)
+        } else {
+            hud.healthy.saturating_sub(1)
+        };
+    });
+}
+
+/// `/datum/quirk/erratic/add`: the current personalities are the base, the first swap comes in
+/// 5 to 10 minutes.
+pub(super) fn erratic_add(world: &mut World, mob: Entity) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let base = world.get::<Mood>(mob).map_or(0, |m| m.personalities);
+    let minutes = world.get_resource_or_init::<CombatRng>().range(5, 10);
+    world.entity_mut(mob).insert(ErraticState {
+        next_at: now + f64::from(minutes) * 60.0,
+        base,
+        index: 0,
+    });
+}
+
+/// `/datum/quirk/erratic/remove`: back to the base personalities.
+pub(super) fn erratic_remove(world: &mut World, mob: Entity) {
+    let Some(state) = world.entity_mut(mob).take::<ErraticState>() else {
+        return;
+    };
+    replace_personalities(world, mob, state.base);
+    announce_personality(world, mob);
+}
+
+/// `/datum/quirk/erratic/process`: every 6 to 12 minutes, while conscious, the personalities
+/// swap: odd swaps to a random set, even ones back to the base.
+pub(super) fn erratic_process(world: &mut World, mob: Entity) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Some(mut state) = world.get::<ErraticState>(mob).copied() else {
+        return;
+    };
+    // shortcut: no `TRAIT_FEARLESS` check (the trait has no source here).
+    if now < state.next_at || crate::status_effects::knocked_out(world, mob) {
+        return;
+    }
+    let minutes = world.get_resource_or_init::<CombatRng>().range(6, 12);
+    state.next_at = now + f64::from(minutes) * 60.0;
+    state.index += 1;
+    let normal = state.index % 2 == 0;
+    if normal {
+        state.index = 0;
+    }
+    world.entity_mut(mob).insert(state);
+    if normal {
+        replace_personalities(world, mob, state.base);
+        tell_mob(
+            world,
+            mob,
+            (Span::Notice, "Вы чувствуете себя... нормально."),
+        );
+    } else {
+        let max = crate::personality::MAX_PERSONALITIES as u32;
+        let bits = if world.get_resource_or_init::<CombatRng>().chance(1.0) {
+            0
+        } else {
+            random_personalities(world, max - 2, max + 1)
+        };
+        replace_personalities(world, mob, bits);
+        tell_mob(
+            world,
+            mob,
+            (Span::Notice, "Вы чувствуете себя... по-другому."),
+        );
+    }
+    announce_personality(world, mob);
+}
+
+/// `SSpersonalities.select_random_personalities(lower_end, upper_end)`: as bits.
+fn random_personalities(world: &mut World, lower: u32, upper: u32) -> u64 {
+    use crate::personality::{PERSONALITIES, Personality, is_incompatible};
+    let mut rng = world.get_resource_or_init::<CombatRng>();
+    let num = rng.range(lower, upper) as usize;
+    let mut pool: Vec<Personality> = PERSONALITIES.iter().map(|d| d.personality).collect();
+    let mut selected: Vec<Personality> = Vec::new();
+    while selected.len() < num && !pool.is_empty() {
+        let picked = pool.swap_remove(rng.range(0, pool.len() as u32 - 1) as usize);
+        if !is_incompatible(&selected, picked) {
+            selected.push(picked);
+        }
+    }
+    selected.iter().fold(0, |bits, p| bits | p.bit())
+}
+
+/// Erratic's `replace_personalities`: `clear_personalities`, then `add_personalities`.
+fn replace_personalities(world: &mut World, mob: Entity, bits: u64) {
+    crate::personality::clear_personalities(world, mob);
+    for def in crate::personality::PERSONALITIES {
+        if bits & def.personality.bit() != 0 {
+            crate::personality::apply_to_mob(world, mob, def.personality);
+        }
+    }
+}
+
+/// `announce_personality_change`.
+fn announce_personality(world: &mut World, mob: Entity) {
+    let bits = world.get::<Mood>(mob).map_or(0, |m| m.personalities);
+    let names: Vec<&str> = crate::personality::PERSONALITIES
+        .iter()
+        .filter(|d| bits & d.personality.bit() != 0)
+        .map(|d| d.name)
+        .collect();
+    let list = match names.as_slice() {
+        [] => "ничего".to_owned(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} и {last}", rest.join(", ")),
+    };
+    tell_mob(
+        world,
+        mob,
+        (Span::Green, &format!("Ваша личность сейчас: {list}.")),
+    );
+}

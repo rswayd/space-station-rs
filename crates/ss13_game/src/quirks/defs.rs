@@ -24,7 +24,7 @@ const fn q(
 
 /// Every ported quirk in tg's menu order (`cmp_quirk_asc`: positive, negative, neutral, then by
 /// name). BandaStation texts.
-pub const QUIRKS: [QuirkDef; 67] = [
+pub const QUIRKS: [QuirkDef; 72] = [
     q(
         Quirk::AlcoholTolerance,
         "/datum/quirk/alcohol_tolerance",
@@ -141,6 +141,20 @@ pub const QUIRKS: [QuirkDef; 67] = [
         None,
     ),
     q(
+        Quirk::KeenNose,
+        "/datum/quirk/keen_nose",
+        "Keen Nose",
+        "У вас исключительно чувствительное обоняние. Осмотрев любой открытый контейнер в руках, \
+         вы сможете определить его содержимое по запаху.",
+        "flask",
+        3,
+        Some((
+            Span::Notice,
+            "Вы гораздо отчетливее чувствуете все запахи вокруг.",
+        )),
+        Some((Span::Danger, "Ваше обоняние вернулось к норме.")),
+    ),
+    q(
         Quirk::LightStep,
         "/datum/quirk/light_step",
         "Light Step",
@@ -201,6 +215,17 @@ pub const QUIRKS: [QuirkDef; 67] = [
             "Вы знаете, как эффективно и быстро размечать стены.",
         )),
         Some((Span::Danger, "Вы забыли, как правильно размечать стены.")),
+    ),
+    q(
+        Quirk::ThrowingArm,
+        "/datum/quirk/throwingarm",
+        "Throwing Arm",
+        "У вас очень сильные руки! Предметы, которые вы бросаете, всегда летят дальше остальных, \
+         и вы никогда не промахиваетесь при броске.",
+        "baseball",
+        7,
+        Some((Span::Notice, "Ваши руки полны энергии!")),
+        Some((Span::Danger, "У вас немного устали руки.")),
     ),
     q(
         Quirk::Voracious,
@@ -318,6 +343,17 @@ pub const QUIRKS: [QuirkDef; 67] = [
         Some((Span::Notice, "Вы больше не испытываете депрессию.")),
     ),
     q(
+        Quirk::Erratic,
+        "/datum/quirk/erratic",
+        "Erratic",
+        "Ваше настроение колеблется подобно маятнику, вызывая частые и непредсказуемые изменения \
+         вашей личности.",
+        "masks-theater",
+        -3,
+        Some((Span::Danger, "Вы чувствуете себя неуравновешенным.")),
+        Some((Span::Notice, "Вы чувствуете себя более стабильно.")),
+    ),
+    q(
         Quirk::MedicineAllergy,
         "/datum/quirk/item_quirk/allergic",
         "Extreme Medicine Allergy",
@@ -387,6 +423,25 @@ pub const QUIRKS: [QuirkDef; 67] = [
         None,
     ),
     q(
+        Quirk::Immunodeficiency,
+        "/datum/quirk/item_quirk/immunodeficiency",
+        "Immunodeficiency",
+        "Будь то хроническое заболевание или генетическая случайность, ваше тело круглосуточно \
+         служит приютом для бактерий, вирусов и паразитов всех видов. Даже принимая назначенные \
+         препараты для повышения иммунитета, вы будете переносить инфекции хуже большинства \
+         других людей.",
+        "mask-face",
+        -10,
+        Some((
+            Span::Danger,
+            "Одна мысль о болезни вызывает у вас лихорадку.",
+        )),
+        Some((
+            Span::Notice,
+            "Ваша иммунная система чудесным образом восстанавливает свою активность.",
+        )),
+    ),
+    q(
         Quirk::Junkie,
         "/datum/quirk/item_quirk/addict/junkie",
         "Junkie",
@@ -439,6 +494,19 @@ pub const QUIRKS: [QuirkDef; 67] = [
         Some((
             Span::Notice,
             "Вы начинаете видеть вещи на далеком расстоянии как обычно.",
+        )),
+    ),
+    q(
+        Quirk::Numb,
+        "/datum/quirk/numb",
+        "Numb",
+        "Вы совершенно не чувствуете боли.",
+        "star-of-life",
+        -4,
+        Some((Span::Plain, "Вы чувствуете, как ваше тело цепенеет.")),
+        Some((
+            Span::Plain,
+            "Вы чувствуете, как оцепенение постепенно проходит.",
         )),
     ),
     q(
@@ -880,7 +948,7 @@ pub const QUIRKS: [QuirkDef; 67] = [
 
 /// `GLOB.quirk_blacklist`, the lists with at least two ported quirks: quirks of one list
 /// exclude each other.
-pub const BLACKLIST: [&[Quirk]; 11] = [
+pub const BLACKLIST: [&[Quirk]; 12] = [
     &[Quirk::ClownEnjoyer, Quirk::MimeFan],
     &[Quirk::SocialAnxiety, Quirk::Mute],
     &[Quirk::Blind, Quirk::Nearsighted],
@@ -897,6 +965,7 @@ pub const BLACKLIST: [&[Quirk]; 11] = [
     &[Quirk::AlcoholTolerance, Quirk::LightDrinker],
     &[Quirk::Mute, Quirk::SoftSpoken],
     &[Quirk::Bilingual, Quirk::Foreigner, Quirk::Csl],
+    &[Quirk::KeenNose, Quirk::Anosmia],
 ];
 
 /// tg `customization_options` of the ported quirks (`/datum/quirk_constant_data`): the

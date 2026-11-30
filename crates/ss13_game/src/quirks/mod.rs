@@ -28,7 +28,10 @@
 //! Monophobia and Narcolepsy (absolute brain traumas), Fundamentally Evil ([`is_evil`]), Gamer
 //! ([`won_game`], [`lost_game`], [`played_game`]), Photographer, Anosmia (`crate::breath`) and
 //! Thanatorenasia ([`GhostroleOnRevive`]), Heterochromatic, Fluoride Stare
-//! ([`ManualBlinking`]) and Touchy ([`touchy_blocks`]).
+//! ([`ManualBlinking`]), Touchy ([`touchy_blocks`]), Immunodeficiency (`crate::medical::diseases`,
+//! burn wound infection, alien embryos), Numb (analgesia, no damage overlay, a healthy HUD),
+//! Erratic ([`ErraticState`]), Throwing Arm (`crate::throw`, disposal bins), Keen Nose
+//! (`crate::chem` examine) and Voracious's eating (`crate::food`).
 // shortcut: the other tg quirks wait for their mechanics (phobias, hallucinations, wheelchairs...); no medical record lines, no
 // Bilingual or Paraplegic options, no hardcore quirks, no mail goodies, no quirk transfer between
 // bodies; the point settings are tg's config defaults, not read from `config/game_options.txt`.
@@ -80,8 +83,8 @@ pub use lifecycle::{
 };
 use traits::*;
 pub use traits::{
-    ManualBlinking, anosmic, dropped_into_eyes, is_evil, lost_game, on_dnr, played_game,
-    touchy_blocks, won_game,
+    ManualBlinking, anosmic, dropped_into_eyes, immunodeficient, is_evil, keen_nose, lost_game,
+    numb, on_dnr, played_game, throwing_arm, touchy_blocks, won_game,
 };
 
 /// `default_quirk_points` (config default).
@@ -148,6 +151,9 @@ const BLINK_DAMAGE_PER_SECOND: f32 = 0.5;
 const MIN_SALINE: f32 = 1.0;
 const SALINE_BOTTLE: &str = "/obj/item/reagent_containers/cup/bottle/salglu_solution";
 const DROPPER: &str = "/obj/item/reagent_containers/dropper";
+/// Immunodeficiency's mask and spaceacillin bottle.
+const SURGICAL_MASK: &str = "/obj/item/clothing/mask/surgical";
+const IMMUNE_BOOSTERS: &str = "/obj/item/storage/pill_bottle/immunodeficiency";
 /// `gamer_moment`'s words.
 const GAMER_CURSES: [&str; 6] = ["ДЕРЬМО", "СУКА", "БЛЯТЬ", "ГАНДОН", "ХУЕСОС", "УБЛЮДОК"];
 /// `MEAT`, `PINEAPPLE` (`crate::food` foodtype bits).
@@ -423,6 +429,8 @@ pub fn item_paths() -> Vec<String> {
         NATURAL_WIG,
         SALINE_BOTTLE,
         DROPPER,
+        SURGICAL_MASK,
+        IMMUNE_BOOSTERS,
     ]
     .iter()
     .map(|p| (*p).to_owned())
@@ -526,6 +534,26 @@ pub enum Quirk {
     FluorideStare,
     /// Examines only what it can touch ([`touchy_blocks`]).
     Touchy,
+    /// `TRAIT_IMMUNODEFICIENCY` ([`immunodeficient`]).
+    Immunodeficiency,
+    /// `TRAIT_ANALGESIA` (`crate::medical::surgery::analgesia`), `TRAIT_NO_DAMAGE_OVERLAY`
+    /// (`crate::vision`) and a `fake_healthy` health HUD.
+    Numb,
+    /// Personalities swapped every 6 to 12 minutes ([`ErraticState`]).
+    Erratic,
+    /// `TRAIT_THROWINGARM`: +2 throw range, a sure throw into a disposal bin.
+    ThrowingArm,
+    /// `TRAIT_KEEN_NOSE`: sniffs a held open container on examine (`crate::chem`).
+    KeenNose,
+}
+
+/// Erratic's `randomize_cooldown` end (game seconds), `base_personalities` (bits of
+/// [`Mood::personalities`]) and `random_index`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ErraticState {
+    pub next_at: f64,
+    pub base: u64,
+    pub index: u32,
 }
 
 /// The static part of a quirk (tg vars).
@@ -860,6 +888,7 @@ fn process(world: &mut World, mob: Entity, quirk: Quirk, secs: f32) {
         }
         Quirk::Junkie | Quirk::Smoker | Quirk::Alcoholic => addict_process(world, mob, quirk),
         Quirk::Pyromania => pyromania(world, mob),
+        Quirk::Erratic => erratic_process(world, mob),
         _ => {}
     }
 }
