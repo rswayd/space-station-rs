@@ -27,6 +27,11 @@ pub const AQUARIUM_SOURCE: &str = "/datum/fish_source/aquarium";
 /// `/datum/fish_source/portal` and `/portal/syndicate` (the fish-porter's settings).
 pub const PORTAL_SOURCE: &str = "/datum/fish_source/portal";
 pub const SYNDICATE_PORTAL_SOURCE: &str = "/datum/fish_source/portal/syndicate";
+pub const BEACH_PORTAL_SOURCE: &str = "/datum/fish_source/portal/beach";
+pub const CHASM_PORTAL_SOURCE: &str = "/datum/fish_source/portal/chasm";
+pub const OCEAN_PORTAL_SOURCE: &str = "/datum/fish_source/portal/ocean";
+pub const HYPERSPACE_PORTAL_SOURCE: &str = "/datum/fish_source/portal/hyperspace";
+pub const RANDOM_PORTAL_SOURCE: &str = "/datum/fish_source/portal/random";
 /// `/datum/fish_source` `duds`.
 const DEFAULT_DUDS: &[&str] = &["it was nothing", "the hook is empty"];
 /// `FISHING_DEFAULT_DIFFICULTY`, `FISHING_EASY_DIFFICULTY`.
@@ -385,6 +390,96 @@ pub const FISH_SOURCES: &[FishSourceDef] = &[
         ],
         background: "background_lavaland",
     },
+    // shortcut: no `/obj/effect/spawner/message_in_a_bottle` rows (bottles are persistence),
+    // at the persistence pass.
+    FishSourceDef {
+        path: BEACH_PORTAL_SOURCE,
+        fishing_difficulty: DEFAULT_DIFFICULTY,
+        duds: DEFAULT_DUDS,
+        table: &[
+            (DUD, 7),
+            ("/obj/item/fish/clownfish", 10),
+            ("/obj/item/fish/pufferfish", 10),
+            ("/obj/item/fish/cardinal", 10),
+            ("/obj/item/fish/greenchromis", 10),
+            ("/obj/item/fish/squid", 8),
+            ("/obj/item/fish/plaice", 8),
+            ("/obj/item/survivalcapsule/fishing", 1),
+        ],
+        counts: &[("/obj/item/survivalcapsule/fishing", 1, DEFAULT_REGEN_SECS)],
+        background: "background_default",
+    },
+    FishSourceDef {
+        path: CHASM_PORTAL_SOURCE,
+        fishing_difficulty: DEFAULT_DIFFICULTY + 20.0,
+        duds: DEFAULT_DUDS,
+        table: &[
+            (DUD, 5),
+            ("/obj/item/fish/chasm_crab", 10),
+            ("/obj/item/fish/boned", 5),
+            ("/obj/item/stack/sheet/bone", 5),
+        ],
+        counts: &[],
+        background: "background_chasm",
+    },
+    FishSourceDef {
+        path: OCEAN_PORTAL_SOURCE,
+        fishing_difficulty: DEFAULT_DIFFICULTY + 20.0,
+        duds: DEFAULT_DUDS,
+        table: &[
+            (DUD, 3),
+            ("/obj/item/fish/lanternfish", 5),
+            ("/obj/item/fish/firefish", 5),
+            ("/obj/item/fish/gunner_jellyfish", 5),
+            ("/obj/item/fish/moonfish/dwarf", 4),
+            ("/obj/item/fish/needlefish", 5),
+            ("/obj/item/fish/armorfish", 5),
+            ("/obj/item/fish/zipzap", 5),
+            ("/obj/item/fish/stingray", 4),
+            ("/obj/item/fish/monkfish", 4),
+            ("/obj/item/fish/swordfish", 3),
+            ("/obj/item/fish/moonfish", 1),
+        ],
+        counts: &[("/obj/item/fish/swordfish", 2, 300.0)],
+        background: "background_default",
+    },
+    FishSourceDef {
+        path: HYPERSPACE_PORTAL_SOURCE,
+        fishing_difficulty: DEFAULT_DIFFICULTY + 20.0,
+        duds: DEFAULT_DUDS,
+        table: &[
+            (DUD, 5),
+            ("/obj/item/fish/starfish", 6),
+            ("/obj/item/fish/baby_carp", 6),
+            ("/obj/item/stack/ore/bluespace_crystal", 2),
+            ("/mob/living/basic/carp", 2),
+        ],
+        counts: &[(
+            "/obj/item/stack/ore/bluespace_crystal",
+            10,
+            DEFAULT_REGEN_SECS,
+        )],
+        background: "background_space",
+    },
+];
+
+/// The fish-porter's research settings: `/datum/experiment/scanning/fish` subtypes and their
+/// `fish_source_reward`.
+pub const PORTAL_EXPERIMENT_REWARDS: [(&str, &str); 5] = [
+    ("/datum/experiment/scanning/fish", BEACH_PORTAL_SOURCE),
+    (
+        "/datum/experiment/scanning/fish/second",
+        OCEAN_PORTAL_SOURCE,
+    ),
+    ("/datum/experiment/scanning/fish/third", CHASM_PORTAL_SOURCE),
+    (
+        "/datum/experiment/scanning/fish/holographic",
+        RANDOM_PORTAL_SOURCE,
+    ),
+    (
+        "/datum/experiment/scanning/fish/fourth",
+        HYPERSPACE_PORTAL_SOURCE,
+    ),
 ];
 
 pub fn fish_source(path: &str) -> Option<&'static FishSourceDef> {

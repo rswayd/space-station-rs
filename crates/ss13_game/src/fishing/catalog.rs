@@ -564,6 +564,10 @@ fn source_description(path: &str) -> Option<&'static str> {
         AQUARIUM_SOURCE => "Aquariums",
         "/datum/fish_source/portal" => "Aquarium dimension (Fishing portal generator)",
         "/datum/fish_source/portal/syndicate" => "Syndicate dimension (Fishing portal generator)",
+        "/datum/fish_source/portal/beach" => "Beach dimension (Fishing portal generator)",
+        "/datum/fish_source/portal/chasm" => "Chasm dimension (Fishing portal generator)",
+        "/datum/fish_source/portal/ocean" => "Ocean dimension (Fishing portal generator)",
+        "/datum/fish_source/portal/hyperspace" => "Hyperspace dimension (Fishing portal generator)",
         _ => return None,
     })
 }
