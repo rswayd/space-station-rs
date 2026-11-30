@@ -906,6 +906,10 @@ pub fn can_weather_act_mob(world: &World, weather: &Weather, mob: Entity, pos: T
         WeatherKind::FloorIsLava => floor_is_lava_reaches(world, mob, pos),
         WeatherKind::AshStorm | WeatherKind::Emberfall => !ash_storm_immune(world, mob),
         WeatherKind::RainStorm | WeatherKind::WizardRain => world.get::<RainImmune>(mob).is_none(),
+        // `TRAIT_SNOWSTORM_IMMUNE` of a cyborg's lavaproof chassis.
+        WeatherKind::SnowStorm => world
+            .get::<crate::silicon::borg_upgrades::Lavaproof>(mob)
+            .is_none(),
         _ => true,
     }
 }

@@ -177,6 +177,7 @@ pub struct CyborgPlugin;
 impl Plugin for CyborgPlugin {
     fn build(&self, app: &mut App) {
         super::auto_wash::build(app);
+        super::borg_upgrades::build(app);
         // Click chain hooks (`crate::click_handlers`).
         use crate::click_handlers::{AddClickHandler, ClickPhase};
         // tg `attack_robot`: a cyborg's empty hand picks nothing up.
@@ -711,7 +712,7 @@ fn finish_pick(
 }
 
 /// The tool sounds of `do_transform_delay`.
-const TRANSFORM_SOUNDS: [&str; 5] = [
+pub(crate) const TRANSFORM_SOUNDS: [&str; 5] = [
     "sound/items/tools/drill_use.ogg",
     "sound/items/tools/jaws_cut.ogg",
     "sound/items/tools/jaws_pry.ogg",
@@ -926,6 +927,14 @@ pub fn reset_model(world: &mut World, borg: Entity) -> bool {
             crate::storage::take_out(world, inner, pos);
         }
     }
+    // `remove_from_upgrades` of the boards about to drop, while the model still exists.
+    let boards = world
+        .get::<super::chassis::Chassis>(borg)
+        .map(|c| c.upgrades.clone())
+        .unwrap_or_default();
+    for &board in &boards {
+        super::borg_upgrades::deactivate(world, borg, board);
+    }
     let old_name = designation(world, borg);
     remove_model_item(world, borg);
     set_designation(world, borg, &old_name, "Default");
@@ -955,6 +964,7 @@ pub fn reset_model(world: &mut World, borg: Entity) -> bool {
         cyborg.model = None;
         cyborg.model_item = None;
     }
+    super::borg_upgrades::revert_shell(world, borg);
     let choices = model_choices(world);
     world.entity_mut(borg).insert(ListInput(choices));
     crate::modpc::silicon::logevent(world, borg, "Chassis model has been reset.");

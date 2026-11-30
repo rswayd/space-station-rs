@@ -134,6 +134,9 @@ pub fn burning_lava_at(world: &World, pos: TilePos) -> bool {
 /// `TRAIT_LAVA_IMMUNE` of a mob.
 pub fn lava_immune(world: &World, mob: Entity) -> bool {
     crate::species::has_trait(world, mob, crate::species::Trait::LavaImmune)
+        || world
+            .get::<crate::silicon::borg_upgrades::Lavaproof>(mob)
+            .is_some()
         || world.get::<crate::mobs::BasicMob>(mob).is_some_and(|m| {
             LAVA_IMMUNE_MOBS
                 .iter()

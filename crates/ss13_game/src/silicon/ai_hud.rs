@@ -282,6 +282,11 @@ fn trigger(world: &mut World, mut acts: Local<MessageCursor<UiActed<ActionButton
                     .is_some_and(|b| b.0.iter().any(|(b, _)| b.id == id))
             {
                 super::auto_wash::trigger(world, actor);
+            } else if world
+                .get::<crate::actions::ActionButtons>(actor)
+                .is_some_and(|b| b.0.iter().any(|(b, _)| b.id == id))
+            {
+                super::borg_upgrades::trigger(world, client, actor, &id);
             }
             continue;
         }

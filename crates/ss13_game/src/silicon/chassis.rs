@@ -291,6 +291,9 @@ pub fn item_interaction(world: &mut World, actor: Actor, item: Entity, borg: Ent
         super::borg_upgrades::try_install(world, actor, item, borg);
         return true;
     }
+    if !combat && super::borg_upgrades::item_interaction(world, actor, item, borg) {
+        return true;
+    }
     if crate::emag::is_emag(world, item) {
         return crate::emag::interact_with_atom(world, actor, borg);
     }
