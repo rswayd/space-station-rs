@@ -44,6 +44,7 @@ pub const LOOT_CRATE: &str = "/obj/structure/closet/crate/secure/loot";
 pub const CARDBOARD: &str = "/obj/structure/closet/cardboard";
 pub const METAL_BOX: &str = "/obj/structure/closet/cardboard/metal";
 pub const BODY_BAG: &str = "/obj/structure/closet/body_bag";
+const PERSONAL: &str = "/obj/structure/closet/secure_closet/personal";
 const BLUESPACE_BAG: &str = "/obj/structure/closet/body_bag/bluespace";
 const ENVIRONMENTAL_BAG: &str = "/obj/structure/closet/body_bag/environmental";
 /// Large crates' `material_drop` and `material_drop_amount`.
@@ -114,6 +115,10 @@ pub fn attach(world: &mut World, closet: Entity) {
         };
         state.kind = kind;
         state.mob_capacity = mob_capacity(&path);
+        // `secure_closet/personal/Initialize`: `access_choices = list("Personal")`.
+        if is_under(&path, PERSONAL) {
+            state.access_choices = &super::tools::PERSONAL_CHOICES;
+        }
         // `body_bag/after_close`: `set_density(FALSE)`.
         state.dense_when_closed = kind != ClosetKind::BodyBag;
     }

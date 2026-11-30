@@ -348,6 +348,9 @@ pub enum Job {
     RemovePin(Entity),
     /// Breaking out of a locked or welded closet ([`crate::closets`]).
     ClosetBreakout,
+    /// Welding, cutting apart, electronics and card readers of a closet
+    /// ([`crate::closets::tools`]).
+    Closet(crate::closets::tools::ClosetJob),
     /// Drawing the rebar crossbow's string ([`crate::guns`]).
     DrawCrossbow,
     /// Cranking an energy gun ([`crate::gun_crank`]); `moving`: `IGNORE_USER_LOC_CHANGE`.
@@ -1826,6 +1829,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
         Job::DrawCrossbow => crate::guns::complete_draw(world, action),
         Job::Crank { .. } => crate::gun_crank::complete(world, mob, action),
         Job::ClosetBreakout => crate::closets::complete_breakout(world, mob, action),
+        &Job::Closet(job) => crate::closets::tools::complete(world, mob, action, job),
         &Job::RemovePin(gun) => crate::gun_pins::complete_removal(world, mob, gun),
         &Job::Safe(job) => crate::safes::complete(world, action, job),
         &Job::SecureSafe(job) => crate::secure_safes::complete(world, action, job),

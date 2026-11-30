@@ -26,10 +26,22 @@
 //!   Dragging an item or a mob from the floor onto an open closet (`mouse_drop_receive`, from
 //!   `crate::drag`) puts the item on its tile, or stuffs the mob in after a 4 s `do_after`
 //!   (paralyzed 4 s, the closet closes).
+//!   A step inside a locked closet only tells that the door won't budge (every 5 s); inside a
+//!   welded one it starts the breakout (`container_resist`: 2 minutes, the closet shakes,
+//!   [`visuals`]). A shove into an open closet's tile closes it over the victim, a shove against
+//!   a closed unlocked one opens it and knocks the victim down ([`locker_living`]). Mobs are not
+//!   taken when buckled, anchored or bigger than `max_mob_size`; tiny mobs go as items.
+//!   An anchored mob, or a dense one on a crate, keeps it from opening ("something large on
+//!   top").
+//! - Held items ([`tools`]): welding, cutting apart, bolting down, airlock electronics and card
+//!   readers in and out, the card reader's access choice. Closets take damage
+//!   (`crate::obj_damage`): breaking busts them open ([`bust_open`]), destruction drops their
+//!   contents, `material_drop`, electronics and card reader ([`deconstruct`]).
 //! - The look is tg `update_icon`: closets keep their `icon_state` and draw the door
 //!   (`<state>_open` / `<icon_door or state>_door`), `welded` and `locked`/`unlocked` as
 //!   overlays; crates switch to `<base>open` and draw their lock lights; the layer drops to
-//!   `BELOW_OBJ_LAYER` while open.
+//!   `BELOW_OBJ_LAYER` while open. The door swings ([`visuals::animate_door`]) and the mobs
+//!   inside see the closet from within ([`visuals::see_inside`]).
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -41,12 +53,14 @@ use ss13_world::{Density, MapInit, Mapped, Mover, SpatialIndex, WorldSystems};
 
 use crate::click::{ClickResolved, ResolveClicks};
 use crate::click_handlers::{AddClickHandler, ClickPhase};
-use crate::inventory::{CarriedBy, IdCard, Inventory, check_access};
+use crate::inventory::{IdCard, Inventory, check_access};
 use crate::storage::{Stored, StoredIn, put_inside, spawn_contents, take_out};
 
 pub mod air;
 pub mod kinds;
 pub mod picklock;
+pub mod tools;
+pub mod visuals;
 
 pub use kinds::ClosetKind;
 
@@ -57,6 +71,12 @@ const MANIFEST_RIP_SOUND: &str = "sound/items/poster/poster_ripped.ogg";
 
 /// `BELOW_OBJ_LAYER` (`code/__DEFINES/layers.dm`).
 const BELOW_OBJ_LAYER: f32 = 2.9;
+/// `NO_DEBRIS_AFTER_DECONSTRUCTION` (`obj_flags`).
+const NO_DEBRIS_AFTER_DECONSTRUCTION: u32 = 1 << 13;
+/// `MOB_SIZE_TINY`: treated as an item by closets.
+const MOB_SIZE_TINY: u8 = 0;
+/// `relaymove`'s `message_cooldown = world.time + 50`.
+const BUDGE_COOLDOWN_SECS: f64 = 5.0;
 
 /// Live closet state, built once from [`DmCloset`].
 #[derive(Component, Debug, Clone)]
@@ -77,8 +97,28 @@ pub struct Closet {
     pub card_reader: bool,
     /// `access_locked`: a multitool locked the access panel (no new registration).
     pub access_locked: bool,
-    /// `id_card`: the registered card, and the closet's name from before.
-    owner: Option<(Entity, DmName)>,
+    /// `id_card`: the registered card.
+    owner: Option<Entity>,
+    /// `initial(name)`, `initial(desc)`: kept when a card reader first renames the closet.
+    initial_name: Option<DmName>,
+    /// `access_choices` of the card reader ([`kinds::attach`] sets them by type).
+    pub access_choices: &'static [&'static str],
+    pub can_weld_shut: bool,
+    pub anchorable: bool,
+    pub can_install_electronics: bool,
+    /// `material_drop` × `material_drop_amount` when taken apart.
+    pub material_drop: String,
+    pub material_drop_amount: u32,
+    /// `cutting_tool`: the item type that cuts it apart (empty: none).
+    pub cutting_tool: String,
+    /// `max_mob_size`.
+    pub max_mob_size: u8,
+    /// `door_anim_time`, deciseconds.
+    pub door_anim_time: f32,
+    /// `is_animating_door`: the door overlays wait for the end of [`visuals::animate_door`].
+    pub animating_door: bool,
+    /// `message_cooldown` of "the door won't budge", seconds of game time.
+    message_cooldown: f64,
     dense_when_open: bool,
     wall_mounted: bool,
     /// Crates: no closing over a standing mob.
@@ -113,6 +153,28 @@ impl Closet {
             card_reader: dm.card_reader_installed,
             access_locked: false,
             owner: None,
+            initial_name: None,
+            access_choices: if dm.access_choices {
+                &tools::ACCESS_CHOICES
+            } else {
+                &[]
+            },
+            can_weld_shut: dm.can_weld_shut,
+            anchorable: dm.anchorable,
+            can_install_electronics: dm.can_install_electronics,
+            material_drop: dm.material_drop.clone(),
+            material_drop_amount: dm.material_drop_amount,
+            cutting_tool: dm.cutting_tool.clone(),
+            // 0: not converted; DM's default is `MOB_SIZE_HUMAN` and no closet takes only
+            // tiny mobs.
+            max_mob_size: if dm.max_mob_size == 0 {
+                crate::mobs::pets::MOB_SIZE_HUMAN
+            } else {
+                dm.max_mob_size.min(u32::from(u8::MAX)) as u8
+            },
+            door_anim_time: dm.door_anim_time,
+            animating_door: false,
+            message_cooldown: 0.0,
             dense_when_open: dm.dense_when_open,
             wall_mounted: dm.wall_mounted,
             horizontal: dm.horizontal,
@@ -129,16 +191,17 @@ impl Closet {
         }
     }
 
-    /// tg `can_open` without the mob checks: welded or locked closets stay shut.
-    // shortcut: no "something large on top" check (anchored or dense mobs on a horizontal
-    // closet) and no strong-pull check; add with buckling and pulling.
+    /// tg `can_open` without the mob checks (see [`large_on_top`]): welded or locked closets
+    /// stay shut.
+    // shortcut: no strong-pull check (`TRAIT_STRONGPULL`), no `MOBILITY_USE` check of the user;
+    // add with strong pulling.
     pub fn can_open(&self) -> bool {
         !self.opened && !self.welded && !self.locked
     }
 
     /// The card the closet is registered to (tg `id_card`).
     pub fn owner(&self) -> Option<Entity> {
-        self.owner.as_ref().map(|(card, _)| *card)
+        self.owner
     }
 
     /// tg `togglelock` access check: a broken lock does not toggle, only unlocking needs
@@ -165,6 +228,7 @@ impl Closet {
             OBJ_LAYER
         });
         let mut overlays = Vec::new();
+        let door = !self.animating_door;
         if s.is_crate {
             overlays.push(s.manifest.filter(|_| self.manifest.is_some()));
             if !self.opened {
@@ -180,7 +244,9 @@ impl Closet {
             }
             overlays.push(s.welded.filter(|_| self.welded));
         } else {
-            overlays.push(if self.opened {
+            overlays.push(if !door {
+                None
+            } else if self.opened {
                 s.door_open
             } else {
                 s.door_closed
@@ -203,11 +269,16 @@ impl Closet {
 }
 
 /// Icon states of each look, resolved once per closet from its icon.
-// shortcut: no emissive lock lights (no emissive plane yet), no `broken` sparks (no damage),
-// no crate lids (`lid_icon_state`), no door animation (`animate_door`).
+// shortcut: no emissive lock lights (no emissive plane yet), no crate lids (`lid_icon_state`).
 #[derive(Debug, Clone, Default)]
 struct ClosetSprites {
     is_crate: bool,
+    /// `base_icon_state || initial(icon_state)`: the closet seen from inside.
+    base: Option<IconStateId>,
+    /// `animate_door`'s door (`[icon_door || icon_state]_door`) and its back
+    /// (`[icon_state]_back`).
+    door_front: Option<IconStateId>,
+    door_back: Option<IconStateId>,
     closed: Option<IconStateId>,
     open: Option<IconStateId>,
     door_open: Option<IconStateId>,
@@ -236,6 +307,7 @@ impl ClosetSprites {
         if dm.is_crate {
             return Self {
                 is_crate: true,
+                base: get(base),
                 closed: get(base),
                 open: get(&format!("{base}open")),
                 welded: get(&dm.icon_welded),
@@ -252,8 +324,16 @@ impl ClosetSprites {
             dm.icon_door.as_str()
         };
         let overlay = |on: bool, state: String| if on { get(&state) } else { None };
+        let front = if dm.icon_door.is_empty() {
+            atom.icon_state.as_str()
+        } else {
+            dm.icon_door.as_str()
+        };
         Self {
             is_crate: false,
+            base: get(base),
+            door_front: get(&format!("{front}_door")),
+            door_back: get(&format!("{}_back", atom.icon_state)),
             closed: None,
             open: None,
             door_open: overlay(
@@ -339,17 +419,22 @@ impl Plugin for ClosetServerPlugin {
                     hide_closeted.after(crate::inventory::inventory_intents),
                     kinds::attach_new.before(ResolveClicks),
                     air::process_closet_air,
+                    visuals::shake_resisting,
+                    visuals::end_door_animations
+                        .run_if(any_with_component::<visuals::DoorAnimating>),
                 ),
             )
             .add_systems(
                 Update,
-                kinds::code_answers
+                (kinds::code_answers, tools::access_answers)
                     .after(ss13_tgui::prompt::PromptSystems::Answer)
                     .in_set(ss13_tgui::server::UiSystems::Handle),
             )
             .add_observer(release_on_despawn);
         // Large crates: items and crowbars; abandoned crates: multitools.
         app.add_click_handler(ClickPhase::HeldOnTarget, 4460, kinds::held_on_target);
+        // Tools, parts, IDs and items on closets (`tool_act`, `item_interaction`).
+        app.add_click_handler(ClickPhase::HeldOnTarget, 4469, tools::item_interaction);
         // A folded body bag unfolds.
         app.add_click_handler(ClickPhase::AttackSelf, 3194, |w, c| {
             kinds::bodybag_attack_self(w, c.mob, c.target)
@@ -471,6 +556,19 @@ pub(crate) fn open_with(world: &mut World, closet: Entity, special_effects: bool
     if !dense_when_open {
         world.entity_mut(closet).remove::<Density>();
     }
+    visuals::stop_seeing_inside(world, closet);
+    let had_mob = dump_contents(world, closet, pos, initialized);
+    if special_effects {
+        visuals::animate_door(world, closet, false);
+    }
+    refresh_look(world, closet);
+    kinds::cardboard_opened(world, closet, had_mob);
+    true
+}
+
+/// tg `dump_contents`: `PopulateContents()` the first time, then everything inside onto `pos`.
+/// True when a mob came out.
+fn dump_contents(world: &mut World, closet: Entity, pos: TilePos, initialized: bool) -> bool {
     if !initialized
         && !crate::mining::necropolis::populate(world, closet)
         && let Some(contents) = world.get::<DmContents>(closet).cloned()
@@ -484,19 +582,87 @@ pub(crate) fn open_with(world: &mut World, closet: Entity, special_effects: bool
     for item in contents {
         take_out(world, item, pos);
     }
-    let mut inside = world.query::<(Entity, &InCloset)>();
-    let mobs: Vec<Entity> = inside
-        .iter(world)
-        .filter(|(_, c)| c.closet == closet)
-        .map(|(e, _)| e)
-        .collect();
+    let mobs = mobs_inside(world, closet);
     let had_mob = !mobs.is_empty();
     for mob in mobs {
         let_out(world, mob);
     }
-    refresh_look(world, closet);
-    kinds::cardboard_opened(world, closet, had_mob);
+    had_mob
+}
+
+/// The living mobs inside `closet`.
+pub(crate) fn mobs_inside(world: &mut World, closet: Entity) -> Vec<Entity> {
+    world
+        .query::<(Entity, &InCloset)>()
+        .iter(world)
+        .filter(|(_, c)| c.closet == closet)
+        .map(|(e, _)| e)
+        .collect()
+}
+
+/// `handle_deconstruct` (from `crate::obj_damage::deconstruct`): the contents out, then
+/// `material_drop`, airlock electronics with its access when secure, a card reader when
+/// installed. False when `target` is no closet.
+pub fn deconstruct(world: &mut World, target: Entity, pos: TilePos) -> bool {
+    let Some(state) = world.get::<Closet>(target).cloned() else {
+        return false;
+    };
+    {
+        let mut live = world.get_mut::<Closet>(target).expect("checked above");
+        live.contents_initialized = true;
+    }
+    visuals::stop_seeing_inside(world, target);
+    dump_contents(world, target, pos, state.contents_initialized);
+    let no_debris = world
+        .get::<ss13_mapload::DmObj>(target)
+        .is_some_and(|o| o.obj_flags & NO_DEBRIS_AFTER_DECONSTRUCTION != 0);
+    if no_debris {
+        return true;
+    }
+    if !state.material_drop.is_empty() && state.material_drop_amount > 0 {
+        crate::construction::spawn_stack(
+            world,
+            &state.material_drop,
+            pos,
+            state.material_drop_amount,
+        );
+    }
+    if state.secure {
+        tools::drop_electronics(world, &state, pos);
+    }
+    if state.card_reader {
+        crate::construction::spawn_obj(world, tools::CARD_READER, pos);
+    }
     true
+}
+
+/// `/obj/structure/closet` and its subtypes take damage (`crate::obj_damage`).
+pub fn breakable(path: &str) -> bool {
+    ss13_mapload::fidelity::is_under(path, ss13_mapload::contents::CLOSET_ROOT)
+}
+
+/// `closet/atom_break`: an unbroken closet busts open. False when `target` is no closet.
+pub fn atom_break(world: &mut World, target: Entity) -> bool {
+    let Some(broken) = world.get::<Closet>(target).map(|c| c.broken) else {
+        return false;
+    };
+    if !broken {
+        bust_open(world, target);
+    }
+    true
+}
+
+/// tg `bust_open`: unwelded, unlocked, `broken` (only secure closets show it), opened without
+/// effects.
+pub fn bust_open(world: &mut World, closet: Entity) {
+    let Some(mut state) = world.get_mut::<Closet>(closet) else {
+        return;
+    };
+    state.welded = false;
+    state.locked = false;
+    state.broken = true;
+    open_with(world, closet, false);
+    refresh_look(world, closet);
 }
 
 /// Out of its closet: back to its look (tg `dump_contents` moves it onto the closet's turf, where
@@ -531,9 +697,39 @@ fn release_on_despawn(
 /// a crate takes only lying mobs.
 fn insertable(world: &World, closet: &Closet, mob: Entity) -> bool {
     let entity = world.entity(mob);
-    entity.contains::<crate::health::Health>()
-        && !entity.contains::<InCloset>()
-        && !(closet.horizontal && entity.contains::<Density>())
+    if !entity.contains::<crate::health::Health>()
+        || entity.contains::<InCloset>()
+        || entity.contains::<crate::medical::surgery::Buckled>()
+        || crate::obj_damage::anchored(world, mob)
+    {
+        return false;
+    }
+    // Tiny mobs are treated as items.
+    let size = crate::mobs::pets::mob_size(world, mob);
+    size <= MOB_SIZE_TINY
+        || (!(closet.horizontal && entity.contains::<Density>()) && size <= closet.max_mob_size)
+}
+
+/// tg `can_open`'s mob check: an anchored living mob on the tile, or a dense one bigger than
+/// tiny on a horizontal closet, keeps it shut ("something large on top").
+fn large_on_top(world: &World, closet: Entity) -> bool {
+    let (Some(state), Some(&pos)) = (world.get::<Closet>(closet), world.get::<TilePos>(closet))
+    else {
+        return false;
+    };
+    world
+        .resource::<SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .filter(|&&e| {
+            world.get::<crate::health::Health>(e).is_some() && world.get::<InCloset>(e).is_none()
+        })
+        .any(|&e| {
+            crate::obj_damage::anchored(world, e)
+                || (state.horizontal
+                    && crate::mobs::pets::mob_size(world, e) > MOB_SIZE_TINY
+                    && world.get::<Density>(e).is_some())
+        })
 }
 
 /// Every closet's mobs stay invisible and unclickable, also after their look is rebuilt.
@@ -563,9 +759,35 @@ fn relay_moves(world: &mut World, mut moves: Local<MessageCursor<ClosetRelayMove
         if world.get::<crate::health::Stat>(mob) != Some(&crate::health::Stat::Conscious) {
             continue;
         }
-        if let Some(c) = world.get::<InCloset>(mob).copied()
-            && !kinds::cardboard_step(world, mob, c.closet, dir)
-        {
+        let Some(c) = world.get::<InCloset>(mob).copied() else {
+            continue;
+        };
+        if kinds::cardboard_step(world, mob, c.closet, dir) {
+            continue;
+        }
+        let Some(state) = world.get::<Closet>(c.closet) else {
+            continue;
+        };
+        if state.locked {
+            let now = world.resource::<Time>().elapsed_secs_f64();
+            if state.message_cooldown <= now {
+                world
+                    .get_mut::<Closet>(c.closet)
+                    .expect("checked above")
+                    .message_cooldown = now + BUDGE_COOLDOWN_SECS;
+                let what = crate::security::name_of(world, c.closet);
+                tell_mob(
+                    world,
+                    Some(mob),
+                    Span::Warning,
+                    format!("Дверца {what} не поддаётся!"),
+                );
+            }
+            continue;
+        }
+        if let Some(client) = world.get::<crate::server::PlayerMob>(mob).map(|p| p.client) {
+            container_resist(world, client, mob);
+        } else {
             open_if_allowed(world, c.closet, Some(mob));
         }
     }
@@ -627,16 +849,11 @@ pub fn complete_breakout(world: &mut World, mob: Entity, action: &crate::tools::
     if world.get::<InCloset>(mob).map(|c| c.closet) != Some(closet) {
         return;
     }
-    let Some(mut state) = world.get_mut::<Closet>(closet) else {
+    let Some(state) = world.get::<Closet>(closet) else {
         return;
     };
     if state.opened || !(state.locked || state.welded) {
         return;
-    }
-    state.welded = false;
-    state.locked = false;
-    if state.secure {
-        state.broken = true;
     }
     let (who, what) = (
         crate::security::name_of(world, mob),
@@ -649,7 +866,20 @@ pub fn complete_breakout(world: &mut World, mob: Entity, action: &crate::tools::
         &format!("{who} вырывается из {what}!"),
         Span::Danger,
     );
-    open(world, closet);
+    bust_open(world, closet);
+}
+
+/// The breakout `do_after` interrupted: "you fail" while still inside.
+pub fn breakout_interrupted(world: &mut World, mob: Entity, closet: Entity) {
+    if world.get::<InCloset>(mob).map(|c| c.closet) == Some(closet) {
+        let what = crate::security::name_of(world, closet);
+        tell_mob(
+            world,
+            Some(mob),
+            Span::Warning,
+            format!("Вам не удаётся вырваться из {what}!"),
+        );
+    }
 }
 
 /// `closet/mouse_drop_receive` (from `crate::drag`): `dropped` lies on the floor next to `user`
@@ -797,7 +1027,9 @@ pub fn close(world: &mut World, closet: Entity) -> bool {
     {
         world.entity_mut(closet).insert(Density);
     }
+    visuals::animate_door(world, closet, true);
     refresh_look(world, closet);
+    visuals::see_inside(world, closet);
     true
 }
 
@@ -878,7 +1110,7 @@ fn card_access(world: &World, card: Option<Entity>) -> Vec<String> {
 /// when the click was handled (even when access was denied). Unlocking needs `can_unlock`:
 /// the registered card (or, on a personal closet, the closet's access), else the closet's
 /// access (anyone for an unowned personal closet).
-fn toggle_lock(
+pub(crate) fn toggle_lock(
     world: &mut World,
     user: Option<Entity>,
     closet: Entity,
@@ -931,61 +1163,126 @@ fn toggle_lock(
         crate::sound::playsound(world, sound);
     }
     let what = crate::security::name_of(world, closet);
-    let text = if locked {
-        format!("Вы запираете {what}.")
+    let (own, verb) = if locked {
+        (format!("Вы запираете {what}."), "запирает")
     } else {
-        format!("Вы отпираете {what}.")
+        (format!("Вы отпираете {what}."), "отпирает")
     };
-    tell_mob(world, user, Span::Notice, text);
+    match user {
+        Some(user) => {
+            let who = crate::security::name_of(world, user);
+            crate::chem::visible(
+                world,
+                user,
+                &own,
+                &format!("{who} {verb} {what}."),
+                Span::Notice,
+            );
+        }
+        None => tell_mob(world, user, Span::Notice, own),
+    }
     true
 }
 
-/// tg `item_interaction` with a card reader (personal closets, "Personal"): `card` on the
-/// closed, unlocked closet becomes its owner. False when the closet takes no registration.
-// shortcut: no "Job"/"None" access choices (only reachable with a card reader installed by
-// hand), no card readers or airlock electronics installed or taken out by hand, no renaming with a
-// pen.
+/// tg `item_interaction`'s card reader check: an ID may change the access now (secure,
+/// unbroken, a reader installed, closed, unlocked, the panel not locked).
+pub(crate) fn takes_registration(state: &Closet) -> bool {
+    state.secure
+        && !state.broken
+        && state.card_reader
+        && !state.locked
+        && !state.opened
+        && !state.access_locked
+}
+
+/// The card reader's "Personal" with `card` (personal closets have only that choice). False
+/// when the closet takes no registration.
 fn register_owner(world: &mut World, user: Entity, closet: Entity, card: Entity) -> bool {
-    let Some(state) = world.get::<Closet>(closet) else {
-        return false;
-    };
-    if !state.secure
-        || state.broken
-        || !state.card_reader
-        || state.locked
-        || state.opened
-        || state.access_locked
-    {
+    if !world.get::<Closet>(closet).is_some_and(takes_registration) {
         return false;
     }
-    let initial = match &state.owner {
-        Some((_, name)) => name.clone(),
-        None => world.get::<DmName>(closet).cloned().unwrap_or_default(),
+    set_access_choice(world, user, closet, card, "Personal");
+    true
+}
+
+/// tg `item_interaction`'s `switch(choice)` with `card`: "Personal" registers the card (only
+/// it unlocks), "Job" takes the card's access and assignment, "None" opens it to everyone.
+pub(crate) fn set_access_choice(
+    world: &mut World,
+    user: Entity,
+    closet: Entity,
+    card: Entity,
+    choice: &str,
+) {
+    let current = world.get::<DmName>(closet).cloned().unwrap_or_default();
+    let Some(mut state) = world.get_mut::<Closet>(closet) else {
+        return;
     };
-    let holder = world
-        .get::<crate::outfit::IdRegistration>(card)
+    let initial = state.initial_name.get_or_insert(current).clone();
+    state.owner = None;
+    let registration = world.get::<crate::outfit::IdRegistration>(card).cloned();
+    let holder = registration
+        .as_ref()
         .map(|r| r.registered_name.clone())
         .unwrap_or_default();
-    world.entity_mut(closet).insert(DmName {
-        name: format!("{holder}'s locker"),
-        desc: format!("{} It has been ID locked to {holder}.", initial.desc),
-    });
-    world
-        .get_mut::<Closet>(closet)
-        .expect("checked above")
-        .owner = Some((card, initial));
-    tell_mob(
-        world,
-        Some(user),
-        Span::Notice,
-        format!("now owned by {holder}"),
-    );
-    true
+    let assignment = registration.map(|r| r.assignment).unwrap_or_default();
+    let (name, text) = match choice {
+        "Personal" => {
+            world
+                .get_mut::<Closet>(closet)
+                .expect("checked above")
+                .owner = Some(card);
+            (
+                DmName {
+                    name: format!("{holder}'s locker"),
+                    desc: format!("{} It has been ID locked to {holder}.", initial.desc),
+                },
+                format!("now owned by {holder}"),
+            )
+        }
+        "Job" => {
+            let access = card_access(world, Some(card));
+            set_access(
+                &mut world.get_mut::<Closet>(closet).expect("checked above"),
+                access,
+            );
+            (
+                DmName {
+                    name: format!("{assignment}'s locker"),
+                    desc: format!(
+                        "{} It has been access locked to {assignment}s.",
+                        initial.desc
+                    ),
+                },
+                format!("set to {choice}"),
+            )
+        }
+        _ => {
+            let mut state = world.get_mut::<Closet>(closet).expect("checked above");
+            state.req_access.clear();
+            state.req_one_access.clear();
+            (initial, format!("set to {choice}"))
+        }
+    };
+    world.entity_mut(closet).insert(name);
+    crate::balloon::balloon_alert(world, user, closet, &text);
+}
+
+/// tg `set_access`: the list the closet uses (`req_one_access` when it had one) becomes
+/// `accesses`, the other is cleared.
+pub(crate) fn set_access(state: &mut Closet, accesses: Vec<String>) {
+    if state.req_one_access.is_empty() {
+        state.req_access = accesses;
+        state.req_one_access.clear();
+    } else {
+        state.req_one_access = accesses;
+        state.req_access.clear();
+    }
 }
 
 /// tg `closet/multitool_act`: the access panel of a closed, unlocked personal closet locks or
 /// unlocks. False when `held` is no multitool or the closet takes none.
-fn multitool_act(world: &mut World, user: Entity, closet: Entity, held: Entity) -> bool {
+pub(super) fn multitool_act(world: &mut World, user: Entity, closet: Entity, held: Entity) -> bool {
     if crate::tools::tool_of(world, held).map(|(k, _)| k) != Some(crate::tools::ToolKind::Multitool)
     {
         return false;
@@ -1011,12 +1308,14 @@ fn clear_owner(world: &mut World, closet: Entity) {
     let Some(mut state) = world.get_mut::<Closet>(closet) else {
         return;
     };
-    let Some((_, name)) = state.owner.take() else {
+    if state.owner.take().is_none() {
         return;
-    };
+    }
     state.req_access.clear();
     state.req_one_access.clear();
-    world.entity_mut(closet).insert(name);
+    if let Some(name) = state.initial_name.clone() {
+        world.entity_mut(closet).insert(name);
+    }
 }
 
 /// `door_timer/timer_start` on a linked brig closet: an unbroken one closes (when it can) and
@@ -1098,13 +1397,6 @@ fn closet_clicks(world: &mut World, mut clicks: Local<MessageCursor<ClickResolve
         if kinds::intercept_click(world, &click, &state, inventory.active_item()) {
             continue;
         }
-        // BandaStation lock picking: screwdriver, wirecutters, multitool.
-        if let Some(held) = inventory.active_item()
-            && !state.opened
-            && picklock::tool_click(world, &click, held)
-        {
-            continue;
-        }
         match inventory.active_item() {
             // tg `attack_hand_secondary`.
             None if click.modifiers.right => {
@@ -1113,39 +1405,36 @@ fn closet_clicks(world: &mut World, mut clicks: Local<MessageCursor<ClickResolve
                     toggle_lock(world, user, click.target, card);
                 }
             }
-            None if state.manifest.is_some() && tear_manifest(world, click.target, click.mob) => {}
             None => {
-                let toggled = if state.opened {
-                    close(world, click.target)
-                } else {
-                    open_if_allowed(world, click.target, user)
-                };
-                if !toggled && !state.opened {
-                    let card = inventory.id_card(world);
-                    toggle_lock(world, user, click.target, card);
-                }
+                attack_hand(world, click.mob, click.target);
             }
-            Some(held) => {
-                if state.opened {
-                    // tg `transfer_item_to_turf`.
-                    if world
-                        .get::<CarriedBy>(held)
-                        .is_some_and(|c| c.0 == click.mob)
-                    {
-                        world
-                            .entity_mut(held)
-                            .remove::<CarriedBy>()
-                            .insert(click.target_pos);
-                    }
-                } else if !multitool_act(world, click.mob, click.target, held)
-                    && let Some(card) = crate::inventory::get_id(world, held)
-                    && !register_owner(world, click.mob, click.target, card)
-                {
-                    toggle_lock(world, user, click.target, Some(card));
-                }
-            }
+            // `tools::item_interaction` (a `HeldOnTarget` handler).
+            Some(_) => {}
         }
     }
+}
+
+/// tg `closet/attack_hand` (crates tear their manifest first): open or close, else toggle the
+/// lock. True when something happened.
+pub(crate) fn attack_hand(world: &mut World, mob: Entity, closet: Entity) -> bool {
+    let Some(state) = world.get::<Closet>(closet).cloned() else {
+        return false;
+    };
+    if state.manifest.is_some() && tear_manifest(world, closet, mob) {
+        return true;
+    }
+    let toggled = if state.opened {
+        close(world, closet)
+    } else {
+        open_if_allowed(world, closet, Some(mob))
+    };
+    if toggled || state.opened {
+        return toggled;
+    }
+    let card = world
+        .get::<Inventory>(mob)
+        .and_then(|inventory| inventory.id_card(world));
+    toggle_lock(world, Some(mob), closet, card)
 }
 
 /// tg `crate/attack_hand` -> `tear_manifest(user)`: the attached manifest into the user's hands.
@@ -1192,6 +1481,16 @@ fn open_if_allowed(world: &mut World, closet: Entity, user: Option<Entity>) -> b
     if !world.get::<Closet>(closet).is_some_and(Closet::can_open) {
         return false;
     }
+    if large_on_top(world, closet) {
+        let what = crate::security::name_of(world, closet);
+        tell_mob(
+            world,
+            user,
+            Span::Danger,
+            format!("Что-то крупное лежит на {what} и не даёт открыть!"),
+        );
+        return false;
+    }
     if let Some(lock) = world.get::<AccountLock>(closet).cloned() {
         if let Some(why) = account_refusal(world, &lock, user) {
             if !why.is_empty() {
@@ -1216,6 +1515,77 @@ fn open_if_allowed(world: &mut World, closet: Entity, user: Option<Entity>) -> b
         }
     }
     open(world, closet)
+}
+
+/// tg `locker_living` (`COMSIG_LIVING_DISARM_COLLIDE` of the tile `to` the shove pushed
+/// toward, from `crate::security::shove`): an open closet there closes over the shoved `target`
+/// (now on its tile), a closed one it was knocked against (`blocked`) opens and knocks it down.
+/// True when the shove was the closet's.
+pub fn locker_living(
+    world: &mut World,
+    shover: Entity,
+    target: Entity,
+    to: TilePos,
+    blocked: bool,
+    knockdown_blocked: bool,
+) -> bool {
+    let closet = world
+        .resource::<SpatialIndex>()
+        .on_tile(to)
+        .iter()
+        .copied()
+        .find(|&e| world.get::<Closet>(e).is_some());
+    let Some(closet) = closet else {
+        return false;
+    };
+    let state = world.get::<Closet>(closet).expect("found above").clone();
+    if !state.opened && (state.locked || state.welded || knockdown_blocked || !blocked) {
+        return false;
+    }
+    let toggled = if state.opened {
+        world.get::<TilePos>(target) == Some(&to) && close(world, closet)
+    } else {
+        open_if_allowed(world, closet, None)
+    };
+    if !toggled {
+        return false;
+    }
+    if state.opened && world.get::<InCloset>(target).is_none() {
+        put_mob_inside(world, target, closet);
+        visuals::see_inside(world, closet);
+    } else if !state.opened {
+        crate::status_effects::apply(
+            world,
+            target,
+            crate::status_effects::Incap::Knockdown,
+            crate::security::SHOVE_KNOCKDOWN_SOLID,
+        );
+    }
+    let (who, whom, what) = (
+        crate::security::name_of(world, shover),
+        crate::security::name_of(world, target),
+        crate::security::name_of(world, closet),
+    );
+    crate::security::show(
+        world,
+        to,
+        crate::health::COMBAT_MESSAGE_RANGE,
+        ss13_shared::chat::ChatChannel::Combat,
+        (Span::Danger, format!("{who} заталкивает {whom} в {what}!")),
+        &[
+            (
+                target,
+                Span::BoldWarning,
+                format!("{who} заталкивает вас в {what}!"),
+            ),
+            (
+                shover,
+                Span::Danger,
+                format!("Вы заталкиваете {whom} в {what}!"),
+            ),
+        ],
+    );
+    true
 }
 
 /// Whether `item` is inside `closet`.
@@ -1542,6 +1912,142 @@ mod tests {
         assert!(open(&mut world, bag));
         assert!(close(&mut world, bag));
         assert!(!world.entity(bag).contains::<Density>(), "not dense closed");
+    }
+
+    fn finish(world: &mut World, mob: Entity, closet: Entity, job: tools::ClosetJob) {
+        let action = crate::tools::DoAfter {
+            client: Entity::PLACEHOLDER,
+            target: closet,
+            target_pos: POS,
+            user_pos: POS,
+            item: None,
+            amount: 0,
+            ends_at: 0.0,
+            job: crate::construction::Job::Closet(job),
+        };
+        tools::complete(world, mob, &action, job);
+    }
+
+    #[test]
+    fn welding_holds_it_shut_and_taking_it_apart_empties_it() {
+        let mut world = world();
+        let c = closet(
+            &mut world,
+            DmCloset {
+                can_weld_shut: true,
+                ..default()
+            },
+        );
+        let user = world.spawn(POS).id();
+        finish(&mut world, user, c, tools::ClosetJob::Weld);
+        assert!(world.get::<Closet>(c).unwrap().welded);
+        assert!(!open_if_allowed(&mut world, c, None), "welded shut");
+        finish(&mut world, user, c, tools::ClosetJob::Weld);
+        assert!(!world.get::<Closet>(c).unwrap().welded, "unwelded");
+        // An open closet is not welded.
+        assert!(open(&mut world, c));
+        finish(&mut world, user, c, tools::ClosetJob::Weld);
+        assert!(!world.get::<Closet>(c).unwrap().welded);
+
+        // Taken apart, the closed closet's items and mobs come out.
+        let thing = item(&mut world, false);
+        let mob = world.spawn((POS, crate::health::Health::default())).id();
+        assert!(close(&mut world, c));
+        assert!(holds(&world, c, thing) && world.get::<InCloset>(mob).is_some());
+        assert!(deconstruct(&mut world, c, POS));
+        assert_eq!(world.get::<TilePos>(thing), Some(&POS));
+        assert!(world.get::<InCloset>(mob).is_none());
+    }
+
+    #[test]
+    fn breaking_busts_it_open() {
+        let mut world = world();
+        let dm = DmCloset {
+            secure: true,
+            locked: true,
+            welded: true,
+            ..default()
+        };
+        let c = closet(&mut world, dm);
+        assert!(atom_break(&mut world, c));
+        let state = world.get::<Closet>(c).unwrap();
+        assert!(state.opened && state.broken && !state.locked && !state.welded);
+        let plain = world.spawn_empty().id();
+        assert!(!atom_break(&mut world, plain), "no closet");
+    }
+
+    #[test]
+    fn mobs_on_top_and_big_mobs_are_refused() {
+        let mut world = world();
+        let crate_ = closet(
+            &mut world,
+            DmCloset {
+                horizontal: true,
+                ..default()
+            },
+        );
+        let standing = world
+            .spawn((POS, crate::health::Health::default(), Density))
+            .id();
+        assert!(
+            !open_if_allowed(&mut world, crate_, None),
+            "something on top"
+        );
+        world.entity_mut(standing).remove::<Density>();
+        assert!(open_if_allowed(&mut world, crate_, None), "lying down");
+        // A human is bigger than a small closet's `max_mob_size`.
+        let small = Closet::from_dm(
+            &DmCloset {
+                max_mob_size: 1,
+                ..default()
+            },
+            &DmAtom::default(),
+            None,
+        );
+        assert!(!insertable(&world, &small, standing));
+        let roomy = Closet::from_dm(&DmCloset::default(), &DmAtom::default(), None);
+        assert!(
+            insertable(&world, &roomy, standing),
+            "MOB_SIZE_HUMAN by default"
+        );
+    }
+
+    #[test]
+    fn a_card_reader_takes_the_jobs_access_or_none() {
+        let mut world = world();
+        let dm = DmCloset {
+            secure: true,
+            card_reader_installed: true,
+            access_choices: true,
+            req_access: vec!["captain".into()],
+            ..default()
+        };
+        let c = closet(&mut world, dm);
+        world.entity_mut(c).insert(DmName {
+            name: "closet".into(),
+            desc: "A closet.".into(),
+        });
+        assert_eq!(world.get::<Closet>(c).unwrap().access_choices.len(), 3);
+        let card = card(&mut world, &["engineering"]);
+        world
+            .entity_mut(card)
+            .insert(crate::outfit::IdRegistration {
+                registered_name: "Bob".into(),
+                assignment: "Station Engineer".into(),
+                job: String::new(),
+            });
+        let user = world.spawn_empty().id();
+        set_access_choice(&mut world, user, c, card, "Job");
+        let state = world.get::<Closet>(c).unwrap();
+        assert_eq!(state.req_access, vec!["engineering".to_owned()]);
+        assert!(state.owner().is_none());
+        assert_eq!(
+            world.get::<DmName>(c).unwrap().name,
+            "Station Engineer's locker"
+        );
+        set_access_choice(&mut world, user, c, card, "None");
+        assert!(world.get::<Closet>(c).unwrap().req_access.is_empty());
+        assert_eq!(world.get::<DmName>(c).unwrap().name, "closet");
     }
 
     #[test]

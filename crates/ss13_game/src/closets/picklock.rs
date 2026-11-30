@@ -15,7 +15,6 @@ use ss13_shared::TilePos;
 use ss13_shared::chat::Span;
 
 use super::Closet;
-use crate::click::ClickResolved;
 use crate::combat::{CombatMode, CombatRng};
 use crate::construction::Job;
 use crate::inventory::Inventory;
@@ -52,12 +51,17 @@ pub enum PicklockJob {
 
 /// `screwdriver_act`, `wirecutter_act`, `multitool_act` of a closet with `held`. True when the
 /// click was taken.
-pub(super) fn tool_click(world: &mut World, click: &ClickResolved, held: Entity) -> bool {
-    let closet = click.target;
+pub(super) fn tool_click(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    closet: Entity,
+    held: Entity,
+) -> bool {
     let Some(state) = world.get::<Closet>(closet).cloned() else {
         return false;
     };
-    if world.get::<CombatMode>(click.mob).is_some_and(|c| c.0) {
+    if world.get::<CombatMode>(mob).is_some_and(|c| c.0) {
         return false;
     }
     let Some((kind, _)) = tool_of(world, held) else {
@@ -75,7 +79,7 @@ pub(super) fn tool_click(world: &mut World, click: &ClickResolved, held: Entity)
             if loot {
                 tell(
                     world,
-                    click.client,
+                    client,
                     Span::Warning,
                     "Панель этого замка приржавела намертво!",
                 );
@@ -99,13 +103,13 @@ pub(super) fn tool_click(world: &mut World, click: &ClickResolved, held: Entity)
         ),
         _ => return false,
     };
-    if world.get::<DoAfter>(click.mob).is_some() {
+    if world.get::<DoAfter>(mob).is_some() {
         return true;
     }
-    tell(world, click.client, Span::Notice, text);
+    tell(world, client, Span::Notice, text);
     let actor = Actor {
-        client: click.client,
-        mob: click.mob,
+        client,
+        mob,
         item: Some(held),
     };
     use_tool(world, actor, closet, STEP_DS, 0, Job::Picklock(job));
