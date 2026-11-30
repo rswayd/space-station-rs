@@ -469,3 +469,124 @@ pub(super) fn sync_sight(world: &mut World) {
         }
     }
 }
+
+/// `/datum/proximity_monitor/influence_monitor` range.
+const XRAY_RANGE: u32 = 7;
+/// `xray_cooldown`.
+const XRAY_COOLDOWN: f64 = 3.0 * 60.0;
+/// `/datum/status_effect/temporary_xray` `duration`.
+const XRAY_SECS: f64 = 10.0;
+const I_SEE_YOU: &str = "sound/effects/hallucinations/i_see_you1.ogg";
+
+/// `influence_monitor/on_entered`: a heretic stepping within 7 tiles of an influence gets 10 s
+/// of x-ray, once per influence every 3 minutes. Runs only for heretics that moved this tick
+/// (a handful) against the influences (5 per heretic at most).
+pub(super) fn influence_xray(
+    time: Res<Time>,
+    moved: Query<(Entity, &TilePos, Option<&PlayerMob>), (With<Heretic>, Changed<TilePos>)>,
+    mut influences: Query<(&TilePos, &mut Influence)>,
+    mut alerts: Query<&mut crate::breath::Alerts>,
+    mut sounds: MessageWriter<ss13_net::sound::server::SendSound>,
+    mut commands: Commands,
+) {
+    let t = time.elapsed_secs_f64();
+    for (mob, &pos, player) in &moved {
+        let mut granted = false;
+        for (&at, mut influence) in &mut influences {
+            if influence.xray_ready_at > t || pos.chebyshev(at).is_none_or(|d| d > XRAY_RANGE) {
+                continue;
+            }
+            influence.xray_ready_at = t + XRAY_COOLDOWN;
+            granted = true;
+        }
+        if !granted {
+            continue;
+        }
+        // `STATUS_EFFECT_UNIQUE`: a second one while it lasts is not applied (the cooldown is
+        // still spent, as in tg).
+        commands.entity(mob).insert_if_new(EldritchXray {
+            until: t + XRAY_SECS,
+        });
+        if let Ok(mut a) = alerts.get_mut(mob) {
+            a.throw(crate::breath::AlertCategory::TemporaryXray, "influence", 0);
+        }
+        if let Some(p) = player {
+            sounds.write(ss13_net::sound::server::SendSound {
+                client: p.client,
+                sound: ss13_shared::protocol::SoundEvent {
+                    file: I_SEE_YOU.to_owned(),
+                    volume: 100.0,
+                    speed: 1.0,
+                    offset: None,
+                },
+            });
+        }
+    }
+}
+
+/// `temporary_xray/on_remove`.
+pub(super) fn expire_xray(
+    time: Res<Time>,
+    xrays: Query<(Entity, &EldritchXray)>,
+    mut alerts: Query<&mut crate::breath::Alerts>,
+    mut commands: Commands,
+) {
+    let t = time.elapsed_secs_f64();
+    for (mob, x) in &xrays {
+        if x.until > t {
+            continue;
+        }
+        commands.entity(mob).remove::<EldritchXray>();
+        if let Ok(mut a) = alerts.get_mut(mob) {
+            a.clear(crate::breath::AlertCategory::TemporaryXray);
+        }
+    }
+}
+
+/// `/datum/mood_event/gates_of_mansus`.
+const GATES_OF_MANSUS: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "gates_of_mansus",
+    description: "Я УВИДЕЛ УЖАС ЗА ПРЕДЕЛАМИ ЭТОГО МИРА. РЕАЛЬНОСТЬ РАЗВЕРНУЛАСЬ НА МОИХ ГЛАЗАХ!",
+    mood_change: -25.0,
+    timeout: 240.0,
+    hidden: false,
+};
+
+/// `visible_heretic_influence/examine`: a line from the Mansus for everyone; a human who is not
+/// a heretic takes 10 brain damage (up to 190) and the "gates of mansus" mood.
+pub(super) fn influence_examines(
+    world: &mut World,
+    mut cursor: Local<bevy::ecs::message::MessageCursor<crate::click::ExamineClick>>,
+) {
+    let Some(messages) =
+        world.get_resource::<bevy::ecs::message::Messages<crate::click::ExamineClick>>()
+    else {
+        return;
+    };
+    let clicks: Vec<crate::click::ExamineClick> = cursor.read(messages).copied().collect();
+    for click in clicks {
+        if world.get::<VisibleInfluence>(click.target).is_none() {
+            continue;
+        }
+        let line = pick_str(world, INFLUENCE_EXAMINE);
+        tell(world, click.client, Span::Hypnophrase, line);
+        let examiner = click.examiner;
+        if is_heretic(world, examiner) || world.get::<HumanLook>(examiner).is_none() {
+            continue;
+        }
+        tell(
+            world,
+            click.client,
+            Span::BoldWarning,
+            "Ваш разум горит, когда вы смотрите на разрыв!",
+        );
+        crate::medical::organs::adjust_organ_loss_up_to(
+            world,
+            examiner,
+            crate::medical::organs::Slot::Brain,
+            10.0,
+            190.0,
+        );
+        crate::mood::add_event(world, examiner, "gates_of_mansus", &GATES_OF_MANSUS);
+    }
+}

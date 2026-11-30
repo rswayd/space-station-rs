@@ -49,7 +49,8 @@ use ss13_tgui::server::{
 };
 
 use super::data::{
-    INFLUENCE_DRAIN_MESSAGE, INFLUENCE_DRAINED, INFLUENCE_POSTFIX, INFLUENCE_PREFIX, PATHS,
+    INFLUENCE_DRAIN_MESSAGE, INFLUENCE_DRAINED, INFLUENCE_EXAMINE, INFLUENCE_POSTFIX,
+    INFLUENCE_PREFIX, PATHS,
 };
 use super::knowledge::{
     self, BASIC, Candidate, Category, Entry, FEAST_OF_OWLS, HUNT_AND_SACRIFICE, Kind, KnowledgeDef,
@@ -405,6 +406,14 @@ pub struct SacrificeBlacklist(pub Vec<Entity>);
 #[derive(Component, Clone, Debug, Default)]
 pub struct Influence {
     pub being_drained: bool,
+    /// `influence_monitor` `xray_cooldown`: no x-ray for an arriving heretic before then.
+    pub xray_ready_at: f64,
+}
+
+/// `/datum/status_effect/temporary_xray/eldritch`: x-ray vision until then.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct EldritchXray {
+    pub until: f64,
 }
 
 /// `/obj/effect/visible_heretic_influence`: fades in 15 s after it appears, over 15 s.
@@ -584,7 +593,12 @@ impl Plugin for HereticPlugin {
             )
             .add_systems(
                 Update,
-                fade_in_influences.run_if(any_with_component::<VisibleInfluence>),
+                (
+                    fade_in_influences.run_if(any_with_component::<VisibleInfluence>),
+                    influence_examines.run_if(any_with_component::<VisibleInfluence>),
+                    influence_xray.run_if(any_with_component::<Influence>),
+                    expire_xray.run_if(any_with_component::<EldritchXray>),
+                ),
             )
             .add_systems(
                 Update,

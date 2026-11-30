@@ -124,3 +124,48 @@ fn void_prison_skips_crates_and_the_lantern_unlit_candles() {
     void::prison_atoms("/datum/heretic_knowledge/armor/void", &mut kept);
     assert_eq!(kept.len(), 1);
 }
+
+#[test]
+fn influences_give_nearby_heretics_xray_on_a_cooldown() {
+    use crate::breath::{AlertCategory, Alerts};
+    use ss13_net::sound::server::SendSound;
+    let mut app = App::new();
+    app.insert_resource(Time::<()>::default())
+        .add_message::<SendSound>()
+        .add_systems(Update, (influence_xray, expire_xray));
+    let at = |x| TilePos::new(x, 1, 1);
+    let heretic = app
+        .world_mut()
+        .spawn((Heretic::new("k".into(), 0.0), at(1), Alerts::default()))
+        .id();
+    let far = app
+        .world_mut()
+        .spawn((Heretic::new("f".into(), 0.0), at(30), Alerts::default()))
+        .id();
+    app.world_mut().spawn((at(8), Influence::default()));
+    let has = |app: &App, e| app.world().get::<EldritchXray>(e).is_some();
+    let alert = |app: &App| {
+        app.world()
+            .get::<Alerts>(heretic)
+            .unwrap()
+            .get(AlertCategory::TemporaryXray)
+            .is_some()
+    };
+    let step = |app: &mut App, secs: f64, x: i32| {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f64(secs));
+        app.world_mut().entity_mut(heretic).insert(at(x));
+        app.update();
+    };
+    step(&mut app, 1.0, 1);
+    assert!(has(&app, heretic) && alert(&app), "7 tiles away");
+    assert!(!has(&app, far));
+    step(&mut app, 11.0, 2);
+    assert!(
+        !has(&app, heretic) && !alert(&app),
+        "10 s, then the cooldown"
+    );
+    step(&mut app, 180.0, 3);
+    assert!(has(&app, heretic), "again after 3 minutes");
+}
