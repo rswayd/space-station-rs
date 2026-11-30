@@ -115,10 +115,9 @@ pub mod vomit_flags {
     pub const BLOOD: u32 = 1 << 3;
     pub const KNOCKDOWN: u32 = 1 << 4;
     pub const FORCE: u32 = 1 << 5;
-    /// `VOMIT_CATEGORY_DEFAULT`.
+    /// `VOMIT_CATEGORY_DEFAULT`; game code reaches it through `vomit(stun = true)`.
+    #[cfg(test)]
     pub const DEFAULT: u32 = MESSAGE | HARM | STUN;
-    /// `VOMIT_CATEGORY_KNOCKDOWN`.
-    pub const KNOCKDOWN_CATEGORY: u32 = MESSAGE | HARM | KNOCKDOWN;
 }
 
 /// carbon `vomit`'s default `vomit_type`.
