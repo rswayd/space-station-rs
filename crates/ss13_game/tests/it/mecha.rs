@@ -208,7 +208,7 @@ const TYPES: &str = r##"{
     "/obj/vehicle/sealed": { "parent": "/obj/vehicle", "declared_vars": { "enter_delay": 20 } },
     "/obj/vehicle/sealed/mecha": { "parent": "/obj/vehicle/sealed", "declared_vars": {
         "name": "exosuit", "icon": { "resource": "icons/mob/rideables/mecha.dmi" },
-        "movedelay": 10, "step_energy_drain": 80, "melee_energy_drain": 150,
+        "movedelay": 10, "step_energy_drain": 80, "melee_energy_drain": 150, "force": 5,
         "max_integrity": 300, "exit_delay": 20, "allow_diagonal_movement": 1,
         "mecha_flags": 52324,
         "facing_modifiers": { "list": [ { "assoc": [ "mechafront", 0.5 ] },
@@ -334,6 +334,9 @@ fn states() -> Vec<(String, String)> {
         (MECHA_DMI, "ripley-open"),
         (MECHA_DMI, "ripley-broken"),
         ("icons/mob/rideables/mech_construct.dmi", "backbone"),
+        ("icons/effects/effects.dmi", "impact1"),
+        ("icons/effects/effects.dmi", "impact2"),
+        ("icons/effects/effects.dmi", "impact3"),
     ]
     .iter()
     .map(|&(d, s)| (d.to_owned(), s.to_owned()))
@@ -1153,4 +1156,54 @@ fn hits_and_destruction_into_wreckage() {
             .len()
             < salvage.len()
     });
+}
+
+#[test]
+fn punches_dent_walls_in_combat_mode_only() {
+    let mut s = Bay::start("punches_dent_walls_in_combat_mode_only");
+    let at = TilePos::new(7, 2, 1);
+    let mech = s.mech_at(at).expect("the mapped Ripley");
+    let mob = s.mob;
+    s.server
+        .world_mut()
+        .entity_mut(mob)
+        .insert(TilePos::new(6, 2, 1));
+    s.run_for(0.15);
+    let (from, to) = (s.net_id(s.mob), s.net_id(mech));
+    s.send(ClientIntent::Drag {
+        from: DragEnd::Atom(from),
+        to: DragEnd::Atom(to),
+        modifiers: ClickModifiers::default(),
+    });
+    s.run_until_for(5.0, "in the mech", |s| {
+        s.server.world().get::<Pilot>(s.mob).is_some()
+    });
+    let world = s.st.server.world_mut();
+    world
+        .entity_mut(mech)
+        .insert(ss13_shared::Facing(Dir::South));
+    let wall = ss13_game::construction::turf_at(world, TilePos::new(7, 1, 1)).expect("the wall");
+    let dented = |s: &Bay| {
+        s.server
+            .world()
+            .get::<ss13_game::wall_damage::WallDents>(wall)
+            .is_some()
+    };
+
+    // Out of combat mode the wall is untouched.
+    s.click(wall);
+    s.run_for(1.2);
+    assert!(!dented(&s), "{}", s.context());
+
+    // In combat mode: a 5 force Ripley never knocks a wall down (`force > 20`), it dents it.
+    s.server
+        .world_mut()
+        .entity_mut(mob)
+        .insert(ss13_game::combat::CombatMode(true));
+    s.click(wall);
+    s.run_until_for(5.0, "a dent", |s| dented(s));
+    assert!(
+        ss13_game::construction::turf_at(s.server.world(), TilePos::new(7, 1, 1)) == Some(wall)
+    );
+    s.run_until_for(2.0, "the pilot reads it", |s| s.said("You hit"));
 }
