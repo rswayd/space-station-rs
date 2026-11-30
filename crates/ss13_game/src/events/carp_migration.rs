@@ -99,19 +99,10 @@ pub fn spawn_school_of(world: &mut World, kind: &str, boss: &str) -> Vec<Entity>
     fish
 }
 
-/// tg `pick_carp_migration_points`: a safe station tile and the level's edge from it in a
-/// random direction.
-// shortcut: the safe station tile is a random crew spawn point (tg
-// `get_safe_random_station_turf` samples station areas for breathable, unblocked floors).
+/// tg `pick_carp_migration_points`: a safe tile of a station area on level `z` and the level's
+/// edge from it in a random direction.
 fn migration_points(world: &mut World, z: u16) -> Vec<TilePos> {
-    let candidates: Vec<TilePos> = world
-        .resource::<crate::server::SpawnPoints>()
-        .tiles
-        .iter()
-        .copied()
-        .filter(|t| t.z == z)
-        .collect();
-    let Some(&station) = world.resource_mut::<EventRng>().pick(&candidates) else {
+    let Some(station) = super::electrical_storm::random_station_turf_in(world, z..=z) else {
         return Vec::new();
     };
     let dir = *world

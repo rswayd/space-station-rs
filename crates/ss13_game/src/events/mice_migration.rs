@@ -1,6 +1,6 @@
-//! Mice Migration (`code/modules/events/mice_migration.dm`): 5-15 mice on exposed station
-//! wires (`SSminor_mapping.trigger_migration`, [`crate::mobs::spawn::trigger_migration`]).
-// shortcut: no Rat King (`vermin_chances` brings only mice here).
+//! Mice Migration (`code/modules/events/mice_migration.dm`): 5-15 vermin (mice, snails, stoats,
+//! now and then the Rat King) on exposed station wires (`SSminor_mapping.trigger_migration`,
+//! [`crate::mobs::spawn::trigger_migration`]).
 
 use bevy::prelude::*;
 
