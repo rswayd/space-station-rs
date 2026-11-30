@@ -1405,6 +1405,7 @@ type MobItem<'a> = (
     Has<crate::restraints::Handcuffed>,
     Option<&'a crate::antag::cult::server::CultHalo>,
     Has<crate::legcuffs::Legcuffed>,
+    Has<crate::pyrotechnics::Cryostylane>,
 );
 
 /// Look and HUD of mobs whose inventory changed (pickups, drops, swaps; spawn counts).
@@ -1416,8 +1417,10 @@ fn refresh_mobs(
     mut open: MessageWriter<OpenUi>,
     worn: crate::clothing::WornLook,
 ) {
-    for (mob, (inventory, dextrous, body, mut hud, appearance, player, cuffed, halo, legcuffed)) in
-        &mut mobs
+    for (
+        mob,
+        (inventory, dextrous, body, mut hud, appearance, player, cuffed, halo, legcuffed, cyan),
+    ) in &mut mobs
     {
         let icon = |slot: Option<Entity>| {
             let (_, _, appearance) = items.get(slot?).ok()?;
@@ -1493,7 +1496,11 @@ fn refresh_mobs(
             sprites.push(overlay);
         }
         match humans.dressed_with(&look, &sprites, &blood) {
-            Ok(dressed) => {
+            Ok(mut dressed) => {
+                // Cryostylane's `color = COLOR_CYAN`.
+                if cyan {
+                    crate::pyrotechnics::tint_cyan(&mut dressed);
+                }
                 appearance.set_if_neq(dressed);
             }
             Err(e) if inventory.is_added() => warn!("player mob keeps its template icon: {e}"),

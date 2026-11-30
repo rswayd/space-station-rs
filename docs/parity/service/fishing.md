@@ -35,7 +35,7 @@
 Черты (пугливая, любит блестящее, привередливая, ночная, тяжёлая, ...) влияют на ловлю и поведение и наследуются; рыбы в аквариуме размножаются, потомство может эволюционировать в другой вид; рост через компонент.
 
 - **Код:** [`/datum/fish_trait`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/fishing/fish/fish_traits.dm#L24), [`try_to_reproduce()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/fishing/fish/_fish.dm#L1321), [`/datum/fish_evolution`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/fishing/fish/fish_evolution.dm#L12), [`/datum/component/fish_growth`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/fish_growth.dm#L2)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/fishing/server.rs`: черты из прототипа влияют на ловлю (пугливая, любит блестящее, привередливая, плотоядная/травоядная, тяжёлая, смазанная, антигравитация, камуфляж, амфибия); нет наследования, размножения, эволюции и роста
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/fishing/server.rs`: черты из прототипа влияют на ловлю (пугливая, любит блестящее, привередливая, плотоядная/травоядная, тяжёлая, смазанная, антигравитация, камуфляж, амфибия); нет наследования, размножения, эволюции и роста; перенесено из ../chemistry/reagent-families.md: теслиум в корме (`teslium/used_on_fish`: `TRAIT_FISH_ON_TESLIUM` и электрогенез на 0.75 периода кормления)
 
 ### Навык рыбалки
 Навык растёт с уловом, облегчает мини-игру и открывает сведения о рыбе.

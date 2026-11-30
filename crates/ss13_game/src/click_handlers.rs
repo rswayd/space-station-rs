@@ -243,6 +243,7 @@
 //! | 13 | `antag::raiders::ninja::hack` (the hacker module's right click: drains, hacks, the electric touch) |
 //! | 95 | `shuttle_docker::interact` (a navigation computer: take, leave, rotate; its operator's clicks designate the landing spot) |
 //! | 97 | `science::gizmo` (a gizmo spawned after map load gets its puzzle; never takes the click) |
+//! | 98 | `effects::thermite::attack_hand` (a burning thermite coat sears the hand) |
 //! | 99 | `machine_wires::empty_hand` (an open panel shows the wires) |
 //! | 100 | `silicon::interact::attack_robot` |
 //! | 200 | `silicon::cyborg::inventory_action` (`EmptyHandClick`) |
@@ -648,6 +649,7 @@
 //! | 4481 | `window_structures::item_interaction` (railing and platform tools, paper or fire on a paper frame, tools on an unreachable or hardened window) |
 //! | 4497 | `mineral_floor::hot_item` (a hot item floods a plasma floor) |
 //! | 4500 | `construction::item_interaction` |
+//! | 4508 | `effects::thermite::attackby` (a hot item lights a thermite coat; never takes the click) |
 //! | 4517 | `mineral_floor::touched` (a hit uranium floor radiates, a bananium floor honks; never takes the click) |
 //! | 4600 | core: a cyborg module or `NoDrop` item stops here |
 //! | 4650 | `lockbox::item_interaction` (`closets` plugin) |

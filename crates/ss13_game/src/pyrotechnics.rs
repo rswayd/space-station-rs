@@ -3,20 +3,23 @@
 //! over by `crate::chem` every `SSmobs` tick) and `expose_*` ([`expose`], from
 //! `crate::janitor::expose_by`).
 //!
-//! - Thermite in the blood burns (0.5 a second); nitroglycerin heals the heart.
+//! - Thermite in the blood burns (0.5 a second); on a turf it coats it
+//!   (`crate::effects::thermite`). Nitroglycerin heals the heart.
 //! - Chlorine trifluoride in the blood stokes the fire stacks and burns by them; splashed on a
 //!   mob it adds stacks, ignites it and lights a fire under it; on a floor it may strip the tile
 //!   or burn it, and lights the 3×3 around.
 //! - Phlogiston in the blood stokes and burns; on a mob a stack, a burn and fire. Napalm in the
 //!   blood stokes; touching it (or a patch, a vapor) adds up to 20 stacks.
 //! - Cryostylane and pyrosium in the blood burn oxygen there to cool or heat the body.
-//! - Teslium shocks its host every 5-30 ticks for 5-20; energized jelly does that to all but
-//!   slimes, whom it rouses and rests instead.
+//!   Cryostylane slows surgery on its host (1.1-1.5 times by purity, a minute a unit up to 5),
+//!   tints it cyan, goes 5 times slower in a corpse, and 5 u of it sprayed hurt the slimes on a
+//!   tile.
+//! - Teslium shocks its host every 5-30 ticks for 5-20 and doubles the shocks it takes
+//!   ([`conductivity`]); energized jelly does that to all but slimes, whom it rouses and rests
+//!   instead.
 // The explosions, flashes, smoke and sparks of these reagents are reactions (`crate::effects`).
-// shortcut: no thermite on walls (`/datum/component/thermite`: thermite only burns the
-// drinker), no doubled electrical conductivity of teslium (`PHYS_COEFF_ELEC_CONDUCTIVITY`), no
-// cryostylane surgery slowdown, cyan tint, rate change by life or death, or slime damage on
-// turfs, no luminescent extract cooldown of energized jelly.
+// shortcut: no luminescent extract cooldown of energized jelly (luminescents' extracts are not
+// ported, docs/parity/mobs/species-list.md).
 
 use bevy::prelude::*;
 use ss13_atmos::Atmos;
@@ -42,7 +45,20 @@ const OXYGEN: &str = "/datum/reagent/oxygen";
 /// `/obj/effect/hotspot` defaults (`volume`, `FIRE_MINIMUM_TEMPERATURE_TO_EXIST`).
 const HOTSPOT_VOLUME: f64 = 125.0;
 const FLOOR: &str = "/turf/open/floor";
+/// cryostylane's `CRYO_SPEED_PREFACTOR`, `CRYO_SPEED_CONSTANT`; `COLOR_CYAN`.
+const CRYO_SPEED_PREFACTOR: f32 = 0.4;
+const CRYO_SPEED_CONSTANT: f32 = 0.1;
+const COLOR_CYAN: [u8; 4] = [0, 255, 255, 255];
 const PLATING: &str = "/turf/open/floor/plating";
+
+/// Cryostylane in the blood (`on_mob_add` to `on_mob_delete`): the surgery slowdown it gave
+/// (`add_surgery_speed_mod`, until `until` in game time) and the cyan `color`
+/// (`crate::inventory` tints the body). `crate::chem` keeps metabolizing a mob with it.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Cryostylane {
+    pub surgery: f32,
+    pub until: f64,
+}
 
 /// Teslium's `shock_timer` (ticks since the last shock).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,8 +139,20 @@ pub fn metabolized(
             }
             NAPALM => crate::fire::adjust_fire_stacks(world, mob, 0.5 * r * secs),
             CRYOSTYLANE => {
+                if world.get::<Cryostylane>(mob).is_none() {
+                    cryostylane_add(world, mob, m.held, m.creation_purity);
+                }
                 if burn_oxygen(world, chem, mob, r * secs) {
                     warm(world, mob, -30.0 * r * secs);
+                }
+                // `on_mob_life`'s rate, then `on_mob_dead`'s: "slower consumption when dead".
+                let dead =
+                    world.get::<crate::health::Stat>(mob) == Some(&crate::health::Stat::Dead);
+                let rate = if dead { 0.125 } else { 0.625 } * ss13_reagents::REAGENTS_METABOLISM;
+                if let Some(mut reagents) = world.get_mut::<crate::chem::MobReagents>(mob)
+                    && let Some(own) = reagents.blood.reagents.iter_mut().find(|x| x.id == m.id)
+                {
+                    own.metabolization_rate = rate;
                 }
             }
             PYROSIUM => {
@@ -154,6 +182,45 @@ pub fn metabolized(
     if !teslium && world.get::<TesliumTimer>(mob).is_some() {
         world.entity_mut(mob).remove::<TesliumTimer>();
     }
+    // `cryostylane/on_mob_delete`.
+    if world.get::<Cryostylane>(mob).is_some()
+        && crate::chem::blood_amount(world, mob, CRYOSTYLANE) <= 0.0
+    {
+        world.entity_mut(mob).remove::<Cryostylane>();
+        crate::inventory::refresh_look(world, mob);
+    }
+}
+
+/// `cryostylane/on_mob_add`: "between a 1.1x and a 1.5x to surgery time depending on purity",
+/// for a minute a unit (5 at most), and the cyan body.
+fn cryostylane_add(world: &mut World, mob: Entity, amount: f32, creation_purity: f32) {
+    let surgery = 1.0 + (CRYO_SPEED_PREFACTOR * (1.0 - creation_purity) + CRYO_SPEED_CONSTANT);
+    let until = world.resource::<Time>().elapsed_secs_f64() + f64::from((amount * 60.0).min(300.0));
+    world.entity_mut(mob).insert(Cryostylane { surgery, until });
+    crate::inventory::refresh_look(world, mob);
+}
+
+/// The patient's `mob_surgery_speed_mods` (`crate::medical::surgery`): cryostylane's.
+pub fn surgery_speed_mod(world: &World, mob: Entity) -> f32 {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    world
+        .get::<Cryostylane>(mob)
+        .filter(|c| now < c.until)
+        .map_or(1.0, |c| c.surgery)
+}
+
+/// `color = COLOR_CYAN` on a drawn body: the color multiplies every overlay that has its own
+/// (the others take the body's).
+pub fn tint_cyan(appearance: &mut ss13_shared::Appearance) {
+    let mul = |a: [u8; 4], b: [u8; 4]| -> [u8; 4] {
+        std::array::from_fn(|i| (u16::from(a[i]) * u16::from(b[i]) / 255) as u8)
+    };
+    appearance.color = Some(mul(appearance.color.unwrap_or([255; 4]), COLOR_CYAN));
+    for overlay in &mut appearance.overlays {
+        if let Some(own) = overlay.color {
+            overlay.color = Some(mul(own, COLOR_CYAN));
+        }
+    }
 }
 
 /// `teslium/on_mob_life`: `shock_timer++`, a shock at `rand(5, 30)` or more.
@@ -167,6 +234,23 @@ fn teslium_tick(world: &mut World, mob: Entity) {
     let damage = rand(world, 5, 20) as f32;
     // `SHOCK_NOGLOVES`: from inside, the gloves do not matter.
     crate::wires::electrocute_act(world, mob, damage, mob, 1.0);
+}
+
+/// teslium's `MODIFY_PHYSIOLOGY(PHYS_COEFF_ELEC_CONDUCTIVITY, 2)` from `on_mob_metabolize` to
+/// `on_mob_end_metabolize`: doubled by each teslium type metabolizing in the blood
+/// (`crate::wires`' `electrocute_act`).
+pub fn conductivity(world: &World, mob: Entity) -> f32 {
+    let (Some(m), Some(chem)) = (
+        world.get::<crate::chem::MobReagents>(mob),
+        world.get_resource::<crate::chem::Chem>(),
+    ) else {
+        return 1.0;
+    };
+    m.blood
+        .reagents
+        .iter()
+        .filter(|r| r.metabolizing && chem.0.is_type(r.id, TESLIUM))
+        .fold(1.0, |c, _| c * 2.0)
 }
 
 /// `new /obj/effect/hotspot(pos)` unless one is there (`locate(/obj/effect/hotspot)`).
@@ -199,6 +283,21 @@ pub fn expose(
     use crate::janitor::{PATCH, TOUCH, VAPOR};
     let path = chem.def(id).path.as_str();
     match (path, turf) {
+        // "damages slime simplemobs when 5u is sprayed".
+        (CRYOSTYLANE, Some(pos)) if volume >= 5.0 => {
+            let slimes: Vec<Entity> = world
+                .resource::<ss13_world::SpatialIndex>()
+                .on_tile(pos)
+                .iter()
+                .copied()
+                .filter(|&e| world.get::<crate::science::xenobio::Slime>(e).is_some())
+                .collect();
+            for slime in slimes {
+                let damage = rand(world, 15, 30) as f32;
+                hurt(world, slime, DamageType::Tox, damage);
+            }
+        }
+        (THERMITE, Some(pos)) if volume >= 1.0 => crate::effects::thermite::add(world, pos, volume),
         (CLF3, Some(pos)) => clf3_turf(world, pos, volume),
         (CLF3, None) if living => {
             crate::fire::adjust_fire_stacks(world, target, (volume / 5.0).min(10.0));
@@ -334,5 +433,111 @@ mod tests {
         metabolized(&mut world, &chem, mob, &[m], 2.0);
         // `0.5 * ratio * seconds`.
         assert_eq!(fire_stacks(&world, mob), 1.0);
+    }
+
+    #[test]
+    fn cryostylane_slows_surgery_and_tints_while_in_the_blood() {
+        use std::sync::Arc;
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let chem = Chemistry::new(ChemData {
+            reagents: vec![def(CRYOSTYLANE)],
+            ..Default::default()
+        });
+        world.insert_resource(crate::chem::Chem(Arc::new(chem.clone())));
+        let mut blood = crate::chem::mob_holder();
+        blood.add_reagent(&chem, 0, 2.0, 310.0, None, None, true, false);
+        let mob = world
+            .spawn(crate::chem::MobReagents {
+                blood,
+                stomach: crate::chem::mob_holder(),
+                drunk: 0.0,
+            })
+            .id();
+        let m = Metabolized {
+            id: 0,
+            volume: 0.05,
+            ratio: 1.0,
+            overdosed: false,
+            overdose_started: false,
+            current_cycle: 1,
+            creation_purity: 0.5,
+            held: 2.0,
+        };
+        metabolized(&mut world, &chem, mob, &[m], 2.0);
+        // 1 + 0.4 * (1 - 0.5) + 0.1.
+        assert!((surgery_speed_mod(&world, mob) - 1.3).abs() < 1e-6);
+        let rate = world
+            .get::<crate::chem::MobReagents>(mob)
+            .unwrap()
+            .blood
+            .reagents[0]
+            .metabolization_rate;
+        assert!((rate - 0.125).abs() < 1e-6, "{rate}");
+        world
+            .get_mut::<crate::chem::MobReagents>(mob)
+            .unwrap()
+            .blood = crate::chem::mob_holder();
+        metabolized(&mut world, &chem, mob, &[], 2.0);
+        assert_eq!(surgery_speed_mod(&world, mob), 1.0);
+        assert!(world.get::<Cryostylane>(mob).is_none());
+    }
+
+    #[test]
+    fn cyan_multiplies_colored_overlays() {
+        let mut look = ss13_shared::Appearance {
+            icon_state: ss13_shared::IconStateId(0),
+            layer: ss13_shared::Layer(4.0),
+            plane: -4,
+            color: None,
+            pixel_offset: [0, 0],
+            rotation: 0,
+            scale: [1.0, 1.0],
+            overlays: Vec::new(),
+            mouse_opacity: ss13_shared::MouseOpacity::Icon,
+            glide: 0,
+        };
+        let mut skin = ss13_shared::Overlay::new(ss13_shared::IconStateId(1));
+        skin.color = Some([200, 100, 50, 255]);
+        look.overlays.push(skin);
+        look.overlays
+            .push(ss13_shared::Overlay::new(ss13_shared::IconStateId(2)));
+        tint_cyan(&mut look);
+        assert_eq!(look.color, Some([0, 255, 255, 255]));
+        assert_eq!(look.overlays[0].color, Some([0, 100, 50, 255]));
+        assert_eq!(look.overlays[1].color, None);
+    }
+
+    #[test]
+    fn metabolizing_teslium_doubles_shocks() {
+        use std::sync::Arc;
+        let mut world = World::new();
+        let chem = Chemistry::new(ChemData {
+            reagents: vec![def(TESLIUM), def(ENERGIZED_JELLY)],
+            ..Default::default()
+        });
+        world.insert_resource(crate::chem::Chem(Arc::new(chem.clone())));
+        let mut blood = crate::chem::mob_holder();
+        blood.add_reagent(&chem, 0, 5.0, 310.0, None, None, true, false);
+        blood.add_reagent(&chem, 1, 5.0, 310.0, None, None, true, false);
+        let mob = world
+            .spawn(crate::chem::MobReagents {
+                blood,
+                stomach: crate::chem::mob_holder(),
+                drunk: 0.0,
+            })
+            .id();
+        // Not metabolized yet: no `on_mob_metabolize`.
+        assert_eq!(conductivity(&world, mob), 1.0);
+        for r in &mut world
+            .get_mut::<crate::chem::MobReagents>(mob)
+            .unwrap()
+            .blood
+            .reagents
+        {
+            r.metabolizing = true;
+        }
+        // Each subtype's `on_mob_metabolize` doubles it.
+        assert_eq!(conductivity(&world, mob), 4.0);
     }
 }

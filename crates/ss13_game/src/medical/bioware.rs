@@ -131,9 +131,9 @@ pub fn stamina_mod(world: &World, mob: Entity) -> f32 {
     }
 }
 
-/// `TRAIT_STABLEHEART`: no heart needed.
+/// `TRAIT_STABLEHEART`: no heart needed (muscled veins, penthrite).
 pub fn stable_heart(world: &World, mob: Entity) -> bool {
-    has(world, mob, Bioware::MuscledVeins)
+    has(world, mob, Bioware::MuscledVeins) || super::c2::stable_heart(world, mob)
 }
 
 /// `TRAIT_SHOCKIMMUNE`.

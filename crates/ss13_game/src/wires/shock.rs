@@ -270,8 +270,11 @@ pub(crate) fn electrocute_act(
     if crate::medical::bioware::shock_immune(world, mob) {
         return 0.0;
     }
-    // `physiology.siemens_coeff` of a human: its species' `siemens_coeff`.
-    let damage = damage * siemens * crate::species::def_of(world, mob).siemens_coeff;
+    // `physiology.siemens_coeff` of a human: its species' `siemens_coeff`, doubled by teslium.
+    let damage = damage
+        * siemens
+        * crate::species::def_of(world, mob).siemens_coeff
+        * crate::pyrotechnics::conductivity(world, mob);
     if damage < 1.0 {
         return 0.0;
     }

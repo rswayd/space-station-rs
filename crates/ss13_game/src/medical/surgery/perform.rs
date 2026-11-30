@@ -181,11 +181,12 @@ pub(super) fn speed(world: &World, op: Op, mob: Entity, surgeon: Entity, tool: &
         location_modifier(&paths)
     });
     let painless = patient(world, mob).is_some_and(|p| p.painless);
+    // `mob_surgery_speed_mods` (cryostylane's).
     speed_modifier(
         tool_quality(op, tool),
         surgeon_speed_mod(drunkenness(world, surgeon)),
         location,
-        patient_speed_mod(painless),
+        patient_speed_mod(painless) * crate::pyrotechnics::surgery_speed_mod(world, mob),
     )
 }
 

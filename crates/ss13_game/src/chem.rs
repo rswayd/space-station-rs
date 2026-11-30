@@ -1319,7 +1319,17 @@ pub struct AppliedPatch {
     pub rate: f32,
     /// Seconds towards the next transfer (`SSprocessing`, 1 s).
     pub clock: f32,
+    /// `reagent_message_cd`: game time its transfers may show their messages again.
+    pub message_at: f64,
 }
+
+/// On a mob while a transfer into it must not show the reagents' messages (`expose`'s
+/// `show_message = FALSE`: a patch inside its `PATCH_MESSAGE_COOLDOWN`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuietExpose;
+
+/// tg `PATCH_MESSAGE_COOLDOWN`.
+const PATCH_MESSAGE_COOLDOWN: f64 = 10.0;
 
 /// tg `/obj/item/reagent_containers/applicator/interact_with_atom` of a patch: 1.5 s on
 /// anyone, oneself included.
@@ -1382,6 +1392,7 @@ fn stick_patch(world: &mut World, patch: Entity, mob: Entity) {
             mob,
             rate,
             clock: 0.0,
+            message_at: 0.0,
         });
 }
 
@@ -1389,23 +1400,34 @@ fn stick_patch(world: &mut World, patch: Entity, mob: Entity) {
 // Cost: one pass over the stuck patches each tick (a few per medbay).
 fn process_patches(world: &mut World) {
     let delta = world.resource::<Time>().delta_secs();
+    let now = world.resource::<Time>().elapsed_secs_f64();
     let mut q = world.query::<(Entity, &mut AppliedPatch)>();
     let mut due = Vec::new();
     for (e, mut p) in q.iter_mut(world) {
         p.clock += delta;
         if p.clock >= 1.0 {
             p.clock -= 1.0;
-            due.push((e, p.mob, p.rate));
+            let quiet = now < p.message_at;
+            if !quiet {
+                p.message_at = now + PATCH_MESSAGE_COOLDOWN;
+            }
+            due.push((e, p.mob, p.rate, quiet));
         }
     }
-    for (patch, mob, rate) in due {
+    for (patch, mob, rate, quiet) in due {
         if world.get::<MobReagents>(mob).is_none()
             || holder(world, patch).is_none_or(|h| h.total_volume == 0.0)
         {
             world.despawn(patch);
             continue;
         }
+        if quiet {
+            world.entity_mut(mob).insert(QuietExpose);
+        }
         transfer_to_mob_by(world, patch, mob, rate, crate::janitor::PATCH);
+        if quiet && let Ok(mut e) = world.get_entity_mut(mob) {
+            e.remove::<QuietExpose>();
+        }
     }
 }
 
@@ -2526,15 +2548,19 @@ fn metabolize_mobs(world: &mut World, mut last_fired: Local<u64>) {
         Entity,
         &MobReagents,
         Has<crate::drugs::DrugsActive>,
+        Has<crate::medical::c2::C2Active>,
+        Has<crate::pyrotechnics::Cryostylane>,
         Has<crate::medical::liver::BeepskySmashed>,
     ), Without<crate::medical::stasis::InStasis>>();
     let mobs: Vec<Entity> = query
         .iter(world)
-        .filter(|(_, m, drugs, smashed)| {
+        .filter(|(_, m, drugs, c2, cryo, smashed)| {
             !m.blood.reagents.is_empty()
                 || !m.stomach.reagents.is_empty()
                 || m.drunk > 0.0
                 || *drugs
+                || *c2
+                || *cryo
                 || *smashed
         })
         .map(|(e, ..)| e)
@@ -2714,6 +2740,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     crate::drugs::metabolized(world, chem, mob, &metabolized, seconds);
     crate::genetics::mutation_toxin::metabolized(world, chem, mob, &metabolized, seconds);
     crate::pyrotechnics::metabolized(world, chem, mob, &metabolized, seconds);
+    crate::medical::c2::metabolized(world, chem, mob, &metabolized, seconds);
     crate::species::bone_liver(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::taken_over(world, mob, &taken_over, seconds);

@@ -249,6 +249,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::reinforced_floor::examine_lines(world, target, &mut lines);
     crate::light_floor::examine_lines(world, target, &mut lines);
     crate::wall_damage::examine_lines(world, target, &mut lines);
+    crate::effects::thermite::examine_lines(world, target, &mut lines);
     crate::wall_support::examine_lines(world, target, &mut lines);
     crate::vending::examine_lines(world, target, &mut lines);
     crate::wallmount::examine_lines(world, target, &mut lines);
