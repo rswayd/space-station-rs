@@ -203,6 +203,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/food/candy_trash",
     "/obj/item/food/candy_trash/nicotine",
     "/obj/item/cigarette/rollie",
+    // `cooking::batter_exposed`: pancake batter on a griddle.
+    "/obj/item/food/pancakes/raw",
     // `kitchen_ware`: plate shards, the pizzas of pizza boxes and the infinite box.
     "/obj/item/plate_shard",
     "/obj/item/food/pizza/margherita",

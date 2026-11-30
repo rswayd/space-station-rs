@@ -20,10 +20,14 @@
 //!   fry_speed`.
 //! - What nothing bakes or grills burns (`fire_act(1000)`, [`scorch`]): 20 damage a tick until
 //!   it is ash; a griddle uses its active power only for those, as tg does, and exposes its tile
-//!   to 800 K.
-// shortcut: no smoke particles (no BYOND particles client-side), grilling by hot air, the `burning` component of burning items, pancake batter on a
-// griddle, freeze cubes, dunking mobs in the fryer, the fryer's fishing spot or its `chem_temp`;
-// the tray and griddle contents are drawn as their base sprites. The range's burner is `crate::stove`.
+//!   to 800 K. Pancake batter splashed on a griddle becomes raw pancakes on it; food in hot air
+//!   (from `FIRE_MINIMUM_TEMPERATURE_TO_EXIST`, [`hot_air_exposed`]) grills by itself; grilling
+//!   food steams.
+//! - The fryer's oil is at `fry_temperature`: an aggressive grab dunks a carbon's face in it
+//!   (hot oil burns, [`hot_oil_expose`]), a freeze cube blows it up 5 s after it goes in.
+// shortcut: no smoke particles (no BYOND particles client-side), no `burning` component of
+// burning items; the tray and griddle contents are drawn as their base sprites. The range's
+// burner is `crate::stove`.
 
 use bevy::prelude::*;
 use ss13_mapload::{DmAtom, DmFood, DmItem, DmName, DmPower, IconIndex};
@@ -63,7 +67,22 @@ pub const FRYING_TIME_WARNING: f32 = 1200.0;
 const OIL_USE: f32 = 0.025;
 const GREASE_CHANCE: f32 = 50.0;
 const GREASE_AMOUNT: f32 = 0.1;
-const FAT: &str = "/datum/reagent/consumable/nutriment/fat";
+pub const FAT: &str = "/datum/reagent/consumable/nutriment/fat";
+pub const PANCAKE_BATTER: &str = "/datum/reagent/consumable/pancakebatter";
+const RAW_PANCAKE: &str = "/obj/item/food/pancakes/raw";
+/// `on_expose_reagent`: 5 units a pancake.
+const BATTER_PER_PANCAKE: f32 = 5.0;
+/// `/datum/reagent/consumable/nutriment/fat` `fry_temperature` (no subtype overrides it).
+pub const FRY_TEMPERATURE: f32 = 450.0;
+const DING: &str = "sound/machines/ding.ogg";
+/// `item_flags` bits (`obj_flags.dm`).
+const DROPDEL: u32 = 1 << 5;
+const ABSTRACT: u32 = 1 << 7;
+const HAND_ITEM: u32 = 1 << 12;
+const PRAY_CHAPLAIN: &str = "sound/effects/pray_chaplain.ogg";
+const FREEZE_CUBE: &str = "/obj/item/freeze_cube";
+/// `addtimer(CALLBACK(src, PROC_REF(blow_up)), 5 SECONDS)`.
+const FREEZE_CUBE_SECS: f64 = 5.0;
 const COOKING_OIL: &str = "/datum/reagent/consumable/nutriment/fat/oil";
 /// `deepfry_blacklisted_items` and `GLOB.oilfry_blacklisted_items`.
 const FRY_BLACKLIST: [&str; 15] = [
@@ -118,6 +137,8 @@ pub struct DeepFryer {
     pub fried: bool,
     pub burnt: bool,
     pub grease: f32,
+    /// A freeze cube went in: the entropic explosion at this time (`blow_up`).
+    pub blow_up_at: Option<f64>,
 }
 
 /// How long an item has baked or grilled and how long it needs (rolled the first time).
@@ -145,25 +166,27 @@ impl Plugin for CookingServerPlugin {
                 crate::cooking::item_interaction(w, c.client, c.mob, h, c.target, c.modifiers)
             })
         });
-        app.add_systems(
-            ss13_world::MapInit,
-            setup_machines.after(crate::power::init_power),
-        )
-        .add_systems(Update, cooking_tick.after(crate::power::PowerSystems))
-        .add_systems(
-            Update,
-            (
-                // `update_grill_audio()`: on with something on it.
-                crate::looping_sound::sync::<Griddle>(&crate::looping_sound::defs::GRILL, |g| {
-                    g.on && !g.items.is_empty()
-                }),
-                // `fry_loop`: `start_fry` .. `reset_fryer`.
-                crate::looping_sound::sync::<DeepFryer>(
-                    &crate::looping_sound::defs::DEEP_FRYER,
-                    |f| f.frying.is_some(),
+        app.init_resource::<HotAirGrilling>()
+            .add_systems(
+                ss13_world::MapInit,
+                setup_machines.after(crate::power::init_power),
+            )
+            .add_systems(Update, cooking_tick.after(crate::power::PowerSystems))
+            .add_systems(
+                Update,
+                (
+                    // `update_grill_audio()`: on with something on it.
+                    crate::looping_sound::sync::<Griddle>(
+                        &crate::looping_sound::defs::GRILL,
+                        |g| g.on && !g.items.is_empty(),
+                    ),
+                    // `fry_loop`: `start_fry` .. `reset_fryer`.
+                    crate::looping_sound::sync::<DeepFryer>(
+                        &crate::looping_sound::defs::DEEP_FRYER,
+                        |f| f.frying.is_some(),
+                    ),
                 ),
-            ),
-        );
+            );
     }
 }
 
@@ -264,11 +287,17 @@ pub fn item_interaction(
     target: Entity,
     modifiers: ClickModifiers,
 ) -> bool {
+    // `griddle/wrench_act`, `deepfryer/wrench_act`: `default_unfasten_wrench`.
+    if (world.get::<Griddle>(target).is_some() || world.get::<DeepFryer>(target).is_some())
+        && crate::kitchen::wrench_unfasten(world, client, mob, held, target)
+    {
+        return true;
+    }
     if world.get::<Oven>(target).is_some() {
         return oven_item(world, client, mob, held, target, modifiers);
     }
     if world.get::<Griddle>(target).is_some() {
-        return griddle_item(world, client, mob, held, target, modifiers.pixel);
+        return griddle_item(world, client, mob, held, target, modifiers);
     }
     if world.get::<DeepFryer>(target).is_some() {
         return fryer_item(world, client, mob, held, target);
@@ -308,7 +337,7 @@ pub fn interact(
     }
     if let Some(fryer) = world.get::<DeepFryer>(target).cloned() {
         let Some(item) = fryer.frying else {
-            return false;
+            return dunk(world, client, mob, target);
         };
         let (what, name) = (name_of(world, item), name_of(world, target));
         tell(
@@ -675,12 +704,32 @@ fn griddle_item(
     mob: Entity,
     held: Entity,
     e: Entity,
-    pixel: Option<[i8; 2]>,
+    modifiers: ClickModifiers,
 ) -> bool {
+    prune_griddle(world, e);
+    // `item_interaction_secondary`: a storage takes everything on the griddle; anything else
+    // goes on to its own right click (a container splashes).
+    if modifiers.right {
+        if !is_storage(world, held) {
+            return false;
+        }
+        for item in world
+            .get::<Griddle>(e)
+            .map(|g| g.items.clone())
+            .unwrap_or_default()
+        {
+            crate::storage::attempt_insert(world, item, held, Some(mob), false);
+        }
+        if let Some(&pos) = world.get::<TilePos>(e) {
+            crate::construction::tile_changed(world, pos);
+        }
+        prune_griddle(world, e);
+        refresh_look(world, e);
+        return true;
+    }
     if world.get::<CombatMode>(mob).is_some_and(|c| c.0) {
         return false;
     }
-    prune_griddle(world, e);
     let count = world.get::<Griddle>(e).map_or(0, |g| g.items.len());
     if is_storage(world, held) {
         if count >= GRIDDLE_MAX_ITEMS {
@@ -701,7 +750,9 @@ fn griddle_item(
         return true;
     }
     // Centered where the user clicked, never more than 16 pixels off the tile.
-    let offset = pixel.map_or([0, 0], |p| p.map(|v| i16::from(v).clamp(-16, 16)));
+    let offset = modifiers
+        .pixel
+        .map_or([0, 0], |p| p.map(|v| i16::from(v).clamp(-16, 16)));
     let what = name_of(world, held);
     world.entity_mut(held).remove::<CarriedBy>();
     if let Some(mut inventory) = world.get_mut::<Inventory>(mob)
@@ -735,20 +786,204 @@ pub(crate) fn add_to_griddle(world: &mut World, griddle: Entity, item: Entity, o
     refresh_look(world, griddle);
 }
 
-/// `ItemMoved` / `ItemRemovedFromGrill`: what left the griddle's tile is off it.
+/// `griddle/on_expose_reagent`: pancake batter splashed on a griddle with room on it becomes
+/// raw pancakes on it, one per 5 units, at random spots.
+pub fn batter_exposed(world: &mut World, target: Entity, reagent: &str, volume: f32) {
+    if world.get::<Griddle>(target).is_none() {
+        return;
+    }
+    prune_griddle(world, target);
+    let count = |world: &World| world.get::<Griddle>(target).map_or(0, |g| g.items.len());
+    let Some(&pos) = world.get::<TilePos>(target) else {
+        return;
+    };
+    if count(world) >= GRIDDLE_MAX_ITEMS || volume < BATTER_PER_PANCAKE {
+        return;
+    }
+    for _ in 0..(volume / BATTER_PER_PANCAKE).floor() as u32 {
+        let Some(pancake) = crate::construction::spawn_obj(world, RAW_PANCAKE, pos) else {
+            break;
+        };
+        let mut rng = world.resource_mut::<CombatRng>();
+        let offset = [0, 0].map(|_| rng.range(0, 32) as i16 - 16);
+        add_to_griddle(world, target, pancake, offset);
+        if count(world) >= GRIDDLE_MAX_ITEMS {
+            break;
+        }
+    }
+    let name = name_of(world, target);
+    visible(
+        world,
+        target,
+        "",
+        &format!("{} начинает жариться на {name}.", capitalize(reagent)),
+        Span::Notice,
+    );
+}
+
+/// `ItemMoved` / `ItemRemovedFromGrill`: what left the griddle's tile is off it (and stops
+/// steaming).
 fn prune_griddle(world: &mut World, e: Entity) {
     let pos = world.get::<TilePos>(e).copied();
     let Some(items) = world.get::<Griddle>(e).map(|g| g.items.clone()) else {
         return;
     };
-    let kept: Vec<Entity> = items
+    let (kept, gone): (Vec<Entity>, Vec<Entity>) = items
         .into_iter()
-        .filter(|&i| world.get_entity(i).is_ok() && world.get::<TilePos>(i).copied() == pos)
-        .collect();
+        .partition(|&i| world.get_entity(i).is_ok() && world.get::<TilePos>(i).copied() == pos);
+    for item in gone {
+        set_steam(world, item, false);
+    }
     if let Some(mut g) = world.get_mut::<Griddle>(e)
         && g.items != kept
     {
         g.items = kept;
+    }
+}
+
+const STEAM_DMI: &str = "icons/effects/steam.dmi";
+
+/// `grillable/add_grilled_item_overlay`: the steam over a food while it grills
+/// (`on_grill_turned_on` .. `on_grill_turned_off`).
+fn set_steam(world: &mut World, item: Entity, on: bool) {
+    let Some(food) = world.get::<DmFood>(item) else {
+        return;
+    };
+    if food.grill_result.is_empty() {
+        return;
+    }
+    let state = if food.grill_large_steam {
+        "steam_triple"
+    } else {
+        "steam_single"
+    };
+    let Some(id) = world
+        .get_resource::<IconIndex>()
+        .and_then(|icons| icons.get(STEAM_DMI, state))
+    else {
+        return;
+    };
+    let Some(look) = world.get::<Appearance>(item) else {
+        return;
+    };
+    let has = look.overlays.iter().any(|o| o.icon_state == id);
+    if has == on {
+        return;
+    }
+    let Some(mut look) = world.get_mut::<Appearance>(item) else {
+        return;
+    };
+    if on {
+        look.overlays.push(Overlay::new(id));
+    } else {
+        look.overlays.retain(|o| o.icon_state != id);
+    }
+}
+
+/// Every item on a griddle steams while it is on (`begin_processing`, `AddToGrill`) and stops
+/// when it is off (`end_processing`).
+fn griddle_steam(world: &mut World, e: Entity) {
+    let Some(griddle) = world.get::<Griddle>(e).cloned() else {
+        return;
+    };
+    for item in griddle.items {
+        set_steam(world, item, griddle.on);
+    }
+}
+
+/// `FIRE_MINIMUM_TEMPERATURE_TO_EXIST`, `IDEAL_GRILLING_TEMPERATURE`.
+const FIRE_MINIMUM_TEMPERATURE_TO_EXIST: f64 = 100.0 + T0C;
+const IDEAL_GRILLING_TEMPERATURE: f64 = 200.0 + T0C;
+
+/// Food grilling in hot air (`grillable/on_turf_atmos_changed` started it processing).
+#[derive(Resource, Default, Debug)]
+pub struct HotAirGrilling(pub Vec<Entity>);
+
+/// `grillable/on_turf_atmos_changed` of the food on a hot turf ([`crate::atmos_exposure`]
+/// reports it, tg `COMSIG_TURF_EXPOSE`): from `FIRE_MINIMUM_TEMPERATURE_TO_EXIST` up a food
+/// not already grilling on a griddle that is on starts grilling.
+// Cost: only the tiles atmos reports as hot, the foods on them through the spatial index.
+pub fn hot_air_exposed(world: &mut World, pos: TilePos, temperature: f64) {
+    if temperature < FIRE_MINIMUM_TEMPERATURE_TO_EXIST
+        || !world.contains_resource::<HotAirGrilling>()
+    {
+        return;
+    }
+    let on_tile: Vec<Entity> = world
+        .resource::<ss13_world::SpatialIndex>()
+        .on_tile(pos)
+        .to_vec();
+    let on_griddle: Vec<Entity> = on_tile
+        .iter()
+        .filter_map(|&e| world.get::<Griddle>(e))
+        .filter(|g| g.on)
+        .flat_map(|g| g.items.iter().copied())
+        .collect();
+    for item in on_tile {
+        if world
+            .get::<DmFood>(item)
+            .is_none_or(|f| f.grill_result.is_empty())
+            || on_griddle.contains(&item)
+            || world.resource::<HotAirGrilling>().0.contains(&item)
+        {
+            continue;
+        }
+        world.resource_mut::<HotAirGrilling>().0.push(item);
+        set_steam(world, item, true);
+    }
+}
+
+/// `grillable/process`: "Grill faster as we approach 200 degrees celsius".
+pub fn hot_air_speed(temperature: f64) -> f32 {
+    let check = temperature.clamp(
+        FIRE_MINIMUM_TEMPERATURE_TO_EXIST,
+        IDEAL_GRILLING_TEMPERATURE,
+    );
+    let scale = (check - FIRE_MINIMUM_TEMPERATURE_TO_EXIST)
+        / (IDEAL_GRILLING_TEMPERATURE - FIRE_MINIMUM_TEMPERATURE_TO_EXIST);
+    0.5 + 0.5 * scale as f32
+}
+
+/// `grillable/process`: each hot-air food grills `dt`, faster towards 200 °C (`LERP(0.5, 1)`),
+/// until it leaves its turf or the air cools below `FIRE_MINIMUM_TEMPERATURE_TO_EXIST`.
+fn process_hot_air(world: &mut World, dt: f32) {
+    let Some(list) = world
+        .get_resource_mut::<HotAirGrilling>()
+        .map(|mut l| std::mem::take(&mut l.0))
+    else {
+        return;
+    };
+    let mut kept = Vec::new();
+    for item in list {
+        if world.get_entity(item).is_err() {
+            continue;
+        }
+        let pos = world.get::<TilePos>(item).copied();
+        let temperature = pos.and_then(|pos| {
+            world
+                .get_resource::<ss13_atmos::Atmos>()
+                .and_then(|a| a.temperature(pos))
+        });
+        let turf = pos.and_then(|pos| crate::construction::turf_at(world, pos));
+        let (Some(temperature), Some(turf)) = (temperature, turf) else {
+            set_steam(world, item, false);
+            continue;
+        };
+        if temperature < FIRE_MINIMUM_TEMPERATURE_TO_EXIST || world.get::<CarriedBy>(item).is_some()
+        {
+            set_steam(world, item, false);
+            continue;
+        }
+        grill_process(world, item, turf, dt * hot_air_speed(temperature));
+        if world.get_entity(item).is_ok() {
+            kept.push(item);
+        }
+    }
+    if let Some(mut l) = world.get_resource_mut::<HotAirGrilling>() {
+        // Foods reported while the list was taken come after the ones kept.
+        let added = std::mem::take(&mut l.0);
+        l.0 = kept;
+        l.0.extend(added.into_iter().filter(|i| !l.0.contains(i)));
     }
 }
 
@@ -801,6 +1036,8 @@ fn process_griddle(world: &mut World, e: Entity, dt: f32) {
             *slot = made;
         }
     }
+    // `GrillCompleted` -> `AddToGrill`: the results steam too.
+    griddle_steam(world, e);
     // `griddle_loc.hotspot_expose(800, 100)`: a hot griddle lights plasma in the air.
     if let Some(&pos) = world.get::<TilePos>(e)
         && let Some(mut atmos) = world.get_resource_mut::<ss13_atmos::Atmos>()
@@ -907,7 +1144,25 @@ fn fryer_item(world: &mut World, client: Entity, mob: Entity, held: Entity, e: E
         );
         return true;
     }
-    if FRY_BLACKLIST.iter().any(|b| is_under(&path, b)) || is_storage(world, held) {
+    if world
+        .get::<DmItem>(held)
+        .is_some_and(|i| i.resistance_flags & crate::obj_damage::INDESTRUCTIBLE != 0)
+    {
+        let what = name_of(world, held);
+        tell(
+            world,
+            client,
+            Span::Warning,
+            format!("Вы полагате, что будет глупо жарить {what}..."),
+        );
+        return true;
+    }
+    // `illegal_item`: `TRAIT_NODROP`, `ABSTRACT`, `DROPDEL`, `HAND_ITEM`.
+    let illegal = world.get::<crate::inventory::NoDrop>(held).is_some()
+        || world
+            .get::<DmItem>(held)
+            .is_some_and(|i| i.item_flags & (ABSTRACT | DROPDEL | HAND_ITEM) != 0);
+    if FRY_BLACKLIST.iter().any(|b| is_under(&path, b)) || is_storage(world, held) || illegal {
         return false;
     }
     if world
@@ -918,6 +1173,27 @@ fn fryer_item(world: &mut World, client: Entity, mob: Entity, held: Entity, e: E
     }
     let what = name_of(world, held);
     from_hand(world, held, e);
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("Вы помещаете {what} в {name}."),
+    );
+    if is_under(&path, FREEZE_CUBE) {
+        // `start_fry` of a freeze cube: an entropic reaction 5 s later (`blow_up`).
+        visible(
+            world,
+            e,
+            "",
+            &format!("{} начинает светиться... О нет...", capitalize(&name)),
+            Span::UserDanger,
+        );
+        play(world, e, PRAY_CHAPLAIN, 100.0);
+        let at = crate::tools::now(world) + FREEZE_CUBE_SECS;
+        if let Some(mut f) = world.get_mut::<DeepFryer>(e) {
+            f.blow_up_at = Some(at);
+        }
+    }
     // `start_fry`: something to soak the oil into.
     if world.get::<Reagents>(held).is_none() {
         let holder = Holder::new(
@@ -930,16 +1206,113 @@ fn fryer_item(world: &mut World, client: Entity, mob: Entity, held: Entity, e: E
         );
         world.entity_mut(held).insert(Reagents(holder));
     }
+    // `ADD_TRAIT(frying, TRAIT_HANDMADE, REF(user.mind))`.
+    world.entity_mut(held).insert(crate::food::Handmade);
     if let Some(mut f) = world.get_mut::<DeepFryer>(e) {
         f.frying = Some(held);
     }
-    tell(
-        world,
-        client,
-        Span::Notice,
-        format!("Вы помещаете {what} в {name}."),
-    );
     refresh_look(world, e);
+    crate::animation::flick(world, e, "fryer_start");
+    true
+}
+
+/// The head's burn of a dunk (`min(30 * cold_multiplier, total_volume)`, less the head's bio
+/// protection); `None` when the victim is so cold it bursts ("a tiny bit of leeway" over
+/// `TCMB`).
+pub fn dunk_damage(protection: f32, body_temperature: f64, oil: f32) -> Option<f32> {
+    if body_temperature < TCMB + 10.0 {
+        return None;
+    }
+    let mut cold = 1.0;
+    if body_temperature < T0C {
+        cold += (body_temperature * 1.5 / T0C * 100.0).round() / 100.0;
+    }
+    Some((30.0 * (1.0 - protection) * cold as f32).min(oil))
+}
+
+/// `TCMB`, `T0C`.
+const TCMB: f64 = 2.7;
+const T0C: f64 = 273.15;
+/// `Paralyze(60)`.
+const DUNK_PARALYZE_SECS: f32 = 6.0;
+
+/// `deepfryer/attack_hand` with a carbon pulled and oil in it: the victim's face goes into the
+/// oil. True when the click was the fryer's.
+fn dunk(world: &mut World, client: Entity, mob: Entity, e: Entity) -> bool {
+    let Some(victim) = world.get::<crate::pull::Pulling>(mob).map(|p| p.0) else {
+        return false;
+    };
+    // `iscarbon`.
+    let carbon = world.get::<crate::health::Health>(victim).is_some()
+        && world.get::<Inventory>(victim).is_some()
+        && world.get::<crate::silicon::Silicon>(victim).is_none()
+        && world.get::<crate::mobs::BasicMob>(victim).is_none();
+    let Some(oil) = world
+        .get::<Reagents>(e)
+        .map(|r| r.0.clone())
+        .filter(|h| h.total_volume > 0.0)
+    else {
+        return false;
+    };
+    if !carbon {
+        return false;
+    }
+    let grab = world
+        .get::<crate::pull::GrabState>(mob)
+        .copied()
+        .unwrap_or_default();
+    if grab < crate::pull::GrabState::Aggressive {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Для этого нужно усилить захват!",
+        );
+        return true;
+    }
+    let (user, who, name) = (
+        capitalize(&name_of(world, mob)),
+        name_of(world, victim),
+        name_of(world, e),
+    );
+    let text = format!("{user} макает лицо {who} в {name}!");
+    visible(world, mob, &text, &text, Span::Danger);
+    crate::janitor::expose(world, victim, &oil, 1.0);
+    // tg multiplies by `getarmor(BODY_ZONE_HEAD, BIO) * 0.01`, which leaves a bare head
+    // unharmed and hurts an armored one most: the protection is taken off instead.
+    let protection = crate::armor::getarmor(world, victim, crate::zone::BodyZone::Head, "bio")
+        .clamp(0.0, 100.0)
+        * 0.01;
+    let temperature = world
+        .get::<crate::breath::Respiration>(victim)
+        .map_or(crate::breath::BODYTEMP_NORMAL, |r| r.bodytemperature);
+    let Some(damage) = dunk_damage(protection, temperature, oil.total_volume) else {
+        let text = format!(
+            "{} взрывается от энтропийной разницы! Блять!",
+            capitalize(&who)
+        );
+        visible(world, victim, &text, &text, Span::UserDanger);
+        crate::health::gib(world, victim);
+        return true;
+    };
+    crate::mobs::defense::hurt(
+        world,
+        victim,
+        crate::health::DamageType::Burn,
+        damage,
+        Some(crate::zone::BodyZone::Head),
+    );
+    if let Some(mut r) = world.get_mut::<Reagents>(e) {
+        let half = r.0.total_volume / 2.0;
+        r.0.remove_all(half);
+    }
+    crate::status_effects::apply(
+        world,
+        victim,
+        crate::status_effects::Incap::Paralyze,
+        DUNK_PARALYZE_SECS,
+    );
+    crate::chem::melee_cooldown(world, mob);
     true
 }
 
@@ -957,6 +1330,12 @@ fn process_fryer(world: &mut World, e: Entity, dt: f32) {
     };
     if !has_fat(world, e) {
         return;
+    }
+    // `reagents.chem_temp = frying_oil.fry_temperature`: the oil is hot whenever there is any.
+    if let Some(mut r) = world.get_mut::<Reagents>(e)
+        && r.0.chem_temp != FRY_TEMPERATURE
+    {
+        r.0.chem_temp = FRY_TEMPERATURE;
     }
     let Some(item) = fryer.frying else {
         return;
@@ -990,6 +1369,7 @@ fn process_fryer(world: &mut World, e: Entity, dt: f32) {
     let name = name_of(world, e);
     if cook_time >= FRYING_TIME_PERFECT && !f.fried {
         f.fried = true;
+        play(world, e, DING, 50.0);
         visible(world, e, "", &format!("{name} звенит!"), Span::Notice);
     } else if cook_time >= FRYING_TIME_WARNING && !f.burnt {
         f.burnt = true;
@@ -1019,9 +1399,11 @@ fn stop_frying(world: &mut World, e: Entity) {
     }
     world.entity_mut(e).insert(DeepFryer {
         grease: fryer.grease,
+        blow_up_at: fryer.blow_up_at,
         ..default()
     });
     refresh_look(world, e);
+    crate::animation::flick(world, e, "fryer_stop");
 }
 
 /// The fryer's frying item left it some other way (deconstruction) or was deleted.
@@ -1037,6 +1419,131 @@ pub fn on_removed(world: &mut World, e: Entity) {
     {
         stop_frying(world, e);
     }
+}
+
+/// tg `TRAIT_OIL_FRIED`: boiling oil covered the mob; it burns it again from this time on
+/// (`unfry_mob` 2 s later).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct OilFried(pub f64);
+
+/// `addtimer(CALLBACK(exposed_mob, unfry_mob), 2 SECONDS)`.
+const OIL_FRIED_SECS: f64 = 2.0;
+const FRYER_EMERGE: &str = "sound/machines/fryer/deep_fryer_emerge.ogg";
+
+/// A fat reagent exposed to something that is not a turf.
+#[derive(Clone, Copy, Debug)]
+pub struct HotOil {
+    pub reagent: ss13_reagents::ReagentId,
+    /// The source holder's `chem_temp`.
+    pub chem_temp: f32,
+    /// The reagent's own `volume` in the source holder.
+    pub held: f32,
+    /// `reac_volume`.
+    pub volume: f32,
+    pub methods: u32,
+    pub touch_protection: f32,
+    pub living: bool,
+}
+
+/// `/datum/reagent/consumable/nutriment/fat/expose_mob` and `expose_obj`: oil at
+/// `fry_temperature` or hotter burns a mob and fries an item.
+pub fn hot_oil_expose(world: &mut World, target: Entity, oil: HotOil) {
+    use crate::janitor::{TOUCH, VAPOR};
+    if oil.living {
+        if oil.methods & (VAPOR | TOUCH) == 0 || oil.chem_temp < FRY_TEMPERATURE {
+            return;
+        }
+        let mut burn = oil.chem_temp / FRY_TEMPERATURE * 0.33;
+        if oil.methods & TOUCH != 0 {
+            burn *= (1.0 - oil.touch_protection).max(0.0);
+        }
+        let fry_loss = (burn * oil.volume).min(38.0).round();
+        let now = crate::tools::now(world);
+        if world.get::<OilFried>(target).is_some_and(|f| now < f.0) {
+            return;
+        }
+        let who = name_of(world, target);
+        visible(
+            world,
+            target,
+            "",
+            &format!("The boiling oil sizzles as it covers {who}!"),
+            Span::Warning,
+        );
+        crate::chem::tell_mob(
+            world,
+            target,
+            Span::UserDanger,
+            "You're covered in boiling oil!",
+        );
+        if fry_loss > 0.0 {
+            crate::speech::run_emote(world, target, "scream");
+            crate::mobs::defense::hurt(
+                world,
+                target,
+                crate::health::DamageType::Burn,
+                fry_loss,
+                None,
+            );
+        }
+        play(world, target, FRYER_EMERGE, 25.0);
+        world
+            .entity_mut(target)
+            .insert(OilFried(now + OIL_FRIED_SECS));
+        return;
+    }
+    if oil.chem_temp <= FRY_TEMPERATURE || world.get::<Fried>(target).is_some() {
+        return;
+    }
+    let Some(dm) = world.get::<DmItem>(target).cloned() else {
+        return;
+    };
+    let name = name_of(world, target);
+    // `GLOB.oilfry_blacklisted_items`: the list without the fryer's own tools.
+    if FRY_BLACKLIST[6..].iter().any(|b| is_under(&dm.path, b))
+        || dm.resistance_flags & crate::obj_damage::INDESTRUCTIBLE != 0
+    {
+        let text = format!("The hot oil has no effect on {name}!");
+        visible(world, target, "", &text, Span::Notice);
+        return;
+    }
+    if is_storage(world, target) {
+        let text = format!(
+            "The hot oil splatters about as {name} touches it. It seems too full to cook properly!"
+        );
+        visible(world, target, "", &text, Span::Notice);
+        return;
+    }
+    let text = format!("{name} rapidly fries as it's splashed with hot oil! Somehow.");
+    visible(world, target, "", &text, Span::Warning);
+    // `AddElement(/datum/element/fried_item, volume SECONDS)`.
+    fry(world, target, oil.held * 10.0);
+    let chem = world.get_resource::<Chem>().map(|c| c.0.clone());
+    if let Some(chem) = chem
+        && let Some(mut r) = world.get_mut::<Reagents>(target)
+    {
+        r.0.add_reagent(
+            &chem,
+            oil.reagent,
+            oil.volume,
+            oil.chem_temp,
+            None,
+            None,
+            false,
+            false,
+        );
+    }
+}
+
+/// `deepfryer/on_cleaned` (`COMSIG_COMPONENT_CLEAN_ACT`): the grease is gone. True when
+/// `target` is a fryer.
+pub fn clean_act(world: &mut World, target: Entity) -> bool {
+    let Some(mut f) = world.get_mut::<DeepFryer>(target) else {
+        return false;
+    };
+    f.grease = 0.0;
+    refresh_look(world, target);
+    true
 }
 
 /// `/datum/element/fried_item/Attach(target, fry_time)`.
@@ -1248,7 +1755,9 @@ pub fn refresh_look(world: &mut World, e: Entity) {
             }
         }
         (state, overlays)
-    } else if let Some(griddle) = world.get::<Griddle>(e) {
+    } else if world.get::<Griddle>(e).is_some() {
+        griddle_steam(world, e);
+        let griddle = world.get::<Griddle>(e).expect("checked");
         let on = if griddle.on { "on" } else { "off" };
         let state = match griddle.variant {
             Some(v) => format!("griddle{v}_{on}"),
@@ -1304,9 +1813,45 @@ pub fn refresh_look(world: &mut World, e: Entity) {
 
 // --- Timers ------------------------------------------------------------------------------
 
+/// `deepfryer/blow_up` of the fryers whose freeze cube timer ran out: `explosion(1, 3, 5,
+/// flame 7)`, then `deconstruct(FALSE)`.
+// Cost: a scan of the fryers (two or three on a map) every frame.
+fn fryer_blow_ups(world: &mut World) {
+    let t = crate::tools::now(world);
+    let mut q = world.query::<(Entity, &DeepFryer)>();
+    let due: Vec<Entity> = q
+        .iter(world)
+        .filter(|(_, f)| f.blow_up_at.is_some_and(|at| t >= at))
+        .map(|(e, _)| e)
+        .collect();
+    for e in due {
+        if let Some(mut f) = world.get_mut::<DeepFryer>(e) {
+            f.blow_up_at = None;
+        }
+        let name = capitalize(&name_of(world, e));
+        visible(
+            world,
+            e,
+            "",
+            &format!("{name} взрывается в результате энтропийной реакции!"),
+            Span::UserDanger,
+        );
+        if let Some(&pos) = world.get::<TilePos>(e) {
+            let mut ex = crate::explosions::Explosion::new(1, 3, 5);
+            ex.flame = Some(7.0);
+            ex.source = Some(e);
+            crate::explosions::explosion(world, pos, ex);
+        }
+        if world.get::<DeepFryer>(e).is_some() {
+            crate::obj_damage::deconstruct(world, e, false);
+        }
+    }
+}
+
 /// Every `SSmachines` tick: ovens, griddles and fryers process.
 // Cost: a scan of the cooking machines (two dozen on MetaStation) every 2 s.
 fn cooking_tick(world: &mut World, mut last: Local<Option<u64>>) {
+    fryer_blow_ups(world);
     let ticks = world.resource::<MachineTicks>().0;
     let from = last.unwrap_or(ticks);
     *last = Some(ticks);
@@ -1325,5 +1870,34 @@ fn cooking_tick(world: &mut World, mut last: Local<Option<u64>>) {
                 process_fryer(world, e, dt);
             }
         }
+        process_hot_air(world, dt);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// tg `grillable/process`: half speed at `FIRE_MINIMUM_TEMPERATURE_TO_EXIST`, full from
+    /// 200 °C up, linear between.
+    #[test]
+    fn hot_air_grills_faster_towards_200_celsius() {
+        assert_eq!(hot_air_speed(FIRE_MINIMUM_TEMPERATURE_TO_EXIST), 0.5);
+        assert!((hot_air_speed(150.0 + T0C) - 0.75).abs() < 1e-6);
+        assert_eq!(hot_air_speed(IDEAL_GRILLING_TEMPERATURE), 1.0);
+        assert_eq!(hot_air_speed(2000.0), 1.0);
+    }
+
+    /// tg `deepfryer/attack_hand`: 30 burn (at most the oil's volume), more for a cold victim,
+    /// a victim near `TCMB` bursts.
+    #[test]
+    fn dunk_burns_by_cold_and_oil() {
+        assert_eq!(dunk_damage(0.0, 310.15, 25.0), Some(25.0));
+        assert_eq!(dunk_damage(0.0, 310.15, 50.0), Some(30.0));
+        assert_eq!(dunk_damage(0.5, 310.15, 50.0), Some(15.0));
+        // 200 K: `1 + round(200 * 1.5 / 273.15, 0.01)` = 2.1.
+        let cold = dunk_damage(0.0, 200.0, 100.0).unwrap();
+        assert!((cold - 63.0).abs() < 1e-3, "{cold}");
+        assert_eq!(dunk_damage(0.0, TCMB + 9.0, 50.0), None);
     }
 }
