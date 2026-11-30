@@ -13,8 +13,7 @@
 //! - While a grant is active, closed airlocks whose access it covers show their RETA lights.
 // shortcut: no config (`reta_enabled`, duration, cooldown are the defaults), no grants applied
 // to cards made or retrimmed during an active grant (`apply_active_reta_grants_to_card`), no
-// debug verbs, admin notice of multi-department calls or investigate logs, no airlock examine
-// line; job departments are those the jobs list them under (`Department::jobs`: a non-command
+// debug verbs, admin notice of multi-department calls or investigate logs; job departments are those the jobs list them under (`Department::jobs`: a non-command
 // job only under its first department).
 
 use std::collections::HashMap;
@@ -348,6 +347,35 @@ fn door_lights(world: &mut World) {
             door.reta = covered;
             door.apply_look(&mut appearance);
         }
+    }
+}
+
+/// `has_active_reta_access`: the department (lower case) whose active grant covers `door`'s
+/// access, the first grant in order.
+pub fn door_department(reta: &Reta, door: &Door) -> Option<String> {
+    reta.active.iter().find_map(|(target, origin, _)| {
+        let flags = grants(origin);
+        door.req_access
+            .iter()
+            .chain(&door.req_one_access)
+            .any(|a| flags.contains(&a.as_str()))
+            .then(|| target.to_lowercase())
+    })
+}
+
+/// BandaStation airlock `examine`: which department's cards a RETA grant lets through.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<(Span, String)>) {
+    let (Some(door), Some(reta)) = (world.get::<Door>(target), world.get_resource::<Reta>()) else {
+        return;
+    };
+    if door.kind != DoorKind::Airlock {
+        return;
+    }
+    if let Some(dept) = door_department(reta, door) {
+        lines.push((
+            Span::Notice,
+            format!("Emergency Temporary Access is enabled for {dept} ID cards."),
+        ));
     }
 }
 

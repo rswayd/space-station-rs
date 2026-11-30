@@ -11,6 +11,9 @@
 //!   `airlock_type` (`glass_type` with glass in), facing its way, with the electronics' access
 //!   (`req_one_access` when "one" is chosen, else `req_access`), unrestricted sides (latched),
 //!   name (the electronics' `passed_name`, else the assembly's `base_name`), autoclosing.
+//! - A crowbar (4 s) on an airlock stripped for it (panel open, unplated, and emagged or welded,
+//!   unpowered and unbolted) takes it back apart: its assembly waiting for electronics and the
+//!   electronics ([`take_apart`]).
 //! - Glass or reinforced glass (4 s, 1 sheet) goes into an assembly with a glass version; a lit
 //!   welder (4 s) takes it out again, or takes a loose glassless assembly apart into its
 //!   `material_type` × `material_amt` (and its glass).
@@ -24,9 +27,8 @@
 // standard assembly (other kinds come from the map or the painter); no mineral plating
 // (`construction_path_type` sheets, the welder taking it off), no `heat_proof` airlocks (the
 // reinforced glass flag is kept on the assembly only), no assembly names or examine lines, no
-// renaming with a pen, no RCD; destroyed assemblies leave nothing; finished airlocks are not
-// taken back apart into assemblies (their electronics are kept on them for that); no
-// cycle id of the electronics; the painter's toner cartridge
+// renaming with a pen, no RCD; destroyed assemblies leave nothing;
+// no cycle id of the electronics; the painter's toner cartridge
 // cannot be swapped or refilled, and painting an assembly is not ported (tg has no code for it
 // either).
 
@@ -641,6 +643,65 @@ pub fn finish_door(
     crate::power::register_machine(world, door);
     tile_changed(world, pos);
     Some(door)
+}
+
+/// tg airlock `deconstruct(TRUE)` (`on_deconstruction`, `prepare_deconstruction_assembly`):
+/// the airlock gone, its `assemblytype` (else the plain assembly) anchored in its place facing
+/// its way, with its glass, wired and waiting for electronics; its electronics (made from its
+/// access when it was mapped) dropped, unless it was emagged.
+// shortcut: no `created_name`/`previous_assembly` (assemblies have no names yet), no
+// `heat_proof_finished` (airlocks keep no reinforced glass flag), no `passed_cycle_id`.
+pub fn take_apart(world: &mut World, door: Entity) {
+    let Some((pos, glass, emagged, electronics)) = world.get::<Door>(door).and_then(|d| {
+        let electronics = world
+            .get::<AirlockElectronics>(door)
+            .cloned()
+            .unwrap_or_else(|| AirlockElectronics {
+                one_access: !d.req_one_access.is_empty(),
+                accesses: if d.req_one_access.is_empty() {
+                    d.req_access.clone()
+                } else {
+                    d.req_one_access.clone()
+                },
+                ..default()
+            });
+        Some((
+            *world.get::<TilePos>(door)?,
+            world.get::<DmDoor>(door).is_some_and(|dm| dm.glass),
+            d.emagged,
+            electronics,
+        ))
+    }) else {
+        return;
+    };
+    let path = world
+        .get::<DmObj>(door)
+        .map(|o| o.assembly_type.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| ASSEMBLY.to_owned());
+    let facing = world.get::<Facing>(door).copied();
+    world.despawn(door);
+    let assembly = spawn_obj(world, &path, pos).or_else(|| spawn_obj(world, ASSEMBLY, pos));
+    if let Some(e) = assembly {
+        world.entity_mut(e).insert(DoorAssembly {
+            state: NEEDS_ELECTRONICS,
+            glass,
+            heat_proof: false,
+            electronics: None,
+        });
+        set_anchored(world, e, true);
+        if let Some(facing) = facing {
+            world.entity_mut(e).insert(facing);
+            if let Some(mut atom) = world.get_mut::<DmAtom>(e) {
+                atom.dir = facing.0 as u8;
+            }
+        }
+        refresh_look(world, e);
+    }
+    if !emagged && let Some(item) = spawn_obj(world, ELECTRONICS, pos) {
+        world.entity_mut(item).insert(electronics);
+    }
+    tile_changed(world, pos);
 }
 
 /// The electronics' part of `finish_door`: access, unrestricted sides (latched), autoclose.

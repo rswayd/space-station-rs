@@ -282,6 +282,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::displaycase::examine_lines(world, target, &mut lines);
     crate::security_level::examine_lines(world, target, &mut lines);
     crate::emag::examine_lines(world, target, &mut lines);
+    crate::reta::examine_lines(world, target, &mut lines);
     crate::grenades::examine_lines(world, target, &mut lines);
     crate::crayons::examine_lines(world, target, &mut lines);
     crate::stickers::examine_lines(world, target, &mut lines);

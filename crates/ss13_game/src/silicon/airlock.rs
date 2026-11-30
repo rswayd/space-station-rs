@@ -229,6 +229,8 @@ pub fn apply_act(world: &mut World, client: Entity, actor: Entity, door: Entity,
                     _ => d.normalspeed = !d.normalspeed,
                 }
             }
+            // The emergency lights.
+            crate::doors::with_look(world, door);
         }
         AirlockAct::Feedback => {
             crate::doors::with_door(world, door, |d, appearance, _| {

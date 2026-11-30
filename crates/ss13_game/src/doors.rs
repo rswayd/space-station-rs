@@ -27,6 +27,11 @@ use crate::wires::{
     WIRE_POWER2, Wires,
 };
 
+/// tg `O_LIGHTING_VISUAL_PLANE`: the unrestricted sides' floor lights.
+const UNRES_LIGHT_PLANE: i16 = 11;
+/// The floor lights' file (`airlock/update_overlays` names it, whatever the airlock's own).
+const UNRES_OVERLAYS: &str = "icons/obj/doors/airlocks/station/overlays.dmi";
+
 /// tg `DOOR_CLOSE_WAIT`: retry delay of an autoclose that found the doorway blocked, and the
 /// autoclose delay of plain doors.
 pub const DOOR_CLOSE_WAIT_SECS: f64 = 6.0;
@@ -122,6 +127,11 @@ struct DoorSprites {
     bolt_lights: Option<IconStateId>,
     /// BandaStation `lights_reta` (`crate::reta`).
     reta_lights: Option<IconStateId>,
+    /// `lights_emergency`: emergency access is on.
+    emergency_lights: Option<IconStateId>,
+    /// The floor lights of the unrestricted sides (`unres_<dir>` of the station overlays),
+    /// north, south, east, west.
+    unres: [Option<IconStateId>; 4],
     opening_lights: Option<IconStateId>,
     closing_lights: Option<IconStateId>,
     welded: Option<IconStateId>,
@@ -177,6 +187,17 @@ pub struct Door {
     pub shock_ready_at: f64,
     /// tg `unres_latch`: the door was mapped with an unrestricted side, so the wire works.
     pub unres_latch: bool,
+    /// tg `delayed_unres_open` (the `unres/delayed` helper): the unrestricted side opens after a
+    /// 2-3 s `do_after` ([`start_delayed_unres`]).
+    pub unres_delayed: bool,
+    /// [`activate`] found only the delayed unrestricted side letting the opener through; the
+    /// caller starts [`start_delayed_unres`].
+    unres_request: bool,
+    /// tg `pressure_push_cooldown`: the next "resisting pressure" notice of a latch holder.
+    pub(crate) latch_notice_at: f64,
+    /// The area has no power (tg `machine_stat & NOPOWER`, [`Unpowered`]), mirrored for the look
+    /// ([`door_power_look`]).
+    pub area_unpowered: bool,
     /// tg `emergency`: emergency access, anyone opens it (`allowed()`).
     pub emergency: bool,
     /// BandaStation `has_active_reta_access()`: a RETA grant covers its access (`crate::reta`),
@@ -318,7 +339,6 @@ impl Door {
     /// tg `hasPower()`: airlocks and windoors neither open nor close without power (tg forces
     /// them with a crowbar); other doors have no motor to stop. An airlock also needs its main
     /// or its backup power (`remaining_main_outage`, `remaining_backup_outage`).
-    // shortcut: no crowbar prying of unpowered airlocks yet.
     pub fn has_power(&self, powered: bool) -> bool {
         match self.kind {
             DoorKind::Airlock => powered && self.wire_power(),
@@ -385,15 +405,15 @@ impl Door {
         let lights = match self.state {
             DoorState::Closed if self.locked => s.bolt_lights,
             DoorState::Closed if deny.is_some() => deny,
+            DoorState::Closed if self.emergency => s.emergency_lights,
             DoorState::Closed if self.reta => s.reta_lights,
             DoorState::Opening { .. } => s.opening_lights,
             DoorState::Closing { .. } => s.closing_lights,
             _ => None,
         };
         // tg `feedback && hasPower() && light_state`; no lights while being emagged (`MAINT`).
-        // shortcut: the area's power is not checked (the look has no access to it); an airlock
-        // in an unpowered area keeps its lights.
-        let lights = lights.filter(|_| self.feedback && self.wire_power() && !self.emagging);
+        let powered = self.wire_power() && !self.area_unpowered;
+        let lights = lights.filter(|_| self.feedback && powered && !self.emagging);
         let panels = if self.security_level > 0 {
             &s.panel_protected
         } else {
@@ -410,6 +430,23 @@ impl Door {
             .flatten()
             .map(Overlay::new)
             .collect();
+        // `hasPower() && unres_sides`: a floor light past each unrestricted side, unlit by the
+        // lighting (`O_LIGHTING_VISUAL_PLANE`), `LIGHT_COLOR_DEFAULT`.
+        if !powered {
+            return;
+        }
+        const SIDES: [(u8, [i16; 2]); 4] =
+            [(1, [0, 32]), (2, [0, -32]), (4, [32, 0]), (8, [-32, 0])];
+        for (i, (bit, offset)) in SIDES.into_iter().enumerate() {
+            if let Some(id) = s.unres[i].filter(|_| self.unres_sides & bit != 0) {
+                appearance.overlays.push(Overlay {
+                    color: Some([0xF3, 0xFF, 0xFA, 0xFF]),
+                    pixel_offset: offset,
+                    plane: Some(UNRES_LIGHT_PLANE),
+                    ..Overlay::new(id)
+                });
+            }
+        }
     }
 }
 
@@ -462,7 +499,35 @@ impl Plugin for DoorServerPlugin {
                     .after(WorldSystems::Movement)
                     .after(ResolveClicks),
             )
-            .add_systems(PostUpdate, door_sounds.before(crate::sound::SoundSystems));
+            .add_systems(
+                PostUpdate,
+                (door_power_look, door_sounds).before(crate::sound::SoundSystems),
+            );
+    }
+}
+
+/// tg `power_change` -> `update_appearance`: [`Unpowered`] mirrored onto
+/// [`Door::area_unpowered`], the look redrawn.
+// Cost: only the doors whose area power changed since the last run.
+fn door_power_look(
+    mut doors: ParamSet<(
+        Query<(&mut Door, &mut Appearance), (With<Unpowered>, Added<Unpowered>)>,
+        Query<(&mut Door, &mut Appearance), Without<Unpowered>>,
+    )>,
+    mut restored: RemovedComponents<Unpowered>,
+) {
+    for (mut door, mut appearance) in &mut doors.p0() {
+        door.area_unpowered = true;
+        door.apply_look(&mut appearance);
+    }
+    let mut powered = doors.p1();
+    for entity in restored.read() {
+        if let Ok((mut door, mut appearance)) = powered.get_mut(entity)
+            && door.area_unpowered
+        {
+            door.area_unpowered = false;
+            door.apply_look(&mut appearance);
+        }
     }
 }
 
@@ -620,6 +685,10 @@ fn door_from(
         ai_control_disabled: dm.ai_control_disabled,
         shock_ready_at: 0.0,
         unres_latch: false,
+        unres_delayed: false,
+        unres_request: false,
+        latch_notice_at: 0.0,
+        area_unpowered: false,
         emergency: false,
         reta: false,
         red_alert_access: false,
@@ -742,7 +811,8 @@ pub fn repaint(world: &mut World, entity: Entity, icon: &str, overlays_file: &st
     with_look(world, entity);
 }
 
-fn with_look(world: &mut World, entity: Entity) {
+/// Redraws a door after a change of its state made outside [`with_door`].
+pub(crate) fn with_look(world: &mut World, entity: Entity) {
     let mut q = world.query::<(&Door, &mut Appearance)>();
     if let Ok((door, mut appearance)) = q.get_mut(world, entity) {
         door.apply_look(&mut appearance);
@@ -788,10 +858,10 @@ fn spawn_fillers(world: &mut World) {
 }
 
 /// tg `payload()` of the airlock helpers (`mapping_helpers.dm`, `access_helpers.dm`).
-// shortcut: `unres/delayed` opens at once; tg opens it after a 2-4 s `do_after` (needs do_after).
 fn apply_helper(door: &mut Door, h: &DmAirlockHelper, dir: u8, pos: TilePos) {
     door.locked |= h.locked;
     door.welded |= h.welded;
+    door.unres_delayed |= h.unres_delayed;
     door.red_alert_access |= h.red_alert_access;
     // `cyclelink_helper_multi/payload`: an id already set or none given is a mapping error.
     if h.cyclelink_multi {
@@ -866,6 +936,8 @@ fn resolve_sprites(
         fills,
         bolt_lights: get(overlays, "lights_bolts"),
         reta_lights: get(overlays, "lights_reta"),
+        emergency_lights: get(overlays, "lights_emergency"),
+        unres: [1, 2, 4, 8].map(|d| get(UNRES_OVERLAYS, &format!("unres_{d}"))),
         opening_lights: get(overlays, "lights_opening"),
         closing_lights: get(overlays, "lights_closing"),
         welded: get(overlays, "welded"),
@@ -915,11 +987,14 @@ fn activate(
     // "if the ID wire is cut no ID cards are checked at all!": nothing opens it by hand.
     // An elevator windoor whose lift is here opens to a bump without access (`bumpopen`).
     let lift_here = bumped && door.kind == DoorKind::Windoor && door.elevator_locked == Some(false);
-    let allowed = door.allows(access)
-        || door.emergency
-        || door.unrestricted_from(pos, opener_pos)
-        || lift_here;
-    if !door.requires_id(env.wires) || !allowed {
+    let allowed = door.allows(access) || door.emergency || lift_here;
+    let unrestricted = door.unrestricted_from(pos, opener_pos);
+    // `user_can_activate_door`: a delayed unrestricted side first holds the latch.
+    if door.requires_id(env.wires) && !allowed && unrestricted && door.unres_delayed {
+        door.unres_request = true;
+        return false;
+    }
+    if !door.requires_id(env.wires) || !(allowed || unrestricted) {
         if door.state != DoorState::Closed {
             return false;
         }
@@ -1152,6 +1227,10 @@ fn door_bumps(
         ) {
             commands.entity(entity).insert(DoorActive);
         }
+        if std::mem::take(&mut door.unres_request) {
+            let mob = bump.entity;
+            commands.queue(move |world: &mut World| start_delayed_unres(world, mob, entity));
+        }
     }
 }
 
@@ -1167,6 +1246,7 @@ fn door_clicks(
     tools: Query<&ss13_mapload::DmTool>,
     items: Query<&ss13_mapload::DmItem>,
     electrified: Query<(), With<Electrified>>,
+    combat: Query<&crate::combat::CombatMode>,
     mut doors: Query<DoorItem>,
     mut commands: Commands,
 ) {
@@ -1190,6 +1270,25 @@ fn door_clicks(
                     crate::devices::door_remote::DOOR_REMOTE,
                 )
         }) {
+            continue;
+        }
+        // `door/item_interaction`: a fireaxe out of combat mode pries like a crowbar.
+        if door.kind == DoorKind::Airlock
+            && !combat.get(click.mob).is_ok_and(|c| c.0)
+            && let Some(axe) = held.filter(|&h| {
+                items.get(h).is_ok_and(|i| {
+                    ss13_mapload::fidelity::is_under(&i.path, crate::weapons::FIREAXE)
+                })
+            })
+        {
+            let actor = crate::tools::Actor {
+                client: click.client,
+                mob: click.mob,
+                item: Some(axe),
+            };
+            commands.queue(move |world: &mut World| {
+                crowbar_act(world, actor, entity);
+            });
             continue;
         }
         // `airlock/item_interaction` with a pneumatic seal (`crate::devices::door_seal`).
@@ -1275,6 +1374,9 @@ fn door_clicks(
             },
         ) {
             commands.entity(entity).insert(DoorActive);
+        }
+        if std::mem::take(&mut door.unres_request) {
+            commands.queue(move |world: &mut World| start_delayed_unres(world, mob, entity));
         }
     }
 }
@@ -1535,25 +1637,65 @@ fn crush(world: &mut World, door: Entity, tiles: &[TilePos]) {
     }
 }
 
-/// tg `/obj/machinery/door/airlock/try_to_crowbar` with a plain crowbar: bolts and welds stop
-/// it; an unpowered airlock that is not moving opens or closes at once with
-/// `BYPASS_DOOR_CHECKS` (`airlockforced`), a powered one resists. True when `target` is an
-/// airlock (the click is handled).
-// shortcut: no electronics removal (open panel, `security_level` 0). A forcing
-// tool on a powered airlock is [`force_open_act`].
-pub fn crowbar_act(world: &mut World, client: Entity, target: Entity) -> bool {
+/// tg `/obj/machinery/door/airlock/try_to_crowbar` with a plain crowbar or a fireaxe
+/// (`door/item_interaction` out of combat mode): a crowbar takes the electronics out of a
+/// stripped airlock (4 s, [`complete_remove_electronics`]); bolts and welds stop it; an unpowered
+/// airlock that is not moving opens or closes at once with `BYPASS_DOOR_CHECKS`
+/// (`airlockforced`), unless the fireaxe is not wielded; a powered one resists. True when
+/// `target` is an airlock (the click is handled). A forcing tool on a powered airlock is
+/// [`force_open_act`].
+pub fn crowbar_act(world: &mut World, actor: crate::tools::Actor, target: Entity) -> bool {
+    use ss13_shared::chat::Span;
+    let axe = actor.item.filter(|&i| {
+        world
+            .get::<ss13_mapload::DmItem>(i)
+            .is_some_and(|d| crate::obj_damage::is_under(&d.path, crate::weapons::FIREAXE))
+    });
+    let unwielded_axe = axe
+        .filter(|&i| !crate::weapons::two_handed::is_wielded(world, i))
+        .map(|i| crate::security::name_of(world, i));
+    let powered = world.get::<Unpowered>(target).is_none();
+    if axe.is_none()
+        && world.get::<Door>(target).is_some_and(|d| {
+            d.kind == DoorKind::Airlock && !d.is_operating() && removes_electronics(d, powered)
+        })
+    {
+        crate::medical::visible(
+            world,
+            actor.mob,
+            "Вы начинаете извлекать электронику из шлюза...",
+            &format!(
+                "{} извлекает электронику из шлюза.",
+                crate::security::name_of(world, actor.mob)
+            ),
+            Span::Notice,
+        );
+        crate::tools::use_tool(
+            world,
+            actor,
+            target,
+            REMOVE_ELECTRONICS_DS,
+            0,
+            crate::construction::Job::Door(DoorJob::RemoveElectronics),
+        );
+        return true;
+    }
     let warning = with_door(world, target, |door, appearance, ctx| {
         if door.kind != DoorKind::Airlock {
             return (None, false);
         }
         let text = if door.seal.is_some() {
-            "Сначала снимите герметизатор!"
+            "Сначала снимите герметизатор!".to_owned()
         } else if door.locked {
-            "The airlock's bolts prevent it from being forced!"
+            "The airlock's bolts prevent it from being forced!".to_owned()
         } else if door.welded {
-            "It's welded, it won't budge!"
+            "It's welded, it won't budge!".to_owned()
         } else if door.has_power(ctx.env.powered) {
-            "The airlock's motors resist your efforts to force it!"
+            "The airlock's motors resist your efforts to force it!".to_owned()
+        } else if door.is_operating() {
+            return (Some(None), false);
+        } else if let Some(name) = unwielded_axe {
+            format!("You need to be wielding {name} to do that!")
         } else {
             let moved = match door.state {
                 DoorState::Closed => ctx.open(door, appearance, true),
@@ -1571,10 +1713,38 @@ pub fn crowbar_act(world: &mut World, client: Entity, target: Entity) -> bool {
         None => false,
         Some(None) => true,
         Some(Some(text)) => {
-            crate::tools::tell(world, client, ss13_shared::chat::Span::Warning, text);
+            crate::tools::tell(world, actor.client, Span::Warning, text);
             true
         }
     }
+}
+
+/// `try_to_crowbar`'s `use_tool(src, user, 40)` taking the electronics out, deciseconds.
+const REMOVE_ELECTRONICS_DS: f32 = 40.0;
+
+/// tg `should_try_removing_electronics`: an unplated airlock with its panel open, either emagged
+/// or closed, welded, unpowered and unbolted.
+fn removes_electronics(door: &Door, powered: bool) -> bool {
+    door.security_level == 0
+        && door.panel_open
+        && (door.emagged
+            || (door.state == DoorState::Closed
+                && door.welded
+                && !door.has_power(powered)
+                && !door.locked))
+}
+
+/// The end of [`DoorJob::RemoveElectronics`], re-checked: the airlock is taken apart into its
+/// assembly and electronics (`deconstruct(TRUE)`, `crate::airlock_construction`).
+fn complete_remove_electronics(world: &mut World, mob: Entity, target: Entity) {
+    let powered = world.get::<Unpowered>(target).is_none();
+    if !world.get::<Door>(target).is_some_and(|d| {
+        d.kind == DoorKind::Airlock && !d.is_operating() && removes_electronics(d, powered)
+    }) {
+        return;
+    }
+    info!(target: "game", "{mob:?} took airlock {target:?} apart");
+    crate::airlock_construction::take_apart(world, target);
 }
 
 /// A timed door tool action ([`crate::construction::Job::Door`]), with the welded state it
@@ -1589,10 +1759,13 @@ pub enum DoorJob {
     Reinforce { sheet: Entity, level: u8 },
     /// A plating removal step from `security_level` `from` (`crate::airlock_security`).
     Shield { from: u8 },
+    /// `attempt_delayed_unres_open`: holding the delayed unrestricted latch.
+    Unres,
+    /// `try_to_crowbar`: the crowbar taking the electronics out of a stripped airlock.
+    RemoveElectronics,
 }
 
 /// Items with `force_opens` that pry powered airlocks: the jaws of life and their subtypes.
-// shortcut: no wielded fireaxe or other forcing items; add them with their own modules.
 const FORCING_TOOLS: [&str; 1] = ["/obj/item/crowbar/power"];
 /// `/obj/item/crowbar/power/paramedic`: `limit_jaws_access`, `radio_alert`.
 const PARAMEDIC_JAWS: &str = "/obj/item/crowbar/power/paramedic";
@@ -1652,11 +1825,8 @@ pub fn jaws_alert_needed(door: &Door) -> bool {
 /// tool on a powered airlock: an electrified door shocks first, then 5 s of prying
 /// (`airlock_alien_prying.ogg`). True when the click is handled; false leaves the bolted,
 /// welded or unpowered airlock to [`crowbar_act`].
-// shortcut: the paramedic jaws refuse a blacklisted door before the 5 s, not after (tg checks
-// on `COMSIG_TOOL_FORCE_OPEN_AIRLOCK` at the end); no `AIRLOCK_PRY_DAMAGE` (doors have no
-// integrity yet).
+// shortcut: no `AIRLOCK_PRY_DAMAGE` (doors have no integrity yet, "Повреждение и ЭМИ шлюза").
 pub fn force_open_act(world: &mut World, actor: crate::tools::Actor, target: Entity) -> bool {
-    use ss13_shared::chat::Span;
     let Some(item) = actor.item else {
         return false;
     };
@@ -1684,7 +1854,7 @@ pub fn force_open_act(world: &mut World, actor: crate::tools::Actor, target: Ent
     {
         return false;
     }
-    let (closed, allowed) = (door.state == DoorState::Closed, jaws_may_force(&path, door));
+    let closed = door.state == DoorState::Closed;
     if world.get::<Electrified>(target).is_some()
         && crate::wires::shock(world, target, actor.mob, 100.0)
     {
@@ -1696,14 +1866,6 @@ pub fn force_open_act(world: &mut World, actor: crate::tools::Actor, target: Ent
     let Some(&pos) = world.get::<TilePos>(target) else {
         return true;
     };
-    if !allowed {
-        crate::sound::playsound(
-            world,
-            crate::sound::PlaySound::new(pos, "sound/machines/buzz/buzz-sigh.ogg", 50.0, false),
-        );
-        crate::tools::tell(world, actor.client, Span::Warning, "не удаётся вскрыть!");
-        return true;
-    }
     if crate::tools::use_tool(
         world,
         actor,
@@ -1774,6 +1936,24 @@ pub fn alien_pry(world: &mut World, actor: crate::tools::Actor, target: Entity) 
 /// 5 s); an electrified one shocks again; then it opens with `BYPASS_DOOR_CHECKS` and the
 /// paramedic jaws alert the radio.
 fn complete_pry(world: &mut World, mob: Entity, target: Entity, tool: Entity) {
+    // `COMSIG_TOOL_FORCE_OPEN_AIRLOCK` (`on_force_open`): the paramedic jaws' blacklist.
+    let path = world
+        .get::<ss13_mapload::DmItem>(tool)
+        .map(|i| i.path.clone())
+        .unwrap_or_default();
+    if world
+        .get::<Door>(target)
+        .is_some_and(|d| !jaws_may_force(&path, d))
+    {
+        if let Some(&at) = world.get::<TilePos>(mob) {
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(at, "sound/machines/buzz/buzz-sigh.ogg", 50.0, false),
+            );
+        }
+        crate::balloon::balloon_alert(world, mob, mob, "не удаётся вскрыть!");
+        return;
+    }
     if world.get::<Electrified>(target).is_some() && crate::wires::shock(world, target, mob, 100.0)
     {
         return;
@@ -1918,6 +2098,8 @@ pub fn complete(world: &mut World, _client: Entity, mob: Entity, target: Entity,
     let from = match job {
         DoorJob::Weld { welded } => welded,
         DoorJob::Pry { tool } => return complete_pry(world, mob, target, tool),
+        DoorJob::Unres => return complete_unres(world, mob, target),
+        DoorJob::RemoveElectronics => return complete_remove_electronics(world, mob, target),
         DoorJob::Reinforce { .. } | DoorJob::Shield { .. } => {
             return crate::airlock_security::complete(world, mob, target, job);
         }
@@ -2161,11 +2343,142 @@ pub fn try_activate(world: &mut World, door: Entity, mob: Entity, bumped: bool) 
         .and_then(|i| i.id_card(world))
         .and_then(|card| world.get::<IdCard>(card))
         .map(|card| card.access.clone());
-    with_door(world, door, |door, appearance, ctx| {
+    let delayed = with_door(world, door, |door, appearance, ctx| {
+        let active = ctx.activate(door, appearance, bumped, (mob_pos, access.as_deref()));
+        (std::mem::take(&mut door.unres_request), active)
+    });
+    if delayed == Some(true) {
+        start_delayed_unres(world, mob, door);
+    }
+}
+
+const LATCH_HISS: &str = "sound/machines/airlock/airlock_latch_hiss.ogg";
+
+/// How long a delayed unrestricted side holds the opener's pressure immunity after its
+/// `do_after` ends (tg's timer: `do_after_time + 0.5 SECONDS`).
+const LATCH_GRACE_SECS: f64 = 0.5;
+
+/// tg `TRAIT_UNRESTRICTED_AIRLOCK_OPENING` with its `COMSIG_ATOM_PRE_PRESSURE_PUSH` hook: a mob
+/// holding a delayed unrestricted latch is not pushed by pressure (`crate::fire` space wind).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct LatchHold {
+    pub door: Entity,
+    pub until: f64,
+}
+
+/// tg `stop_pressure_during_unres_open`: whether `mob` resists this pressure push; the door's
+/// notice at most every 5 s (`pressure_push_cooldown`).
+pub fn latch_blocks_pressure(world: &mut World, mob: Entity) -> bool {
+    use ss13_shared::chat::Span;
+    let Some(hold) = world.get::<LatchHold>(mob).copied() else {
+        return false;
+    };
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    if now >= hold.until {
+        world.entity_mut(mob).remove::<LatchHold>();
+        return false;
+    }
+    let notice = world.get_mut::<Door>(hold.door).is_some_and(|mut d| {
+        let ready = now >= d.latch_notice_at;
+        if ready {
+            d.latch_notice_at = now + 5.0;
+        }
+        ready
+    });
+    if notice {
+        crate::balloon::balloon_alert(world, mob, mob, "resisting pressure!");
+        crate::tools::tell_mob(
+            world,
+            mob,
+            Span::Warning,
+            "You're holding onto the unrestricted latch, preventing pressure from pushing you away!",
+        );
+    }
+    true
+}
+
+/// tg `attempt_delayed_unres_open`: not while the opener does something else (the deny
+/// animation then, as `try_to_activate_door` falls through); the latch hisses (louder and
+/// farther in maintenance), then a 2-3 s `do_after` on the door ([`DoorJob::Unres`]) during
+/// which pressure does not push the opener.
+fn start_delayed_unres(world: &mut World, mob: Entity, door: Entity) {
+    if world.get::<crate::tools::DoAfter>(mob).is_some() {
+        with_door(world, door, |d, appearance, ctx| {
+            ((), d.state == DoorState::Closed && ctx.deny(d, appearance))
+        });
+        return;
+    }
+    let Some(&pos) = world.get::<TilePos>(door) else {
+        return;
+    };
+    let delay_ds = world
+        .resource_mut::<crate::combat::CombatRng>()
+        .range(20, 30) as f32;
+    let actor = crate::tools::Actor {
+        client: crate::tools::client_of(world, mob).unwrap_or(mob),
+        mob,
+        item: None,
+    };
+    if !crate::tools::do_after(
+        world,
+        actor,
+        door,
+        delay_ds,
+        0,
+        crate::construction::Job::Door(DoorJob::Unres),
+    ) {
+        return;
+    }
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    world.entity_mut(mob).insert(LatchHold {
+        door,
+        until: now + f64::from(delay_ds) / 10.0 + LATCH_GRACE_SECS,
+    });
+    crate::balloon::balloon_alert(world, mob, door, "activating unrestricted latch...");
+    let maint = world
+        .get_resource::<ss13_mapload::Areas>()
+        .and_then(|a| a.area_at(pos))
+        .and_then(|a| world.get::<ss13_mapload::DmPower>(a))
+        .is_some_and(|p| ss13_mapload::fidelity::is_under(&p.path, "/area/station/maintenance"));
+    let sound =
+        crate::sound::PlaySound::new(pos, LATCH_HISS, if maint { 45.0 } else { 30.0 }, true);
+    let sound = if maint {
+        sound.falloff_exponent(crate::sound::SOUND_FALLOFF_EXPONENT * 2.0)
+    } else {
+        sound
+            .extrarange(crate::sound::MEDIUM_RANGE_SOUND_EXTRARANGE)
+            .falloff_exponent(crate::sound::SOUND_FALLOFF_EXPONENT * 1.5)
+    };
+    crate::sound::playsound(world, sound);
+}
+
+/// A [`DoorJob::Unres`] cut short: the pressure immunity is lost ("womp") and the door shows
+/// its deny animation (`try_to_activate_door` falling through).
+pub fn unres_interrupted(world: &mut World, mob: Entity, door: Entity) {
+    if world.get::<LatchHold>(mob).is_some_and(|h| h.door == door) {
+        world.entity_mut(mob).remove::<LatchHold>();
+    }
+    with_door(world, door, |d, appearance, ctx| {
         (
             (),
-            ctx.activate(door, appearance, bumped, (mob_pos, access.as_deref())),
+            d.state == DoorState::Closed && !d.is_operating() && ctx.deny(d, appearance),
         )
+    });
+}
+
+/// The end of [`DoorJob::Unres`]: tg `try_to_activate_door` goes on with the latch released,
+/// opening a closed door or closing an open one.
+fn complete_unres(world: &mut World, _mob: Entity, door: Entity) {
+    with_door(world, door, |d, appearance, ctx| {
+        if d.emagged || d.is_operating() {
+            return ((), false);
+        }
+        let moved = match d.state {
+            DoorState::Closed => ctx.open(d, appearance, false),
+            DoorState::Open => ctx.close(d, appearance, false),
+            _ => false,
+        };
+        ((), moved)
     });
 }
 
@@ -2198,6 +2511,10 @@ pub(crate) fn test_airlock(req_access: &[&str]) -> Door {
         ai_control_disabled: 0,
         shock_ready_at: 0.0,
         unres_latch: false,
+        unres_delayed: false,
+        unres_request: false,
+        latch_notice_at: 0.0,
+        area_unpowered: false,
         emergency: false,
         reta: false,
         red_alert_access: false,
@@ -2259,6 +2576,96 @@ mod tests {
     }
 
     #[test]
+    fn emergency_and_unrestricted_lights_need_power() {
+        let (lights, floor_north, floor_west) = (IconStateId(5), IconStateId(7), IconStateId(8));
+        let mut door = Door {
+            sprites: Arc::new(DoorSprites {
+                emergency_lights: Some(lights),
+                unres: [Some(floor_north), None, None, Some(floor_west)],
+                ..default()
+            }),
+            emergency: true,
+            unres_sides: 1,
+            ..test_airlock(&[])
+        };
+        let mut look = Appearance {
+            icon_state: IconStateId(0),
+            layer: Layer(3.0),
+            plane: -1,
+            color: None,
+            pixel_offset: [0, 0],
+            rotation: 0,
+            mouse_opacity: default(),
+            glide: 0,
+            overlays: vec![],
+            scale: [1.0, 1.0],
+        };
+        door.apply_look(&mut look);
+        let drawn: Vec<_> = look.overlays.iter().map(|o| o.icon_state).collect();
+        assert_eq!(drawn, [lights, floor_north]);
+        let floor = &look.overlays[1];
+        assert_eq!((floor.pixel_offset, floor.plane), ([0, 32], Some(11)));
+        // The area's power gone: no lights at all (`hasPower()`).
+        door.area_unpowered = true;
+        door.apply_look(&mut look);
+        assert!(look.overlays.is_empty());
+        // Bolts win over emergency access.
+        door.area_unpowered = false;
+        door.locked = true;
+        door.apply_look(&mut look);
+        assert_eq!(
+            look.overlays.len(),
+            1,
+            "no bolt lights sprite, only the floor light"
+        );
+    }
+
+    #[test]
+    fn crowbar_takes_electronics_only_from_a_stripped_airlock() {
+        let stripped = Door {
+            panel_open: true,
+            welded: true,
+            ..test_airlock(&[])
+        };
+        assert!(removes_electronics(&stripped, false));
+        assert!(!removes_electronics(&stripped, true), "powered");
+        let bolted = Door {
+            locked: true,
+            ..test_airlock(&[])
+        };
+        assert!(!removes_electronics(
+            &Door {
+                panel_open: true,
+                welded: true,
+                ..bolted
+            },
+            false
+        ));
+        let plated = Door {
+            security_level: 1,
+            ..test_airlock(&[])
+        };
+        assert!(!removes_electronics(
+            &Door {
+                panel_open: true,
+                welded: true,
+                ..plated
+            },
+            false
+        ));
+        let emagged = Door {
+            panel_open: true,
+            emagged: true,
+            state: DoorState::Open,
+            ..test_airlock(&[])
+        };
+        assert!(
+            removes_electronics(&emagged, true),
+            "an emagged one any time"
+        );
+    }
+
+    #[test]
     fn forced_airlocks_shutters_and_firelocks_sound_like_tg() {
         use crate::sound::PlaySound;
         use ss13_mapload::sound::files;
@@ -2300,7 +2707,12 @@ mod tests {
         };
         world.spawn((firelock, pos));
         // A crowbar opens an unpowered airlock at once (`BYPASS_DOOR_CHECKS`).
-        assert!(crowbar_act(world, Entity::PLACEHOLDER, airlock));
+        let actor = crate::tools::Actor {
+            client: Entity::PLACEHOLDER,
+            mob: Entity::PLACEHOLDER,
+            item: None,
+        };
+        assert!(crowbar_act(world, actor, airlock));
         assert!(world.get::<Door>(airlock).unwrap().is_operating());
         app.update();
         let mut played: Vec<(String, f32)> = app
