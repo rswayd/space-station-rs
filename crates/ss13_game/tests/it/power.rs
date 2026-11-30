@@ -91,7 +91,7 @@ pub(crate) const TYPES: &str = r##"{
         "start_charge": 90, "lighting": 3, "equipment": 3, "environ": 3, "operating": 1,
         "chargemode": 1, "areastring": null } },
     "/obj/machinery/power/apc/auto_name": { "parent": "/obj/machinery/power/apc",
-        "declared_vars": { "name": "ЛКП" } },
+        "vars": { "name": "ЛКП" }, "declared_vars": { "name": "ЛКП" } },
     "/obj/effect/mapping_helpers": { "parent": "/obj/effect" },
     "/obj/effect/mapping_helpers/apc": { "parent": "/obj/effect/mapping_helpers" },
     "/obj/effect/mapping_helpers/apc/cut_AI_wire": { "parent": "/obj/effect/mapping_helpers/apc" },
@@ -126,7 +126,7 @@ pub(crate) const TYPES: &str = r##"{
     "/area/space": { "parent": "/area", "declared_vars": { "always_unpowered": 1,
         "power_equip": 0, "power_light": 0, "power_environ": 0 } },
     "/area/station": { "parent": "/area" },
-    "/area/station/bridge": { "parent": "/area/station", "declared_vars": { "name": "мостика" } }
+    "/area/station/bridge": { "parent": "/area/station", "vars": { "name": "мостика" }, "declared_vars": { "name": "мостика" } }
   },
   "element_calls": { "/datum/element/undertile": [
     { "type": "/obj/machinery/power/terminal", "proc": "Initialize", "call": "AddElement", "line": "" },
@@ -256,6 +256,7 @@ fn fixture_assets_with(test: &str, map: &str) -> PathBuf {
         "/turf/open/space/basic",
         "/area/space",
         "/area/station",
+        "/area/station/bridge",
     ];
     let states = states();
     let states: Vec<(&str, &str)> = states.iter().map(|(d, s)| (&**d, &**s)).collect();
