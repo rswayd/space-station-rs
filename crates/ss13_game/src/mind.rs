@@ -141,8 +141,9 @@ fn move_component<T: Component>(world: &mut World, from: Entity, to: Entity) {
 
 fn retarget(objectives: &mut [Objective], from: Entity, to: Entity) {
     for o in objectives {
-        if let ObjectiveKind::Assassinate { target } | ObjectiveKind::Maroon { target } =
-            &mut o.kind
+        if let ObjectiveKind::Assassinate { target }
+        | ObjectiveKind::Maroon { target }
+        | ObjectiveKind::Destroy { target } = &mut o.kind
             && *target == Some(from)
         {
             *target = Some(to);

@@ -110,11 +110,13 @@ pub(super) fn add_changeling_greeted(
         ChangelingHudData::default(),
         ChangelingHivemind,
     ));
-    // `greet()`, the panel note and the panel.
+    // `greet()` (every subtype's plays the stinger), the panel note and the panel.
     match greeting {
         Some(text) => chat_to(world, mob, Span::Changeling, text),
         None => chat_to(world, mob, Span::Bold, format!("Вы - {CHANGELING_NAME}.")),
     }
+    crate::sound::play_stinger(world, mob, STINGER);
+    crate::mood::add_event(world, mob, MOODLET_CATEGORY, &MOODLET);
     announce_objectives(world, mob);
     chat_to(
         world,
@@ -236,9 +238,20 @@ pub(super) fn forge_objectives(
         existing.push(o.clone());
         objectives.push(LingObjective::Generic(o));
     }
-    // shortcut: no AIs to destroy (`active_ais()` is empty here).
     let mut escape_possible = true;
-    if rng.prob(70.0) {
+    let joined = world
+        .query_filtered::<(), With<PlayerJob>>()
+        .iter(world)
+        .count()
+        .max(1);
+    let ais = !crate::antag::objectives::active_ais(world).is_empty();
+    if ais && rng.prob(100.0 / joined as f32) {
+        let target = crate::antag::objectives::find_ai_target(world, &[owner], rng);
+        objectives.push(LingObjective::Generic(objective(
+            world,
+            ObjectiveKind::Destroy { target },
+        )));
+    } else if rng.prob(70.0) {
         let target = find_target(world, &[owner], &existing, assassinate, rng);
         objectives.push(LingObjective::Generic(objective(
             world,

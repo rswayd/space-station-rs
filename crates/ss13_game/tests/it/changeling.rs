@@ -399,6 +399,9 @@ fn roundstart_changeling_absorbs_transforms_and_evolves() {
         .resource_mut::<Time<Virtual>>()
         .set_relative_speed(10.0);
     s.0.without_mood();
+    // B's recent speech is stolen with the DNA (`copy_recent_speech`).
+    s.say(b, "Kto-to menya derzhit");
+    s.wait_chat(a, "Kto-to menya derzhit");
     let started = s.server.world().resource::<Time>().elapsed_secs_f64();
     s.trigger(a, "absorb_dna");
     s.wait_chat(a, "Это существо совместимо. Мы должны стоять неподвижно...");
@@ -419,6 +422,12 @@ fn roundstart_changeling_absorbs_transforms_and_evolves() {
     assert_eq!(names.len(), 2, "{names:?}");
     assert_eq!(names[1], victim_name);
     assert_eq!((c.absorbed_count, c.true_absorbs, c.can_respec), (2, 1, 1));
+    assert!(
+        c.memory.contains("образцы речи") && c.memory.contains("Kto-to menya derzhit"),
+        "{}",
+        c.memory
+    );
+    s.wait_chat(a, "У нас больше нет знаний об образцах речи");
     // Absorbing it again is refused (tg checks the stored DNA before the drained one).
     s.trigger(a, "absorb_dna");
     s.wait_chat(a, "Мы уже имеем это ДНК в нашем хранилище!");

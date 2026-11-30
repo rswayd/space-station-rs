@@ -54,6 +54,8 @@ pub enum ObjectiveKind {
     Protect { target: Option<Entity> },
     /// `/datum/objective/exile`.
     Exile,
+    /// `/datum/objective/destroy`: an AI mob.
+    Destroy { target: Option<Entity> },
     /// `/datum/objective/custom` a player wrote (`submit_player_objective`): `completed`, and
     /// `no_failure` (the report prints no verdict).
     Custom,
@@ -80,6 +82,7 @@ impl Objective {
             ObjectiveKind::Assassinate { .. }
                 | ObjectiveKind::Maroon { .. }
                 | ObjectiveKind::Protect { .. }
+                | ObjectiveKind::Destroy { .. }
         )
     }
 
@@ -141,6 +144,15 @@ impl Objective {
                                 .get_resource::<crate::shuttle::EmergencyShuttle>()
                                 .is_none_or(|s| s.centcom_z != pos.z)
                     })
+            }),
+            // "Borgs/brains/AIs count as dead": dead, gone or without a player.
+            // shortcut: tg's `z > 6` (off the standard levels) is not checked, z numbering
+            // differs here; upgrade with a level-kind check if AIs can leave the station.
+            ObjectiveKind::Destroy { target } => target.is_none_or(|t| {
+                world.get_entity(t).ok().is_none_or(|e| {
+                    e.get::<Stat>().is_none_or(|s| *s == Stat::Dead)
+                        || !e.contains::<crate::server::PlayerMob>()
+                })
             }),
             ObjectiveKind::Custom => true,
         }
@@ -228,10 +240,18 @@ impl ObjectiveKind {
             Self::Protect { target: Some(t) } => {
                 format!("Защитите {}.", target_text(world, *t))
             }
+            Self::Destroy { target: Some(t) } => {
+                let name = world
+                    .get::<Name>(*t)
+                    .map(|n| n.to_string())
+                    .unwrap_or_default();
+                format!("Уничтожьте {name}, экспериментальный ИИ.")
+            }
             Self::Exile => "Оставайтесь в живых за пределами станции. Не улетайте на ЦК.".to_owned(),
             Self::Assassinate { target: None }
             | Self::Maroon { target: None }
             | Self::Protect { target: None }
+            | Self::Destroy { target: None }
             | Self::Steal { item: None } => FREE_OBJECTIVE.to_owned(),
             Self::Escape => {
                 "Сбегите живым на эвакуационном шаттле или челноке, при этом не являясь в заключении."
@@ -341,6 +361,33 @@ fn forge_single(
     }
     let item = find_steal_target(world, owners, existing, targets, rng);
     objective(world, ObjectiveKind::Steal { item })
+}
+
+/// tg `active_ais(check_mind = TRUE)`: living AI mobs with a player whose control is on.
+pub(crate) fn active_ais(world: &mut World) -> Vec<Entity> {
+    use crate::server::PlayerMob;
+    use crate::silicon::ai::AiCore;
+    let mut ais = world.query_filtered::<(Entity, &AiCore, &Stat), With<PlayerMob>>();
+    let mut out: Vec<Entity> = ais
+        .iter(world)
+        .filter(|(_, core, stat)| !core.control_disabled && **stat != Stat::Dead)
+        .map(|(e, ..)| e)
+        .collect();
+    out.sort();
+    out
+}
+
+/// `/datum/objective/destroy/find_target`: an active AI that is not an owner.
+pub(crate) fn find_ai_target(
+    world: &mut World,
+    owners: &[Entity],
+    rng: &mut Rng,
+) -> Option<Entity> {
+    let possible: Vec<Entity> = active_ais(world)
+        .into_iter()
+        .filter(|e| !owners.contains(e))
+        .collect();
+    (!possible.is_empty()).then(|| possible[rng.range(0, possible.len() as i64 - 1) as usize])
 }
 
 fn assassinate(target: Option<Entity>) -> ObjectiveKind {

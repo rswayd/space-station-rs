@@ -196,7 +196,8 @@ pub(super) fn finish_absorb(world: &mut World, mob: Entity, target: Entity) {
         );
     }
     let (name, look) = dna_of(world, target);
-    let memory = stolen_memory(world, target, &victim);
+    let mut memory = stolen_memory(world, target, &victim);
+    absorb_speech(world, mob, target, &victim, &mut memory);
     if let Some(mut ling) = world.get_mut::<Changeling>(mob) {
         if !ling.has_profile(&name, look.as_ref()) {
             ling.add_profile(Profile {
@@ -245,6 +246,100 @@ pub(super) fn finish_absorb(world: &mut World, mob: Entity, target: Entity) {
     let now = world.resource::<Time>().elapsed_secs_f64();
     world.entity_mut(mob).insert(NextMove(now + CLICK_CD_MELEE));
     refresh(world, mob);
+}
+
+/// `LING_ABSORB_RECENT_SPEECH`.
+const RECENT_SPEECH: usize = 8;
+
+/// tg `logging[LOG_SAY]` as `copy_recent_speech` reads it: the last lines a human said aloud
+/// (whispers are `LOG_WHISPER`), oldest first.
+#[derive(Component, Clone, Debug, Default)]
+pub struct RecentSpeech(pub std::collections::VecDeque<String>);
+
+impl RecentSpeech {
+    fn push(&mut self, line: String) {
+        if self.0.len() >= RECENT_SPEECH {
+            self.0.pop_front();
+        }
+        self.0.push_back(line);
+    }
+}
+
+/// Keeps [`RecentSpeech`] of every human that speaks; cost: O(1) per spoken line.
+pub(super) fn log_recent_speech(
+    mut spoken: MessageReader<Spoke>,
+    mut logs: Query<Option<&mut RecentSpeech>, With<HumanLook>>,
+    mut commands: Commands,
+) {
+    let mut new: Vec<(Entity, RecentSpeech)> = Vec::new();
+    for spoke in spoken.read() {
+        if spoke.whisper || spoke.text.is_empty() {
+            continue;
+        }
+        match logs.get_mut(spoke.speaker) {
+            Ok(Some(mut log)) => log.push(spoke.text.clone()),
+            Ok(None) => match new.iter_mut().find(|(e, _)| *e == spoke.speaker) {
+                Some((_, log)) => log.push(spoke.text.clone()),
+                None => {
+                    let mut log = RecentSpeech::default();
+                    log.push(spoke.text.clone());
+                    new.push((spoke.speaker, log));
+                }
+            },
+            Err(_) => {}
+        }
+    }
+    for (mob, log) in new {
+        commands.entity(mob).try_insert(log);
+    }
+}
+
+/// `absorb_memories`' speech part: the victim's recent lines, newest first, go to the chat and
+/// the stolen information.
+fn absorb_speech(
+    world: &mut World,
+    mob: Entity,
+    target: Entity,
+    victim: &str,
+    memory: &mut String,
+) {
+    let Some(lines) = world
+        .get::<RecentSpeech>(target)
+        .map(|log| log.0.iter().rev().cloned().collect::<Vec<_>>())
+        .filter(|lines| !lines.is_empty())
+    else {
+        return;
+    };
+    // `ru_p_them`.
+    let them = match world.get::<HumanLook>(target).map(|l| l.female) {
+        Some(true) => "её",
+        Some(false) => "его",
+        None => "их",
+    };
+    memory.push_str(&format!(
+        "Некоторые образцы речи {victim}, мы должны изучить их, чтобы лучше изображать {them}: "
+    ));
+    chat_to(
+        world,
+        mob,
+        Span::BoldNotice,
+        format!(
+            "Некоторые образцы речи {victim}, мы должны изучить их, чтобы лучше изображать {them}!"
+        ),
+    );
+    for line in lines {
+        memory.push_str(&format!(" \"{line}\""));
+        chat_to(world, mob, Span::Notice, format!("\"{line}\""));
+    }
+    memory.push_str(&format!(
+        ". У нас нет больше знаний об образцах речи {victim}. "
+    ));
+    chat_to(
+        world,
+        mob,
+        Span::BoldNotice,
+        format!("У нас больше нет знаний об образцах речи {victim}."),
+    );
 }
 
 /// `absorb_memories`' antagonist part: the victim's objectives.

@@ -260,3 +260,43 @@ fn augmented_eyesight_trades_flash_protection_for_xray() {
     assert_eq!(ling_flash_protect(&world, mob), 0);
     assert!(!ling_xray(&world, mob));
 }
+
+#[test]
+fn an_active_ai_can_be_the_destroy_target() {
+    let mut world = World::new();
+    let owner = world.spawn(Stat::Conscious).id();
+    let eye = world.spawn_empty().id();
+    let ai = world
+        .spawn((
+            crate::silicon::ai::AiCore {
+                eye,
+                control_disabled: false,
+                connected_robots: Vec::new(),
+            },
+            Stat::Conscious,
+            PlayerMob { client: eye },
+            Name::new("ИИ-1"),
+        ))
+        .id();
+    // No crew joined: `prob(100 / 1)` always picks the AI.
+    let objectives = forge_objectives(&mut world, owner, &mut Rng::new(7));
+    let destroy = objectives
+        .iter()
+        .find_map(|o| match o {
+            LingObjective::Generic(o) if matches!(o.kind, ObjectiveKind::Destroy { .. }) => {
+                Some(o.clone())
+            }
+            _ => None,
+        })
+        .expect("a destroy objective");
+    assert_eq!(destroy.kind, ObjectiveKind::Destroy { target: Some(ai) });
+    assert_eq!(
+        destroy.explanation,
+        "Уничтожьте ИИ-1, экспериментальный ИИ."
+    );
+    let end = RoundEnd::default();
+    assert!(!destroy.check_completion(&world, &[owner], end));
+    // No player in it counts as destroyed.
+    world.entity_mut(ai).remove::<PlayerMob>();
+    assert!(destroy.check_completion(&world, &[owner], end));
+}

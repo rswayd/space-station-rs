@@ -20,9 +20,9 @@
 // shortcut: the emporium sells the four powers above (stings, the tentacle (no projectiles),
 // shields, suits, lesser form, last resort and the utility powers are not ported); flesh
 // clothes are not imitated by transform (the body and name change, worn items stay), no voice
-// (no TTS); absorbed victims do not join the hivemind as imaginary friends, no memories or
-// recent speech are stolen (only antagonist objectives); the kill grab is the aggressive grab
-// here (grabs stop there, `crate::pull`); stasis enters without tg's confirmation alert; the arm
+// (no TTS); absorbed victims do not join the hivemind as imaginary friends, no memories are
+// stolen (no `/datum/memory`; antagonist objectives and recent speech are); the kill grab is
+// the aggressive grab here (grabs stop there, `crate::pull`); stasis enters without tg's confirmation alert; the arm
 // blade does not pry airlocks or smash tables; chitin gives no armor (no armor values yet); gene
 // stim's reagent is added without its own metabolism effects.
 
@@ -117,6 +117,17 @@ const ARMOR_SLOWDOWN: f32 = 0.125;
 const OBJECTIVE_NAME: &str = "Задача";
 
 const ACTIONS_DMI: &str = "icons/mob/actions/actions_changeling.dmi";
+/// `stinger_sound`.
+const STINGER: &str = "sound/music/antag/ling_alert.ogg";
+/// `antag_moodlet` (`/datum/mood_event/ling`), under `antag_moodlet_[type]`.
+const MOODLET: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "ling",
+    description: "У нас есть цель, и мы её выполним, чего бы это не стоило!",
+    mood_change: 12.0,
+    timeout: 0.0,
+    hidden: true,
+};
+const MOODLET_CATEGORY: &str = "antag_moodlet_/datum/antagonist/changeling";
 const ANTAG_HUD: (&str, &str) = ("icons/mob/huds/antag_hud.dmi", "changeling");
 /// `/datum/action/cellular_emporium` `button_icon`, `button_icon_state`.
 const EMPORIUM_ICON: (&str, &str) = ("icons/obj/drinks/soda.dmi", "changelingsting");
@@ -970,7 +981,7 @@ impl Plugin for ChangelingPlugin {
                 (open_info, trigger_powers, emporium_acts, transform_acts)
                     .in_set(UiSystems::Handle),
             )
-            .add_systems(Update, hivemind_chat.after(SaySystems))
+            .add_systems(Update, (hivemind_chat, log_recent_speech).after(SaySystems))
             .add_systems(
                 Update,
                 (

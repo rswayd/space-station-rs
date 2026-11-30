@@ -2,18 +2,19 @@
 //! `icons/hud/screen_changeling.dmi` `power_display` at `WEST,CENTER-1:15`, the charges in
 //! `#dd66dd`, the storage in `#dd2828` while hovered), the `AntagInfoChangeling` panel and the
 //! `CellularEmporium` window.
-// shortcut: no search field or compact mode in the emporium, no memory dropdown in the panel
-// (no memories are stolen yet).
 
 use bevy::app::Propagate;
 use bevy::picking::events::{PointerOut, PointerOver};
-use bevy::scene::EntityScene;
+use bevy::scene::{EntityScene, SceneList};
 use ss13_net::ui::client::UiMessageReceived;
 use ss13_render::atlas::frame_rect;
 use ss13_render::{IconAtlas, MapInsets};
 use ss13_shared::Dir;
 use ss13_shared::ui::UiServerMessage;
-use ss13_tgui::client::{AppTguiClientExt, ClientUi, SetLocal, UiLocalState, UiSprite};
+use ss13_tgui::client::{
+    AppTguiClientExt, ClearLocal, ClientUi, ClientWindow, LocalOnInput, SetLocal, UiLocalState,
+    UiSprite,
+};
 use ss13_tgui::{UiInterface, decode};
 use ss13_ui_kit::ActParams;
 use ss13_ui_kit::prelude::*;
@@ -28,6 +29,9 @@ use crate::inventory_client::{ScreenAxis, screen_loc};
 const LING_DMI: &str = "icons/hud/screen_changeling.dmi";
 /// `useState` key of the emporium's category.
 const CATEGORY: &str = "category";
+/// `useState` keys of the emporium's search text and compact mode (`"1"` when on).
+const SEARCH: &str = "search";
+const COMPACT: &str = "compact";
 /// `CATEGORY_ORDER`.
 const CATEGORY_ORDER: [&str; 4] = ["combat", "stealth", "utility", "stings"];
 const PINK: Color = Color::srgb(0.867, 0.4, 0.867);
@@ -47,6 +51,7 @@ impl Plugin for ChangelingClientPlugin {
                     receive,
                     draw_counter.run_if(resource_changed::<ChangelingHud>),
                     follow_map_insets.run_if(resource_changed::<MapInsets>),
+                    filter_emporium,
                 ),
             );
     }
@@ -420,6 +425,7 @@ fn emporium_view(
             .unwrap_or_else(|| "utility".to_owned()),
         s => s.to_owned(),
     };
+    let compact = local.get(COMPACT) == "1";
     let tabs: Vec<_> = categories
         .iter()
         .map(|category| {
@@ -430,19 +436,35 @@ fn emporium_view(
                 @TabsTab { @content: label }
                 TabsTab { selected: is_selected }
                 SetLocal { key: {CATEGORY.to_owned()}, value: category, rerender: true }
+                ClearLocal({vec![SEARCH.to_owned()]})
             }
         })
         .collect();
-    let mut shown: Vec<&Ability> = st
-        .abilities
-        .iter()
-        .filter(|a| a.category == selected)
-        .collect();
-    shown.sort_by(|a, b| a.name.cmp(&b.name));
-    let items: Vec<_> = shown.into_iter().map(|a| ability_row(a, data)).collect();
-    let empty = items.is_empty().then(|| {
-        EntityScene(bsn! { @NoticeBox Children [ Text("No abilities in this category.") ] })
+    let mut sorted: Vec<&Ability> = st.abilities.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    // Typing does not re-render: every ability has a compact row for the search
+    // ([`filter_emporium`]), the selected category a detailed one too when not compact.
+    let mut items: Vec<Box<dyn SceneList>> = Vec::new();
+    for a in &sorted {
+        let in_category = a.category == selected;
+        if in_category && !compact {
+            items.push(Box::new(EntityScene(ability_row(a, data))));
+        }
+        let row = EmporiumRow {
+            compact: true,
+            in_view: in_category && compact,
+            text: [a.name.as_str(), &a.desc, &a.helptext]
+                .join(" ")
+                .to_lowercase(),
+        };
+        items.push(Box::new(EntityScene(compact_row(a, data, row))));
+    }
+    let category_empty = !sorted.iter().any(|a| a.category == selected);
+    let empty = category_empty.then(|| {
+        let marker = EmporiumEmpty { searching: false };
+        EntityScene(bsn! { @NoticeBox marker Children [ Text("No abilities in this category.") ] })
     });
+    let not_found = EmporiumEmpty { searching: true };
     let points = format!("{} DNA", data.genetic_points_count);
     let readapt = format!("Readapt ({})", data.can_readapt);
     let readapt_tip = if data.can_readapt > 0 {
@@ -450,6 +472,13 @@ fn emporium_view(
     } else {
         "Need more DNA to readapt."
     };
+    let search = local.get(SEARCH).to_owned();
+    let (compact_icon, compact_tip) = if compact {
+        ("maximize", "Detailed view")
+    } else {
+        ("minimize", "Compact view")
+    };
+    let compact_value = if compact { "" } else { "1" }.to_owned();
     bsn! {
         @WindowContent
         Children [
@@ -480,15 +509,47 @@ fn emporium_view(
                             @StackItem
                             Node { width: px(180), flex_shrink: 0.0 }
                             Children [
-                                @Tabs { @vertical: true, @fill: true }
-                                Children [ {tabs} ]
+                                @Stack { @vertical: true, @fill: true }
+                                Children [
+                                    @StackItem
+                                    Children [
+                                        Input {
+                                            value: search,
+                                            placeholder: {"Search...".to_owned()},
+                                            fluid: true,
+                                            auto_focus: true,
+                                        }
+                                        LocalOnInput({SEARCH.to_owned()})
+                                        Name("emporium: search")
+                                    ]
+                                    --
+                                    @StackItem
+                                    Children [
+                                        @ss13_ui_kit::Button { @icon: compact_icon, @tooltip: compact_tip, @fluid: true }
+                                        SetLocal { key: {COMPACT.to_owned()}, value: compact_value, rerender: true }
+                                        Name("emporium: compact")
+                                    ]
+                                    --
+                                    @StackItem { @grow: 1.0 }
+                                    Children [
+                                        @Tabs { @vertical: true, @fill: true }
+                                        Children [ {tabs} ]
+                                    ]
+                                ]
                             ]
                             --
                             @StackItem { @grow: 1.0 }
                             Node { min_width: px(0) }
                             Children [
                                 @Section { @fill: true, @scrollable: true }
-                                Children [ {empty} -- {items} ]
+                                Children [
+                                    {empty}
+                                    --
+                                    @NoticeBox not_found Name("emporium: not found")
+                                    Children [ Text("No abilities found.") ]
+                                    --
+                                    {items}
+                                ]
                             ]
                         ]
                     ]
@@ -498,16 +559,161 @@ fn emporium_view(
     }
 }
 
-/// `ItemList` entry, detailed mode: the icon on its background, the name as the section title
-/// with the cost button, the description and the help text in green.
-fn ability_row(ability: &Ability, data: &EmporiumData) -> impl Scene + use<> {
+/// A compact `ItemList` row ([`row_visible`]), or the shown detailed one.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct EmporiumRow {
+    pub compact: bool,
+    /// Shown while nothing is searched: its category is selected in its mode.
+    pub in_view: bool,
+    /// Name, description and help text, lowercase.
+    pub text: String,
+}
+
+/// The `NoticeBox` of an empty list: of the selected category, or of a search.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct EmporiumEmpty {
+    pub searching: bool,
+}
+
+/// `filteredItems` and `compactMode={searchText.length > 0 || compactMode}`: a search lists
+/// every category's matches, compact.
+pub fn row_visible(search: &str, row: &EmporiumRow) -> bool {
+    if search.is_empty() {
+        row.in_view
+    } else {
+        row.compact && row.text.contains(&search.to_lowercase())
+    }
+}
+
+/// Runs when a window's local state changed or a render spawned rows; cost: one walk over that
+/// window's entities.
+fn filter_emporium(
+    windows: Query<(Entity, Ref<UiLocalState>), With<ClientWindow>>,
+    added: Query<Entity, Or<(Added<EmporiumRow>, Added<EmporiumEmpty>)>>,
+    parents: Query<&ChildOf>,
+    children: Query<&Children>,
+    mut rows: Query<(&EmporiumRow, &mut Node), Without<EmporiumEmpty>>,
+    mut empties: Query<(&EmporiumEmpty, &mut Node), Without<EmporiumRow>>,
+) {
+    let rendered: Vec<Entity> = added
+        .iter()
+        .filter_map(|row| parents.iter_ancestors(row).find(|e| windows.contains(*e)))
+        .collect();
+    for (root, local) in &windows {
+        if !(local.is_changed() || rendered.contains(&root)) {
+            continue;
+        }
+        let search = local.get(SEARCH);
+        let mut found = false;
+        let mut notices = Vec::new();
+        for entity in children.iter_descendants(root) {
+            if empties.contains(entity) {
+                notices.push(entity);
+            }
+            let Ok((row, mut node)) = rows.get_mut(entity) else {
+                continue;
+            };
+            let shown = row_visible(search, row);
+            found |= shown;
+            let display = if shown { Display::Flex } else { Display::None };
+            if node.display != display {
+                node.display = display;
+            }
+        }
+        for entity in notices {
+            let Ok((notice, mut node)) = empties.get_mut(entity) else {
+                continue;
+            };
+            let shown = if notice.searching {
+                !search.is_empty() && !found
+            } else {
+                search.is_empty()
+            };
+            let display = if shown { Display::Flex } else { Display::None };
+            if node.display != display {
+                node.display = display;
+            }
+        }
+    }
+}
+
+/// `ItemList` entry, compact mode: the 32 px icon, the name (a check when owned), the info icon
+/// with the help text and the cost button.
+fn compact_row(ability: &Ability, data: &EmporiumData, row: EmporiumRow) -> impl Scene + use<> {
     let owned = data.owned_abilities.contains(&ability.path);
     let can_afford = data.can_afford(ability);
-    let cost = if ability.dna_required > 0 {
+    let green = Color::srgb_u8(0x44, 0xbd, 0x46);
+    let name_color = if owned {
+        green.with_alpha(0.5)
+    } else {
+        Color::WHITE
+    };
+    let check = owned.then(|| {
+        EntityScene(bsn! {
+            Node { margin: UiRect::right(px(8)) }
+            Children [ @Icon { @name: "check", @color: UiColor::Good } ]
+        })
+    });
+    let name = ability.name.clone();
+    let info = if ability.helptext.is_empty() {
+        ability.desc.clone()
+    } else {
+        ability.helptext.clone()
+    };
+    let params = ActParams(vec![("path".to_owned(), ability.path.clone())]);
+    let button_name = Name::new(format!("evolve compact: {}", ability.name));
+    let color = if can_afford {
+        UiColor::Average
+    } else {
+        UiColor::Bad
+    };
+    let (cost, tooltip) = (cost_text(ability), requirements(ability));
+    let (background, icon) = (ability.background, ability.icon_state);
+    bsn! {
+        Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, margin: UiRect::bottom(px(4)), display: Display::None }
+        row
+        Children [
+            Node { width: px(32), height: px(32), margin: UiRect::new(px(18), px(8), px(2), px(2)), flex_shrink: 0.0 }
+            Children [
+                Node { position_type: PositionType::Absolute, width: px(32), height: px(32) }
+                UiSprite { icon_state: background, color: None }
+                --
+                Node { position_type: PositionType::Absolute, width: px(32), height: px(32) }
+                UiSprite { icon_state: icon, color: None }
+            ]
+            --
+            Node { flex_grow: 1.0, min_width: px(0), align_items: AlignItems::Center, overflow: Overflow::clip() }
+            Propagate::<Bold>(Bold(true))
+            Propagate::<TextColor>(TextColor(name_color))
+            Children [ {check} -- Node Children [ Text(name) ] ]
+            --
+            Node { margin: UiRect::horizontal(px(4)) }
+            Tooltip { content: info }
+            Children [ @Icon { @name: "info-circle" } ]
+            --
+            Node { margin: UiRect::all(px(8)) }
+            Children [
+                @ss13_ui_kit::Button { @content: cost, @tooltip: tooltip }
+                ss13_ui_kit::Button { color: color, disabled: {owned || !can_afford} }
+                Act({EVOLVE.to_owned()})
+                params
+                button_name
+            ]
+        ]
+    }
+}
+
+/// `costDisplay`.
+fn cost_text(ability: &Ability) -> String {
+    if ability.dna_required > 0 {
         format!("Cost: {} DNA", ability.dna_required)
     } else {
         format!("Cost: {} DNA", ability.genetic_point_required)
-    };
+    }
+}
+
+/// `requirementTooltip`.
+fn requirements(ability: &Ability) -> String {
     let mut tooltip = vec![format!("{} DNA", ability.genetic_point_required)];
     if ability.absorbs_required > 0 {
         tooltip.push(format!("{} absorptions", ability.absorbs_required));
@@ -515,7 +721,16 @@ fn ability_row(ability: &Ability, data: &EmporiumData) -> impl Scene + use<> {
     if ability.dna_required > 0 {
         tooltip.push(format!("{} DNA", ability.dna_required));
     }
-    let tooltip = tooltip.join(", ");
+    tooltip.join(", ")
+}
+
+/// `ItemList` entry, detailed mode: the icon on its background, the name as the section title
+/// with the cost button, the description and the help text in green.
+fn ability_row(ability: &Ability, data: &EmporiumData) -> impl Scene + use<> {
+    let owned = data.owned_abilities.contains(&ability.path);
+    let can_afford = data.can_afford(ability);
+    let cost = cost_text(ability);
+    let tooltip = requirements(ability);
     let color = if owned {
         UiColor::Good
     } else if can_afford {
@@ -541,8 +756,14 @@ fn ability_row(ability: &Ability, data: &EmporiumData) -> impl Scene + use<> {
     let params = ActParams(vec![("path".to_owned(), ability.path.clone())]);
     let button_name = Name::new(format!("evolve: {}", ability.name));
     let (background, icon) = (ability.background, ability.icon_state);
+    let row = EmporiumRow {
+        compact: false,
+        in_view: true,
+        text: String::new(),
+    };
     bsn! {
         Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(8)) }
+        row
         Children [
             Node { width: px(64), height: px(64), margin: UiRect::new(px(16), px(8), px(0), px(0)), flex_shrink: 0.0 }
             Children [
@@ -592,5 +813,21 @@ mod tests {
             sorted_categories(&abilities),
             ["combat", "utility", "other"]
         );
+    }
+
+    #[test]
+    fn search_lists_compact_matches_of_every_category() {
+        let row = |compact, in_view| EmporiumRow {
+            compact,
+            in_view,
+            text: "arm blade we reform one of our arms".to_owned(),
+        };
+        // Nothing searched: the selected category in its mode.
+        assert!(row_visible("", &row(false, true)));
+        assert!(!row_visible("", &row(true, false)));
+        // A search: compact rows only, by name, description or help text, any category.
+        assert!(row_visible("Blade", &row(true, false)));
+        assert!(!row_visible("blade", &row(false, true)));
+        assert!(!row_visible("sting", &row(true, true)));
     }
 }
