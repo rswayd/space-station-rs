@@ -28,6 +28,7 @@ use crate::tools::{Actor, DoAfter, tell, use_tool};
 pub const ANALYZER_ROOT: &str = "/obj/item/plant_analyzer";
 pub const EXTRACTOR_ROOT: &str = "/obj/machinery/seed_extractor";
 const CULTIVATOR_ROOT: &str = "/obj/item/cultivator";
+pub const PLANT_BAG_ROOT: &str = "/obj/item/storage/bag/plants";
 const CONTAINER_ROOT: &str = crate::chem::CONTAINER_ROOT;
 const SYRINGE_ROOT: &str = "/obj/item/reagent_containers/syringe";
 const PILL_ROOT: &str = "/obj/item/reagent_containers/applicator/pill";
@@ -168,7 +169,34 @@ pub fn tray_item_interaction(
         use_tool(world, actor, tray, DIG_TIME, 0, Job::Botany(BotanyJob::Dig));
         return true;
     }
+    if is_under(&path, PLANT_BAG_ROOT) {
+        return plant_bag(world, client, mob, held, tray);
+    }
+    if is_under(&path, super::prompts::FLORAGUN_ROOT) {
+        super::prompts::mutation_lock(world, client, mob, held, tray);
+        return true;
+    }
     false
+}
+
+/// A plant bag on a tray: the harvest goes into the bag (`attempt_insert(bounty, user, TRUE)`:
+/// what does not fit stays on the floor), a dead plant is removed; else the click goes on.
+fn plant_bag(world: &mut World, client: Entity, mob: Entity, bag: Entity, tray: Entity) -> bool {
+    match world.get::<Tray>(tray).map(|t| t.plant_status) {
+        Some(PlantStatus::Harvestable) => {
+            for bounty in harvest(world, client, mob, tray) {
+                if world.get_entity(bounty).is_ok() {
+                    crate::storage::attempt_insert(world, bounty, bag, Some(mob), false);
+                }
+            }
+            true
+        }
+        Some(PlantStatus::Dead) => {
+            remove_dead(world, client, tray);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// The end of digging: the plant (and the weeds) gone if there still is one.
@@ -345,21 +373,10 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, tray: Entity)
         return;
     };
     match status {
-        PlantStatus::Harvestable => harvest(world, client, mob, tray),
-        PlantStatus::Dead => {
-            let name = name_of(world, tray);
-            if let Some(mut state) = world.get::<Tray>(tray).cloned() {
-                state.set_seed(None);
-                world.entity_mut(tray).insert(state);
-            }
-            tell(
-                world,
-                client,
-                Span::Notice,
-                format!("You remove the dead plant from {name}."),
-            );
-            refresh_tray(world, tray);
+        PlantStatus::Harvestable => {
+            harvest(world, client, mob, tray);
         }
+        PlantStatus::Dead => remove_dead(world, client, tray),
         _ => {
             let (name, lines) = crate::examine::examine_lines(world, mob, tray);
             for message in crate::examine::examine_messages(&name, lines) {
@@ -372,20 +389,38 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, tray: Entity)
     }
 }
 
+/// `set_seed(null)` of a dead plant by hand or with a plant bag.
+fn remove_dead(world: &mut World, client: Entity, tray: Entity) {
+    let name = name_of(world, tray);
+    if let Some(mut state) = world.get::<Tray>(tray).cloned() {
+        state.set_seed(None);
+        world.entity_mut(tray).insert(state);
+    }
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("You remove the dead plant from {name}."),
+    );
+    refresh_tray(world, tray);
+}
+
 /// `/obj/item/seeds/proc/harvest(user)` then `update_tray`: `getYield()` products onto the
 /// harvester's tile, each with a copy of the seed (or, unstable and lucky, a wild mutation's).
-pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
+/// Returns the grown items (tg's `result`).
+pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) -> Vec<Entity> {
     let plants = plants(world);
+    let mut result = Vec::new();
     let (Some(mut state), Some(&pos)) =
         (world.get::<Tray>(tray).cloned(), world.get::<TilePos>(mob))
     else {
-        return;
+        return result;
     };
     let Some(seed) = state.myseed.clone() else {
-        return;
+        return result;
     };
     let Some(def) = plants.seed_def(&seed.path).cloned() else {
-        return;
+        return result;
     };
     // A seedling's harvest is its one mob (`update_tray(product_count = 1)`).
     let mob_product = super::species::harvest_mob(world, &def.product, tray, mob);
@@ -427,6 +462,7 @@ pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
             let product = mdef.product.clone();
             if let Some(e) = spawn_produce(world, &plants, &product, pos, &mutated) {
                 super::species::on_harvested(world, e, state.pestlevel, state.tray_flags);
+                result.push(e);
             }
             made += 1;
             continue;
@@ -442,6 +478,7 @@ pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
             && let Some(e) = spawn_produce(world, &plants, &def.product, pos, &descendent)
         {
             super::species::on_harvested(world, e, state.pestlevel, state.tray_flags);
+            result.push(e);
         }
         made += 1;
     }
@@ -468,6 +505,7 @@ pub fn harvest(world: &mut World, client: Entity, mob: Entity, tray: Entity) {
     }
     world.entity_mut(tray).insert(state);
     refresh_tray(world, tray);
+    result
 }
 
 fn roll<T>(world: &mut World, f: impl FnOnce(&mut CombatRng) -> T) -> T {

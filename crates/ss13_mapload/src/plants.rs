@@ -36,8 +36,9 @@ pub const PRODUCE_RUNTIME_TYPES: [&str; 2] = [
 ];
 /// What unique genes, logs and single species make (`ss13_game::botany`): planks, rods and
 /// bamboo cut from logs, the mobs of dormant ferocity, seedlings, and what produce is squeezed,
-/// carved, sharpened, hollowed or pulled out into (`ss13_game::botany::species`).
-pub const BOTANY_RUNTIME_TYPES: [&str; 39] = [
+/// carved, sharpened, hollowed or pulled out into (`ss13_game::botany::species`), and the
+/// old-style tray a switched tray board builds (`ss13_game::botany::change_indicators`).
+pub const BOTANY_RUNTIME_TYPES: [&str; 40] = [
     "/obj/item/stack/sheet/mineral/wood",
     "/obj/item/stack/rods",
     "/obj/item/stack/sheet/mineral/bamboo",
@@ -77,7 +78,10 @@ pub const BOTANY_RUNTIME_TYPES: [&str; 39] = [
     "/obj/item/clothing/suit/armor/durability/barrelmelon/fire_resist",
     "/obj/item/clothing/head/helmet/durability/barrelmelon",
     "/obj/item/clothing/head/helmet/durability/barrelmelon/fire_resist",
+    OLDSTYLE_TRAY,
 ];
+/// `/obj/machinery/hydroponics/constructable/oldstyle`: status lights in their alternate place.
+pub const OLDSTYLE_TRAY: &str = "/obj/machinery/hydroponics/constructable/oldstyle";
 const REAGENT_ROOT: &str = "/datum/reagent";
 const URANIUM: &str = "/datum/reagent/uranium";
 /// `REAGENT_SPAWN_RANDOM_PRODUCERS`.
@@ -298,8 +302,8 @@ fn tray(types: &DmTypes, path: &str) -> TrayDef {
     if is_under(path, CONSTRUCTABLE_TRAY) {
         // `RefreshParts` with the board's two tier 1 matter bins and tier 1 servo:
         // `maxwater = bins * 50`, `maxnutri = bins * 5 + STATIC_NUTRIENT_CAPACITY`.
-        // shortcut: a mapped tray has tier 1 numbers whatever its board (the `fullupgrade` one
-        // has tier 4); built ones run `RefreshParts` (`ss13_game::botany::refresh_parts`).
+        // These are the numbers before `RefreshParts`; the game runs it on every constructable
+        // tray (`ss13_game::botany::setup_tray`), so the `fullupgrade` one gets its tier 4 ones.
         let bins = 2.0;
         maxwater = bins * 50.0;
         maxnutri = bins * 5.0 + 10.0;

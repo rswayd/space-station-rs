@@ -11,7 +11,9 @@
 //! - Clicks on a tray (out of combat checks, as tg's `item_interaction`): a seed is planted, a
 //!   reagent container pours (water fills the tray, the rest goes into the nutrients), food is
 //!   composted, a cultivator pulls the weeds, a shovel digs the plant out (5 s); an empty hand
-//!   harvests a ready plant ([`plants::harvest`]) or removes a dead one. A plant analyzer prints
+//!   harvests a ready plant ([`plants::harvest`]) or removes a dead one, a plant bag does the
+//!   same into itself; a right click empties the nutrients and a full floral somatoray locks a
+//!   mutation, both after asking ([`prompts`]). A plant analyzer prints
 //!   tg's analyzer fields for a tray, a seed or produce. Produce into a seed extractor gives
 //!   `rand(1, 4) + 1` seeds with its stats. Secateurs cut grafts, grafts go onto plants
 //!   ([`grafts`]).
@@ -30,9 +32,8 @@
 //! - The biogenerator turns food into biomass and prints its designs ([`biogenerator`]).
 //! - `SS13_HYDRO_SPEED` (dev): every hydroponics timer runs this many times faster (tests use
 //!   [`HydroSpeed`]), so a cycle keeps tg's ratios.
-// shortcut: no plant bags, seed storage in the extractor (its tgui), sprays
-// or right click nutrient emptying; the analyzer prints to chat instead of its
-// tgui; invasive spreading ignores windows between trays (tg `Adjacent`).
+// shortcut: no seed storage in the extractor (its tgui) or sprays; the analyzer prints to chat
+// instead of its tgui; invasive spreading ignores windows between trays (tg `Adjacent`).
 
 pub mod barrel;
 pub mod beekeeping;
@@ -42,6 +43,7 @@ pub mod genes;
 pub mod grafts;
 pub mod plants;
 pub mod produce;
+pub mod prompts;
 pub mod seeds;
 pub mod shears;
 pub mod soil;
@@ -227,6 +229,7 @@ impl Plugin for BotanyServerPlugin {
         unique::build(app);
         species::build(app);
         shears::build(app);
+        prompts::build(app);
         barrel::build(app);
         beekeeping::build(app);
         biogenerator::build(app);
@@ -375,7 +378,67 @@ pub(crate) fn setup_tray(world: &mut World, e: Entity, mapload: bool) {
         }
     }
     world.entity_mut(e).insert((tray, Reagents(holder)));
+    // `..()` of `Initialize`: `RefreshParts` (a deluxe tray's tier 4 parts). A built tray gets
+    // it from the frame (`crate::stock_parts::refresh`).
+    if mapload
+        && crate::stock_parts::ratings(world, e).sum(crate::stock_parts::PartKind::MatterBin) > 0
+    {
+        refresh_parts(world, e);
+    }
     refresh_tray(world, e);
+}
+
+/// `/obj/item/circuitboard/machine/hydroponics` (the deluxe one is a subtype).
+pub const TRAY_BOARD: &str = "/obj/item/circuitboard/machine/hydroponics";
+
+/// A tray board's `build_path` after `changeindicators()`; without it, its type's.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct TrayBoardPath(pub String);
+
+/// The `build_path` a frame builds from a switched tray board (`crate::machine_frame`).
+pub fn board_build_path(world: &World, board: Entity) -> Option<String> {
+    world.get::<TrayBoardPath>(board).map(|p| p.0.clone())
+}
+
+/// `changeindicators()` of a tray board under a plant analyzer or a screwdriver: it builds the
+/// old-style tray (status lights moved) or back the standard one. True when it was the click.
+fn change_indicators(world: &mut World, mob: Entity, held: Entity, target: Entity) -> bool {
+    let is_board = world
+        .get::<DmItem>(target)
+        .is_some_and(|i| is_under(&i.path, TRAY_BOARD));
+    let is_tool = world
+        .get::<DmItem>(held)
+        .is_some_and(|i| is_under(&i.path, plants::ANALYZER_ROOT))
+        || world
+            .get::<ss13_mapload::DmTool>(held)
+            .is_some_and(|t| t.behaviour == "screwdriver");
+    if !is_board || !is_tool {
+        return false;
+    }
+    let alt = world
+        .get::<TrayBoardPath>(target)
+        .is_some_and(|p| p.0 == ss13_mapload::plants::OLDSTYLE_TRAY);
+    let (path, name, text) = if alt {
+        (
+            ss13_mapload::plants::CONSTRUCTABLE_TRAY,
+            "Hydroponics Tray (Machine Board)",
+            "defaulting indicator location",
+        )
+    } else {
+        (
+            ss13_mapload::plants::OLDSTYLE_TRAY,
+            "Hydroponics Tray (Alt) (Machine Board)",
+            "moved indicators location",
+        )
+    };
+    world
+        .entity_mut(target)
+        .insert(TrayBoardPath(path.to_owned()));
+    if let Some(mut dm_name) = world.get_mut::<ss13_mapload::DmName>(target) {
+        dm_name.name = name.to_owned();
+    }
+    crate::balloon::balloon_alert(world, mob, target, text);
+    true
 }
 
 use crate::tools::now;
@@ -686,7 +749,7 @@ fn run_cycle(world: &mut World, e: Entity, t: f64) {
     });
     state.lastcycle = t;
     if out.pollinate {
-        pollinate(world, &mut state, pos);
+        pollinate(world, e, &mut state, pos);
     }
     world.entity_mut(e).insert(state);
     // `COMSIG_SEED_ON_GROW`.
@@ -705,12 +768,28 @@ fn run_cycle(world: &mut World, e: Entity, t: f64) {
     for message in &out.messages {
         crate::chem::visible(world, e, "", message, Span::Warning);
     }
+    spawn_outcome(world, pos, &out);
     refresh_tray(world, e);
 }
 
+/// The mobs a cycle or a shot made: `mutatepest()`'s spiderlings, `spawnplant()`'s living plants
+/// (`set_faction(list(FACTION_PLANTS))`).
+fn spawn_outcome(world: &mut World, pos: TilePos, out: &tray::CycleOutcome) {
+    for _ in 0..out.spiderlings {
+        crate::construction::spawn_obj(world, tray::PEST_SPIDERLING, pos);
+    }
+    for &path in &out.living_plants {
+        if let Some(mob) = crate::construction::spawn_obj(world, path, pos) {
+            world
+                .entity_mut(mob)
+                .insert(crate::mobs::Faction(vec!["plants".to_owned()]));
+        }
+    }
+}
+
 /// `/datum/plant_gene/trait/invasive/try_spread`: `5 × (11 - production)`% of the cycles, each
-/// tray around has a 15% chance to be overtaken by a copy (not one of its own living kind).
-// shortcut: windows between trays do not stop it (tg `Adjacent`).
+/// tray around that the tray reaches (`Adjacent`) has a 15% chance to be overtaken by a copy (not
+/// one of its own living kind).
 fn try_spread(world: &mut World, origin: Entity, pos: TilePos, t: f64) {
     let Some(source) = world.get::<Tray>(origin).and_then(|s| s.myseed.clone()) else {
         return;
@@ -727,6 +806,9 @@ fn try_spread(world: &mut World, origin: Entity, pos: TilePos, t: f64) {
         .collect();
     for n in neighbours {
         if !roll_prob(world, 15.0) {
+            continue;
+        }
+        if !tray_adjacent(world, origin, n) {
             continue;
         }
         let Some(mut target) = world.get::<Tray>(n).cloned() else {
@@ -759,9 +841,28 @@ fn roll_prob(world: &mut World, percent: f32) -> bool {
     world.resource_mut::<CombatRng>().prob(percent)
 }
 
-/// `pollinate(range = 1)`: every tray around with a living plant gets averaged towards this one.
-// shortcut: windows between trays do not block it (tg `Adjacent`).
-fn pollinate(world: &mut World, state: &mut Tray, pos: TilePos) {
+/// tg `Adjacent` of one tray to another: directional windows and windoors between them, or a dense
+/// object on both tiles beside a diagonal, stop it (objects only; tg's `ClickCross` skips the two
+/// trays and lets `LETPASSCLICKS` objects through).
+fn tray_adjacent(world: &World, from: Entity, to: Entity) -> bool {
+    let (Some(&a), Some(&b)) = (world.get::<TilePos>(from), world.get::<TilePos>(to)) else {
+        return false;
+    };
+    world.resource::<SpatialIndex>().adjacent(a, b, |e| {
+        e == from
+            || e == to
+            || world.entity(e).contains::<ss13_world::Mover>()
+            || crate::inventory::lets_pass(
+                world,
+                e,
+                crate::inventory::LETPASSTHROW | crate::inventory::LETPASSCLICKS,
+            )
+    })
+}
+
+/// `pollinate(range = 1)`: every tray around with a living plant that this one reaches
+/// (`Adjacent`) gets averaged towards it.
+fn pollinate(world: &mut World, origin: Entity, state: &mut Tray, pos: TilePos) {
     state.being_pollinated = false;
     if state.myseed.is_none() || state.plant_status == PlantStatus::Dead {
         return;
@@ -774,6 +875,7 @@ fn pollinate(world: &mut World, state: &mut Tray, pos: TilePos) {
             world
                 .get::<Tray>(n)
                 .is_some_and(|t| t.myseed.is_some() && t.plant_status != PlantStatus::Dead)
+                && tray_adjacent(world, origin, n)
         })
         .collect();
     for n in neighbours {
@@ -1033,6 +1135,9 @@ pub fn item_interaction(
     if !world.contains_resource::<Botany>() {
         return false;
     }
+    if change_indicators(world, mob, held, target) {
+        return true;
+    }
     let held_path = world
         .get::<DmItem>(held)
         .map(|i| i.path.clone())
@@ -1065,7 +1170,7 @@ pub fn item_interaction(
 }
 
 /// `item_interaction` of grown items wherever they are: a cable makes a potato battery, a sharp
-/// thing cuts a log.
+/// thing cuts a log. Also a tray board's indicator switch, the board in the other hand.
 pub fn grown_interaction(
     world: &mut World,
     client: Entity,
@@ -1074,6 +1179,7 @@ pub fn grown_interaction(
     target: Entity,
 ) -> bool {
     beekeeping::smoker_refuel(world, mob, held, target)
+        || change_indicators(world, mob, held, target)
         || (world.contains_resource::<Botany>()
             && (produce::battery_interaction(world, client, mob, held, target)
                 || produce::log_interaction(world, client, mob, held, target)
@@ -1112,12 +1218,16 @@ pub fn bullet_act(world: &mut World, projectile: &str, target: Entity) -> bool {
     for message in &out.messages {
         crate::chem::visible(world, target, "", message, Span::Warning);
     }
+    if let Some(&pos) = world.get::<TilePos>(target) {
+        spawn_outcome(world, pos, &out);
+    }
     refresh_tray(world, target);
     true
 }
 
 /// An empty-hand click on a tray (`attack_hand`): harvest, remove the dead plant, or examine
-/// it. True when the click was a tray's.
+/// it; a right click asks to empty its nutrients (`attack_hand_secondary`). True when the click
+/// was a tray's.
 pub fn interact(
     world: &mut World,
     client: Entity,
@@ -1134,10 +1244,14 @@ pub fn interact(
     {
         return true;
     }
-    if right || world.get::<Tray>(target).is_none() {
+    if world.get::<Tray>(target).is_none() {
         return false;
     }
-    plants::attack_hand(world, client, mob, target);
+    if right {
+        prompts::ask_empty(world, client, mob, target);
+    } else {
+        plants::attack_hand(world, client, mob, target);
+    }
     true
 }
 
@@ -1334,6 +1448,52 @@ pub(crate) fn test_plants() -> Plants {
 #[cfg(test)]
 mod snail_tests {
     use super::*;
+
+    #[test]
+    fn a_screwdriver_switches_a_tray_board_between_its_trays() {
+        let mut world = World::new();
+        let board = world
+            .spawn((
+                DmItem {
+                    path: TRAY_BOARD.into(),
+                    ..default()
+                },
+                ss13_mapload::DmName {
+                    name: "Hydroponics Tray (Machine Board)".into(),
+                    desc: String::new(),
+                },
+            ))
+            .id();
+        let screwdriver = world
+            .spawn((
+                DmItem {
+                    path: "/obj/item/screwdriver".into(),
+                    ..default()
+                },
+                ss13_mapload::DmTool {
+                    behaviour: "screwdriver".into(),
+                    ..default()
+                },
+            ))
+            .id();
+        let mob = world.spawn_empty().id();
+        assert!(!change_indicators(&mut world, mob, board, screwdriver));
+        assert_eq!(board_build_path(&world, board), None);
+        assert!(change_indicators(&mut world, mob, screwdriver, board));
+        assert_eq!(
+            board_build_path(&world, board).as_deref(),
+            Some(ss13_mapload::plants::OLDSTYLE_TRAY)
+        );
+        assert_eq!(
+            world.get::<ss13_mapload::DmName>(board).unwrap().name,
+            "Hydroponics Tray (Alt) (Machine Board)"
+        );
+        assert!(change_indicators(&mut world, mob, screwdriver, board));
+        assert_eq!(
+            board_build_path(&world, board).as_deref(),
+            Some(ss13_mapload::plants::CONSTRUCTABLE_TRAY)
+        );
+    }
 
     #[test]
     fn a_snail_out_of_its_tray_leaves_no_snail_behind() {
