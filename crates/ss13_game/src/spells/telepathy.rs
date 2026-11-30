@@ -3,7 +3,7 @@
 //! The button lists the living in view (radius 7, not the caster); the chosen one gets a text
 //! prompt (`MAX_MESSAGE_LEN`), then the message: the caster sees it, the target hears it (mind
 //! antimagic blocks it, the caster is told), ghosts see both ends.
-// shortcut: no TTS (`cast_tts`: `crate` has no TTS yet) and targets in range, not `view()`.
+// shortcut: targets in range, not `view()`. TTS (`cast_tts`) belongs to the TTS group.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -46,7 +46,7 @@ pub(super) fn open_list(world: &mut World, client: Entity, mob: Entity) {
     };
     let list = targets(world, mob, pos);
     if list.is_empty() {
-        chat_to(world, mob, Span::Warning, "no targets nearby!");
+        crate::balloon::balloon_alert(world, mob, mob, "no targets nearby!");
         return;
     }
     let items: Vec<String> = list
@@ -71,14 +71,27 @@ pub(super) fn open_list(world: &mut World, client: Entity, mob: Entity) {
 
 /// The wait's end: still the caster's player, the spell known, the target in range
 /// (`QDELETED`, `can_cast_spell`, `get_dist > target_radius`).
-fn still_valid(world: &World, client: Entity, actor: Entity, target: Entity) -> bool {
-    world.get::<PlayerMob>(actor).map(|p| p.client) == Some(client)
-        && super::knows(world, actor, Spell::Telepathy)
-        && can_cast(world, actor, Spell::Telepathy).is_ok()
-        && world
-            .get::<TilePos>(actor)
-            .zip(world.get::<TilePos>(target))
-            .is_some_and(|(a, b)| a.chebyshev(*b).is_some_and(|d| d <= RADIUS))
+fn still_valid(
+    world: &mut World,
+    client: Entity,
+    actor: Entity,
+    target: Entity,
+    too_far: &str,
+) -> bool {
+    if world.get::<PlayerMob>(actor).map(|p| p.client) != Some(client)
+        || !super::knows(world, actor, Spell::Telepathy)
+        || can_cast(world, actor, Spell::Telepathy).is_err()
+    {
+        return false;
+    }
+    let near = world
+        .get::<TilePos>(actor)
+        .zip(world.get::<TilePos>(target))
+        .is_some_and(|(a, b)| a.chebyshev(*b).is_some_and(|d| d <= RADIUS));
+    if !near {
+        crate::balloon::balloon_alert(world, actor, actor, too_far);
+    }
+    near
 }
 
 pub(super) fn answers(world: &mut World, mut answers: Local<MessageCursor<PromptAnswered>>) {
@@ -95,7 +108,7 @@ pub(super) fn answers(world: &mut World, mut answers: Local<MessageCursor<Prompt
                 let Some(&target) = list.get(i) else {
                     continue;
                 };
-                if !still_valid(world, client, actor, target) {
+                if !still_valid(world, client, actor, target, "they're too far!") {
                     continue;
                 }
                 let name = crate::medical::name_of(world, target);
@@ -116,7 +129,9 @@ pub(super) fn answers(world: &mut World, mut answers: Local<MessageCursor<Prompt
                     .insert(TelepathyPrompt::Message(target));
             }
             (TelepathyPrompt::Message(target), Some(PromptAnswer::Text(text))) => {
-                if text.is_empty() || !still_valid(world, client, actor, target) {
+                if text.is_empty()
+                    || !still_valid(world, client, actor, target, "они слишком далеко!")
+                {
                     continue;
                 }
                 if let Some(mut spells) = world.get_mut::<Spells>(actor) {
@@ -161,6 +176,7 @@ pub(super) fn send(world: &mut World, mob: Entity, target: Entity) -> bool {
     );
     let blocked = can_block_magic(world, target, MAGIC_RESISTANCE_MIND);
     if blocked {
+        crate::balloon::balloon_alert(world, mob, mob, "передача заблокирована!");
         chat_to(
             world,
             mob,
@@ -168,6 +184,7 @@ pub(super) fn send(world: &mut World, mob: Entity, target: Entity) -> bool {
             "Что-то заблокировало вашу передачу!",
         );
     } else {
+        crate::balloon::balloon_alert(world, target, target, "вы слышите голос");
         chat_to(
             world,
             target,

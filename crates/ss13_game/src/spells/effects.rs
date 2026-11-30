@@ -285,6 +285,10 @@ pub(super) fn cast(
             repulse(world, mob, pos, 5);
             true
         }
+        (Spell::SacredFlame, _) => {
+            sacred_flame(world, mob, pos);
+            true
+        }
         (Spell::Smoke, _) => {
             // `after_cast`: `do_smoke(4, ...)` of the bad smoke.
             crate::grenades::do_smoke(world, pos, 4);
@@ -707,6 +711,40 @@ fn blind(world: &mut World, mob: Entity, target: Entity) {
 
 /// `aoe/repulse/cast_on_thing_in_aoe` over the unanchored items and mobs within `radius` tiles
 /// (`aoe_radius`: 5 for the wizard's spell, 7 for the plasma fist's tornado).
+/// `aoe/sacred_flame`: the living in `aoe_radius` 6 (the caster too) get 20 fire stacks, then
+/// the caster is lit.
+fn sacred_flame(world: &mut World, mob: Entity, center: TilePos) {
+    const RADIUS: u32 = 6;
+    const FIRESTACKS: f32 = 20.0;
+    let mut victims: Vec<Entity> = world
+        .resource::<SpatialIndex>()
+        .in_radius(center, RADIUS)
+        .filter(|&e| living(world, e))
+        .collect();
+    victims.sort();
+    for victim in victims {
+        if can_block_magic(world, victim, MAGIC_RESISTANCE) {
+            continue;
+        }
+        crate::fire::adjust_fire_stacks(world, victim, FIRESTACKS);
+        if victim != mob {
+            chat_to(
+                world,
+                victim,
+                Span::Warning,
+                "You suddenly feel very flammable.",
+            );
+        }
+    }
+    crate::fire::ignite_mob(world, mob);
+    chat_to(
+        world,
+        mob,
+        Span::Danger,
+        "You feel a roaring flame build up inside you!",
+    );
+}
+
 pub(crate) fn repulse(world: &mut World, mob: Entity, center: TilePos, radius: u32) {
     const MAX_THROW: i32 = 5;
     let mut things: Vec<Entity> = world

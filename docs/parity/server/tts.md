@@ -37,4 +37,4 @@ ffmpeg-эффекты: радио, робот, мегафон, телепати�
 
 - **Код:** [`/atom/movable/proc/do_tts_message()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/say.dm#L114), [`/atom/movable/proc/get_tts_voice()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/say.dm#L129)
 - **BandaStation:** [`living_say.dm#L412`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/living/living_say.dm#L412)
-- **Статус в ss13-rs:** ❌ нет
+- **Статус в ss13-rs:** ❌ нет (из antagonists/spells.md: телепатия озвучивает сообщение магу и цели на `CHANNEL_TTS_TELEPATHY` без проверки глухоты)

@@ -29,8 +29,8 @@
 //! The effects are in [`effects`], staves and wands in [`magic_guns`].
 // shortcut: antimagic with charges (the holymelon helmet, the psyker's) and from implants or
 // organs is not ported; no spell levels past the spellbook's limits from admins, no
-// `SPELL_REQUIRES_MIND`, no emote invocations, no muteness (tg `can_speak`), no
-// `COMSIG_MOB_PRE_INVOCATION` (chuuni) and no splattercasting; the buttons share the action row with other antagonists'
+// `TRAIT_EMOTEMUTE`, no `COMSIG_MOB_PRE_INVOCATION` (chuuni) and no
+// splattercasting; the buttons share the action row with other antagonists'
 // own buttons (`crate::actions::set_buttons` replaces the row: a heretic wizard loses the spell
 // buttons until the next spell refresh).
 
@@ -73,6 +73,7 @@ pub const SPELL_REQUIRES_WIZARD_GARB: u32 = 1 << 0;
 pub const SPELL_REQUIRES_HUMAN: u32 = 1 << 1;
 pub const SPELL_REQUIRES_NO_ANTIMAGIC: u32 = 1 << 4;
 pub const SPELL_REQUIRES_STATION: u32 = 1 << 5;
+pub const SPELL_REQUIRES_MIND: u32 = 1 << 6;
 pub const SPELL_REQUIRES_MIME_VOW: u32 = 1 << 7;
 /// The default `spell_requirements`.
 const GARB_AND_NO_ANTIMAGIC: u32 = SPELL_REQUIRES_WIZARD_GARB | SPELL_REQUIRES_NO_ANTIMAGIC;
@@ -170,6 +171,7 @@ pub enum Spell {
     SantaTeleport,
     /// The mime's "Break Vow" (`crate::jobs::service`).
     VowOfSilence,
+    SacredFlame,
 }
 
 /// A spell type's vars.
@@ -1017,6 +1019,20 @@ pub const SPELLS: [SpellDef; 52] = [
             "Break Vow",
         )
     },
+    SpellDef {
+        desc: "Makes everyone around you more flammable, and lights yourself on fire.",
+        icon: "sacredflame",
+        sound: "sound/effects/magic/fireball.ogg",
+        cooldown: 6.0,
+        invocation: "FI'RAN DADISKO!",
+        invocation_type: Invocation::Shout,
+        requirements: SPELL_REQUIRES_NO_ANTIMAGIC,
+        ..def(
+            Spell::SacredFlame,
+            "/datum/action/cooldown/spell/aoe/sacred_flame",
+            "Sacred Flame",
+        )
+    },
 ];
 
 impl Spell {
@@ -1466,6 +1482,12 @@ pub fn can_cast(world: &World, mob: Entity, spell: Spell) -> Result<(), Option<S
     {
         return Err(Some(format!("You can't cast {} here!", def.name)));
     }
+    // Mindless mobs are not players: no feedback.
+    if def.requirements & SPELL_REQUIRES_MIND != 0
+        && world.get::<crate::mind::MindData>(mob).is_none()
+    {
+        return Err(None);
+    }
     if def.requirements & SPELL_REQUIRES_MIME_VOW != 0
         && world.get::<crate::service::MimeVow>(mob).is_none()
     {
@@ -1478,6 +1500,9 @@ pub fn can_cast(world: &World, mob: Entity, spell: Spell) -> Result<(), Option<S
             "Some form of antimagic is preventing you from casting {}!",
             def.name
         )));
+    }
+    if let Some(text) = cannot_invoke(world, mob, def) {
+        return Err(Some(text));
     }
     if world.get::<HumanLook>(mob).is_some() {
         if garb {
@@ -1518,6 +1543,18 @@ pub fn can_cast(world: &World, mob: Entity, spell: Spell) -> Result<(), Option<S
         ));
     }
     Ok(())
+}
+
+/// `try_invoke`: a said spell needs `can_speak()` (`TRAIT_MUTE`, `silenced`).
+fn cannot_invoke(world: &World, mob: Entity, def: &SpellDef) -> Option<String> {
+    let mute = world
+        .get::<ss13_chat::speech::Impediments>(mob)
+        .is_some_and(|i| i.mute)
+        || world
+            .get::<ss13_chat::speech::SpeechEffects>(mob)
+            .is_some_and(|e| e.silenced);
+    (mute && matches!(def.invocation_type, Invocation::Shout | Invocation::Whisper))
+        .then(|| format!("You can't get the words out to invoke {}!", def.name))
 }
 
 /// [`can_cast`] with its feedback to the caster.
@@ -1626,9 +1663,47 @@ fn spell_emote(world: &mut World, mob: Entity, def: &SpellDef) {
     crate::medical::visible(world, mob, &own, &others, Span::Notice);
 }
 
-/// `before_cast` of a shouted or whispered spell: a human without a tongue fails it.
+/// `before_cast` of a shouted or whispered spell: a human without a tongue fails it; of a
+/// gesture spell: a human without usable hands.
 fn tongue_check(world: &mut World, mob: Entity, spell: Spell) -> bool {
     let def = spell.def();
+    if def.invocation_type == Invocation::Emote && world.get::<HumanLook>(mob).is_some() {
+        let hands = (0..2)
+            .filter(|&h| crate::medical::bodyparts::has_hand(world, mob, h))
+            .count();
+        if hands > 0 {
+            return true;
+        }
+        let arms = world
+            .get::<crate::medical::wounds::Limbs>(mob)
+            .map_or(2, |l| {
+                [crate::zone::BodyZone::LArm, crate::zone::BodyZone::RArm]
+                    .into_iter()
+                    .filter(|&z| !l.limb(z).missing)
+                    .count()
+            });
+        let (arm_describer, none) = match arms {
+            2 => ("arms limply", ""),
+            1 => ("arm wildly", ""),
+            _ => ("arm stumps", ", as you have none"),
+        };
+        let name = crate::medical::name_of(world, mob);
+        crate::medical::visible(
+            world,
+            mob,
+            &format!(
+                "You can't position your hands correctly to invoke {}{none}...",
+                def.name
+            ),
+            &format!("{name} wiggles around their {arm_describer}."),
+            Span::Warning,
+        );
+        if world.get::<Spells>(mob).and_then(|s| s.aiming) == Some(spell) {
+            set_aim(world, mob, None);
+        }
+        start_cooldown(world, mob, spell, Some(TONGUELESS_COOLDOWN));
+        return false;
+    }
     if !matches!(def.invocation_type, Invocation::Shout | Invocation::Whisper)
         || world.get::<HumanLook>(mob).is_none()
         || world.get::<ss13_chat::speech::Tongueless>(mob).is_none()
@@ -2075,5 +2150,36 @@ mod tests {
         assert_eq!(known.name(), "Quickened Teleport");
         assert_eq!(forget(&mut world, mob, Spell::Teleport), 3);
         assert!(!knows(&world, mob, Spell::Teleport));
+    }
+
+    #[test]
+    fn a_mute_caster_cannot_say_the_words() {
+        let mut world = World::new();
+        let mob = world.spawn_empty().id();
+        let teleport = Spell::Teleport.def();
+        assert_eq!(cannot_invoke(&world, mob, teleport), None);
+        world
+            .entity_mut(mob)
+            .insert(ss13_chat::speech::Impediments {
+                mute: true,
+                ..default()
+            });
+        assert_eq!(
+            cannot_invoke(&world, mob, teleport).as_deref(),
+            Some("You can't get the words out to invoke Teleport!")
+        );
+        let silent = SpellDef {
+            invocation_type: Invocation::None,
+            ..*teleport
+        };
+        assert_eq!(cannot_invoke(&world, mob, &silent), None);
+        world
+            .entity_mut(mob)
+            .insert(ss13_chat::speech::Impediments::default())
+            .insert(ss13_chat::speech::SpeechEffects {
+                silenced: true,
+                ..default()
+            });
+        assert!(cannot_invoke(&world, mob, teleport).is_some());
     }
 }
