@@ -577,7 +577,7 @@ pub fn examine_lines(world: &World, food: Entity, viewer: Entity, lines: &mut Ve
             .is_some_and(|p| p.liked & crate::food::foodtype::CLOTH != 0);
         lines.push(if cloth {
             (
-                Span::GreenText,
+                Span::NiceGreen,
                 "Ох! Тут даже кусочки одежды сверху! Вкуснятина!".to_owned(),
             )
         } else {

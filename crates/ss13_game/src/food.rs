@@ -964,7 +964,8 @@ pub fn examine_lines(world: &World, food: Entity, viewer: Entity, lines: &mut Ve
     let quality = perceived_quality(dm, handmade, palate_of(world, viewer));
     lines.push(if quality > 0 {
         let label = QUALITY_LABELS[(quality.min(QUALITY_TOP) - 1) as usize];
-        (Span::GreenText, format!("Это выглядит, как {label} пища."))
+        // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
+        (Span::NiceGreen, format!("Это выглядит, как {label} пища."))
     } else if quality == 0 {
         (Span::Notice, "Это пища выглядит съедобно.".to_owned())
     } else if quality <= TOXIC_QUALITY {

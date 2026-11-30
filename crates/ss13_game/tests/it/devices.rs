@@ -1,5 +1,6 @@
 //! Handheld devices over real WebTransport on 127.0.0.1: a megaphone in the active hand makes
-//! the holder's words bold, then needs 5 s to recharge; two pair pinpointers from one box are
+//! the holder's words `SPAN_COMMAND`, then needs 5 s to recharge, and an emagged one
+//! `SPAN_REALLYBIG`; two pair pinpointers from one box are
 //! linked, and one turned on points at the other; a flashlight used in hand lights its holder
 //! and goes out again; a tape put into a recorder records what is said and plays it back with
 //! its tape time; a forcefield projector raises a dense field after 1 s and drops it again.
@@ -305,21 +306,42 @@ fn megaphone_and_pair_pinpointers() {
     let mut s = Station::start();
     let mob = s.mob();
 
-    // A megaphone in the active hand: the words come out bold, with a recharge after.
+    // A megaphone in the active hand: the words come out loud, with a recharge after.
     let megaphone = s.items("/obj/item/megaphone")[0];
     s.give(megaphone);
     s.run_until("voiced", |s| {
         s.get::<Megaphone>(megaphone).voiced == Some(mob)
     });
     s.send(0, ClientIntent::Say("внимание".into()));
-    s.run_until("a loud line", |s| s.heard(Span::Bold, "Внимание") == 1);
+    s.run_until("a loud line", |s| {
+        s.heard(Span::CommandHeadset, "Внимание") == 1
+    });
     s.send(0, ClientIntent::Say("ещё раз".into()));
     s.run_until("a plain line", |s| s.heard(Span::Say, "Ещё раз") == 1);
     // The recharge warning and the plain line are separate messages: either may land first.
     s.run_until("the recharge warning", |s| {
         s.heard(Span::Warning, "перезарядиться") >= 1
     });
-    assert_eq!(s.heard(Span::Bold, "Ещё раз"), 0);
+    assert_eq!(s.heard(Span::CommandHeadset, "Ещё раз"), 0);
+
+    // An emag overloads it: once recharged, the words are really big.
+    assert!(ss13_game::devices::emag_megaphone(
+        s.server.world_mut(),
+        mob,
+        megaphone
+    ));
+    s.server
+        .world_mut()
+        .get_mut::<Megaphone>(megaphone)
+        .unwrap()
+        .ready_at = 0.0;
+    s.run_until("voiced again", |s| {
+        s.get::<Megaphone>(megaphone).voiced == Some(mob)
+    });
+    s.send(0, ClientIntent::Say("тревога".into()));
+    s.run_until("a really big line", |s| {
+        s.heard(Span::ReallyBig, "Тревога") == 1
+    });
 
     // The two pinpointers of the box track each other.
     s.run_until("linked", |s| {

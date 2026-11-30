@@ -517,7 +517,7 @@ fn send_me_home(world: &mut World, mob: Entity, home: TilePos, now: f64) {
     } else {
         "\"Vitemvw gsqtpixi. Stivexmsrep ijjmgmirgc gsqtvsqmwih.\""
     };
-    show(world, pos, Span::Bold, text.to_owned());
+    show(world, pos, Span::Hierophant, text.to_owned());
 }
 
 /// `blink(victim)`: to `to` in 0.5 s, blasting both ends.
@@ -625,7 +625,7 @@ fn chaser_swarm(world: &mut World, mob: Entity, target: Entity, pace: f32, now: 
 
 fn start_special(world: &mut World, mob: Entity, text: &str) {
     if let Some(pos) = pos_of(world, mob) {
-        show(world, pos, Span::Bold, text.to_owned());
+        show(world, pos, Span::Hierophant, text.to_owned());
     }
     if let Some(mut m) = state_mut(world, mob) {
         m.hierophant.special = true;
@@ -1153,7 +1153,7 @@ pub(super) fn on_death(world: &mut World, mob: Entity, pos: TilePos) {
     show(
         world,
         pos,
-        Span::Bold,
+        Span::Hierophant,
         "\"Mrmxmexmrk wipj-hiwxvygx wiuyirgi...\"".to_owned(),
     );
     let name = crate::security::name_of(world, mob);

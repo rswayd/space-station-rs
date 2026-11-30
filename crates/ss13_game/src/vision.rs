@@ -721,7 +721,8 @@ fn tick_vision(world: &mut World) {
             tell_mob(
                 world,
                 mob,
-                Span::GreenText,
+                // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
+                Span::NiceGreen,
                 "Your eyes start to feel better!",
             );
         }

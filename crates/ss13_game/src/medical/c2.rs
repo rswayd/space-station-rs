@@ -23,7 +23,7 @@
 //!   heart bursts.
 // shortcut: helbital's omen after 50 cycles (`/datum/component/omen`, docs/parity/effects/
 // misc-effects.md) and the janken achievement (docs/parity/round/holidays-achievements.md) are
-// not ported; the hierophant span is a warning (no `.hierophant` class in the chat protocol).
+// not ported.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -562,7 +562,7 @@ fn janken(world: &mut World, mob: Entity) {
     tell_mob(
         world,
         mob,
-        Span::Warning,
+        Span::Hierophant,
         "Malevolent spirits appear before you, bartering your life in a 'friendly' game of rock, \
          paper, scissors. Which do you choose?",
     );
@@ -621,7 +621,7 @@ fn janken_result(world: &mut World, mob: Entity, asked_at: f64, chose: bool) {
         tell_mob(
             world,
             mob,
-            Span::Warning,
+            Span::Hierophant,
             "You decide to not press your luck, but the spirits remain... hopefully they'll go \
              away soon.",
         );
@@ -633,7 +633,7 @@ fn janken_result(world: &mut World, mob: Entity, asked_at: f64, chose: bool) {
             tell_mob(
                 world,
                 mob,
-                Span::Warning,
+                Span::Hierophant,
                 "You tie, and the malevolent spirits disappear... for now.",
             );
             set_reaping(world, mob, false);
@@ -642,7 +642,7 @@ fn janken_result(world: &mut World, mob: Entity, asked_at: f64, chose: bool) {
             tell_mob(
                 world,
                 mob,
-                Span::Warning,
+                Span::Hierophant,
                 "You lose, and the malevolent spirits smirk eerily as they surround your body.",
             );
             info!("{mob} has lost rock paper scissors with the grim reaper and been dusted");
@@ -652,7 +652,7 @@ fn janken_result(world: &mut World, mob: Entity, asked_at: f64, chose: bool) {
             tell_mob(
                 world,
                 mob,
-                Span::Warning,
+                Span::Hierophant,
                 "You win, and the malevolent spirits fade away as well as your wounds.",
             );
             // `revive(HEAL_ALL & ~HEAL_REFRESH_ORGANS)`, then `del_reagent`.
@@ -866,7 +866,7 @@ fn synthflesh(
     let name = name_of(world, mob);
     if updated && show {
         let text = format!("A rubbery liquid partially coats {name}'s burns.");
-        visible(world, mob, &text, &text, Span::Notice);
+        visible(world, mob, &text, &text, Span::NiceGreen);
         if world.get::<Stat>(mob) != Some(&Stat::Dead) {
             tell_mob(
                 world,
@@ -916,7 +916,7 @@ fn synthflesh(
         // "it won't do anything in their blood".
         remove_blood(world, chem, mob, SYNTHFLESH, current_volume);
         let text = format!("A rubbery liquid coats {name}'s burns. {name} looks a lot healthier!");
-        visible(world, mob, &text, &text, Span::Notice);
+        visible(world, mob, &text, &text, Span::NiceGreen);
     } else if show && !updated {
         if methods & crate::janitor::TOUCH != 0 {
             // "if they are laying in a pool of synthflesh".

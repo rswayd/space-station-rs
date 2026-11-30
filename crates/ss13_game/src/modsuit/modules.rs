@@ -100,8 +100,8 @@ const ADVANCED_JETPACK_DRIFT_FORCE: f32 = 2.0;
 pub const JETPACK_FULL_SPEED: f32 = -0.3;
 /// `TRAIT_FAST_CUFFING`: `handcuff_time * 0.75`.
 pub const FAST_CUFFING_FACTOR: f32 = 0.75;
-/// The megaphone's voice span (`SPAN_COMMAND`; bold, as the handheld megaphone's).
-const MEGAPHONE_VOICE: Span = Span::Bold;
+/// The megaphone's voice span (`SPAN_COMMAND`).
+const MEGAPHONE_VOICE: Span = Span::CommandHeadset;
 const BIKEHORN_SOUND: &str = "sound/items/bikehorn.ogg";
 /// The t-ray module's `range`.
 const T_RAY_RANGE: u32 = 4;

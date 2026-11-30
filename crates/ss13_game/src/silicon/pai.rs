@@ -629,7 +629,7 @@ pub fn find_pai(world: &mut World, client: Entity, user: Entity, card: Entity) {
         tell(
             world,
             ghost,
-            Span::BoldNotice,
+            Span::GhostAlert,
             format!(
                 "pAI Request! {name} is requesting a pAI companion! Click them or a pAI card to \
                  submit yourself as one."

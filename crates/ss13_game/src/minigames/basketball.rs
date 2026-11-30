@@ -833,7 +833,7 @@ pub fn prepare_game(world: &mut World, lobby: Entity, clients: &[Entity]) -> boo
             clients,
             message: ChatMessage::simple(
                 ChatChannel::System,
-                Span::Notice,
+                Span::GhostAlert,
                 "Начинается мини-игра «Баскетбол»!",
             ),
         });

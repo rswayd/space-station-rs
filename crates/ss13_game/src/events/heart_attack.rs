@@ -142,7 +142,7 @@ pub fn defib_shock(world: &mut World, mob: Entity, defib: &str) -> bool {
             "The {defib} shocks your heart awake, and you feel the pain in your chest ease up!"
         ),
         &format!("{name} seems to be relieved of their pain as they're shocked by the {defib}!"),
-        Span::Notice,
+        Span::NiceGreen,
     );
     true
 }
@@ -213,7 +213,7 @@ fn tick(world: &mut World, mob: Entity, attack: &mut HeartAttack, rng: &mut Comb
             mob,
             "The pain in your chest has subsided. You're cured!",
             &format!("{name} relaxes their body and stops clutching at their chest!"),
-            Span::Notice,
+            Span::NiceGreen,
         );
         return false;
     }

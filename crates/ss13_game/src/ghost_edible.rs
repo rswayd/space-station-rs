@@ -81,7 +81,7 @@ fn attach(add: On<Add<Food>>, foods: Query<(&DmItem, &DmFood, &Reagents)>, mut c
         // `notify_ghosts(...)`, as a line to every ghost.
         let text = format!("{} is edible by ghosts!", name_of(world, food));
         for ghost in crate::ghost_poll::ghosts(world) {
-            tell_mob(world, ghost, Span::Notice, &text);
+            tell_mob(world, ghost, Span::GhostAlert, &text);
         }
     });
 }

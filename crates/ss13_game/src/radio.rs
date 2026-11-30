@@ -1212,12 +1212,10 @@ fn transmit_speech(
                 }
             }
             let mut message = radio_message(reach.freq, &name, tx.verb, &heard.text, tx.italics);
-            // shortcut: `SPAN_COMMAND` (`.command_headset`: bold at 160%) is drawn bold at the
-            // normal size; size it with a `Span::CommandHeadset` in `ss13_shared::chat`.
             if tx.loud
                 && let Some(words) = message.segments.get_mut(4)
             {
-                words.span = ss13_shared::chat::Span::Bold;
+                words.span = ss13_shared::chat::Span::CommandHeadset;
             }
             // After the channel, before the name (tg `compose_message`'s `languageicon`).
             if let Some(tag) = heard.tag {

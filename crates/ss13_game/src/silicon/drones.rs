@@ -591,7 +591,7 @@ pub fn make_shell(world: &mut World, path: &str, pos: TilePos) -> Option<Entity>
     let area = crate::bots::area_name(world, pos);
     let alert = format!("В зоне {area} создана оболочка дрона.");
     for ghost in crate::ghost_poll::ghosts(world) {
-        tell_mob(world, ghost, Span::Notice, alert.clone());
+        tell_mob(world, ghost, Span::GhostAlert, alert.clone());
     }
     Some(shell)
 }

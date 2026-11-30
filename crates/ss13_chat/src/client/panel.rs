@@ -76,6 +76,16 @@ pub struct ChatLine {
     pub outer: Option<Span>,
     /// `xN` on the last line of a combined message.
     pub badge: Option<u32>,
+    /// Rows the line is drawn over: a line with larger text (`.big`, `.command_headset`) takes
+    /// as many rows as its scale rounded up, the ones after it left empty, so every row of the
+    /// list keeps one height.
+    pub tall: usize,
+}
+
+/// Rows a line whose largest text is `scale` times the chat's needs: `row_height` is at least
+/// `font_size * line_height`, so `ceil(scale)` rows hold it.
+fn rows_for(scale: f32) -> usize {
+    (scale.ceil() as usize).max(1)
 }
 
 /// tgui-panel scroll tracking: follow new messages while the view is at the bottom, keep the
@@ -612,6 +622,7 @@ pub(crate) fn plugin(app: &mut App) {
 /// `TextFont` of a span, as a scene patch (`TextFont` holds asset handles and is a template).
 fn span_font(span: Span, outer: Option<Span>, size: f32, mark: Option<Color>) -> impl Scene {
     let style = style::span_style_in(span, outer);
+    let size = size * style.size;
     let weight = if style.bold {
         FontWeight::BOLD
     } else {
@@ -692,6 +703,8 @@ fn run_scene(
 
 fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
     let size = line.as_ref().map_or(FONT_SIZE, |l| l.font_size);
+    // A tall line overflows its row onto the empty ones after it.
+    let height = percent(100.0 * line.as_ref().map_or(1, |l| l.tall) as f32);
     let whole = line.as_ref().and_then(|l| l.highlight);
     let (pieces, badge) = line.map_or((Vec::new(), None), |line| {
         let outer = line.outer;
@@ -767,7 +780,7 @@ fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
     });
     bsn! {
         Node {
-            height: percent(100),
+            height: height,
             padding: UiRect::horizontal(px(ROW_PADDING)),
             align_items: AlignItems::Center,
             overflow: Overflow::clip(),
@@ -874,45 +887,62 @@ fn wrap_entry(
     };
     let ranges = break_lines(fonts, segments, &text, theme::FONT_FAMILY, font_size, width);
     let last = ranges.len() - 1;
-    ranges
-        .into_iter()
-        .enumerate()
-        .map(|(i, range)| {
-            let mut pieces = Vec::new();
-            let mut piece_marks = Vec::new();
-            let mut start = 0;
-            for segment in segments {
-                let (a, b) = (
-                    range.start.max(start),
-                    range.end.min(start + segment.text.len()),
-                );
-                start += segment.text.len();
-                // Cut where a highlight starts or ends, so each piece has one color.
-                let mut cut = a;
-                while cut < b {
-                    let next = marks
-                        .ranges
-                        .iter()
-                        .flat_map(|(r, _)| [r.start, r.end])
-                        .filter(|&p| p > cut && p < b)
-                        .min()
-                        .unwrap_or(b);
-                    pieces.push((segment.span, text[cut..next].to_string()));
-                    piece_marks.push(marks.at(cut));
-                    cut = next;
-                }
+    let outer = style::outer_span(&entry.message);
+    let mut lines = Vec::with_capacity(ranges.len());
+    for (i, range) in ranges.into_iter().enumerate() {
+        let mut pieces = Vec::new();
+        let mut piece_marks = Vec::new();
+        let mut start = 0;
+        for segment in segments {
+            let (a, b) = (
+                range.start.max(start),
+                range.end.min(start + segment.text.len()),
+            );
+            start += segment.text.len();
+            // Cut where a highlight starts or ends, so each piece has one color.
+            let mut cut = a;
+            while cut < b {
+                let next = marks
+                    .ranges
+                    .iter()
+                    .flat_map(|(r, _)| [r.start, r.end])
+                    .filter(|&p| p > cut && p < b)
+                    .min()
+                    .unwrap_or(b);
+                pieces.push((segment.span, text[cut..next].to_string()));
+                piece_marks.push(marks.at(cut));
+                cut = next;
             }
-            Arc::new(ChatLine {
+        }
+        let scale = pieces
+            .iter()
+            .map(|(span, _)| style::span_size(*span))
+            .fold(1.0, f32::max);
+        let tall = rows_for(scale);
+        lines.push(Arc::new(ChatLine {
+            id: entry.id,
+            pieces,
+            marks: piece_marks,
+            highlight: marks.whole,
+            font_size,
+            outer,
+            badge: (i == last && entry.times > 1).then_some(entry.times),
+            tall,
+        }));
+        for _ in 1..tall {
+            lines.push(Arc::new(ChatLine {
                 id: entry.id,
-                pieces,
-                marks: piece_marks,
-                highlight: marks.whole,
+                pieces: Vec::new(),
+                marks: Vec::new(),
+                highlight: None,
                 font_size,
-                outer: style::outer_span(&entry.message),
-                badge: (i == last && entry.times > 1).then_some(entry.times),
-            })
-        })
-        .collect()
+                outer,
+                badge: None,
+                tall: 1,
+            }));
+        }
+    }
+    lines
 }
 
 /// Rebuilds the shown lines when messages, the tab or the width change, then scrolls.
@@ -1404,6 +1434,32 @@ mod tests {
     use super::*;
 
     const VIEW: f32 = 160.0;
+
+    #[test]
+    fn larger_text_takes_more_rows() {
+        use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment};
+        let message = ChatMessage {
+            channel: ChatChannel::Local,
+            segments: vec![
+                ChatSegment::new(Span::Name, "Боб "),
+                ChatSegment::new(Span::ReallyBig, "ТРЕВОГА"),
+                ChatSegment::new(Span::Plain, "\nтихо"),
+            ],
+        };
+        let entry = ChatEntry {
+            id: 7,
+            message,
+            times: 1,
+            created: 0.0,
+        };
+        let lines = wrap_entry(&entry, None, 400.0, FONT_SIZE, &Highlighter::default());
+        // `.reallybig` is 245%: its line and two empty rows, then the plain line.
+        let shape: Vec<(usize, usize)> = lines.iter().map(|l| (l.pieces.len(), l.tall)).collect();
+        assert_eq!(shape, [(2, 3), (0, 1), (0, 1), (1, 1)]);
+        assert!(lines.iter().all(|l| l.id == 7));
+        assert_eq!(rows_for(1.6), 2);
+        assert_eq!(rows_for(1.0), 1);
+    }
 
     #[test]
     fn channels_send_their_intents() {

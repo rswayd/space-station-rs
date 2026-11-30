@@ -241,7 +241,7 @@ pub fn notify_revival(world: &mut World, body: Entity, message: &str) -> Option<
     let client = world.get::<PlayerMob>(ghost)?.client;
     let link = chat_link(world, client, REENTER_TOPIC);
     for segment in [
-        ChatSegment::new(Span::BoldNotice, message),
+        ChatSegment::new(Span::GhostAlert, message),
         ChatSegment::new(Span::Link(link), "(Нажмите, чтобы вернуться в тело)"),
     ] {
         world.write_message(SendChat {
@@ -567,7 +567,7 @@ mod tests {
             .iter_current_update_messages()
             .flat_map(|c| c.message.segments.iter().map(|s| s.span))
             .collect();
-        assert!(segments.contains(&Span::BoldNotice));
+        assert!(segments.contains(&Span::GhostAlert));
         assert!(segments.iter().any(|s| matches!(s, Span::Link(_))));
         let sounds = world.resource::<Messages<SendSound>>();
         assert!(

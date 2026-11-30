@@ -120,7 +120,7 @@ impl SongTune {
         match self {
             SongTune::Evangelism => (Span::Notice, "This music sounds blessed!"),
             SongTune::Light => (Span::Notice, "This music simply glows!"),
-            SongTune::Nullwave => (Span::Notice, "This music makes you feel protected!"),
+            SongTune::Nullwave => (Span::NiceGreen, "This music makes you feel protected!"),
             SongTune::Pain => (Span::Danger, "This music cuts like a knife!"),
             SongTune::Lullaby => (Span::Warning, "This music's making you feel drowsy..."),
         }
