@@ -6,8 +6,7 @@
 //!
 //! The cycle is a pure function of the tray, its nutrient holder, the light and the dice, so it
 //! is tested without a world.
-// shortcut: no bees, plumbing or circuits; `mutatepest` warns without spawning
-// spiderlings, strange reagent spawns no living plant.
+// shortcut: no plumbing or circuits.
 
 use ss13_reagents::{Chemistry, Holder, is_under};
 
@@ -98,7 +97,17 @@ pub struct CycleOutcome {
     pub pollinate: bool,
     /// `update_appearance()`.
     pub update: bool,
+    /// `mutatepest()`: hunter spiderlings to spawn on the tray's tile.
+    pub spiderlings: u32,
+    /// `spawnplant()` of strange reagent: living plants to spawn on the tray's tile.
+    pub living_plants: Vec<&'static str>,
 }
+
+/// `spawn_atom_to_turf(/mob/living/basic/spider/growing/spiderling/hunter, src, 3)`.
+pub const PEST_SPIDERLING: &str = "/mob/living/basic/spider/growing/spiderling/hunter";
+const PEST_SPIDERLINGS: u32 = 3;
+/// `spawnplant()`'s `livingplants`.
+pub const LIVING_PLANTS: [&str; 2] = ["/mob/living/basic/tree", "/mob/living/basic/killer_tomato"];
 
 /// What a cycle reads besides the tray.
 pub struct CycleEnv<'a> {
@@ -281,14 +290,17 @@ impl Tray {
         out.update = true;
     }
 
-    /// `mutatepest()`.
-    // shortcut: tg spawns three hunter spiderlings over 5 pests; spiders are not modelled.
+    /// `mutatepest()`: over 5 pests, three hunter spiderlings.
     pub fn mutatepest(&mut self, out: &mut CycleOutcome) {
-        out.messages.push(if self.pestlevel <= 5.0 {
-            "The pests seem to behave oddly in the tray, but quickly settle down...".to_owned()
-        } else {
-            "The pests seem to behave oddly...".to_owned()
-        });
+        if self.pestlevel <= 5.0 {
+            out.messages.push(
+                "The pests seem to behave oddly in the tray, but quickly settle down...".to_owned(),
+            );
+            return;
+        }
+        out.messages
+            .push("The pests seem to behave oddly...".to_owned());
+        out.spiderlings += PEST_SPIDERLINGS;
     }
 
     /// `weedinvasion()`: a random weed takes the tray.
@@ -568,6 +580,9 @@ fn on_hydroponics_apply(
                 }
             }
         }
+    } else if under("/datum/reagent/medicine/strange_reagent") {
+        out.living_plants
+            .push(LIVING_PLANTS[dice.pick(LIVING_PLANTS.len())]);
     } else if under("/datum/reagent/medicine/cryoxadone") {
         tray.adjust_plant_health(r(volume * 3.0));
         tray.adjust_toxic(-r(volume * 3.0));
@@ -1635,5 +1650,37 @@ mod tests {
         );
         tray.status_lights = false;
         assert!(status_lights(&tray, 1.0).is_empty(), "soil has none");
+    }
+
+    #[test]
+    fn pests_hatch_spiderlings_and_strange_reagent_wakes_a_plant() {
+        const STRANGE: &str = "/datum/reagent/medicine/strange_reagent";
+        let plants = test_plants();
+        let mut tray = planted(&plants);
+        let mut out = CycleOutcome::default();
+        tray.pestlevel = 5.0;
+        tray.mutatepest(&mut out);
+        assert_eq!(out.spiderlings, 0, "5 pests settle down");
+        tray.pestlevel = 6.0;
+        tray.mutatepest(&mut out);
+        assert_eq!(out.spiderlings, 3);
+
+        let chem = Chemistry::new(ChemData {
+            glass_styles: Vec::new(),
+            reagents: [WATER, STRANGE].into_iter().map(reagent).collect(),
+            reactions: vec![],
+        });
+        let env = CycleEnv {
+            chem: &chem,
+            plants: &plants,
+            lumcount: Some(1.0),
+        };
+        let mut nutrients = holder(&chem, &[(STRANGE, 5.0)]);
+        let mut dice = Script {
+            rolls: vec![1],
+            ..Default::default()
+        };
+        apply_chemicals(&mut tray, &mut nutrients, &env, &mut dice, &mut out);
+        assert_eq!(out.living_plants, vec![LIVING_PLANTS[1]]);
     }
 }

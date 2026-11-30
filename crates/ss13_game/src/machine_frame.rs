@@ -1185,11 +1185,17 @@ pub fn build_machine(
     facing: Option<Facing>,
 ) -> Option<Entity> {
     let def = board_def(world, &board)?;
-    // A vendor board builds its brand.
+    // A vendor board builds its brand, a switched tray board its tray.
     let build_path = parts
         .iter()
         .find_map(|&p| crate::vending::refill::board_override(world, p))
-        .map_or(def.build_path, |(path, _)| path);
+        .map(|(path, _)| path)
+        .or_else(|| {
+            parts
+                .iter()
+                .find_map(|&p| crate::botany::board_build_path(world, p))
+        })
+        .unwrap_or(def.build_path);
     let Some(machine) = spawn_obj(world, &build_path, pos) else {
         warn!("frame at {pos:?}: no prototype for {build_path}");
         return None;

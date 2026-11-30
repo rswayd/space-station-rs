@@ -7,6 +7,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
 use crate::harness::chat::{Received, record};
+use crate::harness::open_windows as windows;
 use bevy::prelude::*;
 use ss13_game::botany::{HydroSpeed, PlantStatus, Seed, Tray};
 use ss13_game::chem::{Chem, Reagents};
@@ -45,6 +46,11 @@ const TYPES: &str = r##"{
         "abstract_type": { "path": "/datum/reagent/plantnutriment" } } },
     "/datum/reagent/plantnutriment/eznutriment": { "parent": "/datum/reagent/plantnutriment",
         "declared_vars": { "name": "E-Z-Nutrient" } },
+    "/datum/storage": { "parent": "/datum", "declared_vars": {
+        "max_slots": 7, "max_specific_storage": 3, "max_total_storage": 14 } },
+    "/datum/storage/bag": { "parent": "/datum/storage" },
+    "/datum/storage/bag/plants": { "parent": "/datum/storage/bag", "declared_vars": {
+        "max_slots": 100, "max_total_storage": 100 } },
     "/datum/plant_gene": { "parent": "/datum", "declared_vars": {
         "name": null, "description": "", "mutability_flags": null } },
     "/datum/plant_gene/trait": { "parent": "/datum/plant_gene", "declared_vars": {
@@ -134,6 +140,12 @@ const TYPES: &str = r##"{
         "parent": "/obj/item/reagent_containers/cup/bottle/nutrient",
         "vars": { "name": "E-Z-Nutrient bottle" }, "declared_vars": { "name": "E-Z-Nutrient bottle",
         "list_reagents": { "list": [{ "assoc": [{ "path": "/datum/reagent/plantnutriment/eznutriment" }, 50] }] } } },
+    "/obj/item/storage": { "parent": "/obj/item", "declared_vars": {
+        "storage_type": { "path": "/datum/storage" } } },
+    "/obj/item/storage/bag": { "parent": "/obj/item/storage" },
+    "/obj/item/storage/bag/plants": { "parent": "/obj/item/storage/bag",
+        "vars": { "name": "plant bag" }, "declared_vars": { "name": "plant bag",
+        "storage_type": { "path": "/datum/storage/bag/plants" } } },
     "/obj/item/card": { "parent": "/obj/item", "declared_vars": { "inhand_icon_state": "card-id" } },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "icon_state": "card_grey", "slot_flags": 256,
@@ -165,7 +177,7 @@ const TYPES: &str = r##"{
 
 /// Rows top-down, the last line is y = 1. The spawn `s` (3,3); the seed extractor `X` west, the
 /// tray `T` east; a watering can `W`, a tomato seed pack `S` and an E-Z-Nutrient bottle `N` on
-/// the row below, a plant analyzer `A` north.
+/// the row below, a plant analyzer `A` north, a plant bag `B` north-east.
 const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "f" = (/turf/open/floor,/area/space)
 "s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/space)
@@ -175,10 +187,11 @@ const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "S" = (/obj/item/seeds/tomato,/turf/open/floor,/area/space)
 "N" = (/obj/item/reagent_containers/cup/bottle/nutrient/ez,/turf/open/floor,/area/space)
 "A" = (/obj/item/plant_analyzer,/turf/open/floor,/area/space)
+"B" = (/obj/item/storage/bag/plants,/turf/open/floor,/area/space)
 
 (1,1,1) = {"
 wwwwwww
-wfAfffw
+wfABffw
 wXsTffw
 wWSNffw
 wwwwwww
@@ -192,6 +205,7 @@ const CAN: TilePos = TilePos::new(2, 2, 1);
 const SEEDS: TilePos = TilePos::new(3, 2, 1);
 const BOTTLE: TilePos = TilePos::new(4, 2, 1);
 const ANALYZER: TilePos = TilePos::new(3, 4, 1);
+const BAG: TilePos = TilePos::new(4, 4, 1);
 
 /// Manifest order = `IconStateId`.
 const STATES: [(&str, &str); 21] = [
@@ -237,6 +251,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/reagent_containers/cup/bottle/nutrient/ez",
         "/obj/item/seeds/tomato",
         "/obj/item/plant_analyzer",
+        "/obj/item/storage/bag/plants",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -295,7 +310,9 @@ impl Station {
     fn start_on(map: MapLoadPlugin, clients: usize) -> Self {
         let mut s = testing::Station::start(map, |_| {});
         s.join_all(clients, |app| {
-            app.init_resource::<Received>().add_systems(Update, record);
+            app.init_resource::<Received>()
+                .init_resource::<windows::Received>()
+                .add_systems(Update, (record, windows::record));
         });
         Self(s)
     }
@@ -309,6 +326,19 @@ impl Station {
 
     fn click(&mut self, p: usize, entity: Entity) {
         self.click_with(p, entity, ClickModifiers::default());
+    }
+
+    /// The newest open window of `interface` on `p`'s client.
+    fn window_id(&self, p: usize, interface: &str) -> Option<u32> {
+        self.players[p]
+            .app
+            .world()
+            .resource::<windows::Received>()
+            .windows
+            .iter()
+            .filter(|(_, (name, _))| name == interface)
+            .map(|(&id, _)| id)
+            .max()
     }
 
     fn said(&self, p: usize, text: &str) -> bool {
@@ -555,6 +585,125 @@ fn plant_water_feed_grow_harvest_and_extract() {
         );
     }
     assert!(s.server.world().get_entity(tomato).is_err());
+}
+
+/// A plant bag takes the harvest; a right click empties the nutrients after the alert; a fully
+/// charged floral somatoray locks the plant's mutation from the list and drains its cell.
+#[test]
+fn plant_bag_right_click_empty_and_mutation_lock() {
+    use ss13_game::botany::prompts::{FLORA_GUN_MIN_ENDURANCE, FLORAGUN_ROOT};
+    use ss13_game::guns::Gun;
+    use ss13_game::storage::Stored;
+    use ss13_mapload::guns::DmGun;
+    use ss13_tgui::UiInterface;
+    use ss13_tgui::interfaces::alert::AlertUi;
+    use ss13_tgui::interfaces::list_input::ListInputUi;
+
+    let mut s = Station::start("plant_bag_right_click_empty_and_mutation_lock", 1);
+    let a = s.players[0].mob;
+    let tray = s.tray();
+
+    // Plant the tomato, then make it ready.
+    let seeds = s.item_on(SEEDS);
+    s.take(0, seeds);
+    s.click(0, tray);
+    s.run_until("planted", |s| {
+        s.get::<Tray>(tray).plant_status == PlantStatus::Growing
+    });
+    s.server
+        .world_mut()
+        .get_mut::<Tray>(tray)
+        .unwrap()
+        .plant_status = PlantStatus::Harvestable;
+
+    // The plant bag takes the harvest.
+    let bag = s.item_on(BAG);
+    s.take(0, bag);
+    s.click(0, tray);
+    s.run_until("harvested into the bag", |s| s.said(0, "You harvest "));
+    let bagged = s.get::<Stored>(bag).items().len();
+    assert!(bagged > 0, "the tomatoes are in the bag");
+    assert!(s.items_on(SPAWN, "/obj/item/food/grown/tomato").is_empty());
+    assert_eq!(s.get::<Tray>(tray).plant_status, PlantStatus::Growing);
+    s.drop_active(0);
+
+    // A right click with an empty hand asks, "Yes" empties the 10u of E-Z-Nutrient.
+    assert_eq!(
+        s.amount(tray, "/datum/reagent/plantnutriment/eznutriment"),
+        10.0
+    );
+    s.click_with(
+        0,
+        tray,
+        ClickModifiers {
+            right: true,
+            ..default()
+        },
+    );
+    s.run_until("the alert", |s| s.window_id(0, AlertUi::NAME).is_some());
+    let alert = s.window_id(0, AlertUi::NAME).unwrap();
+    s.act(0, alert, "choose", &[("choice", "Yes")]);
+    s.run_until("emptied", |s| s.said(0, "nutrient tank."));
+    assert_eq!(s.get::<Reagents>(tray).0.total_volume, 0.0);
+
+    // A hardy plant with somewhere to mutate, a full somatoray.
+    {
+        let world = s.server.world_mut();
+        let mut state = world.get_mut::<Tray>(tray).unwrap();
+        let seed = state.myseed.as_mut().unwrap();
+        seed.endurance = FLORA_GUN_MIN_ENDURANCE + 10.0;
+        seed.mutatelist = vec!["/obj/item/seeds/tomato".into()];
+    }
+    let gun = s
+        .server
+        .world_mut()
+        .spawn((
+            DmItem {
+                path: FLORAGUN_ROOT.into(),
+                ..default()
+            },
+            DmGun {
+                energy: true,
+                cell_maxcharge: 1000.0,
+                ..default()
+            },
+        ))
+        .id();
+    s.step();
+    assert_eq!(s.get::<Gun>(gun).charge, 1000.0);
+    let client = s.get::<ss13_game::server::PlayerMob>(a).client;
+    let used = ss13_game::botany::item_interaction(
+        s.server.world_mut(),
+        client,
+        a,
+        gun,
+        tray,
+        ClickModifiers::default(),
+    );
+    assert!(used);
+    s.run_until("the list", |s| s.window_id(0, ListInputUi::NAME).is_some());
+    let list = s.window_id(0, ListInputUi::NAME).unwrap();
+    s.act(0, list, "submit", &[("entry", "Tomato Plants")]);
+    s.run_until("locked", |s| {
+        s.said(0, "'s mutation was set to Tomato Plants")
+    });
+    let seed = s.get::<Tray>(tray).myseed.clone().unwrap();
+    assert_eq!(seed.mutatelist, vec!["/obj/item/seeds/tomato".to_owned()]);
+    assert_eq!(seed.endurance, (FLORA_GUN_MIN_ENDURANCE + 10.0) / 2.0);
+    assert_eq!(s.get::<Gun>(gun).charge, 0.0);
+
+    // An empty cell refuses.
+    ss13_game::botany::item_interaction(
+        s.server.world_mut(),
+        client,
+        a,
+        gun,
+        tray,
+        ClickModifiers::default(),
+    );
+    s.run_until("refused", |s| {
+        s.said(0, "must be fully charged to lock in a mutation!")
+    });
 }
 
 /// MetaStation's hydroponics with the generated data: its trays, vendors and extractors, the
