@@ -6,7 +6,7 @@
 
 - **Код:** [`/datum/hud`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/_onclick/hud/hud.dm#L23), [`/datum/hud/human`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/_onclick/hud/human.dm#L1), [`code/_onclick/hud`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/_onclick/hud), [`ui_style.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/preferences/ui_style.dm#L1)
 - **BandaStation:** [`human.dm#L74`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/_onclick/hud/human.dm#L74), [`hud.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/hud/code/hud.dm#L1) — своя иконка кнопки DNR призрака
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/hud.rs`, `crates/ss13_game/src/inventory_client.rs`, `crates/ss13_game/src/health_client.rs`: HUD человека в стиле Midnight; нет других мобов, стилей, скрытия HUD
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/hud.rs`, `crates/ss13_game/src/inventory_client.rs`, `crates/ss13_game/src/health_client.rs`: HUD человека в стиле Midnight; нет других мобов, стилей, скрытия HUD; нет индикатора батареи скафандра (`/atom/movable/screen/spacesuit`, перенесено из ../items/clothing-suits.md: состояние `missing/empty/very_low/low/mid/high` даёт `crate::clothing::spacesuit::hud_state`)
 
 ### Слоты инвентаря на экране
 Нижний ряд (руки, пояс, ID, спина, карманы, хранилище костюма) и выпадающие слоты одежды, переключатель, кнопки «выбросить/бросить/сменить руку».

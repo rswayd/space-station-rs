@@ -5,7 +5,7 @@
 Одежда надевается в свой слот человека (униформа, костюм, голова, маска, глаза, уши, шея, перчатки, обувь, пояс, спина, ID, карманы, хранилище костюма); снятие — клик пустой рукой по слоту. Правила `can_equip`: карманы и ID требуют униформу, пояс — униформу, хранилище костюма — костюм и тип из его `allowed`.
 
 - **Код:** [`/obj/item/clothing`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/clothing/clothing.dm#L1), [`equipped()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/clothing/clothing.dm#L257), [`dropped()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/clothing/clothing.dm#L240)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/inventory.rs`: все 17 слотов, правила `can_equip`, `allowed` для хранилища костюма (`ANY_SUIT_STORAGE`); нет `equip_delay_self`/`strip_delay` для скафандров, нет `TRAIT_NODROP`
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/inventory.rs`: все 17 слотов, правила `can_equip`, `allowed` для хранилища костюма (`ANY_SUIT_STORAGE`); нет `equip_delay_self`/`equip_delay_other`/`strip_delay` для скафандров (перенесено из clothing-suits.md: надевание скафандра чужому — 8 с), нет `TRAIT_NODROP`
 
 ### Отрисовка одетого (worn-спрайты, GAGS, женские версии)
 Надетая вещь рисуется на мобе из `worn_icon`/`worn_icon_state`; GAGS-вещи перекрашиваются по конфигу, униформы на женском теле обрезаются маской, на одежде видна кровь и повреждения.

@@ -50,6 +50,8 @@ pub mod sensors;
 #[cfg(feature = "server")]
 pub mod slowdown;
 #[cfg(feature = "server")]
+pub mod spacesuit;
+#[cfg(feature = "server")]
 pub mod special_helmets;
 #[cfg(feature = "server")]
 pub mod toggles;
@@ -134,6 +136,7 @@ mod server {
             // Click chain hooks (`crate::click_handlers`).
             app.add_click_handler(ClickPhase::AttackSelf, 3155, |w, c| {
                 toggles::attack_self(w, c.client, c.mob, c.target)
+                    || super::spacesuit::attack_self(w, c.client, c.mob, c.target)
             })
             // Before the core storage step: a jumpsuit with a holster takes accessories too.
             .add_click_handler(ClickPhase::OtherHand, 480, |w, c| {
@@ -192,6 +195,7 @@ mod server {
             super::laces::build(app);
             super::polymorph_belt::build(app);
             super::special_helmets::build(app);
+            super::spacesuit::build(app);
         }
     }
 
@@ -208,6 +212,7 @@ mod server {
             || sensors::item_interaction(world, client, mob, held, target)
             || damage::item_interaction(world, client, mob, held, target)
             || envirosuit::item_interaction(world, client, mob, held, target)
+            || super::spacesuit::item_interaction(world, client, mob, held, target)
     }
 
     /// tg `click_alt` of clothing: a jumpsuit's style, a toggle suit, a breath mask.
@@ -217,6 +222,7 @@ mod server {
             || toggles::rolldown(world, client, mob, item)
             || toggles::toggle_suit(world, client, mob, item)
             || toggles::breath_alt(world, client, mob, item)
+            || super::spacesuit::click_alt(world, client, mob, item)
     }
 
     /// tg `click_alt_secondary` of a jumpsuit: its first accessory comes off.
@@ -254,6 +260,7 @@ mod server {
         }
         accessories::examine_lines(world, item, lines);
         envirosuit::examine_lines(world, item, lines);
+        super::spacesuit::examine_lines(world, item, lines);
         super::collar_bomb::examine_lines(world, item, lines);
         super::laces::examine_lines(world, item, lines);
     }

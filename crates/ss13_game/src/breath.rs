@@ -22,7 +22,7 @@ use bevy::prelude::*;
 use ss13_atmos::gas::{CELL_VOLUME, R_IDEAL_GAS_EQUATION, TCMB, byond_round};
 use ss13_atmos::{Atmos, GAS_COUNT, GasId, GasMixture};
 use ss13_mapload::fidelity::is_under;
-use ss13_mapload::{DmClothing, DmItem, IconIndex};
+use ss13_mapload::{DmClothing, IconIndex};
 use ss13_net::chat::server::SendChat;
 use ss13_shared::TilePos;
 use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, Span};
@@ -110,7 +110,6 @@ const BODYTEMP_COLD_WARNING_3: f64 = BODYTEMP_COLD_DAMAGE_LIMIT - 150.0;
 const COLD_DAMAGE_LEVEL: [f64; 3] = [0.25, 0.75, 1.5];
 /// `SPACE_SUIT_MIN_TEMP_PROTECT`: a space suit's cold protection with its regulator on.
 const SPACE_SUIT_MIN_TEMP_PROTECT: f32 = 2.0;
-const SPACE_SUIT: &str = "/obj/item/clothing/suit/space";
 /// `THERMAL_PROTECTION_*` (`human/life.dm`) by body part bit (`CHEST` = bit 0 .. `HAND_RIGHT`).
 const THERMAL_PROTECTION: [f64; 11] = [
     0.15, 0.15, 0.3, 0.075, 0.075, 0.025, 0.025, 0.075, 0.075, 0.025, 0.025,
@@ -1292,10 +1291,11 @@ impl Respiration {
         }
     }
 
-    /// The space suit's thermal regulator (`/obj/item/clothing/suit/space/process`, `SSobj`).
-    pub fn suit_regulator(&mut self, spt: f64) {
+    /// The space suit's thermal regulator (`/obj/item/clothing/suit/space/process`, `SSobj`)
+    /// towards its `temperature_setting`.
+    pub fn suit_regulator(&mut self, setting: f64, spt: f64) {
         self.bodytemperature += temp_change_amount(
-            BODYTEMP_NORMAL - self.bodytemperature,
+            setting - self.bodytemperature,
             BODYTEMP_SUIT_CHANGE_RATE * spt,
         );
     }
@@ -1651,11 +1651,10 @@ pub struct WornClothing {
 }
 
 impl WornClothing {
-    /// A space suit's `min_cold_protection_temperature` follows its regulator, which tg turns
-    /// on at `Initialize`.
-    // shortcut: the regulator never runs out of cell charge.
-    pub fn new(path: &str, c: &DmClothing) -> Self {
-        let min_cold = if is_under(path, SPACE_SUIT) {
+    /// A space suit's `min_cold_protection_temperature` follows its regulator
+    /// (`toggle_spacesuit`): `regulating` while it is on.
+    pub fn new(c: &DmClothing, regulating: bool) -> Self {
+        let min_cold = if regulating {
             SPACE_SUIT_MIN_TEMP_PROTECT
         } else {
             c.min_cold_protection_temperature
@@ -1678,7 +1677,7 @@ pub struct Worn {
     pub insulating: Vec<WornClothing>,
     /// Every equipped clothing item (`get_equipped_items`).
     pub equipped: Vec<WornClothing>,
-    /// A space suit with its thermal regulator is worn as the outer suit.
+    /// A space suit with its thermal regulator on is worn as the outer suit.
     pub regulator: bool,
 }
 
@@ -1686,8 +1685,8 @@ impl Worn {
     pub fn read(world: &World, inventory: &Inventory) -> Self {
         let clothing = |item: Entity| {
             let c = world.get::<DmClothing>(item)?;
-            let path = world.get::<DmItem>(item).map_or("", |i| i.path.as_str());
-            Some(WornClothing::new(path, c))
+            let regulating = crate::clothing::spacesuit::regulating(world, item);
+            Some(WornClothing::new(c, regulating))
         };
         let insulating = [
             inventory.head,
@@ -1701,11 +1700,9 @@ impl Worn {
         .flatten()
         .filter_map(clothing)
         .collect();
-        let regulator = inventory.suit.is_some_and(|s| {
-            world
-                .get::<DmItem>(s)
-                .is_some_and(|i| is_under(&i.path, SPACE_SUIT))
-        });
+        let regulator = inventory
+            .suit
+            .is_some_and(|s| crate::clothing::spacesuit::regulating(world, s));
         Self {
             insulating,
             equipped: inventory.equipped().filter_map(clothing).collect(),
@@ -2077,8 +2074,11 @@ fn live(world: &mut World, mob: Entity, fired: u64, now: f64) {
         update_stat(ctx.health, &mut ctx.stat);
     }
     // human `Life()` -> species `handle_body_temperature`, also for the dead.
-    if worn.regulator {
-        resp.suit_regulator(SSMOBS_WAIT_SECS);
+    if worn.regulator
+        && let Some(suit) = inventory.suit
+        && let Some(setting) = crate::clothing::spacesuit::process(world, mob, suit)
+    {
+        resp.suit_regulator(setting, SSMOBS_WAIT_SECS);
     }
     let alive = ctx.stat != Stat::Dead;
     let on_fire = world

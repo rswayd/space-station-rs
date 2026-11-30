@@ -766,7 +766,9 @@ fn apply(world: &mut World, client: Entity, action: Action) {
         }
         // tg `item_ctrl_click` of the item in the slot.
         Action::CtrlSlot(slot) => {
-            if let Some(item) = inventory.slot(slot) {
+            if let Some(item) = inventory.slot(slot)
+                && !crate::clothing::spacesuit::ctrl_click(world, client, mob, item)
+            {
                 crate::antag::uplink::rotate_pen(world, client, mob, item);
             }
         }

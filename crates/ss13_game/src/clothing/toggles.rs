@@ -457,7 +457,7 @@ fn watch_hoods(world: &mut World) {
 // --- Item action buttons ---------------------------------------------------------------------
 
 /// The buttons a worn item gives (tg `actions_types`): the gear's, else [`button_name`]'s,
-/// then the security gear's ("HALT!").
+/// then the security gear's ("HALT!") and the space suit's regulator.
 fn button_names(world: &World, slot: InventorySlot, item: Entity) -> Vec<&'static str> {
     let gear = super::gear::buttons(world, slot, item);
     let mut names: Vec<&'static str> = if gear.is_empty() {
@@ -466,6 +466,7 @@ fn button_names(world: &World, slot: InventorySlot, item: Entity) -> Vec<&'stati
         gear
     };
     names.extend(super::secgear::buttons(world, slot, item));
+    names.extend(super::spacesuit::buttons(world, slot, item));
     names
 }
 
@@ -582,6 +583,7 @@ fn trigger_buttons(world: &mut World, mut acts: Local<MessageCursor<UiActed<Acti
         };
         if super::gear::trigger(world, client, actor, item, name)
             || super::secgear::trigger(world, client, actor, item, name)
+            || super::spacesuit::trigger(world, actor, item, name)
         {
             continue;
         }

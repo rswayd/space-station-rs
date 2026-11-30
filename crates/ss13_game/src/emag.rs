@@ -170,6 +170,7 @@ fn takes_emag(world: &World, target: Entity) -> bool {
         || crate::devices::door_remote::is_remote(world, target)
         || e.contains::<crate::airlock_controllers::AccessControl>()
         || crate::clothing::secgear::is_hailer(world, target)
+        || e.contains::<crate::clothing::spacesuit::SpaceSuit>()
         || e.contains::<crate::science::console::RdConsole>()
         || e.contains::<crate::science::server_control::ServerControl>()
 }
@@ -283,6 +284,12 @@ pub fn emag_act(world: &mut World, actor: Actor, card: Entity, target: Entity) -
     }
     if crate::clothing::secgear::is_hailer(world, target) {
         return crate::clothing::secgear::emag(world, mob, target);
+    }
+    if world
+        .get::<crate::clothing::spacesuit::SpaceSuit>(target)
+        .is_some()
+    {
+        return crate::clothing::spacesuit::emag(world, mob, target);
     }
     if world.get::<crate::lockbox::Lockbox>(target).is_some() {
         return crate::lockbox::emag_act(world, client, target);
