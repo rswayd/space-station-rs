@@ -3,7 +3,8 @@
 //! clothes (`HUD_GROUP_TOGGLEABLE_INVENTORY`) while the toggle button at the bottom left shows
 //! them (tg `/atom/movable/screen/human/toggle`, hidden at first). The tg default keys X (swap
 //! hands) and Q (drop); clicks on slots as `ClientIntent::ClickSlot`, alt+clicks as
-//! `ClientIntent::AltClickSlot`, ctrl+clicks as `ClientIntent::CtrlClickSlot`.
+//! `ClientIntent::AltClickSlot`, ctrl+clicks as `ClientIntent::CtrlClickSlot`, shift+middle clicks
+//! as `ClientIntent::PointSlot`.
 //!
 //! The HUD only draws what the server sends ([`HudData`] through the headless tgui interface
 //! [`InventoryHudUi`]); it never changes state by itself.
@@ -479,8 +480,12 @@ fn click_slot(
         return;
     }
     if let Ok(&HudSlot(slot)) = slots.get(click.entity) {
+        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         let intent = if click.button == PointerButton::Secondary {
             ClientIntent::RightClickSlot(slot)
+        } else if click.button == PointerButton::Middle && shift {
+            // tg `ShiftMiddleClickOn` on the slot's item: pointing at it.
+            ClientIntent::PointSlot(slot)
         } else if click.button != PointerButton::Primary {
             return;
         } else if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {

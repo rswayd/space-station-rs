@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use ss13_game::closets::{Closet, InCloset};
 use ss13_game::inventory::Inventory;
 use ss13_game::panels::{LootPanelData, LootPanelUi, StripMenuData, StripMenuUi};
-use ss13_game::point::PointArrow;
+use ss13_game::point::{PointArrow, PointBubble};
 use ss13_game::restraints::Handcuffed;
 use ss13_game::server::MoveQueue;
 use ss13_game::status_effects::StatusEffects;
@@ -583,4 +583,24 @@ fn alt_click_lists_a_tile_and_middle_clicks() {
         s.server.world().get_entity(arrow).is_err()
     });
     assert!(s.now() - shown >= 2.4, "POINT_TIME is 2.5 s");
+
+    // Shift+middle click on the pen's HUD slot: a thought bubble over A with the pen inside it,
+    // no arrow on the map; B reads it.
+    let slot = if s.inventory(a).hands[0] == Some(pen) {
+        InventorySlot::LeftHand
+    } else {
+        InventorySlot::RightHand
+    };
+    s.send(0, ClientIntent::PointSlot(slot));
+    s.run_until("B sees A point at the pen", |s| {
+        s.said(1, "указывает на pen")
+    });
+    let a_at = *s.get::<TilePos>(a).unwrap();
+    let bubble = s.on(a_at, |e| e.contains::<PointBubble>()).unwrap();
+    let look = s.get::<Appearance>(bubble).unwrap();
+    assert_eq!(look.pixel_offset, [16, 32]);
+    assert!(look.overlays.first().is_some_and(|o| o.mask.is_some()));
+    s.run_until("the bubble goes", |s| {
+        s.server.world().get_entity(bubble).is_err()
+    });
 }
