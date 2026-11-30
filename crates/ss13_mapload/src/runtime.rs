@@ -2332,6 +2332,9 @@ pub fn runtime_types() -> BTreeSet<&'static str> {
     // What the food reactions make (`ss13_game::chem`).
     out.extend(crate::food::FOOD_REACTION_RESULTS);
     out.extend(crate::food::FOOD_MESS_TYPES);
+    // What the monkey cube subtypes expand into (`ss13_game::food::expand_cube`).
+    out.extend(crate::food::CUBE_MOBS.map(|(_, mob)| mob));
+    out.extend(crate::food::MONSTER_CUBE_MOBS.map(|(mob, _)| mob));
     // Conjured things, the Grand Ritual, the runic scepter, the demon bottles (`ss13_game`).
     out.extend(antag::SPELL_RUNTIME_TYPES);
     // Summon Magic's gifts (`ss13_game::antag::survivalist`).

@@ -81,6 +81,10 @@ pub struct Processing {
     pub amount: u32,
     pub time: f32,
     pub table_required: bool,
+    /// `sound_to_play` when the work starts: an SFX key or a file; empty: none.
+    pub sound: String,
+    /// The result's `gender == PLURAL` (how its name is counted in messages).
+    pub plural: bool,
 }
 
 /// What a food type eats like and turns into (every type carries all of it resolved).
@@ -241,6 +245,8 @@ fn define(name: &str) -> Option<Arg> {
         "TOOL_KNIFE" => Arg::Text("knife".into()),
         "TOOL_SAW" => Arg::Text("saw".into()),
         "TOOL_ROLLINGPIN" => Arg::Text("rolling pin".into()),
+        "SFX_KNIFE_SLICE" => Arg::Text("knife_slice".into()),
+        "SFX_ROLLING_PIN_ROLLING" => Arg::Text("rolling_pin_rolling".into()),
         "MEATSLAB_PROCESSED_AMOUNT" => Arg::Num(3.0),
         "TRUE" => Arg::Num(1.0),
         "FALSE" | "null" => Arg::Null,
@@ -302,7 +308,7 @@ fn bind(types: &DmTypes, path: &str, args: &[String], names: &[&str]) -> Vec<Opt
         let (slot, text) = match arg.split_once('=') {
             Some((name, value)) if !name.contains('(') && !name.contains('!') => {
                 let Some(slot) = names.iter().position(|n| *n == name.trim()) else {
-                    continue; // screentip_verb, sound_to_play: not needed
+                    continue; // screentip_verb: not needed
                 };
                 (slot, value)
             }
@@ -356,6 +362,8 @@ fn processing(types: &DmTypes, path: &str) -> Vec<Processing> {
         "amount_created",
         "time_to_process",
         "table_required",
+        "screentip_verb",
+        "sound_to_play",
     ];
     lines
         .into_iter()
@@ -373,10 +381,15 @@ fn processing(types: &DmTypes, path: &str) -> Vec<Processing> {
             };
             Some(Processing {
                 tool,
-                result,
                 amount: number(&args[2], DEFAULT_PROCESS_AMOUNT as f32).max(0.0) as u32,
                 time: number(&args[3], DEFAULT_PROCESS_TIME),
                 table_required: args[4].as_ref().is_some_and(Arg::truthy),
+                sound: match &args[6] {
+                    Some(Arg::Text(t)) => t.clone(),
+                    _ => String::new(),
+                },
+                plural: types.resolved(&result, "gender").and_then(Value::as_str) == Some("plural"),
+                result,
             })
         })
         .collect()
@@ -685,6 +698,48 @@ pub const FOOD_REACTION_RESULTS: [&str; 15] = [
 
 /// What eggs, spore sacks, cream pies, ink sacks and butter leave and make (`ss13_game::food`,
 /// `ss13_game::food_items`).
+/// `spawned_mob` of the monkey cube subtypes that are not monkeys (`monkeycube.dm`).
+pub const CUBE_MOBS: [(&str, &str); 4] = [
+    (
+        "/obj/item/food/monkeycube/gorilla",
+        "/mob/living/basic/gorilla",
+    ),
+    (
+        "/obj/item/food/monkeycube/chicken",
+        "/mob/living/basic/chicken",
+    ),
+    ("/obj/item/food/monkeycube/bee", "/mob/living/basic/bee"),
+    (
+        "/obj/item/food/monkeycube/dangerous_horse",
+        "/mob/living/basic/pony/dangerous",
+    ),
+];
+
+/// `/obj/item/food/monkeycube/random/Initialize`: `pick_weight` of what the monster cube holds.
+pub const MONSTER_CUBE_MOBS: [(&str, u32); 21] = [
+    ("/mob/living/basic/bear", 4),
+    ("/mob/living/basic/bear/snow", 1),
+    ("/mob/living/basic/blankbody", 2),
+    ("/mob/living/basic/blob_minion/blobbernaut", 2),
+    ("/mob/living/basic/blob_minion/spore", 2),
+    ("/mob/living/basic/carp", 4),
+    ("/mob/living/basic/carp/mega", 1),
+    ("/mob/living/basic/creature", 2),
+    ("/mob/living/basic/eyeball", 1),
+    ("/mob/living/basic/gorilla", 5),
+    ("/mob/living/basic/migo", 2),
+    ("/mob/living/basic/mining/basilisk", 5),
+    ("/mob/living/basic/mining/lobstrosity", 1),
+    ("/mob/living/basic/mining/lobstrosity/lava", 4),
+    ("/mob/living/basic/mining/wolf", 4),
+    ("/mob/living/basic/pet/cat/feral", 1),
+    ("/mob/living/basic/spider/giant", 5),
+    ("/mob/living/basic/spider/giant/hunter", 1),
+    ("/mob/living/basic/spider/giant/tank", 1),
+    ("/mob/living/basic/spider/giant/tarantula", 1),
+    ("/mob/living/basic/spider/giant/viper", 1),
+];
+
 pub const FOOD_MESS_TYPES: [&str; 10] = [
     "/obj/item/food/rawegg",
     "/obj/item/food/rawegg/spore",
@@ -800,12 +855,14 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
         .iter()
         .map(|p| {
             format!(
-                "(tool: {}, result: {}, amount: {}, time: {:?}, table_required: {})",
+                "(tool: {}, result: {}, amount: {}, time: {:?}, table_required: {}, sound: {}, plural: {})",
                 s(&p.tool),
                 s(&p.result),
                 p.amount,
                 p.time,
-                p.table_required
+                p.table_required,
+                s(&p.sound),
+                p.plural
             )
         })
         .collect();
@@ -1029,6 +1086,8 @@ mod tests {
                 amount: 5,
                 time: 30.0,
                 table_required: true,
+                sound: "knife_slice".into(),
+                plural: false,
             }]
         );
         assert!(

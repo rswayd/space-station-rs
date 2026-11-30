@@ -966,7 +966,7 @@ fn show_skins(world: &mut World, client: Entity, mob: Entity, stack: Entity, kin
 }
 
 /// The sprite a type starts with (`image(initial(icon), initial(icon_state))`).
-fn proto_icon(world: &World, path: &str) -> Option<ss13_shared::IconStateId> {
+pub(crate) fn proto_icon(world: &World, path: &str) -> Option<ss13_shared::IconStateId> {
     let atom = world
         .get_resource::<ss13_proto::Prototypes>()?
         .get(path)?

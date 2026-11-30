@@ -12,11 +12,12 @@
 //! - An eaten-up food is deleted; its `trash_type` takes its place in the eater's hand.
 //! - A tool clicked on food with a matching `processable` (a knife on bread, a rolling pin on
 //!   dough) works on it for the element's time (`use_tool`) and replaces it with `amount`
-//!   results that split its reagents (`table_required`: on a table or a tray).
+//!   results that split its reagents (`table_required`: on a table or a tray); with several
+//!   results for the tool a radial menu picks one (`ShowProcessingGui`).
 // shortcut: no food buffs, decomposition, disgust, `TRAIT_FLESH_DESIRE`/`PECKISH`, golem
-// materials, eating sounds, voracious/glutton traits or hologram food; the radial menu between
-// several processing results picks the first.
+// materials, eating sounds, voracious/glutton traits or hologram food.
 
+use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
 use ss13_mapload::{DmFood, DmItem, DmObj, DmTool};
 use ss13_reagents::metabolism;
@@ -114,6 +115,12 @@ impl Plugin for FoodServerPlugin {
                 .is_some_and(|h| crate::food::item_interaction(w, c.client, c.mob, h, c.target))
         });
         app.add_observer(create_food_reagents);
+        app.add_systems(
+            Update,
+            process_menu_answers
+                .in_set(ss13_tgui::server::UiSystems::Handle)
+                .after(ss13_tgui::prompt::PromptSystems::Answer),
+        );
     }
 }
 
@@ -219,13 +226,18 @@ pub fn item_interaction(
     let Some(tool) = world.get::<DmTool>(held).map(|t| t.behaviour.clone()) else {
         return false;
     };
-    let Some(index) = world
+    let matching: Vec<usize> = world
         .get::<DmFood>(target)
-        .and_then(|f| f.processing.iter().position(|p| p.tool == tool))
-    else {
+        .map(|f| {
+            (0..f.processing.len())
+                .filter(|&i| f.processing[i].tool == tool)
+                .collect()
+        })
+        .unwrap_or_default();
+    if matching.is_empty() {
         return false;
-    };
-    try_process(world, actor, target, index);
+    }
+    process_recipes(world, actor, target, &matching);
     true
 }
 
@@ -912,6 +924,28 @@ pub fn examine_lines(world: &World, food: Entity, viewer: Entity, lines: &mut Ve
     let Some(dm) = world.get::<DmFood>(food) else {
         return;
     };
+    // `/datum/element/processable/OnExamine`, one line per element.
+    for process in &dm.processing {
+        let result = prototype_name(world, &process.result);
+        let tool = tool_behaviour_name(&process.tool);
+        let text = match (process.amount > 1, process.plural) {
+            (true, true) => format!(
+                "It can be turned into {} {result} with <b>{tool}</b>!",
+                process.amount
+            ),
+            (true, false) => format!(
+                "It can be turned into {} {result}{} with <b>{tool}</b>!",
+                process.amount,
+                plural_s(&result)
+            ),
+            (false, true) => format!("It can be turned into some {result} with <b>{tool}</b>!"),
+            (false, false) => format!(
+                "It can be turned into {} {result} with <b>{tool}</b>!",
+                a_or_an(&result)
+            ),
+        };
+        lines.push((Span::Notice, text));
+    }
     // `FOOD_NO_EXAMINE`.
     if dm.food_flags & (1 << 2) != 0 {
         return;
@@ -938,6 +972,42 @@ pub fn examine_lines(world: &World, food: Entity, viewer: Entity, lines: &mut Ve
     } else {
         (Span::Warning, "Эта пища выглядит несъедобной.".to_owned())
     });
+}
+
+/// tg `tool_behaviour_name` of the tools processable food takes.
+fn tool_behaviour_name(tool: &str) -> &'static str {
+    match tool {
+        "knife" => "a cutting tool",
+        "rolling pin" => "a rolling pin",
+        "saw" => "a saw",
+        _ => "something... but the gods didn't set this up right (Please report this bug)",
+    }
+}
+
+/// tg `plural_s`.
+fn plural_s(word: &str) -> &'static str {
+    let lower = word.to_lowercase();
+    if ["ss", "sh", "ch", "s", "x", "z"]
+        .iter()
+        .any(|end| lower.ends_with(end))
+    {
+        "es"
+    } else {
+        "s"
+    }
+}
+
+/// DM `\a` before a name: `an` before a vowel.
+fn a_or_an(word: &str) -> &'static str {
+    if word
+        .chars()
+        .next()
+        .is_some_and(|c| "aeiouAEIOU".contains(c))
+    {
+        "an"
+    } else {
+        "a"
+    }
 }
 
 /// DM `english_list`.
@@ -1132,28 +1202,126 @@ fn on_table(world: &World, pos: TilePos) -> bool {
         })
 }
 
-/// tg `processable/try_process` and `StartProcessingAtom` up to `use_tool`.
-fn try_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
+/// tg `processable/try_process` of each element for the tool (`table_required` refuses with a
+/// message and leaves the recipe out), then `process_recipes`: one left starts, several ask.
+fn process_recipes(world: &mut World, actor: Actor, food: Entity, matching: &[usize]) {
+    let Some(dm) = world.get::<DmFood>(food).cloned() else {
+        return;
+    };
+    let placed = table_or_tray(world, food);
+    let mut options = Vec::new();
+    for &i in matching {
+        let process = &dm.processing[i];
+        if process.table_required && !placed {
+            let result = prototype_name(world, &process.result);
+            tell(
+                world,
+                actor.client,
+                Span::Notice,
+                format!("You cannot make {result} here! You need a table or at least a tray."),
+            );
+            continue;
+        }
+        options.push(i);
+    }
+    match options.as_slice() {
+        [] => {}
+        [only] => start_processing(world, actor, food, *only),
+        _ => {
+            let choices = options
+                .iter()
+                .map(|&i| ss13_tgui::prompt::RadialChoice {
+                    name: prototype_name(world, &dm.processing[i].result),
+                    icon: crate::stacks::proto_icon(world, &dm.processing[i].result),
+                })
+                .collect();
+            let title = name_of(world, food);
+            if let Some(prompt) = crate::radial::show(
+                world,
+                crate::radial::RadialMenu {
+                    client: actor.client,
+                    actor: actor.mob,
+                    anchor: food,
+                    title,
+                    choices,
+                    require_near: true,
+                },
+            ) {
+                world.entity_mut(prompt).insert(ProcessMenu {
+                    food,
+                    tool: actor.item,
+                    options,
+                });
+            }
+        }
+    }
+}
+
+/// On a prompt: the food it is the processing radial of, the tool and the recipe per choice.
+#[derive(Component, Clone, Debug)]
+struct ProcessMenu {
+    food: Entity,
+    tool: Option<Entity>,
+    options: Vec<usize>,
+}
+
+/// `ShowProcessingGui` after `show_radial_menu`: the pick starts, while the food is in reach
+/// and the tool still in the active hand.
+fn process_menu_answers(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<ss13_tgui::prompt::PromptAnswered>>,
+) {
+    use ss13_tgui::prompt::{PromptAnswer, PromptAnswered};
+    let answers: Vec<(Entity, Entity, Entity, Option<PromptAnswer>)> = cursor
+        .read(world.resource::<Messages<PromptAnswered>>())
+        .map(|a| (a.prompt, a.client, a.actor, a.answer.clone()))
+        .collect();
+    for (prompt, client, mob, answer) in answers {
+        let Some(menu) = world.get::<ProcessMenu>(prompt).cloned() else {
+            continue;
+        };
+        let Some(PromptAnswer::Item(i)) = answer else {
+            continue;
+        };
+        let Some(&index) = menu.options.get(i) else {
+            continue;
+        };
+        let in_hand = world.get::<Inventory>(mob).and_then(Inventory::active_item);
+        if world.get_entity(menu.food).is_err()
+            || in_hand != menu.tool
+            || !crate::radial::can_still_use(world, mob, menu.food)
+        {
+            continue;
+        }
+        let actor = Actor {
+            client,
+            mob,
+            item: menu.tool,
+        };
+        start_processing(world, actor, menu.food, index);
+    }
+}
+
+/// The `table_required` place: on a turf with a table or a tray, or inside a serving tray.
+fn table_or_tray(world: &World, food: Entity) -> bool {
+    if let Some(&pos) = world.get::<TilePos>(food) {
+        return on_table(world, pos);
+    }
+    world
+        .get::<crate::storage::StoredIn>(food)
+        .and_then(|s| world.get::<DmItem>(s.0))
+        .is_some_and(|i| is_under(&i.path, TRAYS[0]))
+}
+
+/// tg `StartProcessingAtom` up to `use_tool`.
+fn start_processing(world: &mut World, actor: Actor, food: Entity, index: usize) {
     let Some(process) = world
         .get::<DmFood>(food)
         .and_then(|f| f.processing.get(index).cloned())
     else {
         return;
     };
-    let Some(&pos) = world.get::<TilePos>(food) else {
-        return;
-    };
     if world.get::<DoAfter>(actor.mob).is_some() {
-        return;
-    }
-    if process.table_required && !on_table(world, pos) {
-        let result = prototype_name(world, &process.result);
-        tell(
-            world,
-            actor.client,
-            Span::Notice,
-            format!("You cannot make {result} here! You need a table or at least a tray."),
-        );
         return;
     }
     let src = name_of(world, food);
@@ -1163,6 +1331,14 @@ fn try_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
         Span::Notice,
         format!("You start working on {src}."),
     );
+    if !process.sound.is_empty()
+        && let Some(pos) = crate::explosions::turf_of(world, food)
+    {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, process.sound.clone(), 50.0, true),
+        );
+    }
     use_tool(
         world,
         actor,
@@ -1190,24 +1366,27 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
     else {
         return;
     };
-    let Some(&pos) = world.get::<TilePos>(food) else {
+    // `drop_location`: a tray's contents drop where the tray is (storage `AllowDrop` is FALSE).
+    let Some(pos) = crate::explosions::turf_of(world, food) else {
         return;
     };
-    if process.table_required && !on_table(world, pos) {
+    if process.table_required && !table_or_tray(world, food) {
         return;
     }
     let src = name_of(world, food);
+    let base_offset = world
+        .get::<ss13_shared::Appearance>(food)
+        .map_or([0, 0], |a| a.pixel_offset);
     let original = world.get::<Reagents>(food).map(|r| r.0.clone());
     let chem = world.get_resource::<Chem>().map(|c| c.0.clone());
     let amount = process.amount.max(1);
-    let mut name = prototype_name(world, &process.result);
+    let name = prototype_name(world, &process.result);
     let mut results = Vec::new();
     for _ in 0..amount {
         let Some(made) = crate::construction::spawn_obj(world, &process.result, pos) else {
             continue;
         };
         results.push(made);
-        name = name_of(world, made);
         let made_holder = world
             .get::<Reagents>(made)
             .map(|r| (r.0.flags, r.0.owner.clone()));
@@ -1223,6 +1402,23 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
         }
     }
     world.flush();
+    // `pixel_x = pixel_x` of the source, the second and later results scattered by 8 px.
+    for (i, &made) in results.iter().enumerate() {
+        let mut offset = base_offset;
+        if i > 0
+            && let Some(mut rng) = world.get_resource_mut::<CombatRng>()
+        {
+            offset[0] += rng.range(0, 16) as i16 - 8;
+            offset[1] += rng.range(0, 16) as i16 - 8;
+        }
+        if let Some(mut look) = world.get_mut::<ss13_shared::Appearance>(made) {
+            look.pixel_offset = offset;
+        }
+        // `OnCreatedFromProcessing`: `TRAIT_HANDMADE` when a player made it.
+        if world.get::<crate::server::PlayerMob>(actor.mob).is_some() {
+            world.entity_mut(made).insert(Handmade);
+        }
+    }
     crate::custom_food::on_processed(world, food, &results);
     crate::food_items::created_from_processing(world, food, &results);
     if let Some(original) = &original {
@@ -1231,11 +1427,7 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
     crate::food_storage::release(world, food);
     world.despawn(food);
     crate::construction::tile_changed(world, pos);
-    let plural = if amount > 1 && !name.ends_with('s') {
-        "s"
-    } else {
-        ""
-    };
+    let plural = if process.plural { "" } else { plural_s(&name) };
     tell(
         world,
         actor.client,
@@ -1637,66 +1829,216 @@ const MONKEY_CUBE: &str = "/obj/item/food/monkeycube";
 /// `CONFIG_GET(number/monkeycap)` default.
 const MONKEY_CAP: usize = 64;
 
-/// `/obj/item/food/monkeycube/Expand` on water: the cube becomes a monkey where it is (not past
-/// the station's cap of cube monkeys). True when `cube` was one and is gone.
-// shortcut: only the monkey cube (the gorilla, chicken, bee and other cubes spawn other
-// mobs); a cube eaten whole does not burst out of the eater; no grow-in animation.
+/// A monkey cube's `expanding`: it is fading out, cannot be picked up (`attempt_pickup`) and
+/// is deleted half a second after it expanded (`QDEL_IN`, [`crate::traps::DeleteAt`]).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct CubeExpanding;
+
+/// `/obj/item/food/monkeycube/Expand` (on water, a syringe of it): dropped from its holder, the
+/// cube's `spawned_mob` grows where it is (monkeys up to the station's cap of cube monkeys),
+/// with the cube's faction (`SET_FACTION_AND_ALLIES_FROM`: none, or the syndicate cube's).
+/// True when `cube` was one and is expanding.
 pub fn expand_cube(world: &mut World, cube: Entity) -> bool {
     use crate::science::xenobio_console::ConsoleMonkey;
     let path = item_path(world, cube);
-    if path != MONKEY_CUBE && !is_under(&path, "/obj/item/food/monkeycube/syndicate") {
+    if !is_under(&path, MONKEY_CUBE) {
         return false;
+    }
+    if world.get::<CubeExpanding>(cube).is_some() {
+        return true;
+    }
+    world.entity_mut(cube).insert(CubeExpanding);
+    if let Some(holder) = world.get::<CarriedBy>(cube).map(|c| c.0) {
+        if let Some(mut inventory) = world.get_mut::<Inventory>(holder) {
+            for hand in &mut inventory.hands {
+                if *hand == Some(cube) {
+                    *hand = None;
+                }
+            }
+        }
+        if let Some(&pos) = world.get::<TilePos>(holder) {
+            crate::inventory::put_down(world, cube, pos);
+        }
     }
     let Some(pos) = crate::explosions::turf_of(world, cube) else {
-        return false;
+        return true;
+    };
+    let syndicate = is_under(&path, "/obj/item/food/monkeycube/syndicate");
+    let mob = if path == MONKEY_CUBE || syndicate {
+        let alive = world
+            .query_filtered::<(), With<ConsoleMonkey>>()
+            .iter(world)
+            .count();
+        if alive < MONKEY_CAP {
+            let kind = if syndicate {
+                "/datum/ai_controller/monkey/angry"
+            } else {
+                crate::mobs::ai::monkey::MONKEY
+            };
+            let monkey = crate::mobs::ai::monkey::spawn(world, pos, kind);
+            world.entity_mut(monkey).insert(ConsoleMonkey);
+            Some(monkey)
+        } else {
+            if let Some(spammer) = crate::forensics::server::fingerprintslast(world, cube) {
+                crate::chem::tell_mob(
+                    world,
+                    spammer,
+                    Span::Warning,
+                    &format!(
+                        "Bluespace harmonics prevent the creation of more than {MONKEY_CAP} monkeys on the station at one time!"
+                    ),
+                );
+            }
+            None
+        }
+    } else {
+        cube_mob(world, &path).and_then(|mob| crate::mobs::spawn::spawn_mob(world, mob, pos))
     };
     let name = name_of(world, cube);
-    let alive = world
-        .query_filtered::<(), With<ConsoleMonkey>>()
-        .iter(world)
-        .count();
-    let clients = crate::chem::clients_near(world, pos, None);
-    let text = if alive >= MONKEY_CAP {
-        format!("{name} не может расшириться!")
-    } else {
-        let kind = if path == MONKEY_CUBE {
-            crate::mobs::ai::monkey::MONKEY
-        } else {
-            "/datum/ai_controller/monkey/angry"
-        };
-        let monkey = crate::mobs::ai::monkey::spawn(world, pos, kind);
-        world.entity_mut(monkey).insert(ConsoleMonkey);
-        format!("{name} расширяется!")
-    };
-    if !clients.is_empty() {
-        world.write_message(ss13_net::chat::server::SendChat {
-            clients,
-            message: ss13_shared::chat::ChatMessage::simple(
-                ss13_shared::chat::ChatChannel::Info,
-                Span::Notice,
-                ss13_chat::capitalize(&text),
-            ),
-        });
-    }
-    if alive >= MONKEY_CAP {
-        return false;
-    }
-    if let Some(holder) = world.get::<CarriedBy>(cube).map(|c| c.0)
-        && let Some(mut inventory) = world.get_mut::<Inventory>(holder)
-    {
-        for hand in &mut inventory.hands {
-            if *hand == Some(cube) {
-                *hand = None;
+    match mob {
+        Some(mob) => {
+            let faction = if syndicate {
+                vec![
+                    crate::mobs::Faction::NEUTRAL.to_owned(),
+                    "Syndicate".to_owned(),
+                ]
+            } else {
+                Vec::new()
+            };
+            world.entity_mut(mob).insert(crate::mobs::Faction(faction));
+            let text = format!("{} расширяется!", ss13_chat::capitalize(&name));
+            visible(world, cube, &text, &text, Span::Notice);
+            // `bananas.alpha = 0`, `Scale(0.1)`, then `animate(0.5 SECONDS, QUAD_EASING|EASE_OUT)`.
+            grow_in(world, mob);
+        }
+        None => {
+            if crate::forensics::server::fingerprintslast(world, cube).is_none() {
+                let text = format!("{} не может расшириться!", ss13_chat::capitalize(&name));
+                visible(world, cube, &text, &text, Span::Notice);
+                world.entity_mut(cube).remove::<CubeExpanding>();
+                return true;
             }
         }
     }
-    world.entity_mut(cube).despawn();
+    use ss13_shared::animation::{
+        Animation, AnimationStep, EaseCurve, EaseMode, Easing, TransformAnimation,
+    };
+    crate::animation::play(
+        world,
+        cube,
+        Animation::Transform(TransformAnimation {
+            steps: vec![AnimationStep {
+                scale: [0.0, 0.0],
+                alpha: Some(0),
+                easing: Easing::with(EaseCurve::Quad, EaseMode::In),
+                ..AnimationStep::rest(4.0)
+            }],
+            loops: 1,
+        }),
+    );
+    let at = crate::tools::now(world) + 0.5;
+    world.entity_mut(cube).insert(crate::traps::DeleteAt(at));
     true
+}
+
+/// `/obj/item/food/monkeycube/on_mail_unwrap`. True when `item` was a cube (handled).
+pub(crate) fn unwrapped_in_traitor_mail(
+    world: &mut World,
+    mob: Entity,
+    letter: &str,
+    item: Entity,
+) -> bool {
+    if !is_under(&item_path(world, item), MONKEY_CUBE) {
+        return false;
+    }
+    tell_mob(
+        world,
+        mob,
+        Span::Danger,
+        &format!("As you open {letter}, its contents rapidly expand!"),
+    );
+    expand_cube(world, item);
+    true
+}
+
+/// The `spawned_mob` of a cube that is not a monkey's (the monster cube picks by weight).
+fn cube_mob(world: &mut World, path: &str) -> Option<&'static str> {
+    use ss13_mapload::food::{CUBE_MOBS, MONSTER_CUBE_MOBS};
+    if is_under(path, "/obj/item/food/monkeycube/random") {
+        let total: u32 = MONSTER_CUBE_MOBS.iter().map(|&(_, w)| w).sum();
+        let mut roll = world.resource_mut::<CombatRng>().range(1, total);
+        for (mob, weight) in MONSTER_CUBE_MOBS {
+            if roll <= weight {
+                return Some(mob);
+            }
+            roll -= weight;
+        }
+        return None;
+    }
+    CUBE_MOBS
+        .iter()
+        .find(|(cube, _)| is_under(path, cube))
+        .map(|&(_, mob)| mob)
+}
+
+/// A spawned mob fading and growing in from a tenth of its size.
+fn grow_in(world: &mut World, mob: Entity) {
+    use ss13_shared::animation::{
+        Animation, AnimationStep, EaseCurve, EaseMode, Easing, TransformAnimation,
+    };
+    let start = AnimationStep {
+        scale: [0.1, 0.1],
+        alpha: Some(0),
+        ..AnimationStep::rest(0.0)
+    };
+    let grow = AnimationStep {
+        alpha: Some(255),
+        easing: Easing::with(EaseCurve::Quad, EaseMode::Out),
+        ..AnimationStep::rest(5.0)
+    };
+    crate::animation::play(
+        world,
+        mob,
+        Animation::Transform(TransformAnimation {
+            steps: vec![start, grow],
+            loops: 1,
+        }),
+    );
 }
 
 #[cfg(test)]
 mod kitchen_tests {
     use super::*;
+
+    #[test]
+    fn cubes_hold_their_spawned_mobs() {
+        let mut world = World::new();
+        world.insert_resource(CombatRng(7));
+        assert_eq!(
+            cube_mob(&mut world, "/obj/item/food/monkeycube/bee"),
+            Some("/mob/living/basic/bee")
+        );
+        assert_eq!(cube_mob(&mut world, MONKEY_CUBE), None);
+        for _ in 0..50 {
+            let mob = cube_mob(&mut world, "/obj/item/food/monkeycube/random").unwrap();
+            assert!(
+                ss13_mapload::food::MONSTER_CUBE_MOBS
+                    .iter()
+                    .any(|&(m, _)| m == mob)
+            );
+        }
+    }
+
+    #[test]
+    fn processable_examine_words_follow_tg() {
+        assert_eq!(tool_behaviour_name("knife"), "a cutting tool");
+        assert_eq!(tool_behaviour_name("rolling pin"), "a rolling pin");
+        assert_eq!(plural_s("bread slice"), "s");
+        assert_eq!(plural_s("raw cutlet"), "s");
+        assert_eq!(plural_s("tortilla dish"), "es");
+        assert_eq!(a_or_an("apple slice"), "an");
+        assert_eq!(a_or_an("flat dough"), "a");
+    }
 
     #[test]
     fn donk_pockets_warm_up_with_omnizine() {

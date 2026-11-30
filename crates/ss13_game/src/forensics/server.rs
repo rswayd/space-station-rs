@@ -290,6 +290,20 @@ fn ckey(key: &str) -> String {
         .collect()
 }
 
+/// `get_mob_by_key(fingerprintslast)`: the mob of the last player who touched `item`.
+pub fn fingerprintslast(world: &mut World, item: Entity) -> Option<Entity> {
+    let key = world.get::<Forensics>(item)?.last_ckey.clone()?;
+    let mut players = world.query::<(Entity, &PlayerMob)>();
+    players
+        .iter(world)
+        .find(|(_, p)| {
+            world
+                .get::<ClientToken>(p.client)
+                .is_some_and(|t| ckey(&t.0) == key)
+        })
+        .map(|(mob, _)| mob)
+}
+
 /// `/datum/forensics/add_fingerprint(suspect, ignoregloves)`: only living mobs leave traces;
 /// a human leaves fibers, and its print unless gloves covering the hands take it.
 pub fn add_fingerprint(world: &mut World, target: Entity, suspect: Entity, ignore_gloves: bool) {
