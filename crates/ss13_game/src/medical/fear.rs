@@ -291,6 +291,7 @@ fn mob_path(world: &World, mob: Entity) -> Option<String> {
             BotKind::Hygiene => "/hygienebot",
             BotKind::Ded => "/dedbot",
             BotKind::Repair => "/repairbot",
+            BotKind::Vibe => "/vibebot",
             BotKind::Other => "",
         };
         return Some(format!("/mob/living/basic/bot{sub}"));

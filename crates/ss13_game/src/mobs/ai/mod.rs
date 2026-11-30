@@ -90,6 +90,10 @@ pub enum Key {
     AcidSprayCooldown,
     /// The honkbot's `BB_CLOWN_FRIEND`, the vibebot's `BB_VIBEBOT_PARTY_TARGET`.
     FriendTarget,
+    /// The honkbot's `BB_SLIPPERY_TARGET` (a banana peel or soap) and `BB_SLIP_TARGET` (who it
+    /// drags onto it).
+    SlipperyTarget,
+    SlipTarget,
     /// `BB_TEMPORARILY_IGNORE_FACTION`: the basic targeting strategy skips its faction check.
     IgnoreFaction,
     /// `BB_TARGET_FOOD`, `BB_NEXT_FOOD_EAT` (`find_food`, `move_to_and_eat`).
