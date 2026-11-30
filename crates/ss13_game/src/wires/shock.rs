@@ -284,8 +284,8 @@ pub(crate) fn electrocute_act(
 /// already incapacitated; a knockdown with `SHOCK_KNOCKDOWN`), jitter and stutter, the second
 /// stun 2 s later, a human's cut-off speech and its black flash with the skeleton. Returns the
 /// damage dealt (0: blocked or too weak).
-// shortcut: no burning smoke particles past 100 burn (`add_shared_particles`) and no line for
-// those who only hear it.
+// The port has no shared particles (the burning smoke past 100 burn) and no `blind_message`
+// (`crate::vision`): those come with their systems.
 pub(crate) fn electrocute_act_with(
     world: &mut World,
     mob: Entity,

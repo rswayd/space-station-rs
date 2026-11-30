@@ -555,16 +555,37 @@ pub fn restat(world: &mut World, mob: Entity) {
 /// missing part or one without damage overlays. Changing it redraws the body
 /// (`crate::inventory`, tg `update_damage_overlays`).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DamageStates(pub [Option<(&'static str, u8, u8)>; 6]);
+pub struct DamageStates {
+    pub parts: [Option<(&'static str, u8, u8)>; 6],
+    /// The blood's `get_damage_color`.
+    pub blood_color: [u8; 4],
+}
 
 /// `dam_mob.dmi`.
 const DAM_MOB_DMI: &str = "icons/mob/effects/dam_mob.dmi";
 /// `DAMAGE_LAYER`, `DAMAGE_OVERLAY_LAYER`.
 const DAMAGE_LAYER: f32 = 20.0;
 const DAMAGE_OVERLAY_LAYER: f32 = 19.9;
-/// `BLOOD_COLOR_RED` (`get_bloodtype()?.get_damage_color()`).
-// shortcut: every blood type bleeds red here (no blood type colours yet).
-const DAMAGE_BLOOD_COLOR: [u8; 4] = [0xAA, 0x10, 0x10, 0xFF];
+/// `get_bloodtype()?.get_damage_color(owner) || BLOOD_COLOR_RED`: each blood type's `color`
+/// (`blood_types.dm`, BandaStation's skrell and moth), a slime's its mutant colour, podpeople's
+/// water `COLOR_LIME`.
+pub fn damage_color(
+    blood: Option<crate::medical::blood::BloodType>,
+    look: Option<&crate::human::HumanLook>,
+) -> [u8; 4] {
+    use crate::medical::blood::BloodType::*;
+    let rgb = match blood {
+        Some(Lizard) => [0x03, 0x5A, 0x00],
+        Some(Ethereal) => [0x97, 0xEE, 0x63],
+        Some(Oil) => [0x2C, 0x2C, 0x2C],
+        Some(Slime) => look.map_or([0xA6, 0x95, 0x9D], |l| l.mutant_color),
+        Some(Water) => [0x32, 0xCD, 0x32],
+        Some(Skrell) => [0x1E, 0x40, 0xFF],
+        Some(Moth) => [0xB9, 0xAE, 0x9C],
+        _ => [0xAA, 0x10, 0x10],
+    };
+    [rgb[0], rgb[1], rgb[2], 0xFF]
+}
 
 /// `dmg_overlay_type` of a species' bodyparts: `null` for ethereal, plasmaman, jelly, skeleton,
 /// golem and ghost parts, `monkey` for monkeys; a robotic limb's is `robotic`.
@@ -586,6 +607,7 @@ pub fn damage_states(
     health: &Health,
     species: crate::species::SpeciesId,
     limbs: Option<&crate::medical::wounds::Limbs>,
+    blood_color: [u8; 4],
 ) -> DamageStates {
     let state = |dam: f32, max: f32| ((dam / max * 3.0) + 0.5).floor().clamp(0.0, 3.0) as u8;
     let mut out = [None; 6];
@@ -604,7 +626,10 @@ pub fn damage_states(
             state(part.burn, zone.max_damage()),
         ));
     }
-    DamageStates(out)
+    DamageStates {
+        parts: out,
+        blood_color,
+    }
 }
 
 /// `get_bodypart_damage_state` of every bodypart: the blood (tinted), the cuts over it
@@ -615,7 +640,7 @@ pub fn damage_overlays(
 ) -> Vec<(f32, ss13_shared::Overlay)> {
     let mut out = Vec::new();
     for zone in BodyZone::ALL {
-        let Some((kind, brute, burn)) = states.0[zone.index()] else {
+        let Some((kind, brute, burn)) = states.parts[zone.index()] else {
             continue;
         };
         let name = match zone {
@@ -641,7 +666,7 @@ pub fn damage_overlays(
             push(
                 DAMAGE_LAYER,
                 format!("{kind}_{name}_{brute}0"),
-                Some(DAMAGE_BLOOD_COLOR),
+                Some(states.blood_color),
             );
             push(
                 DAMAGE_OVERLAY_LAYER,
@@ -666,19 +691,24 @@ fn sync_damage_states(
             Option<&crate::species::Species>,
             Option<&crate::medical::wounds::Limbs>,
             Option<&DamageStates>,
+            &crate::human::HumanLook,
+            Option<&crate::medical::blood::Blood>,
         ),
-        (
-            With<crate::human::HumanLook>,
-            Or<(Changed<Health>, Changed<crate::medical::wounds::Limbs>)>,
-        ),
+        Or<(
+            Changed<Health>,
+            Changed<crate::medical::wounds::Limbs>,
+            Changed<crate::medical::blood::Blood>,
+        )>,
     >,
     mut commands: Commands,
 ) {
-    for (mob, health, species, limbs, old) in &mobs {
+    for (mob, health, species, limbs, old, look, blood) in &mobs {
+        let color = damage_color(blood.map(|b| b.blood_type), Some(look));
         let new = damage_states(
             health,
             species.map_or_else(Default::default, |s| s.0),
             limbs,
+            color,
         );
         if old == Some(&new) {
             continue;
@@ -1466,6 +1496,8 @@ mod tests {
     #[test]
     fn damage_states_round_a_third_of_max_damage() {
         use crate::species::SpeciesId;
+        let red = damage_color(None, None);
+        assert_eq!(red, [0xAA, 0x10, 0x10, 0xFF], "BLOOD_COLOR_RED");
         let mut health = Health::default();
         let mut stat = Stat::Conscious;
         apply_damage_zone(
@@ -1482,22 +1514,20 @@ mod tests {
             DamageType::Burn,
             8.0,
         );
-        let states = damage_states(&health, SpeciesId::Human, None);
+        let states = damage_states(&health, SpeciesId::Human, None, red);
         // 100 / 200 * 3 = 1.5 -> 2; 8 / 50 * 3 = 0.48 -> 0.
-        assert_eq!(states.0[BodyZone::Chest.index()], Some(("human", 2, 0)));
-        assert_eq!(states.0[BodyZone::LArm.index()], Some(("human", 0, 0)));
+        assert_eq!(states.parts[BodyZone::Chest.index()], Some(("human", 2, 0)));
+        assert_eq!(states.parts[BodyZone::LArm.index()], Some(("human", 0, 0)));
         // Ethereal parts draw no damage; a missing part has no state.
-        assert!(
-            damage_states(&health, SpeciesId::Ethereal, None)
-                .0
-                .iter()
-                .all(Option::is_none)
-        );
+        let ethereal = damage_states(&health, SpeciesId::Ethereal, None, red);
+        assert!(ethereal.parts.iter().all(Option::is_none));
         health.missing = 1 << BodyZone::Head.index();
-        assert_eq!(damage_states(&health, SpeciesId::Monkey, None).0[0], None);
+        let monkey = damage_states(&health, SpeciesId::Monkey, None, red);
+        assert_eq!(monkey.parts[0], None);
+        assert_eq!(monkey.parts[1], Some(("monkey", 2, 0)));
         assert_eq!(
-            damage_states(&health, SpeciesId::Monkey, None).0[1],
-            Some(("monkey", 2, 0))
+            damage_color(Some(crate::medical::blood::BloodType::Lizard), None),
+            [0x03, 0x5A, 0x00, 0xFF]
         );
     }
 

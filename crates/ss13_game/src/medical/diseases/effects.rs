@@ -191,6 +191,30 @@ pub fn vomit_full(
     use vomit_flags::*;
     let force = flags & FORCE != 0;
     let tox_lover = world.get::<Health>(mob).is_some_and(|h| h.mods.tox_lover);
+    // human `vomit`: a bloodless human (`!CAN_HAVE_BLOOD`) heaves dry instead of vomiting blood.
+    if flags & BLOOD != 0
+        && !tox_lover
+        && world.get::<crate::human::HumanLook>(mob).is_some()
+        && crate::species::has_trait(world, mob, crate::species::Trait::NoBlood)
+    {
+        if flags & MESSAGE != 0 {
+            let name = ss13_chat::capitalize(&super::super::name_of(world, mob));
+            super::super::visible(
+                world,
+                mob,
+                "Вы пытаетесь блевать, но в желудке ничего нет!",
+                &format!("{name} всухую тужится!"),
+                Span::Warning,
+            );
+        }
+        if flags & STUN != 0 {
+            crate::status_effects::apply(world, mob, Incap::Stun, 20.0);
+        }
+        if flags & KNOCKDOWN != 0 {
+            crate::status_effects::apply(world, mob, Incap::Knockdown, 20.0);
+        }
+        return true;
+    }
     if !force
         && (tox_lover || crate::species::has_trait(world, mob, crate::species::Trait::NoHunger))
     {
@@ -254,8 +278,15 @@ pub fn vomit_full(
             &format!("{name} блюет!"),
             Span::Danger,
         );
-        // shortcut: no `TRAIT_VOMIT_SLURPER` (the fly organ set's bonus) skipping the moodlet.
-        crate::mood::add_event(world, mob, "vomit", &crate::mood::events::VOMIT);
+        // `TRAIT_VOMIT_SLURPER` of the fly tongue: no moodlet.
+        let slurper =
+            crate::medical::organs::state(world, mob, crate::medical::organs::Slot::Tongue)
+                .is_some_and(|t| {
+                    ss13_mapload::fidelity::is_under(&t.path, "/obj/item/organ/tongue/fly")
+                });
+        if !slurper {
+            crate::mood::add_event(world, mob, "vomit", &crate::mood::events::VOMIT);
+        }
     }
     if stun {
         let secs = if !blood && strong { 4.0 } else { 8.0 };
@@ -300,8 +331,9 @@ pub fn vomit_full(
 /// that type there takes its place: `replace_decal`), holding `purge_ratio` of the stomach's
 /// reagents (`clear_reagents_to_vomit_pool`), after which the stomach loses up to 10 u of every
 /// reagent it holds.
-// shortcut: the stomach has no `food_reagents` bookkeeping, so the food it digests loses its
-// 10 u as well; the decal carries no viruses (`get_static_viruses`).
+// The stomach keeps no `food_reagents` yet (`crate::medical::stomach`), so the food it digests
+// loses its 10 u too; the decal carries no viruses (diseases do not spread through decals in the
+// port).
 pub fn add_vomit_floor(
     world: &mut World,
     mob: Entity,
