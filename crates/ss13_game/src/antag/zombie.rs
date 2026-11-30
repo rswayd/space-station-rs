@@ -523,6 +523,8 @@ fn refresh_mods(world: &mut World, mob: Entity) {
     }
     health.mods = mods;
     world.entity_mut(mob).insert(health);
+    // `on_nodeath`: losing `TRAIT_NODEATH` past the death threshold kills at once.
+    crate::health::restat(world, mob);
 }
 
 /// `COMSIG_SPECIES_GAIN` of the status, and the zombie species' `on_species_gain`/`loss`.

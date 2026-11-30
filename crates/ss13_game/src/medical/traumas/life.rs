@@ -163,6 +163,7 @@ pub fn refresh(world: &mut World, mob: Entity) {
             health.mods.no_softcrit = soft;
             health.mods.no_hardcrit = hard;
             world.entity_mut(mob).insert(health);
+            crate::health::restat(world, mob);
         }
     }
     let mut entity = world.entity_mut(mob);

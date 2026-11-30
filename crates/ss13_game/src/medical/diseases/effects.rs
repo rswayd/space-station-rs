@@ -107,8 +107,25 @@ pub(crate) fn drop_held(world: &mut World, mob: Entity, all: bool, tiny_only: bo
     }
 }
 
-/// tg carbon `vomit(flags, lost_nutrition, distance)`.
-// shortcut: no vomit decal (blood vomit splatters blood), no mood event, no purge.
+/// tg `MOB_VOMIT_*` flags (`code/__DEFINES/mobs.dm`).
+pub mod vomit_flags {
+    pub const MESSAGE: u32 = 1 << 0;
+    pub const STUN: u32 = 1 << 1;
+    pub const HARM: u32 = 1 << 2;
+    pub const BLOOD: u32 = 1 << 3;
+    pub const KNOCKDOWN: u32 = 1 << 4;
+    pub const FORCE: u32 = 1 << 5;
+    /// `VOMIT_CATEGORY_DEFAULT`.
+    pub const DEFAULT: u32 = MESSAGE | HARM | STUN;
+    /// `VOMIT_CATEGORY_KNOCKDOWN`.
+    pub const KNOCKDOWN_CATEGORY: u32 = MESSAGE | HARM | KNOCKDOWN;
+}
+
+/// carbon `vomit`'s default `vomit_type`.
+pub const TOXIC_VOMIT: &str = "/obj/effect/decal/cleanable/vomit/toxic";
+
+/// tg carbon `vomit(flags, lost_nutrition, distance)`: `VOMIT_CATEGORY_DEFAULT` (`stun`) or
+/// without the stun, `| MOB_VOMIT_BLOOD` for `blood`.
 pub(crate) fn vomit(
     world: &mut World,
     mob: Entity,
@@ -131,43 +148,288 @@ pub(crate) fn vomit_with(
     distance: u32,
     force: bool,
 ) {
+    use vomit_flags::*;
+    let mut flags = MESSAGE | HARM;
+    for (on, flag) in [(stun, STUN), (blood, BLOOD), (force, FORCE)] {
+        if on {
+            flags |= flag;
+        }
+    }
+    vomit_full(
+        world,
+        mob,
+        flags,
+        TOXIC_VOMIT,
+        lost_nutrition,
+        distance,
+        0.1,
+    );
+}
+
+/// `TRAIT_STRONG_STOMACH`: the alien and fish stomachs, aged rum in the blood.
+pub fn strong_stomach(world: &World, mob: Entity) -> bool {
+    let stomach = crate::medical::organs::state(world, mob, crate::medical::organs::Slot::Stomach)
+        .is_some_and(|s| {
+            ss13_mapload::fidelity::is_under(&s.path, "/obj/item/organ/stomach/alien")
+                || ss13_mapload::fidelity::is_under(&s.path, "/obj/item/organ/stomach/fish")
+        });
+    stomach
+        || crate::chem::blood_amount(world, mob, "/datum/reagent/consumable/ethanol/rum/aged") > 0.0
+}
+
+/// tg carbon `vomit(vomit_flags, vomit_type, lost_nutrition, distance, purge_ratio)`: false when
+/// the mob did not throw up (no hunger or a toxin lover, unforced).
+pub fn vomit_full(
+    world: &mut World,
+    mob: Entity,
+    flags: u32,
+    vomit_type: &str,
+    lost_nutrition: f32,
+    distance: u32,
+    purge_ratio: f32,
+) -> bool {
+    use vomit_flags::*;
+    let force = flags & FORCE != 0;
+    let tox_lover = world.get::<Health>(mob).is_some_and(|h| h.mods.tox_lover);
+    // human `vomit`: a bloodless human (`!CAN_HAVE_BLOOD`) heaves dry instead of vomiting blood.
+    if flags & BLOOD != 0
+        && !tox_lover
+        && world.get::<crate::human::HumanLook>(mob).is_some()
+        && crate::species::has_trait(world, mob, crate::species::Trait::NoBlood)
+    {
+        if flags & MESSAGE != 0 {
+            let name = ss13_chat::capitalize(&super::super::name_of(world, mob));
+            super::super::visible(
+                world,
+                mob,
+                "Вы пытаетесь блевать, но в желудке ничего нет!",
+                &format!("{name} всухую тужится!"),
+                Span::Warning,
+            );
+        }
+        if flags & STUN != 0 {
+            crate::status_effects::apply(world, mob, Incap::Stun, 20.0);
+        }
+        if flags & KNOCKDOWN != 0 {
+            crate::status_effects::apply(world, mob, Incap::Knockdown, 20.0);
+        }
+        return true;
+    }
+    if !force
+        && (tox_lover || crate::species::has_trait(world, mob, crate::species::Trait::NoHunger))
+    {
+        return false;
+    }
+    let strong = !force && strong_stomach(world, mob);
+    let lost_nutrition = if strong {
+        lost_nutrition * 0.5
+    } else {
+        lost_nutrition
+    };
     // `COMSIG_CARBON_VOMITED`: the stomach's `on_vomit`.
     crate::medical::stomach::on_vomit(world, mob, force);
-    let name = super::super::name_of(world, mob);
+    let (message, stun, knockdown, blood) = (
+        flags & MESSAGE != 0,
+        flags & STUN != 0,
+        flags & KNOCKDOWN != 0,
+        flags & BLOOD != 0,
+    );
+    let name = ss13_chat::capitalize(&super::super::name_of(world, mob));
     let nutrition = world
         .get::<crate::hunger::Hunger>(mob)
         .map_or(f32::MAX, |h| h.nutrition);
     if !force && !blood && nutrition < 100.0 {
+        if message {
+            super::super::visible(
+                world,
+                mob,
+                "Вы пытаетесь блевать, но в желудке ничего нет!",
+                &format!("{name} всухую тужится!"),
+                Span::Warning,
+            );
+        }
+        if stun {
+            let secs = if strong { 10.0 } else { 20.0 };
+            crate::status_effects::apply(world, mob, Incap::Stun, secs);
+        }
+        if knockdown {
+            crate::status_effects::apply(world, mob, Incap::Knockdown, 20.0);
+        }
+        return true;
+    }
+    let mut distance = distance;
+    if crate::clothing::cover::mouth_covered(world, mob).is_some() {
+        if message {
+            super::super::visible(
+                world,
+                mob,
+                "Вы блюете на себя!",
+                &format!("{name} блюет на себя!"),
+                Span::Danger,
+            );
+            crate::mood::add_event(world, mob, "vomit", &crate::mood::events::VOMITSELF);
+        }
+        distance = 0;
+    } else if message {
         super::super::visible(
             world,
             mob,
-            "Вы пытаетесь блевать, но в желудке ничего нет!",
-            &format!("{} всухую тужится!", ss13_chat::capitalize(&name)),
-            Span::Warning,
+            "Вы блюете!",
+            &format!("{name} блюет!"),
+            Span::Danger,
         );
-        if stun {
-            crate::status_effects::apply(world, mob, Incap::Stun, 20.0);
+        // `TRAIT_VOMIT_SLURPER` of the fly tongue: no moodlet.
+        let slurper =
+            crate::medical::organs::state(world, mob, crate::medical::organs::Slot::Tongue)
+                .is_some_and(|t| {
+                    ss13_mapload::fidelity::is_under(&t.path, "/obj/item/organ/tongue/fly")
+                });
+        if !slurper {
+            crate::mood::add_event(world, mob, "vomit", &crate::mood::events::VOMIT);
         }
-        return;
     }
-    super::super::visible(
-        world,
-        mob,
-        "Вы блюете!",
-        &format!("{} блюет!", ss13_chat::capitalize(&name)),
-        Span::Danger,
-    );
     if stun {
-        crate::status_effects::apply(world, mob, Incap::Stun, 8.0);
+        let secs = if !blood && strong { 4.0 } else { 8.0 };
+        crate::status_effects::apply(world, mob, Incap::Stun, secs);
     }
-    if blood {
-        if let Some(&pos) = world.get::<TilePos>(mob) {
-            crate::janitor::add_splatter_floor(world, pos, false);
-        }
-        damage(world, mob, DamageType::Brute, 3.0 * (distance + 1) as f32);
-    } else {
+    if knockdown {
+        crate::status_effects::apply(world, mob, Incap::Knockdown, 8.0);
+    }
+    let Some(start) = crate::chem::map_pos(world, mob) else {
+        return true;
+    };
+    crate::sound::playsound(
+        world,
+        crate::sound::PlaySound::new(start, "sound/effects/splat.ogg", 50.0, true),
+    );
+    if !blood {
         adjust_nutrition(world, mob, -lost_nutrition, 0.0);
         damage(world, mob, DamageType::Tox, -3.0);
+    }
+    let dir = world
+        .get::<ss13_shared::Facing>(mob)
+        .map_or(ss13_shared::Dir::South, |f| f.0);
+    let mut location = start;
+    for _ in 0..=distance {
+        if blood {
+            crate::janitor::add_splatter_floor(world, location, false);
+            if flags & HARM != 0 {
+                damage(world, mob, DamageType::Brute, 3.0);
+            }
+        } else {
+            add_vomit_floor(world, mob, location, vomit_type, purge_ratio);
+        }
+        location = location.step(dir);
+        if crate::construction::tile_blocked(world, location) {
+            break;
+        }
+    }
+    true
+}
+
+/// tg `turf/add_vomit_floor`: a vomit decal of `vomit_type` on an open floor (one already of
+/// that type there takes its place: `replace_decal`), holding `purge_ratio` of the stomach's
+/// reagents (`clear_reagents_to_vomit_pool`), after which the stomach loses up to 10 u of every
+/// reagent it holds.
+// The stomach keeps no `food_reagents` yet (`crate::medical::stomach`), so the food it digests
+// loses its 10 u too; the decal carries no viruses (diseases do not spread through decals in the
+// port).
+pub fn add_vomit_floor(
+    world: &mut World,
+    mob: Entity,
+    pos: TilePos,
+    vomit_type: &str,
+    purge_ratio: f32,
+) -> Option<Entity> {
+    let turf = crate::construction::turf_at(world, pos)?;
+    let open = {
+        let entity = world.entity(turf);
+        !entity.contains::<ss13_world::Density>()
+            && !entity
+                .get::<ss13_mapload::DmTurf>()
+                .is_some_and(|t| t.closed || t.groundless)
+    };
+    if !open {
+        return None;
+    }
+    let existing = world
+        .resource::<ss13_world::SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .copied()
+        .find(|&e| {
+            world
+                .get::<ss13_mapload::DmObj>(e)
+                .is_some_and(|o| o.path == vomit_type)
+        });
+    let decal = match existing {
+        Some(decal) => decal,
+        None => {
+            let decal = crate::construction::spawn_obj(world, vomit_type, pos)?;
+            random_vomit_state(world, decal, vomit_type);
+            decal
+        }
+    };
+    if purge_ratio <= 0.0 {
+        return Some(decal);
+    }
+    let Some(chem) = world
+        .get_resource::<crate::chem::Chem>()
+        .map(|c| c.0.clone())
+    else {
+        return Some(decal);
+    };
+    let Some(mut reagents) = world.get::<crate::chem::MobReagents>(mob).cloned() else {
+        return Some(decal);
+    };
+    if reagents.stomach.total_volume <= 0.0 {
+        return Some(decal);
+    }
+    let lost = reagents.stomach.total_volume * purge_ratio;
+    let mut pool = match world.get::<crate::chem::Reagents>(decal) {
+        Some(r) => r.0.clone(),
+        None => ss13_reagents::Holder::new(
+            0.0,
+            0,
+            ss13_reagents::Owner {
+                path: vomit_type.to_owned(),
+                living: false,
+            },
+        ),
+    };
+    pool.maximum_volume += lost;
+    reagents
+        .stomach
+        .trans_to(&chem, &mut pool, lost, 1.0, None, false, false);
+    let ids: Vec<_> = reagents.stomach.reagents.iter().map(|r| r.id).collect();
+    for id in ids {
+        let amount = reagents.stomach.amount(id).min(10.0);
+        reagents.stomach.remove_reagent(id, amount);
+    }
+    world.entity_mut(mob).insert(reagents);
+    world.entity_mut(decal).insert(crate::chem::Reagents(pool));
+    Some(decal)
+}
+
+/// `random_icon_states` of the vomit decals (`mess.dm`): `<state>_1` .. `_4`.
+fn random_vomit_state(world: &mut World, decal: Entity, path: &str) {
+    let base = if ss13_mapload::fidelity::is_under(path, "/obj/effect/decal/cleanable/vomit/toxic")
+    {
+        "vomittox"
+    } else if ss13_mapload::fidelity::is_under(path, "/obj/effect/decal/cleanable/vomit/purple") {
+        "vomitpurp"
+    } else if path == "/obj/effect/decal/cleanable/vomit" {
+        "vomit"
+    } else {
+        return;
+    };
+    let n = world.get_resource_or_init::<CombatRng>().range(1, 4);
+    if let Some(id) = world
+        .get_resource::<ss13_mapload::IconIndex>()
+        .and_then(|ix| ix.get("icons/effects/blood.dmi", &format!("{base}_{n}")))
+        && let Some(mut appearance) = world.get_mut::<ss13_shared::Appearance>(decal)
+    {
+        appearance.icon_state = id;
     }
 }
 

@@ -380,8 +380,22 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     let Some(basic) = world.get::<BasicMob>(entity).cloned() else {
         return;
     };
+    // BandaStation `mobs_resting.dm`: `icon_resting` while resting (a mouse's `animal_variety`
+    // gives its colour's `_rest`).
+    let resting = !dead
+        && !basic.def.icon_resting.is_empty()
+        && world
+            .get::<crate::rest::Rest>(entity)
+            .is_some_and(|r| r.resting);
+    let rest_state = if basic.def.body_icon_state.is_empty() {
+        basic.def.icon_resting.clone()
+    } else {
+        format!("{}_rest", basic.icon_living)
+    };
     let state = if dead {
         &basic.icon_dead
+    } else if resting {
+        &rest_state
     } else {
         &basic.icon_living
     };

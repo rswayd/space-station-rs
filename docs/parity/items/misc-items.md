@@ -59,6 +59,12 @@
 - **BandaStation:** [`/obj/item/lead_pipe`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/objects/code/items/maintenance_loot.dm#L1) — правка свинцовой трубы
 - **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/inventory.rs`, `crates/ss13_game/src/combat.rs`: предметы поднимаются и бьют по `force`; особых действий нет
 
+### Самоубийство предметом (suicide_act)
+Глагол самоубийства с предметом в руке вызывает его `suicide_act`: у каждого предмета своё сообщение и тип урона (`BRUTELOSS`, `FIRELOSS`, `OXYLOSS`, `TOXLOSS`, `SHAME`, `MANUAL_SUICIDE`, `MANUAL_SUICIDE_NONLETHAL`).
+
+- **Код:** [`proc/suicide_act()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/game/objects/items.dm), [`proc/apply_suicide_damage()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/client/verbs/suicide.dm#L118)
+- **Статус в ss13-rs:** 🟡 частично — перенесено из ../mobs/life-and-health.md: глагол и самоубийство голыми руками есть (`crate::death::handle_suicide`); нет `suicide_act` ни одного предмета и `apply_suicide_damage` по их флагам (`SHAME`, раскладка урона `handle_suicide_damage_spread`)
+
 ### Настенные рамы
 Предмет-рамка (APC, пожарная тревога, кнопка, экран) монтируется на стену в машину; плата электроники.
 

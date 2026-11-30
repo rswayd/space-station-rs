@@ -27,8 +27,7 @@
 // every impacted area), no particles, no turf or thunder effects (no rain on the station); the
 // base `weather_act_mob` pull of body temperature towards 20 °C is not ported; no status display
 // radiation alert (the displays have no emergency override); no icemoon, sand or rain weathers;
-// the ash storm has no thunder, and does not refill dug basalt (`refill_dug`), and its damage
-// ignores `required_bodytype`.
+// the ash storm has no thunder, and does not refill dug basalt (`refill_dug`).
 
 use std::collections::HashSet;
 
@@ -945,30 +944,24 @@ fn weather_act_mob(world: &mut World, kind: WeatherKind, mob: Entity) {
         }
         WeatherKind::AshStorm => {
             // `adjust_fire_loss(4, required_bodytype = BODYTYPE_ORGANIC)`.
+            let organic = crate::health::bodytype_parts(world, mob, false);
             if let Ok(mut entity) = world.get_entity_mut(mob)
                 && let Ok((mut health, mut stat)) =
                     entity.get_components_mut::<(&mut Health, &mut Stat)>()
             {
-                crate::health::apply_damage(
-                    &mut health,
-                    &mut stat,
-                    crate::health::DamageType::Burn,
-                    4.0,
-                );
+                health.adjust_parts(crate::health::DamageType::Burn, 4.0, organic);
+                crate::health::update_stat(&health, &mut stat);
             }
         }
         WeatherKind::SandStorm => {
             // `adjust_brute_loss(5, required_bodytype = BODYTYPE_ORGANIC)`.
+            let organic = crate::health::bodytype_parts(world, mob, false);
             if let Ok(mut entity) = world.get_entity_mut(mob)
                 && let Ok((mut health, mut stat)) =
                     entity.get_components_mut::<(&mut Health, &mut Stat)>()
             {
-                crate::health::apply_damage(
-                    &mut health,
-                    &mut stat,
-                    crate::health::DamageType::Brute,
-                    5.0,
-                );
+                health.adjust_parts(crate::health::DamageType::Brute, 5.0, organic);
+                crate::health::update_stat(&health, &mut stat);
             }
         }
         WeatherKind::SnowStorm => {

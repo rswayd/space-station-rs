@@ -628,40 +628,9 @@ pub fn tesla_zap(
 /// `revive(ADMIN_HEAL_ALL)`: every damage, organ, limb, wound, the blood and the status effects
 /// healed; a dead mob gets up.
 pub fn full_heal(world: &mut World, mob: Entity) {
-    use crate::medical::blood::{BLOOD_VOLUME_NORMAL, Blood};
-    use crate::status_effects::{Incap, effects_mut};
-    crate::medical::organs::regenerate(world, mob);
-    crate::medical::bodyparts::regenerate_limbs(world, mob);
+    crate::medical::fully_heal(world, mob, crate::medical::heal::ADMIN_ALL);
+    // carbon `revive`: `set_heartattack(FALSE)`.
     crate::medical::organs::set_heartattack(world, mob, false);
-    if let Some(mut blood) = world.get_mut::<Blood>(mob)
-        && blood.volume < BLOOD_VOLUME_NORMAL
-    {
-        blood.volume = BLOOD_VOLUME_NORMAL;
-    }
-    if let Some(mut limbs) = world.get_mut::<crate::medical::wounds::Limbs>(mob)
-        && limbs.parts.iter().any(|l| !l.wounds.is_empty())
-    {
-        for limb in &mut limbs.parts {
-            limb.wounds.clear();
-        }
-    }
-    if let Some(health) = world.get::<Health>(mob).cloned() {
-        world.entity_mut(mob).insert(health.healed());
-    }
-    if let Some(mut effects) = effects_mut(world, mob) {
-        for kind in [
-            Incap::Stun,
-            Incap::Knockdown,
-            Incap::Paralyze,
-            Incap::Immobilize,
-        ] {
-            effects.set(kind, 0.0);
-        }
-        effects.stamina = 0.0;
-        effects.stamcrit = false;
-    }
-    crate::vision::cure_temp_blindness(world, mob);
-    crate::vision::cure_eye_blur(world, mob);
     world.entity_mut(mob).insert(Stat::Conscious);
     if let Some(mut alerts) = world.get_mut::<crate::breath::Alerts>(mob) {
         alerts.0.clear();

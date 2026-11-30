@@ -1406,6 +1406,7 @@ type MobItem<'a> = (
     Option<&'a crate::antag::cult::server::CultHalo>,
     Has<crate::legcuffs::Legcuffed>,
     Has<crate::pyrotechnics::Cryostylane>,
+    Option<&'a crate::health::DamageStates>,
 );
 
 /// Look and HUD of mobs whose inventory changed (pickups, drops, swaps; spawn counts).
@@ -1419,7 +1420,19 @@ fn refresh_mobs(
 ) {
     for (
         mob,
-        (inventory, dextrous, body, mut hud, appearance, player, cuffed, halo, legcuffed, cyan),
+        (
+            inventory,
+            dextrous,
+            body,
+            mut hud,
+            appearance,
+            player,
+            cuffed,
+            halo,
+            legcuffed,
+            cyan,
+            damage,
+        ),
     ) in &mut mobs
     {
         let icon = |slot: Option<Entity>| {
@@ -1477,10 +1490,14 @@ fn refresh_mobs(
                 sprites
             })
             .unwrap_or_default();
-        let blood = icons
+        let mut blood = icons
             .as_deref()
             .map(|icons| worn.blood(&shown, icons))
             .unwrap_or_default();
+        // tg `update_damage_overlays` (`crate::health::DamageStates`).
+        if let (Some(damage), Some(icons)) = (damage, icons.as_deref()) {
+            blood.extend(crate::health::damage_overlays(damage, icons));
+        }
         // tg `update_worn_handcuffs`.
         if cuffed && let Some(cuffs) = icons.as_deref().and_then(crate::restraints::overlay) {
             sprites.push(cuffs);

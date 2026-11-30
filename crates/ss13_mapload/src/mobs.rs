@@ -251,6 +251,9 @@ pub struct MobDef {
     pub icon: String,
     pub icon_living: String,
     pub icon_dead: String,
+    /// BandaStation `icon_resting` (`mobs_resting.dm`): the sprite while resting, empty without.
+    #[serde(default)]
+    pub icon_resting: String,
     pub density: bool,
     pub mob_size: u8,
     /// `sentience_type` (`SENTIENCE_ORGANIC` 1, `_ARTIFICIAL` 2, `_BOSS` 5, ...).
@@ -719,6 +722,7 @@ fn mob_def(
         } else {
             s("icon_dead")
         },
+        icon_resting: s("icon_resting"),
         density: v("density")
             .and_then(Value::as_f64)
             .is_none_or(|d| d != 0.0),
@@ -825,7 +829,8 @@ mod tests {
                 "melee_damage_lower": 20, "melee_damage_upper": 20, "attack_verb_continuous": "bites",
                 "response_help_continuous": "pets", "faction": { "expr": "list(FACTION_CARP)" },
                 "ai_controller": { "path": "/datum/ai_controller/basic_controller/carp" },
-                "icon_living": "base", "icon_dead": "base_dead", "minimum_survivable_temperature": 0,
+                "icon_living": "base", "icon_dead": "base_dead", "icon_resting": "base_rest",
+                "minimum_survivable_temperature": 0,
                 "speak_emote": { "list": ["squeaks"] },
                 "physiology": { "list": [ { "assoc": ["brute", 3] } ] } } },
             "/mob/living/basic/carp/lia": { "parent": "/mob/living/basic/carp", "declared_vars": { "name": "\\improper Lia" } },
@@ -896,7 +901,9 @@ mod tests {
         let lia = &data.mobs["/mob/living/basic/carp/lia"];
         assert_eq!(lia.name, "Lia");
         assert_eq!(lia.icon_dead, "base_dead");
+        assert_eq!(lia.icon_resting, "base_rest", "BandaStation `icon_resting`");
         let base = &data.mobs["/mob/living/basic"];
+        assert_eq!(base.icon_resting, "");
         assert_eq!(base.faction, ["neutral"]);
         let atmos = base.habitable_atmos.unwrap();
         assert_eq!(

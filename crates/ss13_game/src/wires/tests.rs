@@ -240,3 +240,60 @@ fn act_params_need_a_wire() {
         Err(UiReject::UnknownAction)
     ));
 }
+
+#[test]
+fn a_shock_passes_on_and_an_illusion_only_tires() {
+    let mut world = World::new();
+    world.insert_resource(Time::<()>::default());
+    world.insert_resource(SpatialIndex::default());
+    world.insert_resource(CombatRng(1));
+    world.init_resource::<bevy::ecs::message::Messages<SendChat>>();
+    let mob = || (Health::default(), Stat::Conscious, Inventory::default());
+    let pulled = world.spawn(mob()).id();
+    let victim = world.spawn(mob()).id();
+    world
+        .entity_mut(victim)
+        .insert(crate::pull::Pulling(pulled));
+    let source = world.spawn_empty().id();
+    assert_eq!(electrocute_act(&mut world, victim, 20.0, source, 1.0), 20.0);
+    assert_eq!(world.get::<Health>(victim).unwrap().burn, 20.0);
+    // `shock_damage * 0.75` to the pulled carbon, which is stunned too.
+    assert_eq!(world.get::<Health>(pulled).unwrap().burn, 15.0);
+    let effects = world
+        .get::<crate::status_effects::StatusEffects>(pulled)
+        .unwrap();
+    assert!(effects.remaining(Incap::Stun) > 0.0);
+    assert!(
+        world
+            .get::<SecondaryShock>(pulled)
+            .is_some_and(|s| !s.knockdown)
+    );
+    // `SHOCK_ILLUSION`: stamina instead of burn, nobody else shocked.
+    let fresh = world.spawn(mob()).id();
+    electrocute_act_with(
+        &mut world,
+        fresh,
+        30.0,
+        source,
+        1.0,
+        shock_flags::SHOCK_ILLUSION | shock_flags::SHOCK_KNOCKDOWN,
+    );
+    assert_eq!(world.get::<Health>(fresh).unwrap().burn, 0.0);
+    let effects = world
+        .get::<crate::status_effects::StatusEffects>(fresh)
+        .unwrap();
+    assert!(effects.stamina > 0.0);
+    assert!(effects.remaining(Incap::Knockdown) > 0.0);
+    // `SHOCK_TESLA` through good insulation does not stun.
+    let insulated = world.spawn(mob()).id();
+    electrocute_act_with(
+        &mut world,
+        insulated,
+        40.0,
+        source,
+        0.5,
+        shock_flags::SHOCK_TESLA,
+    );
+    assert_eq!(world.get::<Health>(insulated).unwrap().burn, 20.0);
+    assert!(world.get::<SecondaryShock>(insulated).is_none());
+}

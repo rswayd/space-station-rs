@@ -99,25 +99,222 @@ pub const CPR_PANIC_DELAY: f32 = 8.0;
 /// Oxyloss one CPR heals at most.
 pub const CPR_OXY_HEAL: f32 = 7.0;
 
-/// The medical part of tg `fully_heal(HEAL_ALL)` (admin rejuvenate): `restore_blood`,
-/// `HEAL_WOUNDS`, `HEAL_ORGANS`, `HEAL_LIMBS`. Damage and stat are the caller's.
-pub fn heal_all(world: &mut World, mob: Entity) {
-    diseases::cure_negative(world, mob);
-    // `fully_heal`: `cure_husk()` of every source.
-    crate::death::cure_husk(world, mob, false);
-    organs::regenerate(world, mob);
-    bodyparts::regenerate_limbs(world, mob);
+/// tg `fully_heal` flags (`code/__DEFINES/mobs.dm`).
+pub mod heal {
+    pub const ADMIN: u32 = 1 << 0;
+    pub const BRUTE: u32 = 1 << 1;
+    pub const BURN: u32 = 1 << 2;
+    pub const TOX: u32 = 1 << 3;
+    pub const OXY: u32 = 1 << 4;
+    pub const STAM: u32 = 1 << 5;
+    pub const LIMBS: u32 = 1 << 6;
+    pub const ORGANS: u32 = 1 << 7;
+    pub const REFRESH_ORGANS: u32 = 1 << 8;
+    pub const WOUNDS: u32 = 1 << 9;
+    pub const TRAUMAS: u32 = 1 << 10;
+    pub const ALL_REAGENTS: u32 = 1 << 11;
+    pub const NEGATIVE_DISEASES: u32 = 1 << 12;
+    pub const TEMP: u32 = 1 << 13;
+    pub const BLOOD: u32 = 1 << 14;
+    pub const NEGATIVE_MUTATIONS: u32 = 1 << 15;
+    pub const STATUS: u32 = 1 << 16;
+    pub const CC_STATUS: u32 = 1 << 17;
+    pub const RESTRAINTS: u32 = 1 << 18;
+    pub const DAMAGE: u32 = BRUTE | BURN | TOX | OXY | STAM;
+    pub const BODY: u32 = LIMBS | ORGANS | REFRESH_ORGANS | WOUNDS | TRAUMAS | BLOOD | TEMP;
+    pub const AFFLICTIONS: u32 =
+        NEGATIVE_DISEASES | NEGATIVE_MUTATIONS | ALL_REAGENTS | STATUS | CC_STATUS;
+    /// `HEAL_ALL`: everything but `HEAL_ADMIN` and `HEAL_RESTRAINTS`.
+    pub const ALL: u32 = !(ADMIN | RESTRAINTS) & ((1 << 19) - 1);
+    /// `ADMIN_HEAL_ALL`.
+    pub const ADMIN_ALL: u32 = (1 << 19) - 1;
+}
+
+/// tg `fully_heal(heal_flags)` of living, carbon and human mobs, with the
+/// `COMSIG_LIVING_POST_FULLY_HEAL` handlers of the status effects (`remove_on_fullheal`). The
+/// stat is the caller's (tg `revive`).
+// shortcut: the other `COMSIG_LIVING_POST_FULLY_HEAL` handlers (asthma, moth wings and antennae,
+// the ethereal heart, changeling chemicals, heretic) belong to their own modules; bleed stacks
+// are not reset (the port has none).
+pub fn fully_heal(world: &mut World, mob: Entity, flags: u32) {
+    use crate::status_effects::effects_mut;
+    // carbon: embedded objects always; then the flagged body parts.
     crate::embedding::remove_all(world, mob);
-    if let Some(mut blood) = world.get_mut::<blood::Blood>(mob) {
-        blood.volume = blood::BLOOD_VOLUME_NORMAL;
+    if flags & heal::NEGATIVE_DISEASES != 0 {
+        diseases::cure_negative(world, mob);
     }
     if let Some(mut limbs) = world.get_mut::<wounds::Limbs>(mob) {
         for limb in &mut limbs.parts {
-            while !limb.wounds.is_empty() {
-                wounds::heal_wound(limb, 0);
+            if flags & heal::WOUNDS != 0 {
+                while !limb.wounds.is_empty() {
+                    wounds::heal_wound(limb, 0);
+                }
+            }
+            // `remove_surgical_state(ALL)`.
+            if flags & heal::LIMBS != 0 {
+                limb.surgery = 0;
             }
         }
     }
+    if flags & heal::LIMBS != 0 {
+        bodyparts::regenerate_limbs(world, mob);
+    }
+    if flags & (heal::REFRESH_ORGANS | heal::ORGANS) != 0 {
+        organs::regenerate(world, mob);
+    }
+    if flags & heal::TRAUMAS != 0 {
+        if let Some(brain) = organs::organ(world, mob, organs::Slot::Brain) {
+            traumas::cure_all(world, brain, traumas::Resilience::Magic);
+        }
+        for a in crate::addictions::Addiction::ALL {
+            crate::addictions::remove_points(
+                world,
+                mob,
+                a,
+                crate::addictions::MAX_ADDICTION_POINTS,
+            );
+        }
+    }
+    if flags & heal::RESTRAINTS != 0 {
+        // `QDEL_NULL(handcuffed)`, `QDEL_NULL(legcuffed)`.
+        let cuffs = world.get::<crate::restraints::Handcuffed>(mob).map(|c| c.0);
+        let legcuffs = world.get::<crate::legcuffs::Legcuffed>(mob).map(|c| c.0);
+        world
+            .entity_mut(mob)
+            .remove::<(crate::restraints::Handcuffed, crate::legcuffs::Legcuffed)>();
+        for item in cuffs.into_iter().chain(legcuffs) {
+            world.try_despawn(item).ok();
+        }
+        if let Some(mut inventory) = world.get_mut::<Inventory>(mob) {
+            inventory.set_changed();
+        }
+    }
+    // human: negative mutations (`remove_on_aheal`; monkified stays), the core temperature.
+    if flags & heal::NEGATIVE_MUTATIONS != 0 {
+        use crate::genetics::{Dna, MUTATIONS, POSITIVE, STANDARD_SOURCES, remove_mutation};
+        let ids: Vec<usize> = world.get::<Dna>(mob).map_or_else(Vec::new, |d| {
+            d.mutations
+                .iter()
+                .map(|m| m.id)
+                .filter(|&id| {
+                    MUTATIONS.get(id).is_some_and(|def| {
+                        def.quality != POSITIVE && def.path != "/datum/mutation/race"
+                    })
+                })
+                .collect()
+        });
+        for id in ids {
+            remove_mutation(world, mob, id, STANDARD_SOURCES);
+        }
+    }
+    // living.
+    if let Some(mut health) = world.get::<Health>(mob).cloned() {
+        for (flag, kind) in [
+            (heal::TOX, DamageType::Tox),
+            (heal::OXY, DamageType::Oxy),
+            (heal::BRUTE, DamageType::Brute),
+            (heal::BURN, DamageType::Burn),
+        ] {
+            if flags & flag != 0 {
+                health.clear(kind);
+            }
+        }
+        world.entity_mut(mob).insert(health);
+    }
+    if flags & heal::STAM != 0
+        && let Some(mut effects) = effects_mut(world, mob)
+    {
+        effects.stamina = 0.0;
+    }
+    if flags & heal::ADMIN != 0
+        && let Some(mut hunger) = world.get_mut::<crate::hunger::Hunger>(mob)
+    {
+        hunger.nutrition = crate::hunger::NUTRITION_LEVEL_FED + 50.0;
+        hunger.overeat_secs = 0.0;
+        hunger.satiety = 0.0;
+    }
+    if let Some(mut resp) = world.get_mut::<crate::breath::Respiration>(mob) {
+        resp.losebreath = 0.0;
+        if flags & heal::TEMP != 0 {
+            let normal = resp.body.normal;
+            resp.bodytemperature = normal;
+            resp.coretemperature = normal;
+            resp.seconds_in_low_pressure = 0.0;
+        }
+    }
+    if let Some(mut disgust) = world.get_mut::<stomach::Disgust>(mob) {
+        disgust.value = 0.0;
+    }
+    crate::death::cure_husk(world, mob, false);
+    if flags & heal::BLOOD != 0
+        && let Some(mut blood) = world.get_mut::<blood::Blood>(mob)
+    {
+        blood.volume = blood::BLOOD_VOLUME_NORMAL;
+    }
+    if flags & heal::ALL_REAGENTS != 0
+        && let Some(mut reagents) = world.get_mut::<crate::chem::MobReagents>(mob)
+    {
+        reagents.blood.clear();
+    }
+    if flags & heal::ADMIN != 0 {
+        world.entity_mut(mob).remove::<crate::round::Suicided>();
+    }
+    remove_statuses_on_heal(world, mob, flags);
+}
+
+/// `remove_effect_on_heal` of the ported status effects with `remove_on_fullheal`: the
+/// incapacitating ones (and stamcrit) on `HEAL_CC_STATUS`, the rest on `HEAL_STATUS`.
+fn remove_statuses_on_heal(world: &mut World, mob: Entity, flags: u32) {
+    use crate::status_effects::{Incap, effects_mut};
+    if let Some(mut effects) = effects_mut(world, mob) {
+        if flags & heal::CC_STATUS != 0 {
+            for kind in [
+                Incap::Stun,
+                Incap::Knockdown,
+                Incap::Paralyze,
+                Incap::Immobilize,
+                Incap::Incapacitated,
+                Incap::Unconscious,
+                Incap::Sleeping,
+            ] {
+                effects.set(kind, 0.0);
+            }
+            effects.stamcrit = false;
+        }
+        if flags & heal::STATUS != 0 {
+            effects.confusion = 0.0;
+            effects.dazed = 0.0;
+            effects.staggered = 0.0;
+            effects.no_side_kick = 0.0;
+            effects.jitter = 0.0;
+            effects.dizziness = 0.0;
+            effects.drowsiness = 0.0;
+            effects.stutter = 0.0;
+            effects.slurring = [0.0; 4];
+            effects.silence = 0.0;
+            effects.drugginess = 0.0;
+        }
+    }
+    if flags & heal::STATUS == 0 {
+        return;
+    }
+    if let Some(mut reagents) = world.get_mut::<crate::chem::MobReagents>(mob)
+        && reagents.drunk > 0.0
+    {
+        reagents.drunk = 0.0;
+    }
+    crate::hallucination::set_hallucinations(world, mob, 0.0, false);
+    crate::vision::cure_temp_blindness(world, mob);
+    crate::vision::cure_eye_blur(world, mob);
+    crate::fire::remove_fire(world, mob);
+    // `/datum/status_effect/heart_attack`.
+    organs::set_heartattack(world, mob, false);
+}
+
+/// tg `fully_heal(HEAL_ALL)` (admin rejuvenate and the like). Damage and stat are the caller's
+/// too (tg `revive`).
+pub fn heal_all(world: &mut World, mob: Entity) {
+    fully_heal(world, mob, heal::ALL);
 }
 
 /// A medical item: its `interact_with_atom` takes clicks on living mobs before any attack.
@@ -1352,6 +1549,57 @@ fn refresh_limits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fully_heal_heals_only_what_its_flags_name() {
+        use crate::status_effects::{Incap, StatusEffects, Timed};
+        let mut world = World::new();
+        let mut health = Health::default();
+        health.adjust(DamageType::Brute, 30.0);
+        health.adjust(DamageType::Tox, 10.0);
+        let mut effects = StatusEffects::default();
+        effects.set(Incap::Stun, 5.0);
+        effects.jitter = 5.0;
+        let resp = crate::breath::Respiration {
+            losebreath: 5.0,
+            bodytemperature: 200.0,
+            ..Default::default()
+        };
+        let mob = world
+            .spawn((
+                health,
+                Stat::Conscious,
+                effects,
+                resp,
+                crate::hunger::Hunger::new(100.0),
+                crate::round::Suicided,
+            ))
+            .id();
+        fully_heal(&mut world, mob, heal::TOX | heal::CC_STATUS);
+        let health = world.get::<Health>(mob).unwrap();
+        assert_eq!((health.tox, health.brute), (0.0, 30.0));
+        let effects = world.get::<StatusEffects>(mob).unwrap();
+        assert_eq!(effects.remaining(Incap::Stun), 0.0);
+        assert_eq!(
+            effects.timed(Timed::Jitter),
+            5.0,
+            "HEAL_STATUS was not given"
+        );
+        let resp = world.get::<crate::breath::Respiration>(mob).unwrap();
+        // `losebreath` always goes; the temperature needs `HEAL_TEMP`.
+        assert_eq!((resp.losebreath, resp.bodytemperature), (0.0, 200.0));
+        assert!(world.get::<crate::round::Suicided>(mob).is_some());
+        // The admin heal also feeds and forgives the suicide.
+        fully_heal(&mut world, mob, heal::ADMIN_ALL);
+        assert_eq!(world.get::<Health>(mob).unwrap().health(), 100.0);
+        assert_eq!(
+            world.get::<crate::hunger::Hunger>(mob).unwrap().nutrition,
+            crate::hunger::NUTRITION_LEVEL_FED + 50.0
+        );
+        assert!(world.get::<crate::round::Suicided>(mob).is_none());
+        let resp = world.get::<crate::breath::Respiration>(mob).unwrap();
+        assert_eq!(resp.bodytemperature, crate::breath::BODYTEMP_NORMAL);
+    }
 
     #[test]
     fn heal_all_restores_blood_and_closes_wounds() {

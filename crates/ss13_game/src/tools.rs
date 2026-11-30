@@ -678,6 +678,9 @@ fn run_do_afters(world: &mut World) {
             if let Job::Device(crate::devices::DeviceJob::Noogie { .. }) = action.job {
                 crate::devices::hand_items::noogie_interrupted(world, mob, action.target);
             }
+            if let Job::Restraints(crate::restraints::RestraintJob::Unbuckle) = action.job {
+                crate::restraints::unbuckle_interrupted(world, mob, action.client);
+            }
             if let Job::Clothing(crate::clothing::ClothingJob::Laces { shoes, job }) = action.job {
                 crate::clothing::laces::interrupted(world, mob, shoes, job);
             }

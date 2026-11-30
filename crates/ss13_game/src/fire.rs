@@ -596,7 +596,7 @@ pub fn extinguish_mob(world: &mut World, mob: Entity) {
 }
 
 /// The fire status effect ends (`on_remove` -> `extinguish`).
-fn remove_fire(world: &mut World, mob: Entity) {
+pub(crate) fn remove_fire(world: &mut World, mob: Entity) {
     if let Some(fire) = world.entity_mut(mob).take::<FireStacks>() {
         if fire.lit_by_fire {
             world.entity_mut(mob).remove::<Optics>();

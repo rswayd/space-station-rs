@@ -59,7 +59,8 @@ pub fn visuals(job: &Job) -> (bool, bool) {
             | RestraintJob::ResistSuit { .. }
             | RestraintJob::ResistLegs { .. }
             | RestraintJob::Break { .. }
-            | RestraintJob::Snap { .. },
+            | RestraintJob::Snap { .. }
+            | RestraintJob::Unbuckle,
         )
         // `handle_tying` on someone else's shoes, the chameleon scanner and the agent ID's
         // scan, the syndicate spraycan's rune, escaping an alien nest, `up()`/`down()` flight.
