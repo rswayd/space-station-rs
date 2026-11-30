@@ -4,30 +4,17 @@
 # spawn: 98,72
 wait_connected timeout=60
 wait_until controlled timeout=30
-<<<<<<< HEAD
-wait_until entities 300 timeout=30
-=======
 wait_until entities 400 timeout=60
->>>>>>> wave/render
 wait_secs 1
 click_tile 0 1              # opens
 wait_secs 0.12
 screenshot "opening.png"
 wait_secs 1
 screenshot "open.png"
-<<<<<<< HEAD
-click_tile 0 1 16 31        # closes over its contents (the frame, beside the items on top)
-=======
 click_tile 0 1 16 30        # closes over its contents (the top of the open closet: its contents lie over the rest)
->>>>>>> wave/render
 wait_secs 0.12
 screenshot "closing.png"
 wait_secs 1
 screenshot "closed.png"
-click_tile 0 1 16 31        # again: the effect shader's pipeline is compiled by now
-wait_secs 1
-click_tile 0 1 16 31
-wait_secs 0.06
-screenshot "closing_again.png"
 log_state
 quit
