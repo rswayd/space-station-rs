@@ -152,6 +152,165 @@ pub fn purchase(world: &mut World, mob: Entity, book: Entity, id: &str) -> bool 
     true
 }
 
+fn forbid_refunds(world: &mut World, book: Entity) {
+    if let Some(mut b) = world.get_mut::<Spellbook>(book) {
+        b.refunds_allowed = false;
+    }
+}
+
+/// `wizard_loadout`: each entry of the loadout bought its times; refunds end.
+pub fn wizard_loadout(world: &mut World, mob: Entity, book: Entity, id: &str) {
+    let Some(loadout) = LOADOUTS.iter().find(|l| l.id == id) else {
+        return;
+    };
+    if !world
+        .get::<Spellbook>(book)
+        .is_some_and(|b| b.has_loadout(loadout))
+    {
+        return;
+    }
+    for &(entry_id, times) in loadout.entries {
+        for _ in 0..times {
+            if !purchase(world, mob, book, entry_id) {
+                warn!("wizard loadout {id} could not buy {entry_id} for {mob}");
+                break;
+            }
+        }
+    }
+    forbid_refunds(world, book);
+}
+
+/// The ids of the book's entries, shuffled (`shuffle(entries)`).
+fn shuffled_entries(world: &mut World, book: Entity) -> Vec<&'static str> {
+    let mut ids: Vec<&'static str> = world
+        .get::<Spellbook>(book)
+        .map(|b| b.entries().map(|(_, e)| e.id).collect())
+        .unwrap_or_default();
+    with_rng(world, |_, rng| {
+        for i in (1..ids.len()).rev() {
+            let j = rng.range(0, i as i64) as usize;
+            ids.swap(i, j);
+        }
+    });
+    ids
+}
+
+/// `semirandomize`: one offensive and one mobility entry first, then [`randomize`].
+pub fn semirandomize(world: &mut World, mob: Entity, book: Entity, bonus: u32) {
+    let mut needed = vec![OFFENSIVE, MOBILITY];
+    let shuffled = shuffled_entries(world, book);
+    for _ in 0..2 {
+        for &id in &shuffled {
+            let Some((_, def)) = entry(id) else {
+                continue;
+            };
+            if !needed.contains(&def.category) || !purchase(world, mob, book, id) {
+                continue;
+            }
+            needed.retain(|&c| c != def.category);
+            break;
+        }
+    }
+    forbid_refunds(world, book);
+    randomize(world, mob, book, bonus);
+}
+
+/// `randomize`: the bonus added, random entries bought (each once) until the points run out.
+pub fn randomize(world: &mut World, mob: Entity, book: Entity, bonus: u32) {
+    if let Some(mut b) = world.get_mut::<Spellbook>(book) {
+        b.uses += bonus;
+    }
+    let mut left = shuffled_entries(world, book);
+    while world.get::<Spellbook>(book).is_some_and(|b| b.uses > 0) && !left.is_empty() {
+        let i = with_rng(world, |_, rng| rng.range(0, left.len() as i64 - 1) as usize);
+        let id = left[i];
+        // An entry that cannot be bought now never can: tg keeps retrying it (and spins
+        // forever when none is affordable).
+        purchase(world, mob, book, id);
+        left.swap_remove(i);
+    }
+    forbid_refunds(world, book);
+}
+
+/// `/obj/item/spellbook/item_interaction`: a contract or a demon bottle given back for its
+/// points. `false` for other items.
+pub fn give_back(world: &mut World, mob: Entity, book: Entity, tool: Entity) -> bool {
+    if world.get::<Spellbook>(book).is_none() {
+        return false;
+    }
+    let Some(path) = crate::construction::path_of(world, tool) else {
+        return false;
+    };
+    let (entry_id, success) = if world.get::<ApprenticeContract>(tool).is_some() {
+        if world
+            .get::<ApprenticeContract>(tool)
+            .is_some_and(|c| c.used)
+        {
+            chat_to(
+                world,
+                mob,
+                Span::Warning,
+                "Контракт был использован, вы не можете вернуть себе очки!",
+            );
+            return true;
+        }
+        (
+            "/datum/spellbook_entry/item/contract",
+            "Вы возвращаете контракт в книгу заклинаний, возвращая себе очки.",
+        )
+    } else if is_under(&path, crate::antag::slaughter::HUG_BOTTLE) {
+        (
+            "/datum/spellbook_entry/item/hugbottle",
+            "Если подумать, может быть, вызов демона - не такая уж и смешная идея. Вы \
+             возвращаете свои очки.",
+        )
+    } else if is_under(&path, crate::antag::slaughter::BLOOD_BOTTLE) {
+        (
+            "/datum/spellbook_entry/item/bloodbottle",
+            "Если подумать, возможно, вызов демона - плохая идея. Вы возвращаете свои очки.",
+        )
+    } else {
+        return false;
+    };
+    let Some((i, def)) = entry(entry_id) else {
+        return false;
+    };
+    let book_name = name_of(world, book);
+    if !world.get::<Spellbook>(book).is_some_and(|b| b.offers(i)) {
+        let tool_name = name_of(world, tool);
+        chat_to(
+            world,
+            mob,
+            Span::Warning,
+            format!("Похоже, что {book_name} не хочет возвращать очки за {tool_name}."),
+        );
+        return true;
+    }
+    // `/datum/spellbook_entry/item/can_refund`: refunds allowed, the entry's exact type.
+    let allowed = world
+        .get::<Spellbook>(book)
+        .is_some_and(|b| b.refunds_allowed)
+        && matches!(def.kind, EntryKind::Item(p) if p == path);
+    if !allowed {
+        chat_to(
+            world,
+            mob,
+            Span::Warning,
+            format!("Вы не можете вернуть очки за {book_name}."),
+        );
+        return true;
+    }
+    chat_to(world, mob, Span::Notice, success);
+    if let Some(mut b) = world.get_mut::<Spellbook>(book) {
+        b.uses += def.cost;
+        if let Some(t) = b.times.get_mut(i) {
+            *t = t.saturating_sub(1);
+        }
+    }
+    crate::antag::slaughter::remove_held(world, tool);
+    true
+}
+
 /// `/datum/spellbook_entry/item/buy_spell` + `try_equip_item`.
 pub(super) fn summon_item(world: &mut World, mob: Entity, path: &str) -> bool {
     let Some(item) = crate::construction::spawn_detached(world, path) else {
@@ -294,9 +453,28 @@ pub(super) fn book_acts(world: &mut World, mut acts: Local<MessageCursor<UiActed
             continue;
         }
         match act {
-            SpellbookAct::Purchase(id) => purchase(world, actor, book, &id),
-            SpellbookAct::Refund(id) => refund(world, actor, book, &id),
-        };
+            SpellbookAct::Purchase(id) => {
+                purchase(world, actor, book, &id);
+            }
+            SpellbookAct::Refund(id) => {
+                refund(world, actor, book, &id);
+            }
+            // The actions only available with every point left.
+            _ if world
+                .get::<Spellbook>(book)
+                .is_some_and(|b| b.uses < SPELLBOOK_USES) =>
+            {
+                tell(
+                    world,
+                    client,
+                    Span::Warning,
+                    "Для этого вам нужны все очки заклинаний!",
+                );
+            }
+            SpellbookAct::Loadout(id) => wizard_loadout(world, actor, book, id),
+            SpellbookAct::SemiRandomize => semirandomize(world, actor, book, SEMI_RANDOM_BONUS),
+            SpellbookAct::Randomize => randomize(world, actor, book, FULL_RANDOM_BONUS),
+        }
     }
 }
 
@@ -351,26 +529,47 @@ pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity)
         return true;
     }
     if let Some(contract) = world.get::<ApprenticeContract>(item).copied() {
-        if !contract.used {
-            let items: Vec<String> = School::ALL.iter().map(|s| s.key().to_owned()).collect();
-            let ask = Ask::new(
-                client,
-                mob,
-                "Контракт",
-                "Выберите школу ученика.",
-                PromptKind::List {
-                    items,
-                    default: None,
-                },
-            );
-            let prompt = ask_world(world, ask);
-            world
-                .entity_mut(prompt)
-                .insert(WizardPrompt::Contract { contract: item });
+        // `can_interact` and `ui_state`: no window while calling or once used.
+        if contract.polling {
+            crate::balloon::balloon_alert(world, mob, item, "already calling an apprentice!");
+        } else if !contract.used {
+            let name = name_of(world, item);
+            world.write_message(OpenUi::new::<ApprenticeContractUi>(client, mob, item, name));
         }
         return true;
     }
     false
+}
+
+/// `/obj/item/antag_spawner/contract/ui_act` `buy`.
+pub(super) fn contract_acts(
+    world: &mut World,
+    mut acts: Local<MessageCursor<UiActed<ApprenticeContractUi>>>,
+) {
+    let pending: Vec<(Entity, Entity, Entity, School)> = acts
+        .read(world.resource::<Messages<UiActed<ApprenticeContractUi>>>())
+        .map(|a| (a.client, a.actor, a.source, a.act))
+        .collect();
+    for (client, actor, contract, school) in pending {
+        if world.get::<PlayerMob>(actor).map(|p| p.client) != Some(client)
+            || world.get::<HumanLook>(actor).is_none()
+        {
+            continue;
+        }
+        if call_apprentice(world, actor, contract, school) {
+            close_windows(world, contract);
+        }
+    }
+}
+
+/// `SStgui.close_uis(src)`.
+fn close_windows(world: &mut World, source: Entity) {
+    let mut windows = world.query::<&mut ss13_tgui::server::UiWindow>();
+    for mut window in windows.iter_mut(world) {
+        if window.source == source {
+            window.cap_status(ss13_tgui::UiStatus::Close);
+        }
+    }
 }
 
 pub(super) fn prompt_answers(world: &mut World, mut answers: Local<MessageCursor<PromptAnswered>>) {
@@ -404,65 +603,174 @@ pub(super) fn prompt_answers(world: &mut World, mut answers: Local<MessageCursor
                     world.entity_mut(actor).insert(Name::new(name));
                 }
             }
-            WizardPrompt::Contract { contract } => {
-                let Some(PromptAnswer::Item(i)) = answer else {
+            WizardPrompt::CustomObjective => {
+                let Some(PromptAnswer::Text(text)) = answer else {
                     continue;
                 };
-                let Some(&school) = School::ALL.get(i) else {
-                    continue;
-                };
-                call_apprentice(world, actor, contract, school);
+                if submit_custom_objective(world, actor, &text) {
+                    // `owner.announce_objectives()`.
+                    announce_objectives(world, actor);
+                }
             }
         }
     }
 }
 
-/// `poll_for_student` + `spawn_antag` of the contract: the first ghost who wants to be a
-/// wizard (midround) becomes the apprentice beside its teacher.
+/// `poll_for_student`: the ghosts who want `ROLE_WIZARD_MIDROUND` are asked for 15 s; one who
+/// signed up is the apprentice where the contract is (`spawn_antag`). `false` when the contract
+/// cannot call now.
 pub(super) fn call_apprentice(
     world: &mut World,
     teacher: Entity,
     contract: Entity,
     school: School,
-) {
+) -> bool {
     let usable = world
         .get::<ApprenticeContract>(contract)
-        .is_some_and(|c| !c.used)
+        .is_some_and(|c| !c.used && !c.polling)
         && holds(world, teacher, contract)
         && world.get::<Stat>(teacher) == Some(&Stat::Conscious);
     if !usable {
-        return;
+        return false;
     }
-    let mut ghosts: Vec<(Entity, Entity)> = world
-        .query_filtered::<(Entity, &PlayerMob), With<crate::ghost::Ghost>>()
-        .iter(world)
-        .map(|(g, p)| (g, p.client))
-        .collect();
-    ghosts.sort();
-    let chosen = ghosts.into_iter().map(|(_, c)| c).find(|&c| {
-        world
-            .get::<crate::antag::dynamic::AntagPreferences>(c)
-            .is_some_and(|p| p.wants(ROLE_WIZARD_MIDROUND))
-    });
-    let Some(client) = chosen else {
-        chat_to(
-            world,
-            teacher,
-            Span::Warning,
-            "Unable to reach your apprentice! You can either attack the spellbook with the \
-             contract to refund your points, or wait and try again later.",
-        );
-        return;
-    };
-    let Some(&pos) = world.get::<TilePos>(teacher) else {
-        return;
-    };
+    crate::balloon::balloon_alert(world, teacher, teacher, "contacting apprentice...");
     if let Some(mut c) = world.get_mut::<ApprenticeContract>(contract) {
-        c.used = true;
+        c.polling = true;
     }
-    let name = random_name(world);
-    let mob = crate::server::spawn_mob(world, client, pos, name);
-    add_apprentice(world, mob, teacher, school);
+    let teacher_name = name_of(world, teacher);
+    let group = willing_ghosts(world, ROLE_WIZARD_MIDROUND);
+    let spec = PollSpec {
+        question: format!(
+            "Do you want to play as {teacher_name}'s {} apprentice?",
+            school.key()
+        ),
+        role_name: "wizard apprentice".to_owned(),
+        secs: APPRENTICE_POLL_SECS,
+        target: Some(contract),
+        ..default()
+    };
+    ghost_poll::poll_candidates(world, spec, group, move |world, mut signed_up| {
+        let chosen = ghost_poll::pick_candidate(world, &mut signed_up);
+        if let Some(mut c) = world.get_mut::<ApprenticeContract>(contract) {
+            c.polling = false;
+        }
+        let Some(chosen) = chosen else {
+            if world.get_entity(teacher).is_ok() {
+                chat_to(
+                    world,
+                    teacher,
+                    Span::Warning,
+                    "Unable to reach your apprentice! You can either attack the spellbook with \
+                     the contract to refund your points, or wait and try again later.",
+                );
+            }
+            return;
+        };
+        if world
+            .get::<ApprenticeContract>(contract)
+            .is_none_or(|c| c.used)
+        {
+            return;
+        }
+        if let Some(mut c) = world.get_mut::<ApprenticeContract>(contract) {
+            c.used = true;
+        }
+        let Some(pos) = crate::explosions::turf_of(world, contract) else {
+            return;
+        };
+        crate::effects::smoke::do_smoke(
+            world,
+            0,
+            pos,
+            Some(0),
+            crate::effects::smoke::SmokeKind::Basic,
+        );
+        let name = random_name(world);
+        let mob = crate::server::spawn_mob(world, chosen.client, pos, name);
+        add_apprentice(world, mob, teacher, school);
+    });
+    true
+}
+
+/// The ghosts whose players have `role` in their preferences (`is_eligible`'s `be_special`).
+pub(super) fn willing_ghosts(world: &mut World, role: &str) -> Vec<Entity> {
+    ghost_poll::ghosts(world)
+        .into_iter()
+        .filter(|&g| {
+            world
+                .get::<PlayerMob>(g)
+                .and_then(|p| world.get::<crate::antag::dynamic::AntagPreferences>(p.client))
+                .is_some_and(|p| p.wants(role))
+        })
+        .collect()
+}
+
+/// `/datum/antagonist/ui_act` `change_objectives`: only the wizard's own body asks.
+pub(super) fn info_acts(
+    world: &mut World,
+    mut acts: Local<MessageCursor<UiActed<AntagInfoWizardUi>>>,
+) {
+    let pending: Vec<(Entity, Entity, Entity)> = acts
+        .read(world.resource::<Messages<UiActed<AntagInfoWizardUi>>>())
+        .map(|a| (a.client, a.actor, a.source))
+        .collect();
+    for (client, actor, source) in pending {
+        if actor != source
+            || world.get::<PlayerMob>(actor).map(|p| p.client) != Some(client)
+            || !world
+                .get::<Wizard>(actor)
+                .is_some_and(|w| w.can_assign_self_objectives)
+        {
+            continue;
+        }
+        let ask = Ask::new(
+            client,
+            actor,
+            "Custom Objective",
+            "Specify your new objective.",
+            PromptKind::Text {
+                default: DEFAULT_CUSTOM_OBJECTIVE.to_owned(),
+                max_length: CUSTOM_OBJECTIVE_MAX_LENGTH,
+                multiline: false,
+            },
+        );
+        let prompt = ask_world(world, ask);
+        world
+            .entity_mut(prompt)
+            .insert(WizardPrompt::CustomObjective);
+    }
+}
+
+/// `submit_player_objective(retain_escape = TRUE)`: the custom objective first, the escape
+/// and survive ones kept; the choice is used up. `false` when `mob` cannot choose.
+pub fn submit_custom_objective(world: &mut World, mob: Entity, text: &str) -> bool {
+    let Some(mut wizard) = world.get_mut::<Wizard>(mob) else {
+        return false;
+    };
+    if !wizard.can_assign_self_objectives {
+        return false;
+    }
+    let mut objectives = vec![WizardObjective::Custom(text.to_owned())];
+    objectives.extend(
+        wizard
+            .objectives
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o,
+                    WizardObjective::Survive
+                        | WizardObjective::Common(Objective {
+                            kind: ObjectiveKind::Escape | ObjectiveKind::Martyr,
+                            ..
+                        })
+                )
+            })
+            .cloned(),
+    );
+    wizard.objectives = objectives;
+    wizard.can_assign_self_objectives = false;
+    info!("{mob} chose a custom objective: {text}");
+    true
 }
 
 /// `/datum/action/antag_info/Trigger` of a wizard.
@@ -474,8 +782,16 @@ pub(super) fn open_info(world: &mut World, mut acts: Local<MessageCursor<UiActed
     for (client, actor, source) in pending {
         if let Some(wizard) = world.get::<Wizard>(source) {
             let title = wizard.antag_name();
-            world.write_message(OpenUi::new::<WizardInfoWindow>(
+            world.write_message(OpenUi::new::<AntagInfoWizardUi>(
                 client, actor, source, title,
+            ));
+        }
+        if world.get::<WizardMinion>(source).is_some() {
+            world.write_message(OpenUi::new::<MinionInfoWindow>(
+                client,
+                actor,
+                source,
+                MINION_NAME,
             ));
         }
     }

@@ -17,15 +17,16 @@
 //!   health. Entering or leaving: faster (-1 ds) for 6 s.
 //! - **Attacks**: a click bites the living; a right click is the body slam (20 brute, thrown 10
 //!   tiles, 45 s cooldown).
-//! - **The bottles** ([`use_bottle`], `/obj/item/antag_spawner/slaughter_demon`): shattered on
-//!   the station, a willing ghost becomes the demon in the blood where it broke.
-//! - **Antagonist** (`/datum/antagonist/slaughter`): the "kill everyone" objective and the
-//!   slam hint in the greeting (no summoner: tg's bottles never set one). `/datum/antagonist/imp`
-//!   has no port: nothing in tg creates it.
+//! - **The bottles** ([`use_bottle`], `/obj/item/antag_spawner/slaughter_demon`): used on the
+//!   station, the ghosts who want the role are polled for 5 s; one who signed up becomes the
+//!   demon in the blood where the bottle is, and it shatters.
+//! - **Antagonist** (`/datum/antagonist/slaughter`): the "kill everyone" objective, the slam
+//!   hint in the greeting (no summoner: tg's bottles never set one) and the antag info button
+//!   opening `AntagInfoDemon` (fluff, objectives, the powers). `/datum/antagonist/imp` has no
+//!   port: nothing in tg creates it.
 //! - **Death** (`DEL_ON_DEATH`, [`on_death`]): blood, innards and a demon heart are left (the
 //!   laughter demon leaves a kitten named Laughter instead).
-// shortcut: the bottle takes the first willing ghost at once (tg polls for 5 s); the objective
-// is told in chat (no `AntagInfoDemon` window); no hit streak wound bonus, no blood colour
+// shortcut: no hit streak wound bonus, no blood colour
 // on leaving, the blood hands of carbon crawlers and the laughter demon's devastation rule; a
 // failed meal lets the victim out where the demon is; the revived friends of the laughter demon
 // get their ghost back only through `crate::ghost::return_to_body`.
@@ -52,7 +53,10 @@ use crate::health::{DamageType, Health, Stat};
 use crate::server::{PlayerMob, SpawnPoints};
 use crate::spells::Jaunting;
 use crate::tools::{now, tell, tell_mob};
-use ss13_tgui::server::{UiActed, UiSystems};
+use ss13_tgui::server::{AppTguiExt, OpenUi, ServerUi, UiActed, UiSystems};
+
+use super::wizard::{AntagInfoDemonUi, DemonInfo};
+use super::{AntagHudData, AntagHudUi, ObjectiveInfo};
 
 pub use super::ROLE_SLAUGHTER_DEMON;
 pub const SLAUGHTER: &str = "/mob/living/basic/demon/slaughter";
@@ -93,6 +97,34 @@ const DIES: &str = "sound/effects/magic/demon_dies.ogg";
 const MINOR_DMI: &str = "icons/mob/actions/actions_minor_antag.dmi";
 const BACKGROUNDS_DMI: &str = "icons/mob/actions/backgrounds.dmi";
 const CRAWL_ID: &str = "slaughter:blood_crawl";
+/// The bottle's `poll_time`.
+const BOTTLE_POLL_SECS: f64 = 5.0;
+
+impl ServerUi for AntagInfoDemonUi {
+    type Source = &'static SlaughterDemon;
+    type UserParam = ();
+    type Act = ();
+
+    /// `/datum/antagonist/slaughter/ui_static_data`.
+    fn static_data(demon: &SlaughterDemon) -> DemonInfo {
+        DemonInfo {
+            fluff: if demon.laughter {
+                "You're a Demon of Envy, sometimes dragged into reality by wizards as a way to cause wanton chaos."
+            } else {
+                "You're a Demon of Wrath, often dragged into reality by wizards to terrorize their enemies."
+            }
+            .to_owned(),
+            objectives: vec![ObjectiveInfo {
+                count: 1,
+                explanation: objective_text(demon.laughter).to_owned(),
+                complete: false,
+            }],
+            explain_attack: true,
+        }
+    }
+
+    fn data(_: &SlaughterDemon, _: Entity, _: &()) {}
+}
 
 /// A meal under way: the round ending at `at`, where the demon must still be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,7 +159,11 @@ pub struct SlaughterPlugin;
 
 impl Plugin for SlaughterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, trigger_buttons.in_set(UiSystems::Handle))
+        app.register_ui::<AntagInfoDemonUi>()
+            .add_systems(
+                Update,
+                (trigger_buttons, open_info).in_set(UiSystems::Handle),
+            )
             .add_systems(
                 Update,
                 demon_clicks
@@ -226,7 +262,12 @@ pub fn make_demon(world: &mut World, mob: Entity) -> bool {
         base_delay,
     });
     refresh_button(world, mob);
+    // The antag info button (no HUD icon: tg's demon has no `antag_hud_name`).
+    if world.get::<AntagHudData>(mob).is_none() {
+        world.entity_mut(mob).insert(AntagHudData::default());
+    }
     if let Some(client) = client {
+        world.write_message(OpenUi::new::<AntagHudUi>(client, mob, mob, ""));
         if world.contains_resource::<Messages<SendSound>>() {
             world.write_message(SendSound {
                 client,
@@ -253,6 +294,26 @@ pub fn make_demon(world: &mut World, mob: Entity) -> bool {
         );
     }
     true
+}
+
+/// `/datum/action/antag_info/Trigger` of a demon.
+fn open_info(world: &mut World, mut acts: Local<MessageCursor<UiActed<AntagHudUi>>>) {
+    let pending: Vec<(Entity, Entity, Entity)> = acts
+        .read(world.resource::<Messages<UiActed<AntagHudUi>>>())
+        .map(|a| (a.client, a.actor, a.source))
+        .collect();
+    for (client, actor, source) in pending {
+        if let Some(demon) = world.get::<SlaughterDemon>(source) {
+            let title = if demon.laughter {
+                "Laughter demon"
+            } else {
+                "Slaughter Demon"
+            };
+            world.write_message(OpenUi::new::<AntagInfoDemonUi>(
+                client, actor, source, title,
+            ));
+        }
+    }
 }
 
 /// `forge_objectives` without a summoner.
@@ -284,67 +345,117 @@ pub fn use_bottle(world: &mut World, mob: Entity, item: Entity) -> bool {
         return true;
     }
     let laughter = is_under(&path, HUG_BOTTLE);
-    let mut ghosts: Vec<(Entity, Entity)> = world
-        .query_filtered::<(Entity, &PlayerMob), With<crate::ghost::Ghost>>()
-        .iter(world)
-        .map(|(g, p)| (g, p.client))
-        .collect();
-    ghosts.sort();
-    let chosen = ghosts.into_iter().find(|&(_, c)| {
-        world
-            .get::<super::dynamic::AntagPreferences>(c)
-            .is_some_and(|p| p.wants(ROLE_SLAUGHTER_DEMON))
-    });
-    let spawned = chosen.and_then(|(ghost, client)| {
-        let demon =
-            crate::mobs::spawn::spawn_mob(world, if laughter { LAUGHTER } else { SLAUGHTER }, pos)?;
-        if !crate::medical::brainmob::possess(world, client, ghost, demon) {
-            world.despawn(demon);
-            return None;
-        }
-        world.try_despawn(ghost).ok();
-        Some(demon)
-    });
-    let Some(demon) = spawned else {
-        tell_mob(
-            world,
-            mob,
-            Span::Warning,
-            "The bottle's contents usually pop and boil constantly, but right now they're eerily still and calm. Perhaps you should try again later.",
-        );
-        return true;
+    // `initial(demon_type.name)`.
+    let role_name = if laughter {
+        "laughter demon"
+    } else {
+        "slaughter demon"
     };
+    let group: Vec<Entity> = crate::ghost_poll::ghosts(world)
+        .into_iter()
+        .filter(|&g| {
+            world
+                .get::<PlayerMob>(g)
+                .and_then(|p| world.get::<super::dynamic::AntagPreferences>(p.client))
+                .is_some_and(|p| p.wants(ROLE_SLAUGHTER_DEMON))
+        })
+        .collect();
+    let spec = crate::ghost_poll::PollSpec {
+        question: format!("Вы хотите сыграть за {role_name}?"),
+        role_name: role_name.to_owned(),
+        secs: BOTTLE_POLL_SECS,
+        target: Some(item),
+        ..default()
+    };
+    crate::ghost_poll::poll_candidates(world, spec, group, move |world, mut signed_up| {
+        let chosen = crate::ghost_poll::pick_candidate(world, &mut signed_up);
+        bottle_answered(world, mob, item, laughter, chosen);
+    });
+    true
+}
+
+/// The rest of `attack_self` after the poll: the chosen ghost is the demon in the blood where
+/// the bottle is, and the bottle is gone.
+fn bottle_answered(
+    world: &mut World,
+    user: Entity,
+    item: Entity,
+    laughter: bool,
+    chosen: Option<crate::ghost_poll::Candidate>,
+) {
+    if world.get_entity(item).is_err() {
+        return;
+    }
+    let Some(chosen) = chosen else {
+        if world.get_entity(user).is_ok() {
+            tell_mob(
+                world,
+                user,
+                Span::Warning,
+                "The bottle's contents usually pop and boil constantly, but right now they're eerily still and calm. Perhaps you should try again later.",
+            );
+        }
+        return;
+    };
+    let Some(pos) = crate::explosions::turf_of(world, item) else {
+        return;
+    };
+    let Some(demon) =
+        crate::mobs::spawn::spawn_mob(world, if laughter { LAUGHTER } else { SLAUGHTER }, pos)
+    else {
+        return;
+    };
+    if !crate::medical::brainmob::possess(world, chosen.client, chosen.mob, demon) {
+        world.despawn(demon);
+        return;
+    }
+    world.try_despawn(chosen.mob).ok();
+    info!("{user} has summoned forth the demon {demon} using a bottle");
     make_demon(world, demon);
     enter_blood(world, demon, pos);
-    tell_mob(
-        world,
-        mob,
-        Span::Notice,
-        "You shatter the bottle, no turning back now!",
-    );
-    tell_mob(
-        world,
-        mob,
-        Span::Warning,
-        if laughter {
-            "You sense an adorable presence lurking just beyond the veil..."
-        } else {
-            "You sense a dark presence lurking just beyond the veil..."
-        },
-    );
-    crate::sound::playsound(
-        world,
-        crate::sound::PlaySound::new(pos, "sound/effects/glass/glassbr1.ogg", 100.0, true),
-    );
-    if let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(mob) {
-        for hand in inventory.hands.iter_mut() {
-            if *hand == Some(item) {
-                *hand = None;
-            }
+    if world.get_entity(user).is_ok() {
+        tell_mob(
+            world,
+            user,
+            Span::Notice,
+            "You shatter the bottle, no turning back now!",
+        );
+        tell_mob(
+            world,
+            user,
+            Span::Warning,
+            if laughter {
+                "You sense an adorable presence lurking just beyond the veil..."
+            } else {
+                "You sense a dark presence lurking just beyond the veil..."
+            },
+        );
+        if let Some(at) = crate::explosions::turf_of(world, user) {
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(at, "sound/effects/glass/glassbr1.ogg", 100.0, true),
+            );
         }
     }
-    world.despawn(item);
-    true
+    remove_held(world, item);
+}
+
+/// `qdel` of a carried item: out of its holder's slot, then gone.
+pub fn remove_held(world: &mut World, item: Entity) {
+    if let Some(holder) = world.get::<crate::inventory::CarriedBy>(item).map(|c| c.0) {
+        let slot = world
+            .get::<crate::inventory::Inventory>(holder)
+            .and_then(|i| i.slot_of(item));
+        if let Some(slot) = slot
+            && let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(holder)
+        {
+            *inventory.slot_mut(slot) = None;
+        }
+        crate::inventory::refresh_look(world, holder);
+    }
+    if world.get_entity(item).is_ok() {
+        world.despawn(item);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -858,35 +969,102 @@ pub fn on_death(world: &mut World, mob: Entity, def: &MobDef, pos: TilePos) {
             crate::construction::spawn_obj(world, path, pos);
         }
     }
+    if let Some(demon) = world.get::<SlaughterDemon>(mob).cloned() {
+        let name = name_of(world, mob);
+        world.get_resource_or_init::<FallenDemons>().0.push((
+            demon.key,
+            name,
+            demon.laughter,
+            demon.consume_count,
+        ));
+    }
     if let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
         crate::ghost::ghostize_client(world, client);
     }
 }
 
-/// Each player's demon and how many it consumed.
+/// A player's demon gone with its body (`DEL_ON_DEATH`): key, name, laughter, bodies eaten.
+#[derive(Resource, Default)]
+pub struct FallenDemons(pub Vec<(String, String, bool, u32)>);
+
+/// `/datum/antagonist/slaughter/name`.
+fn antag_name(laughter: bool) -> &'static str {
+    if laughter {
+        "Laughter demon"
+    } else {
+        "Slaughter Demon"
+    }
+}
+
+/// `/datum/antagonist/slaughter/roundend_report` of each player's demon, the fallen ones too.
 pub fn roundend_report(world: &mut World, _end: RoundEnd) -> Vec<ChatMessage> {
-    let mut all: Vec<(Entity, String, u32)> = world
+    let mut all: Vec<(Entity, String, bool, u32)> = world
         .query::<(Entity, &SlaughterDemon)>()
         .iter(world)
-        .map(|(e, d)| (e, d.key.clone(), d.consume_count))
+        .map(|(e, d)| (e, d.key.clone(), d.laughter, d.consume_count))
         .collect();
-    if all.is_empty() {
+    all.sort_by_key(|(e, ..)| *e);
+    let fallen = world
+        .get_resource::<FallenDemons>()
+        .map(|f| f.0.clone())
+        .unwrap_or_default();
+    if all.is_empty() && fallen.is_empty() {
         return Vec::new();
     }
-    all.sort_by_key(|(e, ..)| *e);
-    let mut out = vec![ChatMessage {
+    let line = |segments: Vec<ChatSegment>| ChatMessage {
         channel: ChatChannel::System,
-        segments: vec![ChatSegment::new(
-            Span::Bold,
-            format!("{ROUNDEND_CATEGORY} были:"),
-        )],
-    }];
-    for (mob, key, eaten) in all {
-        out.push(super::traitor::print_player(world, mob, &key));
-        out.push(ChatMessage {
-            channel: ChatChannel::System,
-            segments: vec![ChatSegment::new(Span::Plain, format!("Поглощено: {eaten}"))],
-        });
+        segments,
+    };
+    let mut out = vec![line(vec![ChatSegment::new(
+        Span::Bold,
+        format!("{ROUNDEND_CATEGORY} были:"),
+    )])];
+    let rows = all
+        .into_iter()
+        .map(|(mob, key, laughter, eaten)| {
+            let dead = world.get::<Stat>(mob).is_none_or(|s| *s == Stat::Dead);
+            (
+                super::traitor::print_player(world, mob, &key),
+                laughter,
+                eaten,
+                dead,
+            )
+        })
+        .collect::<Vec<_>>();
+    let fallen_rows = fallen.into_iter().map(|(key, name, laughter, eaten)| {
+        let player = line(vec![
+            ChatSegment::new(Span::Bold, key),
+            ChatSegment::new(Span::Plain, " был "),
+            ChatSegment::new(Span::Bold, name),
+            ChatSegment::new(Span::Plain, " и "),
+            ChatSegment::new(Span::RedText, "его тело было уничтожено!"),
+        ]);
+        (player, laughter, eaten, true)
+    });
+    for (player, laughter, eaten, dead) in rows.into_iter().chain(fallen_rows) {
+        let name = antag_name(laughter);
+        out.push(player);
+        // `no_failure`: no success suffix.
+        out.push(line(vec![
+            ChatSegment::new(Span::Bold, "Задача #1"),
+            ChatSegment::new(Span::Plain, format!(": {} ", objective_text(laughter))),
+        ]));
+        out.push(line(vec![if eaten > 0 {
+            ChatSegment::new(
+                Span::GreenText,
+                format!("The {name} consumed a total of {eaten} bodies!"),
+            )
+        } else {
+            ChatSegment::new(
+                Span::RedText,
+                format!("The {name} did not consume anyone! Shame!!"),
+            )
+        }]));
+        out.push(line(vec![if dead {
+            ChatSegment::new(Span::RedText, format!("The {name} was vanquished!"))
+        } else {
+            ChatSegment::new(Span::GreenText, format!("The {name} survived!"))
+        }]));
     }
     out
 }
@@ -915,6 +1093,27 @@ mod tests {
 
     /// A meal takes three rounds of the demon standing still; the slaughter demon is healed and
     /// its victim gone.
+    #[test]
+    fn the_panel_tells_the_demon_its_nature() {
+        let demon = SlaughterDemon {
+            key: String::new(),
+            laughter: true,
+            meal: None,
+            friends: Vec::new(),
+            consume_count: 0,
+            lazy_at: None,
+            exiting: None,
+            slam_ready: 0.0,
+            fast_until: 0.0,
+            base_delay: 0.1,
+        };
+        let info = AntagInfoDemonUi::static_data(&demon);
+        assert!(info.fluff.contains("Demon of Envy"), "{}", info.fluff);
+        assert_eq!(info.objectives.len(), 1);
+        assert_eq!(info.objectives[0].explanation, "Hug and tickle everyone.");
+        assert!(info.explain_attack);
+    }
+
     #[test]
     fn a_meal_heals_and_takes_the_victim() {
         let mut world = World::new();

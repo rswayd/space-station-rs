@@ -233,6 +233,7 @@
 //! | 1511 | `power::turbine` (sheets on a turbine part in the other hand) |
 //! | 1600 | `guns::attack_hand` (empty active hand) |
 //! | 1700 | `construction::split_into_hand` (empty active hand) |
+//! | 1701 | `antag::wizard::server::give_back` (a contract or demon bottle on the spellbook in the other hand) |
 //!
 //! [`ClickPhase::EmptyHand`] (a world click with the active hand empty; tg `attack_hand`):
 //!
@@ -598,6 +599,7 @@
 //! | 3439 | `traps::item_interaction` (tripwire posts and cables: tying, wiring, cutting, wrench) |
 //! | 3440 | `tank_storage::item_interaction` |
 //! | 3451 | `antag::wizard::server::runic::held_on_target` (the scepter of vendormancy, a screwdriver on a runic vendor) |
+//! | 3461 | `antag::wizard::server::give_back` (a contract or demon bottle on the spellbook refunds it) |
 //! | 3441 | `displaycase::item_interaction` (display cases, their chassis) |
 //! | 3442 | `fireplace::item_interaction` (fuel, lighting, bonfire rods and grill) |
 //! | 3443 | `stacks::lava_catwalk`, `stacks::item_interaction` (heat resistant rods on lava; the other-hand list on the floor, right click welds tiles) |

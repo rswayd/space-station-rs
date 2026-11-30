@@ -16,9 +16,11 @@ use ss13_chat::server::ChatServerPlugin;
 use ss13_game::actions::ActionButtons;
 use ss13_game::antag::dynamic::{DevTraitor, DynamicConfig};
 use ss13_game::antag::objectives::RoundEnd;
+use ss13_game::antag::wizard::SpellbookUi;
 use ss13_game::antag::wizard::server::{
-    School, Spellbook, Wizard, WizardConfig, WizardDen, add_apprentice, purchase, refund,
-    roundend_report,
+    FULL_RANDOM_BONUS, School, Spellbook, Wizard, WizardConfig, WizardDen, WizardMinion,
+    WizardObjective, add_apprentice, add_imposter, add_minion, give_back, purchase, randomize,
+    refund, roundend_report, submit_custom_objective, team_master, wizard_loadout,
 };
 use ss13_game::grenades::Smoke;
 use ss13_game::health::Health;
@@ -37,6 +39,7 @@ use ss13_mapload::antag::{ANTAG_FILE, AntagData};
 use ss13_mapload::jobs::JOBS_FILE;
 use ss13_net::server::Networked;
 use ss13_shared::{Dir, TilePos};
+use ss13_tgui::server::ServerUi;
 
 const TYPES: &str = r##"{
   "schema": 3,
@@ -84,6 +87,9 @@ const TYPES: &str = r##"{
         "lefthand_file": { "resource": "l.dmi" }, "righthand_file": { "resource": "r.dmi" },
         "worn_icon": null, "worn_icon_state": null } },
     "/obj/item/spellbook": { "parent": "/obj/item", "declared_vars": { "name": "spell book" } },
+    "/obj/item/antag_spawner": { "parent": "/obj/item" },
+    "/obj/item/antag_spawner/contract": { "parent": "/obj/item/antag_spawner",
+        "vars": { "name": "contract" }, "declared_vars": { "name": "contract" } },
     "/obj/item/teleportation_scroll": { "parent": "/obj/item", "declared_vars": {
         "name": "scroll of teleportation" } },
     "/obj/item/teleportation_scroll/apprentice": { "parent": "/obj/item/teleportation_scroll",
@@ -210,6 +216,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/projectile/magic/aoe/magic_missile",
         "/obj/projectile/magic/fireball",
         "/obj/item/spellbook",
+        "/obj/item/antag_spawner/contract",
         "/obj/item/teleportation_scroll",
         "/obj/item/teleportation_scroll/apprentice",
         "/obj/item/staff",
@@ -545,5 +552,166 @@ fn wizard_buys_teleports_casts_and_takes_an_apprentice() {
         text.iter()
             .any(|l| l.contains("Teleport") && l.contains("Magic Missile")),
         "{text:?}"
+    );
+}
+
+/// The book's other pages and the wizard team: the contract given back for its points (a used
+/// one refused), the classic loadout (10 points, refunds end), full randomizing of a fresh book,
+/// a personal quest replacing the objectives once, an imposter in copies of the wizard's
+/// clothes with its three spells, a minion, the team's master and the team's round-end report.
+#[test]
+fn wizard_book_pages_and_team() {
+    let assets = fixture_assets("team");
+    let den_path = assets.join("den.dmm");
+    let mut s = testing::Station::start(fixture_map(&assets, &["map.dmm"]), |app| {
+        app.insert_resource(DynamicConfig {
+            forced_rulesets: None,
+            protect_roles: true,
+            seed: None,
+            dev_traitor: DevTraitor::Wizard,
+        })
+        .insert_resource(WizardConfig {
+            den: Some(den_path),
+        })
+        .add_plugins(ChatServerPlugin);
+    });
+    let w = s.join("wizard", |_| {});
+    let wizard = s.players[w].mob;
+    {
+        let world = s.server.world_mut();
+        let book = spellbook(world, wizard);
+        let contract_id = "/datum/spellbook_entry/item/contract";
+        assert!(purchase(world, wizard, book, contract_id));
+        assert_eq!(world.get::<Spellbook>(book).unwrap().uses, 8);
+        let inv = world.get::<Inventory>(wizard).unwrap().clone();
+        let contract = inv
+            .hands
+            .iter()
+            .flatten()
+            .copied()
+            .find(|&e| {
+                item_path(world, Some(e)).as_deref() == Some("/obj/item/antag_spawner/contract")
+            })
+            .expect("the contract in a hand");
+        assert!(give_back(world, wizard, book, contract));
+        assert_eq!(world.get::<Spellbook>(book).unwrap().uses, 10);
+        assert!(world.get_entity(contract).is_err(), "the contract is gone");
+        let inv = world.get::<Inventory>(wizard).unwrap().clone();
+        assert!(!inv.hands.contains(&Some(contract)));
+
+        let st = SpellbookUi::static_data(world.get::<Spellbook>(book).unwrap());
+        let loadouts: Vec<&str> = st.loadouts.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(
+            loadouts,
+            ["loadout_classic"],
+            "the others wait for their entries"
+        );
+        assert_eq!((st.semi_random_bonus, st.full_random_bonus), (12, 15));
+        wizard_loadout(world, wizard, book, "loadout_classic");
+        for spell in [
+            Spell::Fireball,
+            Spell::MagicMissile,
+            Spell::Smite,
+            Spell::EtherealJaunt,
+        ] {
+            assert!(knows(world, wizard, spell), "{spell:?}");
+        }
+        let jaunt = world
+            .get::<Spells>(wizard)
+            .unwrap()
+            .get(Spell::EtherealJaunt)
+            .unwrap()
+            .level;
+        assert_eq!(jaunt, 2);
+        let state = world.get::<Spellbook>(book).unwrap().clone();
+        assert_eq!(state.uses, 0);
+        assert!(!state.refunds_allowed);
+        assert!(!refund(
+            world,
+            wizard,
+            book,
+            "/datum/spellbook_entry/fireball"
+        ));
+
+        let fresh = ss13_game::construction::spawn_detached(world, "/obj/item/spellbook").unwrap();
+        world.entity_mut(fresh).insert(Spellbook {
+            owner: Some(wizard),
+            ..Default::default()
+        });
+        randomize(world, wizard, fresh, FULL_RANDOM_BONUS);
+        let state = world.get::<Spellbook>(fresh).unwrap().clone();
+        assert!(state.uses < 10 + FULL_RANDOM_BONUS, "something was bought");
+        assert!(!state.refunds_allowed);
+
+        assert!(submit_custom_objective(world, wizard, "Устроить шоу."));
+        assert!(!submit_custom_objective(world, wizard, "Ещё одно."));
+        let objectives = world.get::<Wizard>(wizard).unwrap().objectives.clone();
+        assert_eq!(
+            objectives[0],
+            WizardObjective::Custom("Устроить шоу.".into())
+        );
+        assert!(
+            objectives[1..]
+                .iter()
+                .all(|o| !matches!(o, WizardObjective::Custom(_)))
+        );
+    }
+
+    let i = s.join("imposter", |_| {});
+    let imposter = s.players[i].mob;
+    let m = s.join("minion", |_| {});
+    let minion = s.players[m].mob;
+    {
+        let world = s.server.world_mut();
+        assert!(add_imposter(world, imposter, wizard));
+        let w = world.get::<Wizard>(imposter).unwrap();
+        assert!(w.imposter);
+        assert_eq!(w.master, Some(wizard));
+        assert_eq!(w.antag_name(), "Волшебник-самозванец");
+        for spell in [Spell::EtherealJaunt, Spell::Teleport, Spell::Blink] {
+            assert!(knows(world, imposter, spell), "{spell:?}");
+        }
+        let inv = world.get::<Inventory>(imposter).unwrap().clone();
+        assert_eq!(
+            item_path(world, inv.suit).as_deref(),
+            Some("/obj/item/clothing/suit/wizrobe")
+        );
+        assert_eq!(
+            item_path(world, inv.head).as_deref(),
+            Some("/obj/item/clothing/head/wizard")
+        );
+        let theirs = world.get::<Inventory>(wizard).unwrap().suit;
+        assert_ne!(inv.suit, theirs, "a copy, not the wizard's robe");
+
+        assert!(
+            add_minion(world, minion, imposter),
+            "the imposter's master leads"
+        );
+        assert_eq!(world.get::<WizardMinion>(minion).unwrap().master, wizard);
+        assert!(!add_minion(world, minion, wizard), "once");
+        let lead = |world: &World, e: Entity| {
+            team_master(e, world.get::<Wizard>(e), world.get::<WizardMinion>(e))
+        };
+        assert_eq!(lead(world, wizard), Some(wizard));
+        assert_eq!(lead(world, imposter), Some(wizard));
+        assert_eq!(lead(world, minion), Some(wizard));
+    }
+    let report = roundend_report(s.server.world_mut(), RoundEnd::default());
+    let text: Vec<String> = report
+        .iter()
+        .map(|m| m.segments.iter().map(|g| g.text.as_str()).collect())
+        .collect();
+    let team = text
+        .iter()
+        .position(|l| l.starts_with("Учениками и помощниками"))
+        .unwrap_or_else(|| panic!("the team listed: {text:?}"));
+    assert!(
+        text[0..team]
+            .iter()
+            .any(|l| l.starts_with("Волшебниками/ведьмами из команды"))
+    );
+    assert!(
+        !text.iter().any(|l| l.contains("Защищайте волшебника")),
+        "team members are listed without their objectives: {text:?}"
     );
 }

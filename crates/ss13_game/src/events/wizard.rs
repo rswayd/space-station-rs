@@ -29,6 +29,10 @@
 //! - Petsplosion (`petsplosion.dm`): the station's living pets and farm animals double every
 //!   30 event ticks for a minute, at most 400 copies; it does not run with none or over 100.
 //!
+//! - Imposter Wizard (`imposter.dm`): for each wizard in turn the ghosts are polled; the chosen
+//!   one appears in smoke beside it as its double, an imposter apprentice
+//!   (`crate::antag::wizard::server::spawn_imposter`); nobody signing up ends the event.
+//!
 //! Summon Events itself is the spellbook ritual (`crate::antag::wizard::server`), calling
 //! [`super::controller::summon_events`].
 // shortcut: the teleport ignores antimagic and teleport-blocking areas (tg `do_teleport` magic
@@ -64,6 +68,7 @@ pub const MADNESS: &str = "Curse of Madness";
 pub const FAKE_EXPLOSION: &str = "Fake Nuclear Explosion";
 pub const PETSPLOSION: &str = "Petsplosion";
 pub const DEPARTMENT_REVOLT: &str = "Departmental Uprising";
+pub const IMPOSTER: &str = "Imposter Wizard";
 
 pub fn make_lava(_: &mut World) -> Box<dyn RoundEvent> {
     Box::new(Lava)
@@ -86,6 +91,50 @@ pub fn make_petsplosion(_: &mut World) -> Box<dyn RoundEvent> {
         countdown: 0,
         duped: 0,
     })
+}
+
+pub fn make_imposter(_: &mut World) -> Box<dyn RoundEvent> {
+    Box::new(Imposter)
+}
+
+struct Imposter;
+
+impl RoundEvent for Imposter {
+    fn start(&mut self, world: &mut World, _: &mut EventState) {
+        // `get_antag_minds(/datum/antagonist/wizard)`: apprentices and imposters too.
+        let mut query = world.query_filtered::<Entity, (
+            With<crate::antag::wizard::server::Wizard>,
+            With<crate::human::HumanLook>,
+        )>();
+        let mut wizards: Vec<Entity> = query.iter(world).collect();
+        wizards.sort();
+        wizards.reverse();
+        poll_imposter(world, wizards);
+    }
+}
+
+/// One wizard's poll (tg's loop sleeps in each); the next one after it, none after a poll
+/// nobody answered ("Sad Trombone").
+fn poll_imposter(world: &mut World, mut wizards: Vec<Entity>) {
+    let Some(wizard) = wizards.pop() else {
+        return;
+    };
+    let spec = crate::ghost_poll::PollSpec {
+        question: "Would you like to be an imposter wizard?".to_owned(),
+        role_name: "imposter wizard".to_owned(),
+        secs: crate::ghost_poll::DEFAULT_POLL_SECS,
+        ..default()
+    };
+    let group = crate::ghost_poll::ghosts(world);
+    crate::ghost_poll::poll_candidates(world, spec, group, move |world, mut signed_up| {
+        let Some(chosen) = crate::ghost_poll::pick_candidate(world, &mut signed_up) else {
+            return;
+        };
+        if world.get_entity(wizard).is_ok() {
+            crate::antag::wizard::server::spawn_imposter(world, wizard, chosen);
+        }
+        poll_imposter(world, wizards);
+    });
 }
 
 pub fn make_robeless(_: &mut World) -> Box<dyn RoundEvent> {
