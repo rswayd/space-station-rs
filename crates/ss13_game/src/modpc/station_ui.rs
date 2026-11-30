@@ -42,6 +42,31 @@ pub enum StationScreen {
     Supermatter(Box<CimsData>),
     /// `NtosNetDos`.
     Dos(DosData),
+    /// `NtosJobManager` (Plexagon HR Core).
+    JobManager(JobManagerData),
+}
+
+/// `/datum/computer_file/program/job_management/ui_data`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobManagerData {
+    /// The computer's ID has `ACCESS_CHANGE_IDS`.
+    pub authed: bool,
+    /// Seconds until the next slot change.
+    pub cooldown: u32,
+    pub slots: Vec<JobSlotRow>,
+    /// The titles of `SSjob.prioritized_jobs`.
+    pub prioritized: Vec<String>,
+}
+
+/// A `slots` entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobSlotRow {
+    pub title: String,
+    pub current: u32,
+    /// `total_positions`; `-1`: unlimited.
+    pub total: i32,
+    pub status_open: bool,
+    pub status_close: bool,
 }
 
 /// `/datum/computer_file/program/ntnet_dos/ui_data`.
@@ -328,6 +353,10 @@ pub struct BotRow {
     pub area: String,
 }
 
+// `NtosJobManager` acts (`target`: a job title).
+pub const JOB_OPEN: &str = "PRG_open_job";
+pub const JOB_CLOSE: &str = "PRG_close_job";
+pub const JOB_PRIORITY: &str = "PRG_priority";
 // `NtosFaxBond` acts (`id`: a `fax_id`).
 pub const FAXBOND_MUTE: &str = "mute";
 pub const FAXBOND_UNSUBSCRIBE: &str = "unsubscribe";

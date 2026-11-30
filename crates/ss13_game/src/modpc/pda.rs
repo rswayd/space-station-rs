@@ -81,6 +81,8 @@ pub struct ModularComputer {
     pub disk: Option<Entity>,
     /// Revelation's `filedesc` after `PRG_obfuscate`.
     pub revelation_name: Option<String>,
+    /// `stored_paper` (`crate::modpc::printer`).
+    pub stored_paper: u32,
 }
 
 impl ModularComputer {
@@ -103,6 +105,7 @@ impl ModularComputer {
             emagged: false,
             disk: None,
             revelation_name: None,
+            stored_paper: super::printer::starting_paper(path),
         }
     }
 
@@ -543,12 +546,14 @@ pub fn item_interaction(
     if super::files::insert_disk(world, client, mob, held, target) {
         return true;
     }
-    let is_card = world.get::<DmItem>(held).is_some_and(DmItem::is_id_card);
-    if !is_card || world.get::<ModularComputer>(target).is_none() {
+    if world.get::<ModularComputer>(target).is_none() {
         return false;
     }
-    insert_id(world, client, mob, held, target, false);
-    true
+    if world.get::<DmItem>(held).is_some_and(DmItem::is_id_card) {
+        insert_id(world, client, mob, held, target, false);
+        return true;
+    }
+    super::printer::insert_paper(world, mob, held, target)
 }
 
 /// tg `item_interaction_secondary` of a computer with two ID slots (the ID console): a right
@@ -1356,6 +1361,12 @@ fn apply_act(
                 super::programs::card_mod::on_kill(world, pda);
             }
             pc!().kill_program(program);
+        }
+        // `PRG_print` is the crew list's act too.
+        NtosAct::Card(super::programs::card_mod::CardAct::Print)
+            if computer.active == Some(ProgramKind::CrewManifest) =>
+        {
+            return super::printer::print_manifest(world, client, pda);
         }
         NtosAct::Card(act) => {
             if computer.active != Some(ProgramKind::CardMod) {

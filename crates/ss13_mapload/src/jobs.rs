@@ -31,7 +31,9 @@ pub const OVERFLOW_JOB: &str = "/datum/job/assistant";
 const UNDEFINED_DEPARTMENT: &str = "/datum/job_department/undefined";
 /// `JOB_NEW_PLAYER_JOINABLE`.
 const JOB_ANNOUNCE_ARRIVAL: i64 = 1;
+const JOB_CREW_MEMBER: i64 = 1 << 3;
 const JOB_NEW_PLAYER_JOINABLE: i64 = 1 << 4;
+const JOB_CANNOT_OPEN_SLOTS: i64 = 1 << 9;
 const JOB_ANTAG_BLACKLISTED: i64 = 1 << 13;
 const JOB_ANTAG_PROTECTED: i64 = 1 << 14;
 /// `DEPARTMENT_BITFLAG_COMMAND`.
@@ -292,6 +294,10 @@ pub struct Job {
     /// `rpg_title`: the job's name under the RPG Titles wizard event; empty: none.
     #[serde(default)]
     pub rpg_title: String,
+    /// `job_management/can_edit_job`: `JOB_CREW_MEMBER` without `JOB_CANNOT_OPEN_SLOTS`, so
+    /// the HR app may open and close its slots.
+    #[serde(default)]
+    pub slots_editable: bool,
 }
 
 /// `STAFFING_PRIORITY_NEGLIGIBLE`, the `/datum/job` default.
@@ -314,11 +320,29 @@ pub struct JobsData {
     pub departments: Vec<Department>,
     pub jobs: Vec<Job>,
     pub names: Names,
+    /// The `/datum/id_trim/job`s with `template_access` that are no joinable job's trim (the
+    /// chef, the departmental security officers, ...): the rest of
+    /// `SSid_access.station_job_templates`. Only the trim fields are set; `path` is the trim's,
+    /// `title` its `find_job()` title.
+    #[serde(default)]
+    pub extra_templates: Vec<Job>,
 }
 
 impl JobsData {
     pub fn job(&self, title: &str) -> Option<usize> {
         self.jobs.iter().position(|j| j.title == title)
+    }
+
+    /// The ID console templates: the jobs, then [`Self::extra_templates`], by one index.
+    pub fn template(&self, i: usize) -> Option<&Job> {
+        self.jobs
+            .get(i)
+            .or_else(|| self.extra_templates.get(i.checked_sub(self.jobs.len())?))
+    }
+
+    /// Every template with its index ([`Self::template`]).
+    pub fn templates(&self) -> impl Iterator<Item = (usize, &Job)> {
+        self.jobs.iter().chain(&self.extra_templates).enumerate()
     }
 
     pub fn read(path: &Path) -> anyhow::Result<Self> {
@@ -659,6 +683,8 @@ pub fn resolve(types: &DmTypes) -> JobsData {
                 .and_then(Value::as_f64)
                 .map(|v| v as f32),
             rpg_title: text_value(types.resolved(path, "rpg_title")),
+            slots_editable: job_flags & JOB_CREW_MEMBER != 0
+                && job_flags & JOB_CANNOT_OPEN_SLOTS == 0,
         });
     }
 
@@ -693,11 +719,51 @@ pub fn resolve(types: &DmTypes) -> JobsData {
             }
         })
         .collect();
+    let extra_templates = extra_templates(types, &jobs, &flag_groups);
     JobsData {
         departments,
         jobs,
         names: Names::default(),
+        extra_templates,
     }
+}
+
+/// `/datum/id_trim/job`.
+const TRIM_JOB_ROOT: &str = "/datum/id_trim/job";
+
+/// [`JobsData::extra_templates`]: the job trims with `template_access` no job in `jobs` wears.
+fn extra_templates(types: &DmTypes, jobs: &[Job], flag_groups: &FlagGroups) -> Vec<Job> {
+    let mut paths: Vec<&str> = types
+        .types
+        .keys()
+        .map(String::as_str)
+        .filter(|p| is_under(p, TRIM_JOB_ROOT) && *p != TRIM_JOB_ROOT)
+        .filter(|p| !jobs.iter().any(|j| j.trim.as_deref() == Some(*p)))
+        .collect();
+    paths.sort_unstable();
+    paths
+        .into_iter()
+        .filter_map(|trim| {
+            let template_access = string_list(types, trim, "template_access");
+            if template_access.is_empty() {
+                return None;
+            }
+            let title = path_value(types.resolved(trim, "job"))
+                .map(|job| text_value(types.resolved(&job, "title")))
+                .unwrap_or_default();
+            Some(Job {
+                path: trim.to_owned(),
+                title,
+                trim: Some(trim.to_owned()),
+                assignment: text_value(types.resolved(trim, "assignment")),
+                access: trim_access(types, trim, flag_groups).0,
+                wildcard_access: trim_wildcard_access(types, trim, flag_groups),
+                template_access,
+                sechud_icon_state: text_value(types.resolved(trim, "sechud_icon_state")),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 /// `strings/names/` of the source checkout; a missing file leaves its list empty.
@@ -808,6 +874,11 @@ mod tests {
             "declared_vars": { "assignment": "Офицер",
             "minimal_access": { "list": ["brig", "security"] },
             "extra_access": { "list": ["maint_tunnels", "security"] } } },
+        "/datum/id_trim/job/security_officer/supply": {
+            "parent": "/datum/id_trim/job/security_officer",
+            "declared_vars": { "assignment": "Офицер (Снабжение)",
+            "job": { "path": "/datum/job/security_officer" },
+            "template_access": { "list": ["hos", "change_ids"] } } },
         "/datum/id_trim/job/head_of_security": { "parent": "/datum/id_trim/job",
             "declared_vars": { "assignment": "Head of Security",
             "minimal_access": { "list": ["hos"] },
@@ -856,6 +927,9 @@ mod tests {
         // `JOB_ANTAG_PROTECTED` in 16863; the assistant (479) has neither antag flag.
         assert!(officer.antag_protected && !officer.antag_blacklisted);
         assert!(!assistant.antag_protected && !assistant.antag_blacklisted);
+        // `JOB_CREW_MEMBER` in 479; the AI (16) is not crew.
+        assert!(assistant.slots_editable);
+        assert!(!data.jobs[data.job("AI").unwrap()].slots_editable);
         assert_eq!(officer.mind_traits, ["fast_tying", "high_value_ransom"]);
         assert_eq!(officer.liver_traits, ["law_enforcement_metabolism"]);
         assert_eq!(officer.desensitized_base, Some(0.5));
@@ -961,6 +1035,14 @@ mod tests {
             officer.trim.as_deref(),
             Some("/datum/id_trim/job/security_officer")
         );
+        // A trim no job wears is a template of its own, after the jobs.
+        assert_eq!(data.extra_templates.len(), 1);
+        let supply = data.template(data.jobs.len()).unwrap();
+        assert_eq!(supply.title, "Security Officer");
+        assert_eq!(supply.assignment, "Офицер (Снабжение)");
+        assert_eq!(supply.access, ["brig", "security", "maint_tunnels"]);
+        assert_eq!(supply.template_access, ["hos", "change_ids"]);
+        assert_eq!(data.templates().count(), data.jobs.len() + 1);
     }
 
     #[test]

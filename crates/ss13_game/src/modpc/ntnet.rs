@@ -98,6 +98,7 @@ pub fn requires_ntnet(program: ProgramKind) -> bool {
                 super::programs::StationProgram::PowerMonitor
                     | super::programs::StationProgram::SupermatterMonitor
                     | super::programs::StationProgram::NtnetDos
+                    | super::programs::StationProgram::JobManagement
             )
     )
 }

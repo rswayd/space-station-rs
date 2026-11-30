@@ -3,7 +3,6 @@
 //! `NtosRecords`, `NtosSignaler`, `NtosStatus`, `NtosNetDownloader`, `NtosNetChat`,
 //! `NtosFileManager`, BandaStation `NtosMinesweeperPanel` and `NtosNavigator`).
 // shortcut: one window size for every screen (tg sizes each interface), no device themes, no
-// search field in the records (local input state does not re-render the view), no
 // photos or search field in the messenger, Enter sends (no send button: buttons carry fixed
 // params, the text is the input's), no "beginning of chat" divider or auto-scroll to the bottom,
 // no search field in the software hub, no confirmation on leaving or deleting a chat channel.
@@ -11,7 +10,8 @@
 use bevy::app::Propagate;
 use bevy::scene::{EntityScene, SceneList};
 use ss13_tgui::client::{
-    ActOnSubmit, ActWithLocal, AppTguiClientExt, ClientUi, SetLocal, UiLocalState, memo_of,
+    ActOnSubmit, ActWithLocal, AppTguiClientExt, ClientUi, LocalOnInput, SearchRow, SetLocal,
+    UiLocalState, memo_of,
 };
 use ss13_tgui::interfaces::ru_jobs::department_ru;
 use ss13_ui_kit::prelude::*;
@@ -51,8 +51,8 @@ fn view(data: &NtosData, local: &UiLocalState) -> impl Scene + use<> {
             NtosScreen::GasAnalyzer(g) => Box::new(EntityScene(gas_screen(g))),
             NtosScreen::Card(c) => Box::new(EntityScene(card_screen(c, local))),
             NtosScreen::Alarms(a) => Box::new(EntityScene(alarms_screen(a))),
-            NtosScreen::SecRecords(r) => Box::new(EntityScene(security_records_screen(r))),
-            NtosScreen::MedRecords(r) => Box::new(EntityScene(medical_records_screen(r))),
+            NtosScreen::SecRecords(r) => Box::new(EntityScene(security_records_screen(r, local))),
+            NtosScreen::MedRecords(r) => Box::new(EntityScene(medical_records_screen(r, local))),
             NtosScreen::Signaler(d) => {
                 Box::new(EntityScene(crate::assemblies::client::signaler_section(d)))
             }
@@ -622,7 +622,16 @@ fn manifest_screen(departments: &[ManifestDepartment]) -> impl Scene + use<> {
         })
         .collect();
     bsn! {
-        @Section { @title: "Список экипажа", @fill: true, @scrollable: true }
+        @Section {
+            @title: "Список экипажа",
+            @fill: true,
+            @scrollable: true,
+            @buttons: bsn_list! {
+                @ss13_ui_kit::Button { @content: "Распечатать", @icon: "print" }
+                Act({PRG_PRINT.to_owned()})
+                Name("manifest: print")
+            },
+        }
         Children [ {sections} ]
     }
 }
@@ -759,14 +768,23 @@ fn alarms_screen(data: &crate::silicon::ui::StationAlertData) -> impl Scene + us
 const RECORDS_TITLE: &str = "КАДРОВЫЕ ДОКУМЕНТЫ NANOTRASEN (СЕКРЕТНО)";
 
 /// A record's section: the bold name with the user icon, then its lines.
-fn record_section(name: &str, lines: Vec<String>) -> impl Scene + use<> {
+/// `NtosRecords`' `searchTerm`.
+const RECORDS_SEARCH: &str = "recordsSearch";
+
+/// A record; hidden while the search does not match `search` (tgui `createSearch`).
+fn record_section(name: &str, search: String, lines: Vec<String>) -> impl Scene + use<> {
     let name = name.to_owned();
+    let row = SearchRow {
+        key: RECORDS_SEARCH.to_owned(),
+        text: search.to_lowercase(),
+    };
     let lines: Vec<_> = lines
         .into_iter()
         .map(|line| bsn! { Node Children [ Text(line) ] })
         .collect();
     bsn! {
         @Section
+        row
         Children [
             Node {
                 flex_direction: FlexDirection::Row,
@@ -785,13 +803,22 @@ fn record_section(name: &str, lines: Vec<String>) -> impl Scene + use<> {
     }
 }
 
-fn records_screen(sections: Vec<Box<dyn SceneList>>) -> impl Scene + use<> {
+fn records_screen(sections: Vec<Box<dyn SceneList>>, local: &UiLocalState) -> impl Scene + use<> {
     let title = RECORDS_TITLE.to_owned();
+    let value = local.get(RECORDS_SEARCH).to_owned();
+    let placeholder = "Фильтровать результаты...".to_owned();
+    let on_input = LocalOnInput(RECORDS_SEARCH.to_owned());
     bsn! {
         @Section { @fill: true, @scrollable: true }
         Children [
             Node { justify_content: JustifyContent::Center, margin: UiRect::bottom(px(6)) }
             Children [ Text(title) ]
+            --
+            Node { margin: UiRect::bottom(px(6)) }
+            Children [
+                Input { value: value, placeholder: placeholder, fluid: true }
+                on_input
+            ]
             --
             {sections}
         ]
@@ -799,7 +826,7 @@ fn records_screen(sections: Vec<Box<dyn SceneList>>) -> impl Scene + use<> {
 }
 
 /// `NtosRecords` in `security` mode.
-fn security_records_screen(records: &[SecurityRow]) -> impl Scene + use<> {
+fn security_records_screen(records: &[SecurityRow], local: &UiLocalState) -> impl Scene + use<> {
     let sections: Vec<Box<dyn SceneList>> = records
         .iter()
         .map(|r| -> Box<dyn SceneList> {
@@ -808,8 +835,13 @@ fn security_records_screen(records: &[SecurityRow]) -> impl Scene + use<> {
             } else {
                 r.wanted.as_str()
             };
+            let search = format!(
+                "{} {} {} {} {} {}",
+                r.name, r.rank, r.species, r.gender, r.age, r.fingerprint
+            );
             Box::new(EntityScene(record_section(
                 &r.name,
+                search,
                 vec![
                     format!("Должность: {}", r.rank),
                     format!("Вид: {}", r.species),
@@ -822,11 +854,11 @@ fn security_records_screen(records: &[SecurityRow]) -> impl Scene + use<> {
             )))
         })
         .collect();
-    records_screen(sections)
+    records_screen(sections, local)
 }
 
 /// `NtosRecords` in `medical` mode: the disabilities are `<br>`-separated lists.
-fn medical_records_screen(records: &[MedicalRow]) -> impl Scene + use<> {
+fn medical_records_screen(records: &[MedicalRow], local: &UiLocalState) -> impl Scene + use<> {
     let bullets = |text: &str| -> Vec<String> {
         text.split("<br>")
             .filter(|e| !e.is_empty())
@@ -843,10 +875,14 @@ fn medical_records_screen(records: &[MedicalRow]) -> impl Scene + use<> {
             lines.extend(bullets(&r.ma_dis));
             lines.push(String::new());
             lines.push(format!("Заметки: {}", r.notes));
-            Box::new(EntityScene(record_section(&r.name, lines)))
+            let search = format!(
+                "{} {} {} {}",
+                r.name, r.bloodtype, r.mental_status, r.physical_status
+            );
+            Box::new(EntityScene(record_section(&r.name, search, lines)))
         })
         .collect();
-    records_screen(sections)
+    records_screen(sections, local)
 }
 
 /// `NtosCard` local state: the wildcard tab (`"None"`: the trim's basic access) and the region.
@@ -889,6 +925,7 @@ fn card_screen(d: &CardModData, local: &UiLocalState) -> impl Scene + use<> {
         None => ("Вставить ID".to_owned(), PRG_INSERT_ALT_ID),
     };
     let alt_disabled = d.modified_card.is_none() && !d.is_holding_id;
+    let print_disabled = d.modified_card.is_none() || !authed;
     let (log_label, log_action, log_color) = if authed {
         ("Log Out", PRG_LOGOUT, UiColor::Bad)
     } else {
@@ -989,7 +1026,7 @@ fn card_screen(d: &CardModData, local: &UiLocalState) -> impl Scene + use<> {
                         Name("card: target id")
                     ]
                     --
-                    {EntityScene(act_button("Распечатать отчет".to_owned(), "print", "PRG_print", true))}
+                    {EntityScene(act_button("Распечатать отчет".to_owned(), "print", PRG_PRINT, print_disabled))}
                 ]
                 --
                 {details}

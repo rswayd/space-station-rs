@@ -103,7 +103,7 @@ pub use paper::{
     Labels, Paper, PaperBin, PaperworkJob, PenClicked, bin_drag_pickup,
     complete as paperwork_complete, custom_fire_overlay, destroyed as paperwork_destroyed,
     examine_lines as paperwork_examine_lines, examined as paper_examined,
-    fire_act as paperwork_fire_act, labels_clean_act, pen_stab, write_printed,
+    fire_act as paperwork_fire_act, labels_clean_act, pen_stab, refresh_bin_look, write_printed,
 };
 #[cfg(feature = "server")]
 pub use photo::{

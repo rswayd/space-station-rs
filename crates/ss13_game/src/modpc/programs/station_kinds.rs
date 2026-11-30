@@ -1,7 +1,7 @@
 //! Catalog entries of the station programs whose state lives in [`super::station`]: NT Pay,
 //! Lifeline, Custodial Locator, SiliConnect, Bot Remote Controller, Revelation and the
 //! maintenance disk programs (Physical Scanner, Spectre-Meter), FaxBond (`super::faxbond`),
-//! AmpCheck and NT CIMS (`super::engineering`).
+//! AmpCheck and NT CIMS (`super::engineering`), Plexagon HR Core (`super::job_management`).
 
 use super::{
     CATEGORY_DEVICE, CATEGORY_ENGINEERING, CATEGORY_EQUIPMENT, CATEGORY_SCIENCE, CATEGORY_SUPPLY,
@@ -51,10 +51,13 @@ pub enum StationProgram {
     SupermatterMonitor,
     /// `/datum/computer_file/program/ntnet_dos` (`super::dos`): Syndicate store only.
     NtnetDos,
+    /// `/datum/computer_file/program/job_management` (Plexagon HR Core,
+    /// `super::job_management`).
+    JobManagement,
 }
 
 impl StationProgram {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::NtPay,
         Self::Lifeline,
         Self::CustodialLocator,
@@ -75,6 +78,7 @@ impl StationProgram {
         Self::PowerMonitor,
         Self::SupermatterMonitor,
         Self::NtnetDos,
+        Self::JobManagement,
     ];
 
     pub fn filename(self) -> &'static str {
@@ -99,6 +103,7 @@ impl StationProgram {
             Self::PowerMonitor => "ampcheck",
             Self::SupermatterMonitor => "ntcims",
             Self::NtnetDos => "ntn_dos",
+            Self::JobManagement => "plexagoncore",
         }
     }
 
@@ -124,6 +129,7 @@ impl StationProgram {
             Self::PowerMonitor => "AmpCheck",
             Self::SupermatterMonitor => "NT CIMS",
             Self::NtnetDos => "DoS Traffic Generator",
+            Self::JobManagement => "Plexagon HR Core",
         }
     }
 
@@ -149,6 +155,7 @@ impl StationProgram {
             Self::PowerMonitor => "plug",
             Self::SupermatterMonitor => "radiation",
             Self::NtnetDos => "satellite-dish",
+            Self::JobManagement => "address-book",
         }
     }
 
@@ -231,6 +238,7 @@ impl StationProgram {
                  Системный администратор, вероятно, заметит это. Несколько устройств могут \
                  запускать эту программу вместе против одного реле для усиления эффекта"
             }
+            Self::JobManagement => "Программа для просмотра и изменения доступности рабочих мест.",
         }
     }
 
@@ -238,7 +246,7 @@ impl StationProgram {
         match self {
             Self::FaxBond => 1,
             Self::NtPay | Self::CustodialLocator | Self::PhysScanner => 2,
-            Self::RestockTracker => 4,
+            Self::RestockTracker | Self::JobManagement => 4,
             Self::Lifeline
             | Self::BorgMonitor
             | Self::CivBounties
@@ -270,9 +278,11 @@ impl StationProgram {
             Self::BudgetOrders | Self::CivBounties | Self::BountyBoard | Self::RestockTracker => {
                 CATEGORY_SUPPLY
             }
-            Self::Lifeline | Self::CustodialLocator | Self::PhysScanner | Self::SpectreMeter => {
-                CATEGORY_EQUIPMENT
-            }
+            Self::Lifeline
+            | Self::CustodialLocator
+            | Self::PhysScanner
+            | Self::SpectreMeter
+            | Self::JobManagement => CATEGORY_EQUIPMENT,
         }
     }
 
@@ -325,6 +335,7 @@ impl StationProgram {
             Self::Frontier => &["ordnance", "science", "away_science", "atmospherics"],
             Self::PowerMonitor => &["engineering"],
             Self::SupermatterMonitor => &["construction"],
+            Self::JobManagement => &["command"],
             _ => &[],
         }
     }

@@ -412,7 +412,7 @@ pub(super) fn refresh_paper_look(world: &mut World, paper: Entity) {
 /// `PAPERS_PER_OVERLAY` and the top one (the papers put in as they look, the rest as a plain
 /// sheet of the bin's paper colour), stepping up a pixel each, the top paper's own overlays,
 /// the lip (the bundle's cable colour) and the pen.
-pub(super) fn refresh_bin_look(world: &mut World, bin: Entity) {
+pub fn refresh_bin_look(world: &mut World, bin: Entity) {
     let Some(state) = world.get::<PaperBin>(bin).cloned() else {
         return;
     };

@@ -804,7 +804,7 @@ pub struct CardModAuth {
     pub region_access: Vec<&'static str>,
     /// `valid_access`: what this login may add or remove.
     pub valid_access: Vec<String>,
-    /// `job_templates`: indices into the jobs.
+    /// `job_templates`: indices of [`JobsData::template`].
     pub job_templates: Vec<usize>,
 }
 
@@ -814,9 +814,7 @@ pub struct CardModAuth {
 pub fn authenticate(access: &[String], jobs: &JobsData) -> Option<CardModAuth> {
     let has = |a: &str| access.iter().any(|x| x == a);
     let templates = |filter: &dyn Fn(&Job) -> bool| -> Vec<usize> {
-        jobs.jobs
-            .iter()
-            .enumerate()
+        jobs.templates()
             .filter(|(_, j)| !j.template_access.is_empty() && filter(j))
             .map(|(i, _)| i)
             .collect()
@@ -1018,6 +1016,7 @@ mod tests {
                 job("Captain", &["change_ids"]),
                 job("Cyborg", &[]),
             ],
+            extra_templates: vec![job("Security Officer", &["hos"])],
             ..default()
         }
     }
@@ -1028,13 +1027,13 @@ mod tests {
         let hop = authenticate(&v(&["change_ids", "hop"]), &jobs).unwrap();
         assert!(!hop.minor);
         assert!(hop.valid_access.contains(&"armory".to_owned()));
-        assert_eq!(hop.job_templates, [0, 1, 2]);
+        assert_eq!(hop.job_templates, [0, 1, 2, 4]);
         let hos = authenticate(&v(&["hos", "armory"]), &jobs).unwrap();
         assert!(hos.minor);
         assert_eq!(hos.region_access, ["Security"]);
         assert!(hos.valid_access.contains(&"armory".to_owned()));
         assert!(!hos.valid_access.contains(&"bar".to_owned()));
-        assert_eq!(hos.job_templates, [1]);
+        assert_eq!(hos.job_templates, [1, 4]);
         assert!(authenticate(&v(&["security", "maint_tunnels"]), &jobs).is_none());
     }
 }

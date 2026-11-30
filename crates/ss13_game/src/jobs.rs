@@ -101,6 +101,8 @@ pub struct Jobs {
     /// Jobs whose `special_check_latejoin` fails now (the AI without a networked core,
     /// `crate::silicon::ai`).
     pub(crate) blocked: HashSet<usize>,
+    /// tg `SSjob.prioritized_jobs`, set by the HR app (`crate::modpc::programs::job_management`).
+    pub prioritized: Vec<usize>,
 }
 
 impl Jobs {
@@ -115,6 +117,7 @@ impl Jobs {
             rng: Rng::new(seed ^ 0x6a6f_6273),
             assigned_captain: false,
             blocked: HashSet::new(),
+            prioritized: Vec::new(),
         }
     }
 
@@ -129,6 +132,7 @@ impl Jobs {
             rng: Rng::new(self.rng.next_u64()),
             assigned_captain: self.assigned_captain,
             blocked: self.blocked.clone(),
+            prioritized: self.prioritized.clone(),
         }
     }
 
@@ -140,6 +144,23 @@ impl Jobs {
     /// One more body holds a slot of `job` (tg `current_positions++`).
     pub(crate) fn add_position(&mut self, job: usize) {
         self.positions[job] += 1;
+        self.prune_prioritized();
+    }
+
+    /// `latejoin_menu/ui_data`: a prioritized job that is full stops being prioritized (tg
+    /// prunes when the menu is drawn; here when a slot fills or closes).
+    pub fn prune_prioritized(&mut self) {
+        let full = |j: usize| {
+            let total = self.data.jobs.get(j).map_or(0, |d| d.total_positions);
+            total >= 0 && self.positions(j) >= total as u32
+        };
+        let keep: Vec<usize> = self
+            .prioritized
+            .iter()
+            .copied()
+            .filter(|&j| !full(j))
+            .collect();
+        self.prioritized = keep;
     }
 
     /// One slot of `job` opens again (tg `current_positions = max(current_positions - 1, 0)`).
@@ -243,7 +264,7 @@ fn department_slots(jobs: &Jobs, department: &Department) -> DepartmentSlots {
             JobSlots {
                 used_slots: used,
                 open_slots: total,
-                prioritized: false,
+                prioritized: jobs.prioritized.contains(&j),
                 unavailable_reason: jobs.unavailable(j),
             }
         })
@@ -426,6 +447,7 @@ pub fn fallback_jobs() -> JobsData {
             paycheck_department: "CIV".into(),
             template_access: ["captain", "change_ids", "hop"].map(str::to_owned).to_vec(),
             sechud_icon_state: "hudassistant".into(),
+            slots_editable: true,
             ..default()
         }],
         names: default(),
