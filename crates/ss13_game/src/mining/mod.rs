@@ -195,7 +195,8 @@ pub fn item_interaction(
     held: bevy::prelude::Entity,
     target: bevy::prelude::Entity,
 ) -> bool {
-    orm::item_interaction(world, held, target)
+    orm::wrench_act(world, client, mob, held, target)
+        || orm::item_interaction(world, held, target)
         || ores::container_interaction(world, mob, held, target)
         || vents::item_interaction(world, client, mob, held, target)
         || boulders::item_interaction(world, client, mob, held, target)
@@ -246,6 +247,7 @@ pub fn examine_lines(
     devices::examine_lines(world, target, lines);
     vents::examine_lines(world, target, lines);
     boulders::examine_lines(world, target, lines);
+    orm::examine_lines(world, target, lines);
 }
 
 /// The mining `click_alt`s: rotating an open ORM's input and output. True when handled.

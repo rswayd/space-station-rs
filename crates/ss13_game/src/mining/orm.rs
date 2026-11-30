@@ -15,8 +15,9 @@
 //!   (`SMELTER` designs of the `initial` category), both behind the silo's ID check and the
 //!   machine's `req_access` (mineral storeroom).
 //! - A screwdriver opens its panel (it takes no ore then), a crowbar takes it apart
-//!   (`crate::machine_frame`); alt-click with the panel open turns the input and output a
-//!   quarter clockwise. tg's ORM has no part upgrades: `ore_multiplier` and `point_upgrade`
+//!   (`crate::machine_frame`), a wrench (2 s) unanchors it (loose, it takes no ore) or anchors
+//!   it; alt-click with the panel open turns the input and output a quarter clockwise (examine
+//!   says so). An explosion throws sparks. tg's ORM has no part upgrades: `ore_multiplier` and `point_upgrade`
 //!   are its type's.
 //! - Its sprite shows `-open` with the panel open and `-off` unpowered; powered, a blue input
 //!   and a red output arrow (with emissives) a tile off on their sides.
@@ -58,6 +59,8 @@ use crate::science::techweb::ResearchDb;
 const LOCAL_SHEETS: f64 = 50.0;
 /// `RND_CATEGORY_INITIAL`.
 const INITIAL: &str = "initial";
+/// `default_unfasten_wrench(time = 20)`, deciseconds.
+const UNFASTEN_DS: f32 = 20.0;
 /// `addtimer(CALLBACK(src, PROC_REF(send_console_message)), 5 SECONDS)`.
 const NOTIFY_DELAY_SECS: f64 = 5.0;
 /// The I/O arrows (`unres_<dir>`).
@@ -219,6 +222,59 @@ pub fn click_alt(world: &mut World, client: Entity, target: Entity) -> bool {
     true
 }
 
+/// `wrench_act` -> `default_unfasten_wrench` (2 s). True when `target` is an ORM.
+pub fn wrench_act(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    target: Entity,
+) -> bool {
+    if world.get::<OreRedemption>(target).is_none()
+        || crate::tools::tool_of(world, held).map(|t| t.0) != Some(crate::tools::ToolKind::Wrench)
+    {
+        return false;
+    }
+    let anchored = crate::obj_damage::anchored(world, target);
+    let actor = crate::tools::Actor {
+        client,
+        mob,
+        item: Some(held),
+    };
+    crate::tools::use_tool(
+        world,
+        actor,
+        target,
+        UNFASTEN_DS,
+        0,
+        crate::construction::Job::Unfasten { anchored },
+    );
+    true
+}
+
+/// `ore_redemption/ex_act`: sparks before the blast's damage.
+pub fn ex_act(world: &mut World, thing: Entity) {
+    if world.get::<OreRedemption>(thing).is_some()
+        && let Some(&pos) = world.get::<TilePos>(thing)
+    {
+        crate::emp::do_sparks(world, pos);
+    }
+}
+
+/// `ore_redemption/examine` with the panel open.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    if world.get::<OreRedemption>(target).is_some()
+        && world
+            .get::<crate::construction::PanelOpen>(target)
+            .is_some_and(|p| p.0)
+    {
+        lines.push((
+            Span::Notice,
+            "Alt-клик меняет направление входа и выхода.".into(),
+        ));
+    }
+}
+
 /// The store `orm` uses: its silo's or its own.
 pub fn store_of(world: &World, orm: Entity) -> Option<Entity> {
     match world.get::<OreRedemption>(orm)?.silo {
@@ -302,6 +358,8 @@ pub fn smelt(world: &mut World, orm: Entity, ore: Entity) -> bool {
 
 fn working(world: &World, orm: Entity) -> bool {
     world.get::<Unpowered>(orm).is_none()
+        // `needs_item_input && anchored`: a loose ORM takes no ore.
+        && crate::obj_damage::anchored(world, orm)
         && store_of(world, orm).is_some()
         && !world
             .get::<crate::construction::PanelOpen>(orm)

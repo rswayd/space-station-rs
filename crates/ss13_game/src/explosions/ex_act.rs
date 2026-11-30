@@ -129,6 +129,8 @@ pub fn ex_act_movable(world: &mut World, thing: Entity, severity: Severity) {
         crate::safes::ex_act(world, thing, matches!(severity, Severity::Devastate), false);
         return;
     }
+    // `ore_redemption/ex_act`: sparks first.
+    crate::mining::orm::ex_act(world, thing);
     if world.get::<Health>(thing).is_some() {
         ex_act_mob(world, thing, severity);
     } else if world.get::<DmItem>(thing).is_some() {
