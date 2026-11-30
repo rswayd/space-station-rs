@@ -2,7 +2,8 @@
 //! the oven into bread (tg `bakeable`), a slab grilled on the griddle into a steak
 //! (`grillable`), a toy deep-fried into something edible (`fried_item`), cola dispensed from the
 //! soda dispenser's `ChemDispenser` window into a drinking glass that takes cola's glass style,
-//! and a soda can opened by hand.
+//! and a soda can opened by hand; a can shaken and crushed on the forehead, and a shaker's
+//! custom drink label poured into a glass.
 
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
@@ -179,6 +180,10 @@ const TYPES: &str = r##"{
         "declared_vars": { "name": "drinking glass", "icon": { "resource": "d.dmi" },
         "icon_state": "glass_empty", "fill_icon_state": "drinking_glass",
         "fill_icon_thresholds": { "list": [0] } } },
+    "/obj/item/reagent_containers/cup/glass/shaker": {
+        "parent": "/obj/item/reagent_containers/cup/glass", "vars": { "name": "shaker" },
+        "declared_vars": { "name": "shaker", "desc": "A metal shaker to mix drinks in.",
+        "icon": { "resource": "b.dmi" }, "icon_state": "shaker", "volume": 100 } },
     "/obj/item/reagent_containers/cup/soda_cans": { "parent": "/obj/item/reagent_containers/cup",
         "declared_vars": { "abstract_type": { "path": "/obj/item/reagent_containers/cup/soda_cans" },
         "icon": { "resource": "s.dmi" }, "icon_state": "cola", "initial_reagent_flags": 0,
@@ -308,6 +313,8 @@ const STATES: [(&str, &str); 26] = [
     ("d.dmi", "glass_empty"),
     ("d.dmi", "spacecola"),
     ("s.dmi", "cola"),
+    ("b.dmi", "shaker"),
+    ("b.dmi", "shaker_n"),
     ("sf.dmi", "smartfridge-icon"),
     ("sf.dmi", "smartfridge"),
     ("sf.dmi", "smartfridge-food-1"),
@@ -330,6 +337,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/toy",
         "/obj/item/reagent_containers/cup/glass/drinkingglass",
         "/obj/item/reagent_containers/cup/soda_cans/cola",
+        "/obj/item/reagent_containers/cup/glass/shaker",
+        "/obj/item/trash/can",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -723,4 +732,138 @@ fn smart_fridge() {
     s.run_until("refused", |s| s.said("отказывается принимать"));
     assert_eq!(s.held(), Some(toy));
     assert_eq!(s.get::<Stored>(fridge).items().len(), 2);
+}
+
+impl Station {
+    fn active_slot(&self) -> InventorySlot {
+        if self.get::<Inventory>(self.players[0].mob).active == 0 {
+            InventorySlot::LeftHand
+        } else {
+            InventorySlot::RightHand
+        }
+    }
+
+    /// Answers the text prompt waiting for the player, then closes it.
+    fn answer_text(&mut self, text: &str) {
+        let mob = self.players[0].mob;
+        let find = |s: &mut Self| {
+            let world = s.server.world_mut();
+            let mut q = world.query::<(Entity, &ss13_tgui::prompt::Prompt)>();
+            q.iter(world).find(|(_, p)| p.actor == mob).map(|(e, _)| e)
+        };
+        self.run_until("a prompt", |s| find(s).is_some());
+        let prompt = find(self).unwrap();
+        let client = self.players[0].link;
+        self.server
+            .world_mut()
+            .write_message(ss13_tgui::prompt::PromptAnswered {
+                prompt,
+                client,
+                actor: mob,
+                answer: Some(ss13_tgui::prompt::PromptAnswer::Text(text.into())),
+            });
+        self.tick();
+        if let Ok(e) = self.server.world_mut().get_entity_mut(prompt) {
+            e.despawn();
+        }
+    }
+}
+
+#[test]
+fn soda_shake_crush_and_shaker_labels() {
+    use ss13_game::bar::{CustomDrinks, WasRenamed};
+    use ss13_game::chem::Fizziness;
+    use ss13_game::combat::CombatMode;
+    use ss13_game::health::ZoneSelected;
+    use ss13_game::zone::TargetZone;
+    let mut s = Station::start("soda_shake_crush_and_shaker_labels");
+    let mob = s.players[0].mob;
+
+    // A closed can shaken in hand (right click on its slot) fizzes up by 5.
+    let can = s
+        .item(SPAWN, "/obj/item/reagent_containers/cup/soda_cans/cola")
+        .unwrap();
+    s.take(can);
+    let slot = s.active_slot();
+    s.send(0, ss13_shared::protocol::ClientIntent::RightClickSlot(slot));
+    s.run_until("shaken", |s| {
+        s.server.world().get::<Fizziness>(can) == Some(&Fizziness(5.0))
+    });
+    s.run_until("the shake is seen", |s| s.said("Вы взбалтываете"));
+
+    // Emptied, in combat mode aimed at the head: crushed on the own forehead.
+    s.server
+        .world_mut()
+        .get_mut::<Reagents>(can)
+        .unwrap()
+        .0
+        .clear();
+    s.server
+        .world_mut()
+        .entity_mut(mob)
+        .insert((ZoneSelected(TargetZone::Head), CombatMode(true)));
+    s.click(mob);
+    s.run_until("crushed", |s| s.server.world().get_entity(can).is_err());
+    assert!(s.item(SPAWN, "/obj/item/trash/can").is_some());
+    s.run_until("the crush is seen", |s| s.said("о свой лоб"));
+    s.server
+        .world_mut()
+        .entity_mut(mob)
+        .insert(CombatMode(false));
+
+    // A shaker with custom drinks on labels the glass it pours into.
+    let shaker = {
+        let world = s.server.world_mut();
+        let shaker = ss13_game::construction::spawn_obj(
+            world,
+            "/obj/item/reagent_containers/cup/glass/shaker",
+            SPAWN,
+        )
+        .unwrap();
+        let chem = world.resource::<Chem>().0.clone();
+        let cola = chem.id("/datum/reagent/consumable/space_cola").unwrap();
+        world
+            .get_mut::<Reagents>(shaker)
+            .unwrap()
+            .0
+            .add_reagent(&chem, cola, 20.0, 300.0, None, None, true, false);
+        shaker
+    };
+    s.take(shaker);
+    let slot = s.active_slot();
+    s.send(0, ss13_shared::protocol::ClientIntent::AltClickSlot(slot));
+    s.answer_text("Bad<name>");
+    s.run_until("a bad name turns it off", |s| {
+        s.server
+            .world()
+            .get::<CustomDrinks>(shaker)
+            .is_some_and(|c| !c.enabled)
+    });
+    s.send(0, ss13_shared::protocol::ClientIntent::AltClickSlot(slot));
+    s.answer_text("Gargle Blaster");
+    s.answer_text("Like a brick of gold.");
+    s.run_until("custom drinks on", |s| {
+        s.server
+            .world()
+            .get::<CustomDrinks>(shaker)
+            .is_some_and(|c| c.enabled && c.name == "Gargle Blaster")
+    });
+    let glass = s
+        .item(
+            SPAWN,
+            "/obj/item/reagent_containers/cup/glass/drinkingglass",
+        )
+        .unwrap();
+    s.click(glass);
+    s.run_until("poured", |s| {
+        s.amount(glass, "/datum/reagent/consumable/space_cola") == 10.0
+    });
+    assert!(s.server.world().get::<WasRenamed>(glass).is_some());
+    // The label holds over cola's glass style.
+    s.run_for(1.0);
+    let name = s.get::<DmName>(glass).clone();
+    assert_eq!(
+        (name.name.as_str(), name.desc.as_str()),
+        ("Gargle Blaster", "Like a brick of gold.")
+    );
 }

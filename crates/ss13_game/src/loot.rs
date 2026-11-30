@@ -258,6 +258,7 @@ fn click_alt(world: &mut World, client: Entity, mob: Entity, target: Entity) -> 
         || crate::vehicles::click_alt(world, client, mob, target)
         || crate::ventcrawl::click_alt(world, client, mob, target)
         || crate::radiation::geiger_alt_click(world, client, target)
+        || crate::bar::shaker_click_alt(world, client, mob, target)
         || crate::shuttle_console_server::click_alt(world, client, mob, target)
         || crate::service::server::click_alt(world, client, mob, target)
         || crate::clothing::click_alt(world, client, mob, target)

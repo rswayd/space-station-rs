@@ -266,6 +266,7 @@ impl Plugin for GameServerPlugin {
             crate::transit_tubes::TransitTubePlugin,
             crate::wall_support::WallSupportPlugin,
             crate::base_construction::BaseConstructionPlugin,
+            crate::bar::BarPlugin,
         ))
         .add_plugins((
             (

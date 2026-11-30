@@ -666,6 +666,9 @@ pub fn item_interaction(
         }
         return true;
     }
+    if !modifiers.right && crate::bar::crush_on_forehead(world, mob, held, target) {
+        return true;
+    }
     // `/obj/item/reagent_containers/interact_with_atom_secondary`: combat mode splashes.
     let combat = world.get::<CombatMode>(mob).is_some_and(|c| c.0);
     if modifiers.right && combat {
@@ -734,6 +737,7 @@ fn try_refill(world: &mut World, actor: Actor, target: Entity) {
             format!("Вы переливаете {} ед. раствора в {dst}.", dm_num(moved)),
         );
     }
+    crate::bar::cup_transferred(world, held, target);
 }
 
 /// tg `try_drain`: from `target` into the held container.
@@ -2256,11 +2260,23 @@ fn open_soda(world: &mut World, client: Entity, can: Entity) {
     if let Some(mut r) = world.get_mut::<Reagents>(can) {
         r.0.flags |= flags::OPENCONTAINER;
     }
+    if let Some(pos) = crate::explosions::turf_of(world, can) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, crate::bar::CAN_OPEN, 50.0, true),
+        );
+    }
 }
 
 /// tg `burst_soda`: open and empty.
 // shortcut: the contents are not exposed to the target (`expose_*` procs are not ported).
 fn burst_soda(world: &mut World, can: Entity) {
+    if let Some(pos) = crate::explosions::turf_of(world, can) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, crate::bar::CAN_POP, 80.0, true),
+        );
+    }
     if let Some(mut r) = world.get_mut::<Reagents>(can) {
         r.0.flags |= flags::OPENCONTAINER;
         r.0.clear();
@@ -2360,6 +2376,7 @@ fn apply_glass_style(
     if world.get::<UnstyledName>(e).is_none() {
         world.entity_mut(e).insert(UnstyledName(own.clone()));
     }
+    let renamed = world.get::<crate::bar::WasRenamed>(e).is_some();
     let mut name = own.clone();
     if let Some(style) = style {
         if !style.name.is_empty() {
@@ -2379,7 +2396,7 @@ fn apply_glass_style(
             "A shot glass - the universal symbol for bad decisions.".into()
         };
     }
-    if world.get::<DmName>(e) != Some(&name) {
+    if !renamed && world.get::<DmName>(e) != Some(&name) {
         world.entity_mut(e).insert(name);
     }
     let sprite = style
