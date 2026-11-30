@@ -68,7 +68,8 @@ pub fn change_prefs(prefs: &mut QuirkPrefs, name: &str, give: bool) -> bool {
         return false;
     }
     prefs.0 = new;
-    // A colour option's `create_default_value` is `random_color()`, rolled once.
+    // A random `create_default_value`, rolled once: `random_color()` of a colour option,
+    // `pick(get_choices())` of a choiced one.
     if give && let Some(quirk) = Quirk::by_name(name) {
         for option in OPTIONS
             .iter()
@@ -76,8 +77,13 @@ pub fn change_prefs(prefs: &mut QuirkPrefs, name: &str, give: bool) -> bool {
         {
             if prefs.1.iter().all(|(k, _)| k != option.key) {
                 let mut rng = CombatRng::default();
-                let color = format!("#{:06x}", rng.range(0, 0xff_ffff));
-                prefs.1.push((option.key.to_owned(), color));
+                let value = if option.choices.is_empty() {
+                    format!("#{:06x}", rng.range(0, 0xff_ffff))
+                } else {
+                    option.choices[rng.range(0, option.choices.len() as u32 - 1) as usize]
+                        .to_owned()
+                };
+                prefs.1.push((option.key.to_owned(), value));
             }
         }
     }
@@ -353,12 +359,16 @@ pub fn add_quirk(
         Quirk::Csl => csl(world, mob, true),
         Quirk::Foreigner => foreigner(world, mob, true),
         Quirk::Bald => {
-            let covered = head_covered(world, mob);
+            let (covered, wig) = head_cover(world, mob);
             let old_hair = world
                 .get_mut::<crate::human::HumanLook>(mob)
                 .map(|mut look| look.hair_style.take());
             if let Some(old_hair) = old_hair {
-                world.entity_mut(mob).insert(BaldHead { old_hair, covered });
+                world.entity_mut(mob).insert(BaldHead {
+                    old_hair,
+                    covered,
+                    wig,
+                });
                 crate::inventory::refresh_look(world, mob);
             }
         }
@@ -373,6 +383,28 @@ pub fn add_quirk(
                 Span::Info,
                 "Обратите внимание: наличие черты pyromania не даёт вам никаких дополнительных \
                  прав на устраивание поджогов.",
+            ),
+        ),
+        Quirk::Phobia => phobia(world, mob),
+        Quirk::FluorideStare => fluoride_stare(world, mob),
+        // `heterochromatic/add`: the chosen colour; nothing without a client.
+        Quirk::Heterochromatic => {
+            if let Some([r, g, b, _]) = chosen_color(world, mob, "heterochromatic") {
+                set_right_eye(world, mob, Some([r, g, b]));
+            }
+        }
+        Quirk::Monophobia => gain_absolute(world, mob, Kind::Monophobia),
+        Quirk::Narcolepsy => gain_absolute(world, mob, Kind::Narcolepsy { permanent: true }),
+        // `post_add`: the gamer starts off quelled.
+        Quirk::Gamer => gamer_timer(world, mob),
+        // `evil/post_add`: the policy line.
+        Quirk::Evil => tell_mob(
+            world,
+            mob,
+            (
+                Span::Info,
+                "Обратите внимание, что несмотря на то, что вы можете быть fundamentally evil, \
+                 это НЕ даёт вам никаких дополнительных прав нападать на людей или сеять хаос.",
             ),
         ),
         // `chip_connector/post_add`: the description, in bold.
@@ -458,6 +490,60 @@ pub fn add_quirk(
                 give_item(world, mob, CANE, &[Location::Hands, Location::Backpack]);
             }
             Quirk::TinMan => tin_man(world, mob),
+            Quirk::Photographer => photographer(world, mob),
+            Quirk::FluorideStare => {
+                for path in [SALINE_BOTTLE, DROPPER] {
+                    give_item(
+                        world,
+                        mob,
+                        path,
+                        &[
+                            Location::LeftPocket,
+                            Location::RightPocket,
+                            Location::Backpack,
+                            Location::Hands,
+                        ],
+                    );
+                }
+            }
+            // `bald/add_unique`: a natural wig, on the head if it is bare.
+            // shortcut: the wig keeps no hairstyle and a job hat is not moved onto it
+            // (`hat_stabilizer`): wigs are not modelled (clothing group).
+            Quirk::Bald => {
+                give_item(
+                    world,
+                    mob,
+                    NATURAL_WIG,
+                    &[Location::Head, Location::Backpack, Location::Hands],
+                );
+            }
+            Quirk::Narcolepsy => {
+                if let Some(bottle) = spawn_item(world, STIMULANT_BOTTLE) {
+                    let at = place_item(
+                        world,
+                        mob,
+                        bottle,
+                        &[
+                            Location::Backpack,
+                            Location::LeftPocket,
+                            Location::RightPocket,
+                            Location::Hands,
+                        ],
+                    );
+                    let name = crate::security::name_of(world, bottle);
+                    tell_mob(
+                        world,
+                        mob,
+                        (
+                            Span::BoldNotice,
+                            &format!(
+                                "У вас есть {name} {at}. Дано вам, чтобы помочь не заснуть в эту \
+                                 смену..."
+                            ),
+                        ),
+                    );
+                }
+            }
             Quirk::ChipConnector => chip_connector(world, mob),
             Quirk::Chipped => chipped(world, mob),
             Quirk::Junkie | Quirk::Smoker | Quirk::Alcoholic => addict_items(world, mob, quirk),
@@ -574,6 +660,16 @@ pub fn remove_quirk(world: &mut World, mob: Entity, quirk: Quirk) -> bool {
         Quirk::Mute | Quirk::Pacifist | Quirk::SoftSpoken => traumas::refresh(world, mob),
         Quirk::Csl => csl(world, mob, false),
         Quirk::Foreigner => foreigner(world, mob, false),
+        Quirk::Phobia => cure_type(world, mob, Kind::Phobia(0)),
+        Quirk::FluorideStare => {
+            world.entity_mut(mob).remove::<ManualBlinking>();
+        }
+        Quirk::Heterochromatic => set_right_eye(world, mob, None),
+        Quirk::Monophobia => cure_type(world, mob, Kind::Monophobia),
+        Quirk::Narcolepsy => cure_type(world, mob, Kind::Narcolepsy { permanent: true }),
+        Quirk::Gamer => {
+            world.entity_mut(mob).remove::<GamerWithdrawal>();
+        }
         Quirk::SocialAnxiety => {
             world.entity_mut(mob).remove::<ss13_chat::speech::Anxiety>();
         }
@@ -664,6 +760,31 @@ pub fn remove_quirk(world: &mut World, mob: Entity, quirk: Quirk) -> bool {
         tell_mob(world, mob, lose);
     }
     true
+}
+
+/// `photographer/add_unique`: the personal photo album with the holder's name and a camera.
+// shortcut: the album keeps no photos between rounds (`persistence_load`, persistence is done
+// last).
+pub(super) fn photographer(world: &mut World, mob: Entity) {
+    if let Some(album) = spawn_item(world, PHOTO_ALBUM) {
+        let name = format!("Фотоальбом {}", crate::security::name_of(world, mob));
+        if let Some(mut dm) = world.get_mut::<ss13_mapload::DmName>(album) {
+            dm.name = name;
+        }
+        place_item(world, mob, album, &[Location::Backpack, Location::Hands]);
+    }
+    give_item(
+        world,
+        mob,
+        CAMERA,
+        &[
+            Location::Neck,
+            Location::LeftPocket,
+            Location::RightPocket,
+            Location::Backpack,
+            Location::Hands,
+        ],
+    );
 }
 
 /// `chip_connector/add_unique`: a connector implant goes in (`special`).

@@ -20,6 +20,8 @@ pub fn booze_multiplier(world: &World, mob: Entity) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Location {
     Eyes,
+    Neck,
+    Head,
     LeftPocket,
     RightPocket,
     Backpack,
@@ -68,6 +70,8 @@ pub fn place_item(
         };
         let (slot, where_) = match location {
             Location::Eyes => (InventorySlot::Eyes, "на глазах"),
+            Location::Neck => (InventorySlot::Neck, "на шее"),
+            Location::Head => (InventorySlot::Head, "на голове"),
             Location::LeftPocket => (InventorySlot::LeftPocket, "в левом кармане"),
             Location::RightPocket => (InventorySlot::RightPocket, "в правом кармане"),
             Location::Hands => {
@@ -101,6 +105,8 @@ pub fn place_item(
         }
         match slot {
             InventorySlot::Eyes => inventory.eyes = Some(item),
+            InventorySlot::Neck => inventory.neck = Some(item),
+            InventorySlot::Head => inventory.head = Some(item),
             InventorySlot::LeftPocket => inventory.pockets[0] = Some(item),
             _ => inventory.pockets[1] = Some(item),
         }
@@ -258,7 +264,7 @@ pub fn anxiety_mod(mood: Option<&Mood>, nutrition: f32, nearby: usize) -> f32 {
 /// After a normal examine (`crate::examine`): `recent_examines`, then `handle_eye_contact`
 /// with Social Anxiety's `eye_contact` and `looks_at_floor`.
 // shortcut: the plain eye contact lines come at once (tg: 0.3 s later); no face covering
-// (`is_eyes_visible`), no Shifty Eyes imagined contact.
+// (`is_eyes_visible`).
 pub fn examined(world: &mut World, examiner: Entity, target: Entity) {
     let now = world.resource::<Time>().elapsed_secs_f64();
     if world.get::<PlayerMob>(examiner).is_none() {
@@ -305,14 +311,22 @@ pub(super) fn eye_contact(world: &mut World, examiner: Entity, target: Entity, n
         r.0.iter()
             .any(|(e, at)| *e == examiner && now - *at < RECENT_EXAMINE_SECS)
     });
-    if !looked_back {
-        return;
-    }
     let (Some(&a), Some(&b)) = (world.get::<TilePos>(examiner), world.get::<TilePos>(target))
     else {
         return;
     };
-    if a.chebyshev(b).is_none_or(|d| d > EYE_CONTACT_RANGE) {
+    let distance = a.chebyshev(b);
+    // Shifty Eyes: `prob(10 - get_dist)` that the examiner imagines the target looked back.
+    let imagined = !looked_back
+        && has(world, target, Quirk::ShiftyEyes)
+        && distance.is_some_and(|d| {
+            let chance = 10.0 - d as f32;
+            chance > 0.0 && world.get_resource_or_init::<CombatRng>().chance(chance)
+        });
+    if !looked_back && !imagined {
+        return;
+    }
+    if distance.is_none_or(|d| d > EYE_CONTACT_RANGE) {
         return;
     }
     if !anxious_eye_contact(world, examiner, target, true) {
@@ -323,7 +337,8 @@ pub(super) fn eye_contact(world: &mut World, examiner: Entity, target: Entity, n
             (Span::Notice, &format!("Вы смотрите в глаза {name}.")),
         );
     }
-    if !crate::vision::is_blind(world, target)
+    if !imagined
+        && !crate::vision::is_blind(world, target)
         && !anxious_eye_contact(world, target, examiner, false)
     {
         let name = crate::examine::name_of(world, examiner);
@@ -423,6 +438,10 @@ pub fn food_tastes(world: &World, mob: Entity, tastes: (u32, u32, u32)) -> (u32,
         return tastes;
     };
     let (mut liked, mut disliked, toxic) = tastes;
+    // Gamer's `liked_foodtypes = JUNKFOOD`.
+    if quirks.has(Quirk::Gamer) {
+        liked = crate::food::foodtype::JUNKFOOD;
+    }
     if quirks.has(Quirk::DeviantTastes) {
         std::mem::swap(&mut liked, &mut disliked);
     }
@@ -646,29 +665,34 @@ pub(super) fn update_cybernetics(world: &mut World, mob: Entity) {
     }
 }
 
-pub(super) fn head_covered(world: &World, mob: Entity) -> bool {
-    world
-        .get::<Inventory>(mob)
-        .is_some_and(|i| i.head.is_some())
+/// Whether something is on the head, and whether it is a wig.
+pub(super) fn head_cover(world: &World, mob: Entity) -> (bool, bool) {
+    let head = world.get::<Inventory>(mob).and_then(|i| i.head);
+    let wig = head
+        .and_then(|h| world.get::<DmItem>(h))
+        .is_some_and(|dm| ss13_mapload::fidelity::is_under(&dm.path, WIG));
+    (head.is_some(), wig)
 }
 
-/// Smooth-Headed's `equip_hat`/`unequip_hat`: taking the headwear off is a `bald` moodlet,
-/// putting one on clears it.
-// shortcut: no wigs (`confident_mane`).
+/// Smooth-Headed's `equip_hat`/`unequip_hat`: taking the headwear off is a `bald` moodlet, a
+/// wig put on is `confident_mane`, any other headwear clears it.
 pub(super) fn bald_head(world: &mut World, mob: Entity) {
-    let covered = head_covered(world, mob);
+    let (covered, wig) = head_cover(world, mob);
     {
         let Some(mut bald) = world.get_mut::<BaldHead>(mob) else {
             return;
         };
-        if bald.covered == covered {
+        if (bald.covered, bald.wig) == (covered, wig) {
             return;
         }
         bald.covered = covered;
+        bald.wig = wig;
     }
-    if covered {
-        mood::clear_event(world, mob, "bad_hair_day");
-    } else {
+    if !covered {
         mood::add_event(world, mob, "bad_hair_day", &BALD_EVENT);
+    } else if wig {
+        mood::add_event(world, mob, "bad_hair_day", &CONFIDENT_MANE_EVENT);
+    } else {
+        mood::clear_event(world, mob, "bad_hair_day");
     }
 }

@@ -1185,6 +1185,13 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/clothing/accessory/mime_fan_pin",
     "/obj/item/choice_beacon/music",
     "/obj/item/toy/crayon/spraycan",
+    // Narcolepsy's pills, Photographer's album and camera.
+    "/obj/item/storage/pill_bottle/prescription_stimulant",
+    "/obj/item/storage/photo_album/personal",
+    "/obj/item/camera",
+    // Smooth-Headed's wig, Fluoride Stare's saline (its dropper is listed with the chemistry).
+    "/obj/item/clothing/head/wig/natural",
+    "/obj/item/reagent_containers/cup/bottle/salglu_solution",
     "/obj/item/storage/fancy/cigarettes",
     "/obj/item/storage/fancy/cigarettes/cigpack_midori",
     "/obj/item/storage/fancy/cigarettes/cigpack_uplift",

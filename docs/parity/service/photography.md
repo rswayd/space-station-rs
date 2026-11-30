@@ -29,7 +29,7 @@
 Хранилище фото; именные альбомы глав сохраняют содержимое между раундами.
 
 - **Код:** [`/obj/item/storage/photo_album`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/photography/photos/album.dm#L4), [`/datum/storage/photo_album`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/photography/photos/album.dm#L60)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/storage.rs`: работает только как обычное хранилище по `storage_type`, без ограничения на фото и без персистентности
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/storage.rs`: работает только как обычное хранилище по `storage_type`, без ограничения на фото и без персистентности; перенесено из ../mobs/quirks.md: именной альбом Photographer (`persistence_id = personal_<key>`) пуст в каждом раунде — с персистентностью
 
 ### Рамки для фото
 Настенная рамка показывает вставленное фото; рамки-витрины и портреты сохраняют фото между раундами.

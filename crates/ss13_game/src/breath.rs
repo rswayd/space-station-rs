@@ -654,6 +654,8 @@ pub struct BodyLife {
     pub no_crit_damage: bool,
     /// `TRAIT_NO_BREATHLESS_DAMAGE`: too little of the breathed gas does not suffocate.
     pub no_breathless_damage: bool,
+    /// `TRAIT_ANOSMIA` (the Anosmia quirk): no gas alerts, miasma is not smelled.
+    pub anosmia: bool,
     /// The lungs' `safe_oxygen_min`, `safe_plasma_min`, `safe_plasma_max` (0: that reaction is
     /// not added, as tg's `add_gas_reaction` guards).
     pub safe_oxygen_min: f64,
@@ -676,6 +678,7 @@ impl Default for BodyLife {
             cold_blooded: false,
             no_crit_damage: false,
             no_breathless_damage: false,
+            anosmia: false,
             safe_oxygen_min: SAFE_OXYGEN_MIN,
             safe_plasma_min: 0.0,
             safe_plasma_max: SAFE_PLASMA_MAX,
@@ -716,6 +719,7 @@ impl BodyLife {
             cold_blooded: has(Trait::ColdBlooded),
             no_crit_damage: has(Trait::NoCritDamage),
             no_breathless_damage: crate::antag::changeling::server::void_adapted(world, mob),
+            anosmia: crate::quirks::anosmic(world, mob),
             safe_oxygen_min,
             safe_plasma_min,
             safe_plasma_max,
@@ -890,7 +894,7 @@ impl Respiration {
     /// `too_much_zauker`, `too_much_antinoblium`). The consumed gases leave the breath
     /// (`breathe_gas_volume` without an exhaled gas).
     // shortcut: helium does not make the voice small (the chat has no small span); miasma
-    // gives no floor diseases (not ported) or disgust (not ported); no `TRAIT_ANOSMIA`.
+    // gives no floor diseases (not ported) or disgust (not ported).
     fn exotic_gases(
         &mut self,
         breath: &mut GasMixture,
@@ -988,7 +992,7 @@ impl Respiration {
             }
         }
         if has(GasId::MIASMA) {
-            too_much_miasma(p(GasId::MIASMA), ctx);
+            too_much_miasma(p(GasId::MIASMA), self.body.anosmia, ctx);
             take_all(breath, GasId::MIASMA);
         }
         if has(GasId::NITRIUM) {
@@ -1557,10 +1561,13 @@ fn radioactive_breath(
 }
 
 /// Lungs `too_much_miasma`: the stench warnings, moodlets and vomiting by pressure.
-fn too_much_miasma(miasma_pp: f64, ctx: &mut LifeCtx) {
+fn too_much_miasma(miasma_pp: f64, anosmia: bool, ctx: &mut LifeCtx) {
     use crate::mood::events::{BAD_SMELL, NAUSEATING_STENCH};
     // `prob(0.5 * miasma_pp)`: a floor disease (not ported); the roll is kept for parity.
     ctx.chance(0.5 * miasma_pp);
+    if anosmia {
+        return;
+    }
     // DM `switch` ranges are inclusive, the first match wins.
     if (0.25..=5.0).contains(&miasma_pp) {
         ctx.events.push(LifeEvent::ClearMood("smell"));
@@ -1595,7 +1602,7 @@ fn too_much_miasma(miasma_pp: f64, ctx: &mut LifeCtx) {
 }
 
 /// Lungs `too_much_n2o`; `true`: the N2O is gone (`BREATH_LOST`). `euphoria`: `n2o_euphoria`.
-// shortcut: no sleep immunity or anosmia (neither trait is ported).
+// shortcut: no sleep immunity (the trait is not ported).
 fn too_much_n2o(n2o_pp: f64, old_n2o_pp: f64, euphoria: &mut bool, ctx: &mut LifeCtx) -> bool {
     if n2o_pp < N2O_PARA_MIN {
         if n2o_pp <= N2O_DETECT_MIN {
@@ -2094,6 +2101,18 @@ fn live(world: &mut World, mob: Entity, fired: u64, now: f64) {
         events,
         ..
     } = ctx;
+    // `TRAIT_ANOSMIA`: the gas alerts are never thrown (their clears still run).
+    if resp.body.anosmia {
+        for category in [
+            AlertCategory::NotEnoughOxygen,
+            AlertCategory::NotEnoughPlasma,
+            AlertCategory::TooMuchCo2,
+            AlertCategory::TooMuchPlasma,
+            AlertCategory::TooMuchN2o,
+        ] {
+            alerts.clear(category);
+        }
+    }
     world.resource_mut::<CombatRng>().0 = rng.0;
     let mut entity = world.entity_mut(mob);
     if health != old_health {

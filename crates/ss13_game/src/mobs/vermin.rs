@@ -602,7 +602,17 @@ fn bloodroach_splatter(world: &mut World, from: TilePos) {
                     victim,
                     &[("Non-human DNA".to_owned(), blood)],
                 );
-                crate::mood::add_event(world, victim, "splattered_with_blood", &SPLATTERED);
+                // `TRAIT_EVIL`: "Fascinating!".
+                let event = if crate::quirks::is_evil(world, victim) {
+                    crate::mood::MoodEvent {
+                        description: "Я покрыт кровью. Очаровательно!",
+                        mood_change: 0.0,
+                        ..SPLATTERED
+                    }
+                } else {
+                    SPLATTERED
+                };
+                crate::mood::add_event(world, victim, "splattered_with_blood", &event);
                 crate::sound::playsound(
                     world,
                     crate::sound::PlaySound::new(pos, "sound/effects/splat.ogg", 50.0, true),

@@ -29,7 +29,7 @@
 Медицинские сценарии: в карго приходят тела погибших «потерянных» членов экипажа с повреждениями; оживлённые получают роль, медики — награду.
 
 - **Код:** [`/datum/lost_crew_manager`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/lost_crew/lost_crew_manager.dm#L5), [`code/modules/lost_crew`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/lost_crew)
-- **Статус в ss13-rs:** ❌ нет
+- **Статус в ss13-rs:** ❌ нет; перенесено из ../mobs/quirks.md: основа `ghostrole_on_revive` есть для Thanatorenasia (`crates/ss13_game/src/quirks/traits.rs`: `GhostroleOnRevive`, опрос призраков при оживлении, повторная смерть без желающих); нет подёргивания тела для призраков, записи в меню спавнеров, статуса медHUD, блокировки метаболизма формальдегида, ожидания в вынутом мозге (банка органов), глаз «душа в пути» и ролей в заголовке опроса
 
 ### Обучение новичков
 Интерактивные подсказки для новых игроков (сменить руку, выбросить предмет).

@@ -573,6 +573,10 @@ pub fn do_not_resuscitate(world: &mut World, ghost: Entity) -> bool {
             "You can no longer be brought back into your body.",
         );
     }
+    // `COMSIG_LIVING_DNR`.
+    if world.get_entity(body).is_ok() {
+        crate::quirks::on_dnr(world, body);
+    }
     true
 }
 

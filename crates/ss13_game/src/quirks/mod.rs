@@ -24,12 +24,16 @@
 //! Medicine Allergy (`crate::chem` metabolism), Food Allergy (`crate::food`), Social Anxiety
 //! (`ss13_chat::speech::Anxiety`, eye contact on examine), Clown Enjoyer, Mime Fan, Musician,
 //! Tagger (`crate::crayons`, `crate::syndie_spraycan`), Pyromania (`crate::breath`), Chip
-//! Connector and Chipped (`crate::skillchips`).
+//! Connector and Chipped (`crate::skillchips`), Shifty Eyes (imagined eye contact), Phobia,
+//! Monophobia and Narcolepsy (absolute brain traumas), Fundamentally Evil ([`is_evil`]), Gamer
+//! ([`won_game`], [`lost_game`], [`played_game`]), Photographer, Anosmia (`crate::breath`) and
+//! Thanatorenasia ([`GhostroleOnRevive`]), Heterochromatic and Fluoride Stare
+//! ([`ManualBlinking`]).
 // shortcut: the other tg quirks wait for their mechanics (phobias, hallucinations, wheelchairs...); no medical record lines, no
 // Bilingual or Paraplegic options, no hardcore quirks, no mail goodies, no quirk transfer between
 // bodies; the point settings are tg's config defaults, not read from `config/game_options.txt`.
 // Removing Paraplegic or Hemiplegic keeps its trauma. Light Step leaves bloody soles and glass shards
-// alone (not ported); Smooth-Headed gives no wig; Deviant Tastes swaps the tastes of every
+// alone (not ported); Deviant Tastes swaps the tastes of every
 // tongue, not the one it found; Ageusia still tastes handmade food's complexity.
 
 use bevy::prelude::*;
@@ -55,6 +59,7 @@ mod effects;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
+mod traits;
 
 use afflictions::*;
 pub use afflictions::{
@@ -73,6 +78,10 @@ pub use lifecycle::{
     QuirkColorPrompt, add_quirk, ask_color, assign, change_prefs, filter_invalid, has,
     option_infos, random_quirk_set, randomise_quirks, remove_quirk, set_option,
 };
+use traits::*;
+pub use traits::{
+    ManualBlinking, anosmic, dropped_into_eyes, is_evil, lost_game, on_dnr, played_game, won_game,
+};
 
 /// `default_quirk_points` (config default).
 pub const DEFAULT_QUIRK_POINTS: i32 = 2;
@@ -90,6 +99,56 @@ const GLASSES: &str = "/obj/item/clothing/glasses/regular";
 const MANNITOL_BOTTLE: &str = "/obj/item/storage/pill_bottle/mannitol/braintumor";
 const DEAF_PIN: &str = "/obj/item/clothing/accessory/deaf_pin";
 const CANE: &str = "/obj/item/cane";
+const STIMULANT_BOTTLE: &str = "/obj/item/storage/pill_bottle/prescription_stimulant";
+const PHOTO_ALBUM: &str = "/obj/item/storage/photo_album/personal";
+const CAMERA: &str = "/obj/item/camera";
+const WIG: &str = "/obj/item/clothing/head/wig";
+const NATURAL_WIG: &str = "/obj/item/clothing/head/wig/natural";
+/// Gamer's `GAMING_WITHDRAWAL_TIME`, seconds.
+const GAMING_WITHDRAWAL_SECS: f64 = 15.0 * 60.0;
+/// The Gamer's moodlets: `/datum/mood_event/gamer_won`, `gamer_lost`, `gamer_withdrawal` and
+/// `gaming` (of `played_game`, anyone's).
+const GAMER_WON_EVENT: MoodEvent = MoodEvent {
+    id: "gamer_won",
+    description: "Я люблю выигрывать в видеоиграх!",
+    mood_change: 6.0,
+    timeout: 300.0,
+    hidden: false,
+};
+const GAMER_LOST_EVENT: MoodEvent = MoodEvent {
+    id: "gamer_lost",
+    description: "Если я так плох в видеоиграх, могу ли я называть себя геймером?",
+    mood_change: -6.0,
+    timeout: 600.0,
+    hidden: false,
+};
+const GAMER_WITHDRAWAL_EVENT: MoodEvent = MoodEvent {
+    id: "gamer_withdrawal",
+    description: "Вот бы сейчас поиграть во что-нибудь...",
+    mood_change: -5.0,
+    timeout: 0.0,
+    hidden: false,
+};
+const GAMING_EVENT: MoodEvent = MoodEvent {
+    id: "gaming",
+    description: "Я наслаждаюсь хорошей игровой сессией!",
+    mood_change: 2.0,
+    timeout: 30.0,
+    hidden: false,
+};
+/// Thanatorenasia's poll (`poll_time`) and `POLL_IGNORE_RECOVERED_CREW`.
+const DNR_POLL_SECS: f64 = 15.0;
+const POLL_IGNORE_RECOVERED_CREW: &str = "recovered_crew";
+/// Fluoride Stare's manual blinking: `warning_delay`, `grace_period`, `damage_rate` (eye
+/// damage per `SSdcs` second) and `min_saline`; its saline bottle and dropper.
+const BLINK_WARNING_SECS: f64 = 180.0;
+const BLINK_GRACE_SECS: f64 = 30.0;
+const BLINK_DAMAGE_PER_SECOND: f32 = 0.5;
+const MIN_SALINE: f32 = 1.0;
+const SALINE_BOTTLE: &str = "/obj/item/reagent_containers/cup/bottle/salglu_solution";
+const DROPPER: &str = "/obj/item/reagent_containers/dropper";
+/// `gamer_moment`'s words.
+const GAMER_CURSES: [&str; 6] = ["ДЕРЬМО", "СУКА", "БЛЯТЬ", "ГАНДОН", "ХУЕСОС", "УБЛЮДОК"];
 /// `MEAT`, `PINEAPPLE` (`crate::food` foodtype bits).
 const MEAT: u32 = 1 << 0;
 const PINEAPPLE: u32 = 1 << 12;
@@ -122,6 +181,14 @@ const BODY_PURIST_EVENT: MoodEvent = MoodEvent {
     id: "body_purist",
     description: "Я чувствую кибернетику в своем теле, и Я ЭТО НЕНАВИЖУ!",
     mood_change: 0.0,
+    timeout: 0.0,
+    hidden: false,
+};
+/// `/datum/mood_event/confident_mane`.
+const CONFIDENT_MANE_EVENT: MoodEvent = MoodEvent {
+    id: "confident_mane",
+    description: "Я более уверен с полной волос головой.",
+    mood_change: 2.0,
     timeout: 0.0,
     hidden: false,
 };
@@ -349,6 +416,12 @@ pub fn item_paths() -> Vec<String> {
         MIME_PIN,
         MUSIC_BEACON,
         SPRAYCAN,
+        STIMULANT_BOTTLE,
+        PHOTO_ALBUM,
+        CAMERA,
+        NATURAL_WIG,
+        SALINE_BOTTLE,
+        DROPPER,
     ]
     .iter()
     .map(|p| (*p).to_owned())
@@ -431,6 +504,25 @@ pub enum Quirk {
     Musician,
     Tagger,
     Pyromania,
+    /// `TRAIT_SHIFTY_EYES`: an examiner may imagine eye contact ([`examined`]).
+    ShiftyEyes,
+    /// An absolute phobia trauma of the `phobia` option.
+    Phobia,
+    Monophobia,
+    /// An absolute permanent narcolepsy trauma and stimulant pills.
+    Narcolepsy,
+    /// `TRAIT_EVIL` ([`is_evil`]).
+    Evil,
+    Gamer,
+    Photographer,
+    /// `TRAIT_ANOSMIA` (`crate::breath`).
+    Anosmia,
+    /// Thanatorenasia (`death_dnr_poll`): a DNR body goes to a ghost when revived.
+    DnrPoll,
+    /// The right eye in the `heterochromatic` colour (`HumanLook::eye_color_right`).
+    Heterochromatic,
+    /// `TRAIT_NO_EYELIDS` and manual blinking ([`ManualBlinking`]).
+    FluorideStare,
 }
 
 /// The static part of a quirk (tg vars).
@@ -480,11 +572,12 @@ pub struct QuirkChips {
     pub chip: Option<Entity>,
 }
 
-/// Smooth-Headed's `old_hair`, and whether the head was covered at the last check.
+/// Smooth-Headed's `old_hair`, and whether the head was covered (by a wig) at the last check.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
 pub struct BaldHead {
     pub old_hair: Option<String>,
     pub covered: bool,
+    pub wig: bool,
 }
 
 /// Body Purist's `cybernetics_level` at the last check.
@@ -512,6 +605,18 @@ pub struct AddictQuirks(pub Vec<AddictState>);
 pub struct Allergies {
     pub medicines: Vec<String>,
     pub foods: u32,
+}
+
+/// Gamer's `gaming_withdrawal_timer`: the game time the withdrawal starts.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct GamerWithdrawal(pub f64);
+
+/// `/datum/component/ghostrole_on_revive` of Thanatorenasia on a DNR body: `revive_title`, and
+/// whether the body was dead at the last check (a revival is the change to alive).
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct GhostroleOnRevive {
+    pub title: String,
+    pub dead: bool,
 }
 
 /// Pyromania's `last_fire_size`.
@@ -598,6 +703,10 @@ impl Plugin for QuirksServerPlugin {
                 .in_set(ss13_tgui::server::UiSystems::Handle)
                 .after(ss13_tgui::prompt::PromptSystems::Answer),
         );
+        app.add_systems(
+            Update,
+            revive_polls.run_if(any_with_component::<GhostroleOnRevive>),
+        );
         // `crate::addictions` has no plugin of its own: the addict quirks are its only source.
         app.add_systems(
             Update,
@@ -651,6 +760,24 @@ fn process(world: &mut World, mob: Entity, quirk: Quirk, secs: f32) {
         // The pins' `accessory_equipped`/`accessory_dropped`, followed every fire.
         Quirk::ClownEnjoyer | Quirk::MimeFan => {
             fan_pin(world, mob, quirk);
+            return;
+        }
+        // `check_eye_removal` (`COMSIG_CARBON_LOSE_ORGAN`): eyes gone, the heterochromia too.
+        Quirk::Heterochromatic => {
+            if world.get::<organs::OrganHost>(mob).is_some()
+                && organs::organ(world, mob, Slot::Eyes).is_none()
+            {
+                set_right_eye(world, mob, None);
+            }
+            return;
+        }
+        Quirk::FluorideStare => {
+            manual_blinking(world, mob, secs);
+            return;
+        }
+        // Gamer's withdrawal timer.
+        Quirk::Gamer => {
+            gamer_withdrawal(world, mob);
             return;
         }
         // `calculate_mood_mod` at the time of speech in tg; refreshed every fire here.
