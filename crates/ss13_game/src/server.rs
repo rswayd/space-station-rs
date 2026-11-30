@@ -447,6 +447,7 @@ impl Plugin for GameServerPlugin {
             crate::food_storage::FoodStoragePlugin,
             crate::food_cart::FoodCartPlugin,
             crate::ghost_edible::GhostEdiblePlugin,
+            crate::food_items::FoodItemsPlugin,
             crate::hookah::HookahPlugin,
             crate::custom_food::CustomFoodPlugin,
         ))

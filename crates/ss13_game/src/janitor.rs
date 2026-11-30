@@ -461,6 +461,8 @@ pub fn wash(world: &mut World, target: Entity, clean_types: u32) -> bool {
         | crate::radiation::clean_act(world, target, clean_types)
         // `/mob/living/carbon/human/wash`: an uncovered mouth loses its lipstick.
         | crate::service::barber::clean_lips(world, target)
+        // `face_decal/clean_up`: the cream on the face.
+        | crate::food_items::clean_face_decal(world, target, clean_types)
         | crate::stickers::clean_act(world, target)
         | crate::service::labels_clean_act(world, target)
         // `window/wash`: its own opacity back.

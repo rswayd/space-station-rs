@@ -41,6 +41,7 @@
 //! | 997 | `guns::box_attack_self` (a round out of a held ammo box or magazine) |
 //! | 1000 | `guns::attack_self` (also the crank guns, `gun_crank`, and bows, `bows`) |
 //! | 1013 | `silicon::drones::open_item_uplink` (an open item uplink, the syndrone's, opens) |
+//! | 1087 | `food_items::baguette_attack_self` (a mime holds a baguette like a sword) |
 //! | 1092 | `cocaine::split` (a cocaine dose divides, a cocaine brick breaks) |
 //! | 1093 | `food::open_can` (a canned food's tab) |
 //! | 1097 | `sprays::attack_self` (stream or spray mode; lets `chem::attack_self` run) |
@@ -590,6 +591,7 @@
 //! | 3200 | `botany::item_interaction` |
 //! | 3260 | `mobs::farm::feed_egg_layer` |
 //! | 3291 | `food_storage::try_insert` (right click: an item hidden in bread, cake, cheese, cutlets) |
+//! | 3297 | `food_items::held_on_target` (crayons, clown stamps and water on eggs, pancakes stacked or raw ones topped, rods into butter) |
 //! | 3300 | `food::item_interaction` |
 //! | 3309 | `custom_food::customizable_attack` (food onto a custom food base: bread, bun, dough, bowl, ...) |
 //! | 3397 | `plumbing_net::item_interaction` (ducts, duct stacks, wrenches on machines) |

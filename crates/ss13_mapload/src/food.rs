@@ -683,11 +683,18 @@ pub const FOOD_REACTION_RESULTS: [&str; 15] = [
     "/obj/item/food/uncooked_rice",
 ];
 
-/// What eggs and cream pies leave and make (`ss13_game::food`).
-pub const FOOD_MESS_TYPES: [&str; 4] = [
+/// What eggs, spore sacks, cream pies, ink sacks and butter leave and make (`ss13_game::food`,
+/// `ss13_game::food_items`).
+pub const FOOD_MESS_TYPES: [&str; 10] = [
     "/obj/item/food/rawegg",
+    "/obj/item/food/rawegg/spore",
     "/obj/effect/decal/cleanable/food/egg_smudge",
     "/obj/effect/decal/cleanable/food/pie_smudge",
+    "/obj/effect/decal/cleanable/food/squid_ink",
+    "/obj/item/food/butter/on_a_stick",
+    "/obj/item/food/pancakes/blueberry",
+    "/obj/item/food/pancakes/chocolatechip",
+    "/obj/item/food/meat/steak/goliath",
     "/mob/living/basic/chick",
 ];
 

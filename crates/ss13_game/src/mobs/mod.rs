@@ -403,7 +403,9 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
     let collared = world.get::<collar::Collared>(entity).is_some();
     let own = hivebots::overlays(world, entity, dead)
         .or_else(|| snakes::overlays(world, &basic.def.path));
-    if !basic.mouth && !collared && own.is_none() {
+    // The cream of a splat (`crate::food_items`).
+    let face = crate::food_items::basic_face_overlay(world, entity);
+    if !basic.mouth && !collared && own.is_none() && face.is_none() {
         return;
     }
     let mouth = world
@@ -425,6 +427,7 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
                 only_dirs: 0,
                 rotation: 0,
             })
+            .chain(face)
             .collect();
     }
 }

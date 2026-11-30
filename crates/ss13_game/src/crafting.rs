@@ -1137,6 +1137,7 @@ mod server {
         {
             world.entity_mut(result).insert(crate::food::Handmade);
         }
+        crate::food_items::on_craft_completion(world, result);
         for part in used {
             if world.get_entity(part).is_err() {
                 continue;

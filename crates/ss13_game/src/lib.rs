@@ -372,6 +372,8 @@ pub mod food;
 #[cfg(feature = "server")]
 pub mod food_cart;
 #[cfg(feature = "server")]
+pub mod food_items;
+#[cfg(feature = "server")]
 pub mod food_storage;
 #[cfg(feature = "server")]
 pub mod footsteps;

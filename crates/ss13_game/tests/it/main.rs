@@ -59,6 +59,7 @@ mod fire;
 mod firelocks;
 mod fishing;
 mod food;
+mod food_items;
 mod forensics;
 mod furniture;
 mod genetics;

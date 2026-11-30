@@ -497,7 +497,14 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 562] = [
+    pub const GAME_CODE: [&str; 568] = [
+        // `ss13_game::food_items`: the baguette sword, the energy cakes, the ghost burger.
+        "sound/items/weapons/rapierhit.ogg",
+        "sound/items/weapons/parry.ogg",
+        "sound/items/weapons/blade1.ogg",
+        "sound/misc/chain_rattling.ogg",
+        "sound/effects/hallucinations/i_see_you1.ogg",
+        "sound/effects/hallucinations/i_see_you2.ogg",
         "sound/music/antag/bloodcult/bloodcult_gain.ogg",
         "sound/items/pen_click.ogg",
         "sound/music/antag/ling_alert.ogg",
