@@ -4,10 +4,13 @@
 //! ends. [`TransformAnims`] moves, turns and scales the whole entity (overlays are children):
 //! its pose is put on the `Transform` after everything else placed the sprite this frame
 //! (tile, glide, appearance turn, camera follow), and taken off again at the start of the next,
-//! so no other system ever sees it and the camera does not shake with its target. Its alpha
+//! so no other system ever sees it and the camera does not shake with its target. A `Transform`
+//! cannot shear, so a pose with a skew is put on the `GlobalTransform` of the entity and its
+//! children after transform propagation ([`shear`]). Its alpha
 //! multiplies the sprite's and its overlays' colors the same way, and the alpha a finished
 //! animation ends on is held (BYOND `animate` leaves it) until [`TransformAnims::stop`].
 
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use ss13_shared::animation::{
     AnimationStep, EaseCurve, EaseMode, Easing, MAX_ANIMATION_STEPS, TransformAnimation,
@@ -43,6 +46,8 @@ pub struct TransformAnims {
     held_alpha: f32,
     /// Sprites (the entity's, its overlays') and their alpha before the pose's was put on.
     rest_alpha: Vec<(Entity, f32)>,
+    /// The posed world affine while the pose shears.
+    sheared: Option<Affine3A>,
 }
 
 impl Default for TransformAnims {
@@ -52,6 +57,7 @@ impl Default for TransformAnims {
             rest: None,
             held_alpha: 1.0,
             rest_alpha: Vec::new(),
+            sheared: None,
         }
     }
 }
@@ -121,6 +127,8 @@ pub struct Pose {
     /// Clockwise degrees.
     pub turn: f32,
     pub scale: Vec2,
+    /// Shear before the scale: `x += skew.x * y`, `y += skew.y * x`.
+    pub skew: Vec2,
     /// Multiplies the sprite's alpha; 1 = as drawn.
     pub alpha: f32,
 }
@@ -130,6 +138,7 @@ impl Pose {
         offset: Vec2::ZERO,
         turn: 0.0,
         scale: Vec2::ONE,
+        skew: Vec2::ZERO,
         alpha: 1.0,
     };
 
@@ -139,6 +148,7 @@ impl Pose {
             offset: Vec2::from(step.offset),
             turn: step.turn,
             scale: Vec2::from(step.scale),
+            skew: Vec2::from(step.skew),
             alpha: step.alpha.map_or(alpha, |a| f32::from(a) / 255.0),
         }
     }
@@ -148,16 +158,18 @@ impl Pose {
             offset: self.offset.lerp(to.offset, t),
             turn: self.turn + (to.turn - self.turn) * t,
             scale: self.scale.lerp(to.scale, t),
+            skew: self.skew.lerp(to.skew, t),
             alpha: self.alpha + (to.alpha - self.alpha) * t,
         }
     }
 
-    /// Parallel animations: offsets and turns add, scales and alphas multiply.
+    /// Parallel animations: offsets, turns and skews add, scales and alphas multiply.
     fn then(self, other: Self) -> Self {
         Self {
             offset: self.offset + other.offset,
             turn: self.turn + other.turn,
             scale: self.scale * other.scale,
+            skew: self.skew + other.skew,
             alpha: self.alpha * other.alpha,
         }
     }
@@ -258,6 +270,17 @@ fn bounce_out(t: f32) -> f32 {
 // a non-uniform scale differs from BYOND's screen-space matrix. Compose full 2D matrices if
 // squash animations of lying mobs ever show it.
 pub fn posed(rest: &Transform, pose: Pose) -> Transform {
+    let (transform, _) = posed_parts(rest, pose);
+    transform
+}
+
+/// [`posed`] as a full affine, with the pose's skew (applied first, in the sprite's frame, so
+/// a BYOND `matrix(a, b, 0, d, e, 0)` = shear, then scale, then turn).
+pub fn posed_affine(rest: &Transform, pose: Pose) -> Affine3A {
+    posed_parts(rest, pose).1
+}
+
+fn posed_parts(rest: &Transform, pose: Pose) -> (Transform, Affine3A) {
     let center = Vec3::splat(TILE_SIZE as f32 / 2.0).with_z(0.0);
     let turn = Quat::from_rotation_z(-pose.turn.to_radians());
     let rotation = turn * rest.rotation;
@@ -266,11 +289,22 @@ pub fn posed(rest: &Transform, pose: Pose) -> Transform {
     let pivot = (rest.rotation.inverse() * center) / rest.scale;
     let target = rest.translation.with_z(0.0) + center + pose.offset.extend(0.0);
     let translation = (target - rotation * (scale * pivot)).with_z(rest.translation.z);
-    Transform {
+    let transform = Transform {
         translation,
         rotation,
         scale,
-    }
+    };
+    let shear = Mat3::from_cols(
+        Vec3::new(1.0, pose.skew.y, 0.0),
+        Vec3::new(pose.skew.x, 1.0, 0.0),
+        Vec3::Z,
+    );
+    let linear = Mat3::from_quat(rotation) * Mat3::from_diagonal(scale) * shear;
+    let affine = Affine3A::from_mat3_translation(
+        linear,
+        (target - linear * pivot).with_z(rest.translation.z),
+    );
+    (transform, affine)
 }
 
 /// `First`: takes last frame's poses off, so this frame's systems see the rest transform.
@@ -311,7 +345,9 @@ pub fn pose(
             continue;
         }
         anim.rest = Some(*transform);
-        *transform = posed(&transform, pose);
+        let (posed, affine) = posed_parts(&transform, pose);
+        *transform = posed;
+        anim.sheared = (pose.skew != Vec2::ZERO).then_some(affine);
         if pose.alpha != 1.0 {
             let children = overlays.map_or(&[][..], |o| &o.0);
             for &e in std::iter::once(&entity).chain(children) {
@@ -320,6 +356,25 @@ pub fn pose(
                     anim.rest_alpha.push((e, alpha));
                     sprite.color.set_alpha(alpha * pose.alpha.clamp(0.0, 1.0));
                 }
+            }
+        }
+    }
+}
+
+/// `PostUpdate`, after transform propagation: a pose that shears replaces the entity's
+/// `GlobalTransform` (its `Transform` holds the pose without the shear) and its children's.
+pub fn shear(
+    mut posed: Query<(&TransformAnims, &mut GlobalTransform, Option<&Children>)>,
+    mut children: Query<(&Transform, &mut GlobalTransform), Without<TransformAnims>>,
+) {
+    for (anims, mut global, kids) in &mut posed {
+        let Some(affine) = anims.sheared else {
+            continue;
+        };
+        *global = GlobalTransform::from(Mat4::from(affine));
+        for &kid in kids.map_or(&[][..], |k| &k[..]) {
+            if let Ok((local, mut kid_global)) = children.get_mut(kid) {
+                *kid_global = GlobalTransform::from(Mat4::from(affine * local.compute_affine()));
             }
         }
     }
@@ -472,6 +527,7 @@ mod tests {
             offset: Vec2::new(3.0, -2.0),
             turn: 90.0,
             scale: Vec2::splat(2.0),
+            skew: Vec2::ZERO,
             alpha: 1.0,
         };
         let t = posed(&rest, pose);
@@ -498,10 +554,68 @@ mod tests {
                 offset: Vec2::new(1.0, 0.0),
                 turn: 15.0,
                 scale: Vec2::splat(1.5),
+                skew: Vec2::ZERO,
                 alpha: 1.0,
             },
         );
         let drawn = t.transform_point(local_center);
         assert!((drawn - Vec3::new(17.0, 16.0, 1.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_closet_door_swings_on_its_hinge() {
+        // tg `get_door_transform(angle)`: Translate(-hinge, 0), then
+        // matrix(cos, 0, 0, -sin * squish, 1, 0), then Translate(hinge, 0), around the icon's
+        // centre. As a pose: scale x by cos, skew y by -sin * squish, offset by what the hinge
+        // translations leave.
+        let (hinge, squish, angle) = (-12.0f32, 0.12f32, 50f32.to_radians());
+        let (sin, cos) = angle.sin_cos();
+        let d = -sin * squish;
+        let pose = Pose {
+            offset: Vec2::new(hinge * (1.0 - cos), -d * hinge),
+            turn: 0.0,
+            scale: Vec2::new(cos, 1.0),
+            skew: Vec2::new(0.0, d),
+            alpha: 1.0,
+        };
+        let rest = Transform::from_xyz(64.0, 32.0, 5.0);
+        let affine = posed_affine(&rest, pose);
+        let center = Vec3::new(16.0, 16.0, 0.0);
+        let byond = |p: Vec2| Vec2::new(cos * p.x, d * p.x + p.y);
+        for p in [
+            Vec2::new(hinge, 0.0),
+            Vec2::new(10.0, 7.0),
+            Vec2::new(-3.0, -9.0),
+        ] {
+            // A point `p` from the icon's centre lands where BYOND's matrix puts it.
+            let local = center + p.extend(0.0);
+            let drawn = affine.transform_point3(local) - rest.translation - center;
+            let expected = byond(p - Vec2::new(hinge, 0.0)) + Vec2::new(hinge, 0.0);
+            assert!(
+                (drawn.xy() - expected).length() < 1e-4,
+                "{p} {drawn} {expected}"
+            );
+            assert_eq!(drawn.z, 0.0);
+        }
+        // Halfway through, the shear is halfway too.
+        let half = Pose::REST.lerp(pose, 0.5);
+        assert!((half.skew.y - d / 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_unsheared_affine_is_the_transform() {
+        let rest = Transform::from_xyz(64.0, 32.0, 5.0)
+            .with_rotation(Quat::from_rotation_z(0.3))
+            .with_scale(Vec3::new(1.5, 0.5, 1.0));
+        let pose = Pose {
+            offset: Vec2::new(1.0, 2.0),
+            turn: 30.0,
+            scale: Vec2::new(0.5, 2.0),
+            skew: Vec2::ZERO,
+            alpha: 1.0,
+        };
+        let a = posed_affine(&rest, pose);
+        let b = posed(&rest, pose).compute_affine();
+        assert!(a.abs_diff_eq(b, 1e-4), "{a:?} {b:?}");
     }
 }

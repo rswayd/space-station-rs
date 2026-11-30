@@ -2,7 +2,10 @@
 //! so `(plane, layer, tiebreak, overlay index)` is packed into an integer z that `f32`
 //! holds exactly (< 2^24):
 //!
-//! `z = rank(plane, layer) * 2^14 + (entity index % 512) * 32 + overlay slot`
+//! `z = rank(plane, layer) * 2^14 + (entity index % 512) * 32 + slot`
+//!
+//! Slots of one atom, bottom to top: outlines ([`OUTLINE_Z`]), underlays, the base sprite
+//! ([`BASE_SLOT`]), overlays, maptext ([`MAPTEXT_Z`]).
 //!
 //! `rank` is the position of `(plane, layer)` among all pairs seen so far, so arbitrary
 //! BYOND layers (`2.01`, `4.11`, ...) keep their order without quantization.
@@ -11,8 +14,17 @@ use bevy::prelude::*;
 
 const RANKS: u32 = 1 << 10;
 const TIEBREAKS: u32 = 1 << 9;
-/// Slot 0 is the base sprite, overlays take `1..OVERLAY_SLOTS`.
+/// Slots of one atom.
 pub const OVERLAY_SLOTS: u32 = 1 << 5;
+/// Underlays take `1..BASE_SLOT`, the outline filter slot 0.
+const UNDERLAY_SLOTS: u32 = 2;
+/// The base sprite's slot; [`DrawOrder::z`] is its z.
+pub const BASE_SLOT: u32 = UNDERLAY_SLOTS + 1;
+/// Local z of outline sprites relative to the base: under the whole atom, so the outlines of
+/// the base and its overlays together outline their union.
+pub const OUTLINE_Z: f32 = -(BASE_SLOT as f32);
+/// Local z of maptext: over every overlay.
+pub const MAPTEXT_Z: f32 = (OVERLAY_SLOTS - 1 - BASE_SLOT) as f32;
 /// Exclusive upper bound of every z produced here; the camera's depth range covers it.
 pub const Z_RANGE: f32 = (RANKS * TIEBREAKS * OVERLAY_SLOTS) as f32;
 
@@ -70,13 +82,20 @@ impl DrawOrder {
     /// two sprites collide only with the same rank and the same index modulo 512.
     pub fn z(&self, plane: i16, layer: f32, tiebreak: u32) -> f32 {
         let rank = self.rank(plane, layer);
-        ((rank * TIEBREAKS + tiebreak % TIEBREAKS) * OVERLAY_SLOTS) as f32
+        ((rank * TIEBREAKS + tiebreak % TIEBREAKS) * OVERLAY_SLOTS + BASE_SLOT) as f32
     }
 }
 
 /// Local z of overlay `i` relative to its base sprite: just above the base, in list order.
 pub fn overlay_z(i: usize) -> f32 {
-    (i as u32 + 1).min(OVERLAY_SLOTS - 1) as f32
+    (i as u32 + 1).min(OVERLAY_SLOTS - 2 - BASE_SLOT) as f32
+}
+
+/// Local z of underlay `i` of `n`: under the base, in list order.
+// shortcut: more than 2 underlays share the lowest slot (their order then flickers); widen
+// `UNDERLAY_SLOTS` if an atom ever stacks more.
+pub fn underlay_z(i: usize, n: usize) -> f32 {
+    -((n - i).min(UNDERLAY_SLOTS as usize) as f32)
 }
 
 #[cfg(test)]
@@ -120,6 +139,31 @@ mod tests {
     }
 
     #[test]
+    fn underlays_go_under_the_base_and_outlines_under_everything() {
+        let mut o = DrawOrder::default();
+        o.insert(0, 2.0);
+        o.insert(0, 3.0);
+        let base = o.z(0, 3.0, 7);
+        let local = [
+            OUTLINE_Z,
+            underlay_z(0, 2),
+            underlay_z(1, 2),
+            0.0,
+            overlay_z(0),
+            overlay_z(1000),
+            MAPTEXT_Z,
+        ];
+        assert!(local.windows(2).all(|w| w[0] < w[1]), "{local:?}");
+        // The whole atom stays between its neighbours in the order.
+        assert!(o.z(0, 3.0, 6) + MAPTEXT_Z < base + OUTLINE_Z);
+        assert!(base + MAPTEXT_Z < o.z(0, 3.0, 8) + OUTLINE_Z);
+        assert!(o.z(0, 2.0, TIEBREAKS - 1) + MAPTEXT_Z < o.z(0, 3.0, 0) + OUTLINE_Z);
+        // A third underlay shares the lowest slot, never the outline's.
+        assert_eq!(underlay_z(0, 3), underlay_z(1, 3));
+        assert!(OUTLINE_Z < underlay_z(0, 3));
+    }
+
+    #[test]
     fn plane_z_splits_planes() {
         let mut o = DrawOrder::default();
         for (p, l) in [(-6, 2.0), (-4, 4.1), (10, 1.0), (25, 3.0)] {
@@ -142,7 +186,7 @@ mod tests {
         assert!(o.z(-4, 4.1, TIEBREAKS - 1) + overlay_z(1000) < o.plane_z(10));
         // A sprite of plane 10 is drawn above the effect of its own plane.
         o.insert(10, 1.0);
-        assert!(o.plane_z(10) < o.z(10, 1.0, 0));
+        assert!(o.plane_z(10) < o.z(10, 1.0, 0) + OUTLINE_Z);
         assert!(o.z(10, 1.0, TIEBREAKS - 1) < o.plane_z(31));
     }
 
@@ -152,7 +196,7 @@ mod tests {
         for i in 0..2000 {
             o.insert(0, i as f32);
         }
-        let max = o.z(0, 1999.0, u32::MAX) + overlay_z(usize::MAX >> 40);
+        let max = o.z(0, 1999.0, u32::MAX) + MAPTEXT_Z;
         assert!(max < Z_RANGE);
         assert_eq!(max as u32 as f32, max);
         assert_eq!(max + 1.0 - 1.0, max);

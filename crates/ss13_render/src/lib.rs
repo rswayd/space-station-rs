@@ -8,6 +8,7 @@ pub mod animate;
 pub mod atlas;
 pub mod camera;
 pub mod filter;
+pub mod fx;
 pub mod lighting;
 pub mod order;
 pub mod parallax;
@@ -63,7 +64,7 @@ pub struct RenderSystems;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(filter::ScreenFilterPlugin)
+        app.add_plugins((filter::ScreenFilterPlugin, fx::SpriteFxPlugin))
             .insert_resource(AssetRoot(self.asset_root.clone()))
             .init_resource::<IconAtlas>()
             .init_resource::<DrawOrder>()
@@ -89,9 +90,15 @@ impl Plugin for RenderPlugin {
                     camera::apply_map_viewport,
                     camera::follow_target,
                     animate::pose,
+                    fx::follow_sources,
+                    fx::sync_fx,
                 )
                     .chain()
                     .in_set(RenderSystems),
+            )
+            .add_systems(
+                PostUpdate,
+                animate::shear.after(bevy::transform::TransformSystems::Propagate),
             );
     }
 }
