@@ -337,3 +337,49 @@ fn door_remote_works_the_doors_its_access_fits() {
     use_on(world, user, remote, eng);
     assert!(world.get::<Door>(eng).unwrap().emergency);
 }
+
+#[test]
+fn a_delayed_unrestricted_side_opens_after_the_latch() {
+    use ss13_game::doors::{LatchHold, try_activate};
+    use ss13_game::health::Stat;
+    use ss13_game::tools::DoAfter;
+    let mut app = testing::server_app(fixture("unres"), |_| {});
+    let world = app.world_mut();
+    let door = door_at(world, N);
+    let west = TilePos::new(7, 3, 1);
+    let user = world.spawn((west, Stat::Conscious)).id();
+    {
+        let mut d = world.get_mut::<Door>(door).unwrap();
+        d.unres_sides = 8;
+        d.unres_delayed = true;
+    }
+
+    // Stepping away cuts the latch short: no pressure hold, the deny animation.
+    try_activate(world, door, user, false);
+    assert!(world.get::<DoAfter>(user).is_some(), "holding the latch");
+    assert!(world.get::<LatchHold>(user).is_some());
+    *app.world_mut().get_mut::<TilePos>(user).unwrap() = TilePos::new(7, 2, 1);
+    run(&mut app, 0.2);
+    let world = app.world_mut();
+    assert!(world.get::<DoAfter>(user).is_none());
+    assert!(world.get::<LatchHold>(user).is_none());
+    assert!(world.get::<Door>(door).unwrap().denied());
+    assert_eq!(state(world, door), DoorState::Closed);
+
+    *world.get_mut::<TilePos>(user).unwrap() = west;
+    run(&mut app, 1.0);
+    let world = app.world_mut();
+    try_activate(world, door, user, false);
+    run(&mut app, 1.5);
+    assert_eq!(
+        state(app.world(), door),
+        DoorState::Closed,
+        "not before 2 s"
+    );
+    run(&mut app, 2.5);
+    assert_eq!(
+        state(app.world(), door),
+        DoorState::Open,
+        "the latch let go"
+    );
+}

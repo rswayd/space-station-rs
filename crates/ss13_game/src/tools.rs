@@ -684,6 +684,9 @@ fn run_do_afters(world: &mut World) {
             if let Job::Clothing(crate::clothing::ClothingJob::Laces { shoes, job }) = action.job {
                 crate::clothing::laces::interrupted(world, mob, shoes, job);
             }
+            if let Job::Door(crate::doors::DoorJob::Unres) = action.job {
+                crate::doors::unres_interrupted(world, mob, action.target);
+            }
             continue;
         }
         if now >= action.ends_at {

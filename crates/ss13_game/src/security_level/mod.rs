@@ -557,10 +557,13 @@ fn set_maint_emergency(world: &mut World, on: bool) {
         .map(|(e, _)| e)
         .collect();
     for door in maint {
-        if let Some(mut d) = world.get_mut::<crate::doors::Door>(door)
-            && d.emergency != on
-        {
-            d.emergency = on;
+        let changed = world
+            .get_mut::<crate::doors::Door>(door)
+            .filter(|d| d.emergency != on)
+            .map(|mut d| d.emergency = on)
+            .is_some();
+        if changed {
+            crate::doors::with_look(world, door);
         }
     }
     world.resource_mut::<StationAccess>().emergency_access = on;

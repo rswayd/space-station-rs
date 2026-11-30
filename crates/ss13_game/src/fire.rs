@@ -1102,6 +1102,10 @@ fn space_wind(
             {
                 continue;
             }
+            // `COMSIG_ATOM_PRE_PRESSURE_PUSH`: holding a delayed unrestricted latch.
+            if crate::doors::latch_blocks_pressure(world, thing) {
+                continue;
+            }
             let Some(resistance) = pressure_resistance(world, thing) else {
                 continue;
             };

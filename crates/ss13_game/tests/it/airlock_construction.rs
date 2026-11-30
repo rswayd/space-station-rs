@@ -299,3 +299,51 @@ fn a_loose_assembly_welds_apart_into_its_iron() {
     .sum();
     assert_eq!(iron, 4);
 }
+
+#[test]
+fn a_crowbar_takes_a_stripped_airlock_back_into_its_assembly() {
+    use ss13_game::airlock_construction::NEEDS_ELECTRONICS;
+    use ss13_game::doors::{DoorJob, setup_built};
+    let complete = ss13_game::doors::complete;
+    let mut app = testing::server_app(fixture("strip"), |_| {});
+    let world = app.world_mut();
+    let user = world.spawn(BUILD_AT).id();
+    let door = spawn_obj(world, "/obj/machinery/door/airlock/engineering", BUILD_AT).unwrap();
+    assert!(setup_built(world, door));
+    {
+        let mut d = world.get_mut::<Door>(door).unwrap();
+        d.req_one_access = vec!["engineering".into()];
+        d.panel_open = true;
+    }
+    world.entity_mut(door).insert(ss13_game::power::Unpowered);
+    // Not welded: the electronics stay in.
+    complete(world, user, user, door, DoorJob::RemoveElectronics);
+    assert!(world.get_entity(door).is_ok());
+
+    world.get_mut::<Door>(door).unwrap().welded = true;
+    complete(world, user, user, door, DoorJob::RemoveElectronics);
+    assert!(world.get_entity(door).is_err(), "the airlock is gone");
+    let assembly = on_tile(world, BUILD_AT, |w, e| w.get::<DoorAssembly>(e).is_some());
+    let &[assembly] = assembly.as_slice() else {
+        panic!("one assembly: {assembly:?}");
+    };
+    assert_eq!(
+        world.get::<DmObj>(assembly).unwrap().path,
+        "/obj/structure/door_assembly/door_assembly_eng",
+        "its assemblytype"
+    );
+    assert_eq!(
+        world.get::<DoorAssembly>(assembly).unwrap().state,
+        NEEDS_ELECTRONICS
+    );
+    assert!(ss13_game::obj_damage::anchored(world, assembly));
+    let electronics = on_tile(world, BUILD_AT, |w, e| {
+        w.get::<AirlockElectronics>(e).is_some()
+    });
+    let &[electronics] = electronics.as_slice() else {
+        panic!("one electronics: {electronics:?}");
+    };
+    let data = world.get::<AirlockElectronics>(electronics).unwrap();
+    assert!(data.one_access);
+    assert_eq!(data.accesses, ["engineering"]);
+}
