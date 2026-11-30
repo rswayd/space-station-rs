@@ -2549,16 +2549,18 @@ fn metabolize_mobs(world: &mut World, mut last_fired: Local<u64>) {
         &MobReagents,
         Has<crate::drugs::DrugsActive>,
         Has<crate::medical::c2::C2Active>,
+        Has<crate::pyrotechnics::Cryostylane>,
         Has<crate::medical::liver::BeepskySmashed>,
     ), Without<crate::medical::stasis::InStasis>>();
     let mobs: Vec<Entity> = query
         .iter(world)
-        .filter(|(_, m, drugs, c2, smashed)| {
+        .filter(|(_, m, drugs, c2, cryo, smashed)| {
             !m.blood.reagents.is_empty()
                 || !m.stomach.reagents.is_empty()
                 || m.drunk > 0.0
                 || *drugs
                 || *c2
+                || *cryo
                 || *smashed
         })
         .map(|(e, ..)| e)

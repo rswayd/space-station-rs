@@ -16,7 +16,8 @@
 //! - [`temp_visual`]: `/obj/effect/temp_visual`, sprites gone after their duration (the blood
 //!   splatter of a brute shot); [`forcefields`]: `/obj/effect/forcefield`, timed walls;
 //!   [`gibs`]: `/obj/effect/gibspawner`, gibs streaking off a gibbed body; [`frozen`]:
-//!   `/datum/element/frozen`, objects frozen by condensing vapor.
+//!   `/datum/element/frozen`, objects frozen by condensing vapor; [`thermite`]:
+//!   `/datum/component/thermite`, thermite coating a turf until it burns through.
 //!
 //! Cost: each system runs only while its effects exist (`run_if(any_with_component)`), one
 //! pass over its live particles per tick.
@@ -37,6 +38,7 @@ pub mod smoke;
 pub mod splash;
 pub mod teleporters;
 pub mod temp_visual;
+pub mod thermite;
 pub mod trail;
 pub mod webs;
 
@@ -91,6 +93,7 @@ impl Plugin for EffectsPlugin {
         app.add_click_handler(ClickPhase::AttackSelf, 3406, |w, c| {
             mines::minespawner_attack_self(w, c.mob, c.target)
         });
+        thermite::build(app);
     }
 }
 

@@ -489,6 +489,7 @@ pub fn wash_turf(world: &mut World, pos: TilePos, clean_types: u32, all_contents
         .collect();
     // The turf's own stickers (`COMSIG_COMPONENT_CLEAN_ACT`).
     let mut cleaned = turf_at(world, pos).is_some_and(|t| crate::stickers::clean_act(world, t));
+    cleaned |= turf_at(world, pos).is_some_and(|t| crate::effects::thermite::clean_act(world, t));
     for e in on_tile {
         cleaned |= wash(world, e, clean_types);
     }

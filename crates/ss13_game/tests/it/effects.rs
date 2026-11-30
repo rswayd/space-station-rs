@@ -4,7 +4,7 @@
 //! and leaving foamed metal, a foam reaction in a container making foam, sleeping smoke putting
 //! a mob to sleep, the floor is lava burning a player on the floor but not one on a table (two
 //! clients), the radiation storm sparing maintenance, a wizard's forcefield standing 30 s and
-//! a frozen table thawing on a warm tile.
+//! a frozen table thawing on a warm tile, thermite burning through the wall.
 
 use std::path::{Path, PathBuf};
 
@@ -520,4 +520,34 @@ fn a_frozen_table_thaws_on_a_warm_tile() {
     app.world_mut().entity_mut(table).insert(at(13, 6));
     app.update();
     assert!(app.world().get::<Frozen>(table).is_none());
+}
+
+#[test]
+fn thermite_burns_through_a_wall() {
+    use ss13_game::effects::thermite::{Thermite, add, fire_act};
+    let mut app = server("thermite_burns_through_a_wall");
+    let pos = at(WALL_X, 6);
+    let path = |app: &App| {
+        let turf = ss13_game::construction::turf_at(app.world(), pos)?;
+        Some(
+            app.world()
+                .get::<ss13_mapload::DmTurfBuild>(turf)?
+                .path
+                .clone(),
+        )
+    };
+    // A second coat adds up.
+    add(app.world_mut(), pos, 10.0);
+    add(app.world_mut(), pos, 30.0);
+    let wall = ss13_game::construction::turf_at(app.world(), pos).expect("wall");
+    assert_eq!(app.world().get::<Thermite>(wall).unwrap().amount, 40.0);
+    assert!(
+        fire_act(app.world_mut(), wall, 2000.0),
+        "a 1922 K fire lights it"
+    );
+    // `min(40 * 0.35, 20)` = 14 s.
+    run(&mut app, 13.0);
+    assert_eq!(path(&app).as_deref(), Some("/turf/closed/wall"));
+    run(&mut app, 2.0);
+    assert_eq!(path(&app).as_deref(), Some("/turf/open/floor/plating"));
 }
