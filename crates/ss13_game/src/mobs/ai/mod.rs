@@ -277,6 +277,28 @@ pub const RUN_WHILE_UNWATCHED: u32 = 1 << 1;
 /// tg `ALWAYS_HIGH_PRIORITY`, `CAN_ACT_WHILE_DEAD`.
 pub const ALWAYS_HIGH_PRIORITY: u32 = 1 << 2;
 pub const CAN_ACT_WHILE_DEAD: u32 = 1 << 3;
+/// tg `PAUSE_DURING_DO_AFTER`, `CAN_ACT_WHILE_GRABBED`, `CAN_ACT_IN_STASIS`.
+pub const PAUSE_DURING_DO_AFTER: u32 = 1 << 4;
+pub const CAN_ACT_WHILE_GRABBED: u32 = 1 << 5;
+pub const CAN_ACT_IN_STASIS: u32 = 1 << 6;
+/// tg `DEFAULT_AI_FLAGS`, the base `/datum/ai_controller` `ai_traits`.
+pub const DEFAULT_AI_FLAGS: u32 = PAUSE_DURING_DO_AFTER | CAN_ACT_WHILE_GRABBED;
+
+/// The run-gating bits of a DM `ai_traits` value (`PAUSE_DURING_DO_AFTER` 4,
+/// `CAN_ACT_IN_STASIS` 8, `CAN_ACT_WHILE_GRABBED` 16) as [`AiController::traits`].
+pub fn gating_traits(dm: u32) -> u32 {
+    let mut traits = 0;
+    if dm & (1 << 2) != 0 {
+        traits |= PAUSE_DURING_DO_AFTER;
+    }
+    if dm & (1 << 3) != 0 {
+        traits |= CAN_ACT_IN_STASIS;
+    }
+    if dm & (1 << 4) != 0 {
+        traits |= CAN_ACT_WHILE_GRABBED;
+    }
+    traits
+}
 
 /// tg `/datum/ai_controller` on a mob.
 #[derive(Component, Default)]
@@ -308,7 +330,7 @@ impl AiController {
             movement: movement::AiMovement::default(),
             status: AiStatus::Off,
             last_tick: 0.0,
-            traits: built.traits,
+            traits: built.traits | gating_traits(def.ai_traits),
             retaliates: built.retaliates,
             cancel: false,
             active: 0,
@@ -473,9 +495,13 @@ fn plan(world: &mut World) {
                 tree.reset(ctx)
             });
         }
-        // tg pauses a controller while its pawn is in a `do_after` (a bot's task).
-        // Lavaland mobs' abilities hold them still the same way (`PAUSE_DURING_DO_AFTER`).
+        // tg pauses a controller while its pawn is in a `do_after` (a bot's task), keeping its
+        // plan (`AI_PREVENT_CANCEL_ACTIONS`). Lavaland mobs' abilities hold them still the same
+        // way (`PAUSE_DURING_DO_AFTER`).
+        let in_do_after = controller.traits & PAUSE_DURING_DO_AFTER != 0
+            && world.get::<crate::tools::DoAfter>(mob).is_some();
         if controller.status != AiStatus::Off
+            && !in_do_after
             && !crate::bots::busy(world, mob)
             && !crate::mobs::lavaland::busy(world, mob)
             && !crate::mobs::jungle::busy(world, mob)
@@ -536,6 +562,26 @@ fn with_ctx(
     world.resource_mut::<CombatRng>().0 = rng;
 }
 
+/// tg basic controller `get_able_to_run`: `INCAPACITATED_IGNORING(pawn, ignored)`, where
+/// `incapacitated` is the status effects' (stun, paralysis, knockout, stamcrit), restraints,
+/// an aggressive grab on the pawn and stasis; the last two are ignored per
+/// `CAN_ACT_WHILE_GRABBED` / `CAN_ACT_IN_STASIS`. The monkey controller also ignores
+/// restraints (tg `/datum/ai_controller/monkey/get_able_to_run`).
+fn incapacitated(e: EntityRef<'_>, traits: u32) -> bool {
+    let monkey = e
+        .get::<AiController>()
+        .is_some_and(|c| ss13_mapload::fidelity::is_under(&c.kind, monkey::MONKEY));
+    e.get::<crate::status_effects::StatusEffects>()
+        .is_some_and(|s| s.incapacitated())
+        || (!monkey
+            && e.get::<crate::status_effects::Incapacitation>()
+                .is_some_and(|i| i.restrained))
+        || (traits & CAN_ACT_WHILE_GRABBED == 0
+            && e.get::<crate::pull::Chokehold>()
+                .is_some_and(|c| c.0 >= crate::pull::GrabState::Aggressive))
+        || (traits & CAN_ACT_IN_STASIS == 0 && e.contains::<crate::medical::stasis::InStasis>())
+}
+
 /// tg `get_expected_ai_status` (see the module docs).
 fn expected_status(world: &World, mob: Entity, players: &[TilePos]) -> AiStatus {
     let e = world.entity(mob);
@@ -551,6 +597,7 @@ fn expected_status(world: &World, mob: Entity, players: &[TilePos]) -> AiStatus 
         || (dead && traits & CAN_ACT_WHILE_DEAD == 0)
         || e.contains::<crate::closets::InCloset>()
         || e.get::<crate::bots::Bot>().is_some_and(|b| !b.on())
+        || incapacitated(e, traits)
     {
         return AiStatus::Off;
     }

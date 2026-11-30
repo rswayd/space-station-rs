@@ -969,3 +969,38 @@ fn risen_vendors_wait_without_victims_and_wind_up_next_to_one() {
     // The 0.8 s telegraph runs: no tilt yet, the target is kept.
     assert!(w.get::<crate::vending::tilt::Tilted>(vendor).is_none());
 }
+
+#[test]
+fn incapacitated_pawns_stop_planning_per_their_ai_traits() {
+    use super::{AiController, AiStatus, expected_status};
+    use crate::pull::{Chokehold, GrabState};
+    let mut w = world();
+    let pawn = mob(&mut w, 5, 5, "carp");
+    // DM `DEFAULT_AI_FLAGS | STOP_MOVING_WHEN_PULLED` (21).
+    assert_eq!(
+        super::gating_traits(21),
+        super::PAUSE_DURING_DO_AFTER | super::CAN_ACT_WHILE_GRABBED
+    );
+    w.entity_mut(pawn).insert(AiController {
+        traits: super::DEFAULT_AI_FLAGS,
+        ..default()
+    });
+    let near = [TilePos::new(6, 5, 1)];
+    assert_eq!(expected_status(&w, pawn, &near), AiStatus::On);
+    w.entity_mut(pawn).insert(Chokehold(GrabState::Aggressive));
+    assert_eq!(
+        expected_status(&w, pawn, &near),
+        AiStatus::On,
+        "CAN_ACT_WHILE_GRABBED"
+    );
+    w.get_mut::<AiController>(pawn).unwrap().traits = 0;
+    assert_eq!(expected_status(&w, pawn, &near), AiStatus::Off);
+    w.entity_mut(pawn).remove::<Chokehold>();
+    assert_eq!(expected_status(&w, pawn, &near), AiStatus::On);
+    w.entity_mut(pawn)
+        .insert(crate::status_effects::StatusEffects {
+            stun: 2.0,
+            ..default()
+        });
+    assert_eq!(expected_status(&w, pawn, &near), AiStatus::Off, "stunned");
+}

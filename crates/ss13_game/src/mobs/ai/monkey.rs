@@ -150,6 +150,9 @@ pub fn controller(kind: &str) -> AiController {
         kind: kind.to_owned(),
         tree: super::bt::Tree::new(vec![super::trees::monkey()]),
         bb,
+        // tg monkey `get_able_to_run` ignores grabs and stasis (and restraints: see
+        // `super::incapacitated`); `PAUSE_DURING_DO_AFTER` is a basic controller's.
+        traits: super::CAN_ACT_WHILE_GRABBED | super::CAN_ACT_IN_STASIS,
         ..AiController::default()
     }
 }
