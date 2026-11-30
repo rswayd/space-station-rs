@@ -24,16 +24,14 @@
 //! - Posters (`effects/posters/poster.dm`): an empty hand rips one (a ripped poster stays in its
 //!   place); wirecutters take a whole one off as a rolled poster ([`RolledPoster`]) or clear a
 //!   ripped one away; a rolled poster clicked on a wall in line with its user (3.7 s) hangs on
-//!   that wall's face of the user's tile, one poster per face. A glass shard used on a rolled
-//!   poster hides in it ([`PosterTrap`]) and stays in it on the wall and when cut down; whoever
-//!   rips the poster gets it in the active hand (bare hands only), else it falls at their feet.
+//!   that wall's face of the user's tile, one poster per face.
 //! - Showcases (`showcase.dm`): a screwdriver loosens or tightens an unanchored one's screws, a
 //!   wrench fastens or unfastens a screwed one (2 s), a crowbar (2 s) pries one into 4 iron.
 // shortcut: no crayon recolouring of curtains, no mechanical (shuttle button) curtains; mirrors:
 // no reflections, no revenant prisons, no omen for whoever breaks one; sign items keep no
 // integrity and do not go up on tram walls, no pen redesign of blank signs, no fountain pen engraving of plaques (no text prompt for items here); statues: no
 // carving from material blocks, no custom material statues, no beauty or art elements, no
-// rotation, no emissive eyes. Posters: no random rolled posters from loot
+// rotation, no emissive eyes. Posters: no glass shard traps, no random rolled posters from loot
 // (only posters taken off a wall), no diagonal-wall check, no hanging animation (the poster
 // appears when the 3.7 s are over). Showcases: no examine line of the screws' state. Add each with
 // its mechanic.
@@ -208,11 +206,6 @@ pub struct RolledPoster {
     pub icon_state: IconStateId,
     pub name: DmName,
 }
-
-/// The glass shard hidden in a rolled or hung poster (`poster/item_interaction` with a shard;
-/// the shard is in its contents, [`crate::storage::StoredIn`]).
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PosterTrap(pub Entity);
 
 /// `sign_path` of a sign item taken off a wall: the structure it was.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -462,14 +455,6 @@ pub fn item_interaction(
     target: Entity,
     modifiers: ClickModifiers,
 ) -> bool {
-    if world.get::<RolledPoster>(target).is_some()
-        && world
-            .get::<ss13_mapload::DmItem>(held)
-            .is_some_and(|i| is_under(&i.path, SHARD))
-    {
-        trap_poster(world, client, mob, held, target);
-        return true;
-    }
     if world.get::<RolledPoster>(held).is_some() && closed_turf(world, target) {
         start_hanging(world, client, mob, held, target);
         return true;
@@ -855,11 +840,7 @@ fn tear_poster(world: &mut World, client: Entity, mob: Entity, poster: Entity) {
     );
     visible(world, mob, &text, &text, Span::Notice);
     sound(world, poster, POSTER_RIP_SOUND, 100.0);
-    let trap = take_trap(world, poster);
     remove(world, poster);
-    if let Some(shard) = trap {
-        spring_trap(world, client, mob, shard);
-    }
     if let Some(torn) = crate::construction::spawn_obj(world, POSTER_RIPPED, pos)
         && let Some(mut appearance) = world.get_mut::<Appearance>(torn)
     {
@@ -882,7 +863,6 @@ fn roll_up(world: &mut World, mob: Entity, poster: Entity, path: &str) {
     });
     // A wanted poster's photo (`crate::records::posters`) goes with it.
     let photo = world.get::<crate::service::Photo>(poster).cloned();
-    let trap = take_trap(world, poster);
     let rolled_state = if is_under(path, POSTER_OFFICIAL) {
         "rolled_legit"
     } else if is_under(path, POSTER_TRAITOR) {
@@ -892,15 +872,8 @@ fn roll_up(world: &mut World, mob: Entity, poster: Entity, path: &str) {
     };
     remove(world, poster);
     let Some(item) = crate::construction::spawn_obj(world, POSTER_ITEM, at) else {
-        if let Some(shard) = trap {
-            crate::storage::take_out(world, shard, at);
-        }
         return;
     };
-    if let Some(shard) = trap {
-        crate::storage::put_inside(world, shard, item);
-        world.entity_mut(item).insert(PosterTrap(shard));
-    }
     let item_name = format!("плакат - {}", crate::obj_damage::strip(&name.name));
     if let Some(mut n) = world.get_mut::<Name>(item) {
         *n = Name::new(item_name.clone());
@@ -935,67 +908,6 @@ fn wall_turf(world: &World, e: Entity) -> bool {
     world
         .get::<DmTurfBuild>(e)
         .is_some_and(|t| is_under(&t.path, WALL_TURF))
-}
-
-/// `poster/item_interaction` with a shard: the shard out of the hand into the rolled poster.
-fn trap_poster(world: &mut World, client: Entity, mob: Entity, shard: Entity, rolled: Entity) {
-    if world.get::<PosterTrap>(rolled).is_some() {
-        tell(world, client, Span::Warning, "уже заминирован!");
-        return;
-    }
-    if let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(mob)
-        && let Some(slot) = inventory.slot_of(shard)
-    {
-        *inventory.slot_mut(slot) = None;
-    }
-    crate::storage::put_inside(world, shard, rolled);
-    world.entity_mut(rolled).insert(PosterTrap(shard));
-    let text = format!(
-        "Вы прячете {} внутри свёрнутого плаката.",
-        name_of(world, shard)
-    );
-    tell(world, client, Span::Notice, text);
-}
-
-/// The poster's hidden shard, taken out of its contents so it outlives the poster.
-fn take_trap(world: &mut World, poster: Entity) -> Option<Entity> {
-    let shard = world.get::<PosterTrap>(poster)?.0;
-    world.entity_mut(poster).remove::<PosterTrap>();
-    let mut entity = world.get_entity_mut(shard).ok()?;
-    entity.remove::<crate::storage::StoredIn>();
-    Some(shard)
-}
-
-/// `poster/spring_trap`: the shard into the ripper's active hand (`force_embed`) when
-/// `can_embed_trap` (a human, not pierce immune, hands bare), else at their feet.
-fn spring_trap(world: &mut World, client: Entity, mob: Entity, shard: Entity) {
-    tell(
-        world,
-        client,
-        Span::Warning,
-        "За этим плакатом что-то острое! Какого чёрта?",
-    );
-    let can_embed = world.get::<crate::human::HumanLook>(mob).is_some()
-        && !crate::species::has_trait(world, mob, crate::species::Trait::PierceImmune)
-        && crate::forensics::server::bare_hands(world, mob);
-    let zone = crate::martial::active_arm(world, mob);
-    if can_embed
-        && let Some(zone) = zone
-        && let Some(data) = crate::embedding::embed_of(world, shard)
-    {
-        crate::embedding::embed_into(world, shard, mob, zone, data);
-        return;
-    }
-    let Some(&at) = world.get::<TilePos>(mob) else {
-        world.despawn(shard);
-        return;
-    };
-    let text = format!(
-        "{} выпадает из-за плаката.",
-        ss13_shared::capitalize(&name_of(world, shard))
-    );
-    visible(world, mob, &text, &text, Span::Notice);
-    crate::storage::take_out(world, shard, at);
 }
 
 /// `sign_path` of a sign item: the structure it came off the wall as, a folded flag's own flag
@@ -1168,10 +1080,6 @@ fn finish_hanging(world: &mut World, mob: Entity, action: &DoAfter) {
     }
     if let Some(photo) = world.get::<crate::service::Photo>(item).cloned() {
         world.entity_mut(poster).insert(photo);
-    }
-    if let Some(trap) = world.get::<PosterTrap>(item).copied() {
-        crate::storage::put_inside(world, trap.0, poster);
-        world.entity_mut(poster).insert(trap);
     }
     world.despawn(item);
     tell(world, action.client, Span::Notice, "Вы вешаете плакат!");
