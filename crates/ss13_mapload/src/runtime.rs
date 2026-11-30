@@ -1754,6 +1754,8 @@ pub const EVENT_RUNTIME_TYPES: &[&str] = &[
     "/mob/living/basic/bee/toxin",
     "/mob/living/basic/butterfly",
     "/mob/living/basic/carp",
+    "/mob/living/basic/carp/magic",
+    "/mob/living/basic/carp/magic/chaos",
     "/mob/living/basic/carp/mega",
     "/mob/living/basic/cockroach",
     "/mob/living/basic/cockroach/bloodroach",
@@ -1769,6 +1771,7 @@ pub const EVENT_RUNTIME_TYPES: &[&str] = &[
     "/mob/living/basic/mothroach",
     "/mob/living/basic/mouse/rat",
     "/mob/living/basic/mushroom",
+    "/mob/living/basic/parrot/poly/ghost",
     "/mob/living/basic/pet/gondola",
     "/mob/living/basic/snail",
     "/mob/living/basic/spider/giant",
@@ -1810,6 +1813,12 @@ pub const EVENT_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/stack/ore/iron",
     "/obj/item/stack/ore/plasma",
     "/obj/item/stack/ore/uranium",
+    "/obj/item/storage/box/wizard_kit",
+    "/obj/item/storage/box/wizard_kit/black",
+    "/obj/item/storage/box/wizard_kit/magusblue",
+    "/obj/item/storage/box/wizard_kit/magusred",
+    "/obj/item/storage/box/wizard_kit/red",
+    "/obj/item/storage/box/wizard_kit/yellow",
     "/obj/singularity/dark_matter",
     "/obj/structure/alien/resin/flower_bud",
 ];
@@ -2323,6 +2332,9 @@ pub fn runtime_types() -> BTreeSet<&'static str> {
     out.extend(crate::food::FOOD_MESS_TYPES);
     // Conjured things, the Grand Ritual, the runic scepter, the demon bottles (`ss13_game`).
     out.extend(antag::SPELL_RUNTIME_TYPES);
+    // Summon Magic's gifts (`ss13_game::antag::survivalist`).
+    out.extend(antag::SUMMONED_MAGIC);
+    out.extend(antag::SUMMONED_SPECIAL_MAGIC);
     // Spider eggs, cocoons, webs and the spiders' life stages (`ss13_game::antag::spiders`).
     out.extend(antag::SPIDER_RUNTIME_TYPES);
     // Ash walker eggs and the nest's anomaly core (`ss13_game::antag::ashwalker`).

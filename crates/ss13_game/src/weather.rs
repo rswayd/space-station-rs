@@ -20,6 +20,9 @@
 //!   ([`make_eligible`], tg levels with a weather trait) gets one by `probability`, and is
 //!   eligible again 5-10 minutes after that weather's longest duration. The mining level
 //!   (`ZTRAIT_ASHSTORM`, [`ss13_mapload::mining_z`]) gets the ash storm (90) and emberfall (10).
+//! - A weather with a reagent ([`Weather::reagent`], the wizard's Magical Rain) touches every
+//!   mob it acts on with `WEATHER_REAGENT_VOLUME` of it, and with `WEATHER_TURFS` random impacted
+//!   tiles a second (what lies there, catching some in open containers); water washes too.
 //! - Storm sounds (`area_sound_manager` of every player's mob, `weather_listener`): a player in
 //!   an impacted area of an ash, sand, snow or rain storm hears the stage's loop for that area
 //!   ([`weather_sounds`]; weather radios: `crate::weather_announcer`).
@@ -57,6 +60,8 @@ const WEATHER_INDOORS: u8 = 1 << 1;
 const WEATHER_ENDLESS: u8 = 1 << 2;
 /// `WEATHER_BAROMETER`: weather radios and barometers warn of it.
 const WEATHER_BAROMETER: u8 = 1 << 3;
+/// `WEATHER_TURFS`: the weather's reagent rains on random impacted tiles.
+const WEATHER_TURFS: u8 = 1 << 4;
 
 /// `/datum/weather/rad_storm` `protected_areas`.
 const RAD_PROTECTED: &[&str] = &[
@@ -109,6 +114,9 @@ pub enum WeatherKind {
     Emberfall,
     /// `/datum/weather/particle/rain_storm`.
     RainStorm,
+    /// `/datum/weather/particle/rain_storm/wizard`: the wizard's Magical Rain of one reagent
+    /// ([`Weather::reagent`], `crate::events::wizard_extra`).
+    WizardRain,
     /// `/datum/weather/snow_storm`.
     SnowStorm,
     /// `/datum/weather/sand_storm`.
@@ -147,7 +155,7 @@ const WIND_UP: (Span, &str) = (Span::Warning, "The wind begins to pick up.");
 const WIND_DOWN: (Span, &str) = (Span::Danger, "The wind relents its assault.");
 
 impl WeatherKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RadStorm,
         Self::RadStormNebula,
         Self::FloorIsLava,
@@ -155,6 +163,7 @@ impl WeatherKind {
         Self::AshStorm,
         Self::Emberfall,
         Self::RainStorm,
+        Self::WizardRain,
         Self::SnowStorm,
         Self::SandStorm,
     ];
@@ -283,6 +292,26 @@ impl WeatherKind {
                 probability: 0,
                 target: Target::Station,
             },
+            // `telegraph()` on a station level: the indoor telegraph message.
+            Self::WizardRain => Def {
+                name: "magical rain",
+                telegraph_message: Some((
+                    Span::Warning,
+                    "Thunder rumbles from above. You hear droplets hitting the floor around you.",
+                )),
+                telegraph_duration: 15.0,
+                telegraph_sound: None,
+                weather_message: Some((Span::BoldWarning, "На вас выпадает дождь!")),
+                duration: (30, 60),
+                weather_sound: None,
+                end_message: Some((Span::Danger, "Стук дождя постепенно затихает.")),
+                end_duration: 0.0,
+                area_type: "/area",
+                protected_areas: RAD_PROTECTED,
+                flags: WEATHER_TURFS | WEATHER_MOBS | WEATHER_INDOORS | WEATHER_BAROMETER,
+                probability: 0,
+                target: Target::Station,
+            },
             Self::SnowStorm => Def {
                 name: "snow storm",
                 telegraph_message: Some((
@@ -403,6 +432,10 @@ pub struct Weather {
     /// What started it (the weather anomaly), to wind it down.
     pub source: Option<Entity>,
     next_thunder: f64,
+    /// `weather_reagent`: the reagent type it rains (`WEATHER_REAGENT_VOLUME` units touch each
+    /// mob, three times that each tile).
+    pub reagent: Option<String>,
+    next_rain: f64,
 }
 
 /// `weather_data` of `SSweather.run_weather`: the `WEATHER_FORCED_*` overrides.
@@ -500,6 +533,12 @@ pub fn run_weather(world: &mut World, kind: WeatherKind, levels: Option<Vec<u16>
     let def = kind.def();
     let levels = levels.unwrap_or_else(|| target_levels(world, def.target));
     let areas = impacted_areas(world, &def);
+    // `total_impacted_turfs` for `WEATHER_TURFS`.
+    let tiles = if def.flags & WEATHER_TURFS != 0 {
+        area_tiles(world, &areas, &levels)
+    } else {
+        Vec::new()
+    };
     let (lo, hi) = def.duration;
     let duration = f64::from(world.resource_mut::<CombatRng>().range(lo, hi));
     let now = world.resource::<Time>().elapsed_secs_f64();
@@ -513,9 +552,11 @@ pub fn run_weather(world: &mut World, kind: WeatherKind, levels: Option<Vec<u16>
         next_fire: now,
         end_duration: def.end_duration,
         thunder_chance: 0.0,
-        tiles: Vec::new(),
+        tiles,
         source: None,
         next_thunder: now,
+        reagent: None,
+        next_rain: now,
     };
     info!("{} started on levels {:?}", def.name, weather.levels);
     // `telegraph`: the alert only with a telegraph.
@@ -548,6 +589,8 @@ pub fn run_weather_forced(world: &mut World, kind: WeatherKind, levels: Vec<u16>
         tiles,
         source: forced.source,
         next_thunder: now,
+        reagent: None,
+        next_rain: now,
     };
     info!(
         "{} started (forced) on levels {:?}",
@@ -676,6 +719,7 @@ fn fire(world: &mut World) {
         advance_stages(world, now);
         act_on_mobs(world, now);
         thunder(world, now);
+        rain_on_turfs(world, now);
     }
     schedule(world, now);
 }
@@ -745,6 +789,9 @@ fn act_on_mobs(world: &mut World, now: f64) {
         for &(mob, pos) in &mobs {
             if world.get_entity(mob).is_ok() && can_weather_act_mob(world, weather, mob, pos) {
                 weather_act_mob(world, weather.kind, mob);
+                if let Some(reagent) = &weather.reagent {
+                    rain_act_mob(world, reagent, mob);
+                }
             }
         }
     }
@@ -858,6 +905,7 @@ pub fn can_weather_act_mob(world: &World, weather: &Weather, mob: Entity, pos: T
     match weather.kind {
         WeatherKind::FloorIsLava => floor_is_lava_reaches(world, mob, pos),
         WeatherKind::AshStorm | WeatherKind::Emberfall => !ash_storm_immune(world, mob),
+        WeatherKind::RainStorm | WeatherKind::WizardRain => world.get::<RainImmune>(mob).is_none(),
         _ => true,
     }
 }
@@ -906,6 +954,132 @@ fn floor_is_lava_reaches(world: &World, mob: Entity, pos: TilePos) -> bool {
                     || crate::construction::path_of(world, e)
                         .is_some_and(|p| is_under(&p, STRUCTURE)))
         })
+}
+
+/// `TRAIT_RAINSTORM_IMMUNE`: rain storms pass the mob by (the wizards during Magical Rain).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct RainImmune;
+
+/// `WEATHER_REAGENT_VOLUME`, `TURF_REAGENT_VOLUME_MULTIPLIER`.
+const WEATHER_REAGENT_VOLUME: f32 = 5.0;
+const TURF_REAGENT_VOLUME_MULTIPLIER: f32 = 3.0;
+/// `turf_weather_chance` of the Magical Rain (twice the base 0.01).
+const WIZARD_RAIN_TURF_CHANCE: f64 = 0.02;
+const WATER: &str = "/datum/reagent/water";
+/// tg `CLEAN_ALL`.
+const CLEAN_ALL: u32 = u32::MAX;
+
+/// `weather_reagent_holder`: [`WEATHER_REAGENT_VOLUME`] of `path`, unreacting.
+fn rain_holder(world: &World, path: &str) -> Option<ss13_reagents::Holder> {
+    let chem = world.get_resource::<crate::chem::Chem>()?.0.clone();
+    let id = chem.id(path)?;
+    let mut holder = ss13_reagents::Holder::new(
+        WEATHER_REAGENT_VOLUME,
+        ss13_reagents::flags::NO_REACT,
+        ss13_reagents::Owner::default(),
+    );
+    holder.add_reagent(
+        &chem,
+        id,
+        WEATHER_REAGENT_VOLUME,
+        293.15,
+        None,
+        None,
+        true,
+        false,
+    );
+    Some(holder)
+}
+
+/// The reagent part of the base `weather_act_mob`: water washes, then the reagent touches.
+fn rain_act_mob(world: &mut World, reagent: &str, mob: Entity) {
+    let Some(holder) = rain_holder(world, reagent) else {
+        return;
+    };
+    if is_under(reagent, WATER) {
+        crate::janitor::wash(world, mob, crate::janitor::CLEAN_WASH);
+    }
+    crate::janitor::expose(world, mob, &holder, 1.0);
+}
+
+/// The `SSWEATHER_TURFS` task once a fire: `weather_turfs_per_tick` random impacted tiles
+/// (`total × turf_weather_chance`, at most [`MAX_TURFS_PER_TICK`]) get `weather_act_turf`.
+// Cost: while a raining weather's main stage runs, at most 500 tiles a second, each one
+// spatial-index lookup and the exposures of what lies there.
+fn rain_on_turfs(world: &mut World, now: f64) {
+    let due: Vec<(usize, String, usize)> = world
+        .resource_mut::<ActiveWeather>()
+        .0
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, w)| w.stage == Stage::Main && !w.tiles.is_empty() && w.next_rain <= now)
+        .filter_map(|(i, w)| {
+            let reagent = w.reagent.clone()?;
+            w.next_rain = now + FIRE_SECS;
+            Some((i, reagent, w.tiles.len()))
+        })
+        .collect();
+    for (i, reagent, count) in due {
+        let Some(holder) = rain_holder(world, &reagent) else {
+            continue;
+        };
+        let per_tick = (count as f64 * WIZARD_RAIN_TURF_CHANCE).min(MAX_TURFS_PER_TICK) as u32;
+        for _ in 0..per_tick {
+            let pick = world.resource_mut::<CombatRng>().range(0, count as u32 - 1) as usize;
+            let pos = world.resource::<ActiveWeather>().0[i].tiles[pick];
+            if can_weather_act_turf(world, pos) {
+                rain_act_turf(world, &reagent, &holder, pos);
+            }
+        }
+    }
+}
+
+/// `weather_act_turf`: the tile and what lies on it (not the living) are touched, open
+/// containers catch some, water washes the tile.
+// shortcut: `IsObscured` (things under a floor tile) is not checked.
+fn rain_act_turf(world: &mut World, reagent: &str, holder: &ss13_reagents::Holder, pos: TilePos) {
+    if let Some(turf) = crate::construction::turf_at(world, pos) {
+        crate::janitor::expose(world, turf, holder, TURF_REAGENT_VOLUME_MULTIPLIER);
+    }
+    let things: Vec<Entity> = world
+        .resource::<ss13_world::SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .copied()
+        .filter(|&e| {
+            world.get::<Health>(e).is_none() && world.get::<ss13_mapload::Turf>(e).is_none()
+        })
+        .collect();
+    let chem = world
+        .get_resource::<crate::chem::Chem>()
+        .map(|c| c.0.clone());
+    for thing in things {
+        if world.get_entity(thing).is_err() {
+            continue;
+        }
+        crate::janitor::expose(world, thing, holder, TURF_REAGENT_VOLUME_MULTIPLIER);
+        // "Time for the sophisticated art of catching sky-booze."
+        if let (Some(chem), Some(mut reagents)) =
+            (&chem, world.get_mut::<crate::chem::Reagents>(thing))
+            && reagents.0.is_open_container()
+            && !reagents.0.holder_full()
+            && let Some(id) = chem.id(reagent)
+        {
+            reagents.0.add_reagent(
+                chem,
+                id,
+                WEATHER_REAGENT_VOLUME,
+                293.15,
+                None,
+                None,
+                false,
+                false,
+            );
+        }
+    }
+    if is_under(reagent, WATER) {
+        crate::janitor::wash_turf(world, pos, CLEAN_ALL, true);
+    }
 }
 
 /// `weather_act_mob` of each type.
@@ -980,7 +1154,10 @@ fn weather_act_mob(world: &mut World, kind: WeatherKind, mob: Entity) {
                 crate::medical::diseases::adjust_bodytemperature(world, mob, step, 0.0);
             }
         }
-        WeatherKind::VoidStorm | WeatherKind::Emberfall | WeatherKind::RainStorm => {}
+        WeatherKind::VoidStorm
+        | WeatherKind::Emberfall
+        | WeatherKind::RainStorm
+        | WeatherKind::WizardRain => {}
     }
 }
 
@@ -1114,6 +1291,7 @@ fn has_playlist(kind: WeatherKind) -> bool {
             | WeatherKind::SandStorm
             | WeatherKind::SnowStorm
             | WeatherKind::RainStorm
+            | WeatherKind::WizardRain
     )
 }
 
@@ -1134,9 +1312,9 @@ fn playlist(kind: WeatherKind, stage: Stage, outdoors: bool) -> Option<&'static 
         // Filled from `start()` and kept through the wind-down.
         (WeatherKind::SnowStorm, Stage::Telegraph) => None,
         (WeatherKind::SnowStorm, _) => Some(&SNOWSTORM),
-        (WeatherKind::RainStorm, Stage::Telegraph) => Some(&RAIN_START),
-        (WeatherKind::RainStorm, Stage::Main) => Some(&RAIN_MIDDLE),
-        (WeatherKind::RainStorm, Stage::WindDown) => Some(&RAIN_END),
+        (WeatherKind::RainStorm | WeatherKind::WizardRain, Stage::Telegraph) => Some(&RAIN_START),
+        (WeatherKind::RainStorm | WeatherKind::WizardRain, Stage::Main) => Some(&RAIN_MIDDLE),
+        (WeatherKind::RainStorm | WeatherKind::WizardRain, Stage::WindDown) => Some(&RAIN_END),
         _ => None,
     }
 }

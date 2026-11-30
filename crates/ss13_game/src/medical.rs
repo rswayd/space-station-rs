@@ -311,6 +311,52 @@ fn remove_statuses_on_heal(world: &mut World, mob: Entity, flags: u32) {
     organs::set_heartattack(world, mob, false);
 }
 
+pub const ADMINORDRAZINE: &str = "/datum/reagent/medicine/adminordrazine";
+const QUANTUM_HEAL: &str = "/datum/reagent/medicine/adminordrazine/quantum_heal";
+
+/// `/datum/reagent/medicine/adminordrazine/on_mob_life` (and its `quantum_heal`) of what
+/// metabolized this tick: 2.5 brute, burn and toxin healed a second, then `fully_heal` of its
+/// `full_heal_flags` without the reagents (the Invincibility event's "invincibility").
+// shortcut: no `TRAIT_ANALGESIA` while it is in the blood (pain is not ported).
+pub fn adminordrazine(
+    world: &mut World,
+    chem: &ss13_reagents::Chemistry,
+    mob: Entity,
+    list: &[ss13_reagents::metabolism::Metabolized],
+    secs: f32,
+) {
+    for m in list {
+        let path = chem.def(m.id).path.as_str();
+        let flags = match path {
+            QUANTUM_HEAL => {
+                !(heal::ADMIN
+                    | heal::BRUTE
+                    | heal::BURN
+                    | heal::TOX
+                    | heal::RESTRAINTS
+                    | heal::ALL_REAGENTS
+                    | heal::ORGANS)
+            }
+            ADMINORDRAZINE => {
+                !(heal::BRUTE | heal::BURN | heal::TOX | heal::RESTRAINTS | heal::ORGANS)
+            }
+            _ => continue,
+        } & heal::ADMIN_ALL
+            & !heal::ALL_REAGENTS;
+        let amount = 2.5 * m.ratio * secs;
+        if let Some(mut health) = world.get_mut::<Health>(mob) {
+            health.adjust(DamageType::Brute, -amount);
+            health.adjust(DamageType::Burn, -amount);
+            health.adjust(DamageType::Tox, -amount);
+        }
+        fully_heal(world, mob, flags);
+        let health = world.get::<Health>(mob).cloned();
+        if let (Some(health), Some(mut stat)) = (health, world.get_mut::<Stat>(mob)) {
+            update_stat(&health, &mut stat);
+        }
+    }
+}
+
 /// tg `fully_heal(HEAL_ALL)` (admin rejuvenate and the like). Damage and stat are the caller's
 /// too (tg `revive`).
 pub fn heal_all(world: &mut World, mob: Entity) {

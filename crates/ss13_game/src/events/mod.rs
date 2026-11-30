@@ -21,8 +21,8 @@
 //! - [`wisdom_cow`]: a wisdom cow (`crate::mobs::farm`); [`nightshift`]: the station's APCs'
 //!   night shift (`crate::power::set_nightshift`).
 //! - [`dynamic_tweak`]: one more midround or latejoin ruleset (`crate::antag::midround`).
-//! - [`wizard`], [`wizard_items`], [`object_rain`]: Summon Events' wizard events, only in wizard
-//!   mode or forced.
+//! - [`wizard`], [`wizard_extra`], [`wizard_items`], [`object_rain`], [`carp_migration`]'s
+//!   Magicarp: Summon Events' wizard events, only in wizard mode or forced.
 //! - [`holidays`]: the holiday calendar (`check_holidays`) and the round start greetings;
 //!   [`holiday_events`] spawn only on their holiday.
 //!
@@ -72,6 +72,7 @@ pub mod supermatter_surge;
 pub mod vent_clog;
 pub mod wisdom_cow;
 pub mod wizard;
+pub mod wizard_extra;
 pub mod wizard_items;
 pub mod wormholes;
 
@@ -642,6 +643,74 @@ pub fn controls() -> Vec<EventControl> {
             2,
             object_rain::make_animals,
         )),
+        summon(c(
+            wizard_extra::SUMMON_MAGIC,
+            1,
+            0.0,
+            0,
+            1,
+            wizard_extra::make_summon_magic,
+        )),
+        summon(c(
+            wizard_extra::GHOSTS,
+            3,
+            0.0,
+            0,
+            1,
+            wizard_extra::make_ghosts,
+        )),
+        summon(c(
+            wizard_extra::POSSESSION,
+            2,
+            0.0,
+            0,
+            5,
+            wizard_extra::make_possession,
+        )),
+        summon(c(
+            wizard_extra::INVINCIBLE,
+            3,
+            0.0,
+            0,
+            5,
+            wizard_extra::make_invincible,
+        )),
+        // `blobies` and `identity_spoof` keep the default `earliest_start`.
+        summon(c(
+            wizard_extra::ZOMBIES,
+            3,
+            20.0,
+            0,
+            3,
+            wizard_extra::make_zombies,
+        )),
+        needs(
+            wizard_extra::identity_spoof_can_run,
+            summon(c(
+                wizard_extra::IDENTITY_SPOOF,
+                5,
+                20.0,
+                0,
+                1,
+                wizard_extra::make_identity_spoof,
+            )),
+        ),
+        summon(c(
+            wizard_extra::MAGICAL_RAIN,
+            3,
+            0.0,
+            0,
+            5,
+            wizard_extra::make_magical_rain,
+        )),
+        summon(c(
+            carp_migration::MAGICARP,
+            1,
+            0.0,
+            0,
+            1,
+            carp_migration::make_magicarp,
+        )),
         summon(c(object_rain::FOOD, 2, 0.0, 0, 2, object_rain::make_food)),
         summon(c(object_rain::CASH, 2, 0.0, 0, 2, object_rain::make_cash)),
         summon(c(object_rain::FISH, 2, 0.0, 0, 2, object_rain::make_fish)),
@@ -776,6 +845,7 @@ impl Plugin for EventsServerPlugin {
                     heart_attack::process_heart_attacks,
                     wizard::curse_joiners,
                     wizard::madden_joiners,
+                    wizard_extra::anonymize_joiners,
                     aurora_caelus::process_fades,
                     space_vines::process_vines,
                 )

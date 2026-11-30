@@ -2748,6 +2748,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     crate::genetics::mutation_toxin::metabolized(world, chem, mob, &metabolized, seconds);
     crate::pyrotechnics::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::c2::metabolized(world, chem, mob, &metabolized, seconds);
+    crate::medical::adminordrazine(world, chem, mob, &metabolized, seconds);
     crate::species::bone_liver(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::taken_over(world, mob, &taken_over, seconds);

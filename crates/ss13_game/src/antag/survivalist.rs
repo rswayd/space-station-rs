@@ -1,19 +1,26 @@
-//! Summon Guns and its survivalists after tg `code/modules/spells/spell_types/right_and_wrong.dm`
-//! (`summon_guns`, `give_guns`, `/datum/summon_things_controller/item`) and
+//! Summon Guns, Summon Magic and their survivalists after tg
+//! `code/modules/spells/spell_types/right_and_wrong.dm` (`summon_guns`, `give_guns`,
+//! `summon_magic`, `give_magic`, `/datum/summon_things_controller/item`) and
 //! `code/modules/antagonists/survivalist/survivalist.dm` (`/datum/antagonist/survivalist/guns`,
-//! `/datum/objective/steal_n_of_type/summon_guns`, `/datum/objective/survive`).
+//! `/magic`, `/datum/objective/steal_n_of_type/summon_guns`, `/summon_magic`,
+//! `/datum/objective/survive`).
 //!
 //! - [`summon_guns`] (the wizard's ritual): every crew or antagonist human on the station gets a
 //!   random gun from `GLOB.summoned_guns` in hand (or at its feet), unlocked with a standard
 //!   pin; a living one with a player who is not an antagonist becomes a survivalist with the
 //!   ritual's chance (10% from the spellbook). Wizards and survivalists get nothing. Each cast
 //!   gives everyone another gun; latejoiners get one per cast ([`equip_latejoiners`]).
+//! - [`summon_magic`] likewise: a random `GLOB.summoned_magic` gift (2%: a
+//!   `GLOB.summoned_special_magic` one, "You feel incredibly lucky."), and amateur magicians
+//!   who must steal five magical artefacts (unused spell books count).
 //! - **The survivalist** ([`add_survivalist`]): "steal at least five guns" (toys, practice and
 //!   tag lasers, syringe guns and other `NOT_A_REAL_GUN` ones do not count) and "stay alive",
 //!   the greeting, the default `AntagInfoGeneric` panel.
 //! - [`roundend_report`]: the "Другие антагонисты" section with each survivalist.
-// shortcut: no Summon Magic (its wands and artefacts are mostly not ported), no battle royale, no
-// admin secret; the summon is not logged to admins. A gun's own special pin (DNA, test range...)
+// shortcut: no battle royale, no admin secret; the summon is not logged to admins. The magic
+// gifts' own behaviour is the wizard's (docs/parity/antagonists/wizard.md); the amateur
+// magician's `TRAIT_MAGICALLY_GIFTED` and `TRAIT_SEE_BLESSED_TILES` are not given (no blessed
+// tile overlay, no gifted checks). A gun's own special pin (DNA, test range...)
 // is replaced by a standard one that answers with the gun's `pin_default_auth`.
 
 use bevy::ecs::message::MessageCursor;
@@ -53,6 +60,20 @@ const GUN: &str = "/obj/item/gun";
 /// `new /obj/item/firing_pin` of `unlock()`.
 const STANDARD_PIN: &str = "/obj/item/firing_pin";
 const SUMMON_SOUND: &str = "sound/effects/magic/summon_guns.ogg";
+/// `/datum/antagonist/survivalist/magic` `name`, `greet_message` and `greet()`'s notice.
+pub const MAGIC_ANTAG_NAME: &str = "Amateur Magician";
+pub const MAGIC_GREET: &str = "Grow your newfound talent! Grab as many magical artefacts as \
+                               possible, by any means necessary. Kill anyone who gets in your \
+                               way.";
+const MAGIC_GREET_NOTICE: &str = "As a wonderful magician, you should remember that spellbooks \
+                                  don't mean anything if they are used up.";
+/// `/datum/objective/steal_n_of_type/summon_magic` `amount`.
+pub const MAGIC_TO_STEAL: usize = 5;
+const STEAL_MAGIC: &str = "Украдите не менее пяти магических артефактов!";
+const SUMMON_MAGIC_SOUND: &str = "sound/effects/magic/summon_magic.ogg";
+/// `SPECIALIST_MAGIC_PROB`, percent.
+const SPECIALIST_MAGIC_PROB: f32 = 2.0;
+const SPELL_GRANTER: &str = "/obj/item/book/granter/action/spell";
 /// The guns (and their subtypes) with `gun_flags = NOT_A_REAL_GUN`.
 pub const NOT_REAL_GUNS: [&str; 15] = [
     "/obj/item/gun/ballistic/automatic/toy",
@@ -145,16 +166,29 @@ pub struct SummonGuns {
     pub latejoin_guns: u32,
 }
 
-/// On a survivalist's body (`/datum/antagonist/survivalist/guns`).
+/// Summon Magic's `/datum/summon_things_controller/item` (`GLOB.summon_magic`).
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct SummonMagic {
+    /// `survivor_probability`, percent.
+    pub survivor_probability: f32,
+    /// `num_to_give_to_latejoiners`: one per cast.
+    pub latejoin_magic: u32,
+}
+
+/// On a survivalist's body: `/datum/antagonist/survivalist/guns`, or `/magic` (the amateur
+/// magician). One body holds one (a survivalist has an antagonist datum, so it never becomes the
+/// other kind).
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct Survivalist {
     pub key: String,
+    pub magic: bool,
 }
 
-/// The survivalist's objectives, in order: steal guns, survive.
+/// The survivalist's objectives, in order: steal guns (or magic), survive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SurvivalistObjective {
     StealGuns,
+    StealMagic,
     Survive,
 }
 
@@ -162,11 +196,16 @@ pub const OBJECTIVES: [SurvivalistObjective; 2] = [
     SurvivalistObjective::StealGuns,
     SurvivalistObjective::Survive,
 ];
+pub const MAGIC_OBJECTIVES: [SurvivalistObjective; 2] = [
+    SurvivalistObjective::StealMagic,
+    SurvivalistObjective::Survive,
+];
 
 impl SurvivalistObjective {
     pub fn explanation(self) -> &'static str {
         match self {
             Self::StealGuns => STEAL_GUNS,
+            Self::StealMagic => STEAL_MAGIC,
             Self::Survive => SURVIVE,
         }
     }
@@ -176,6 +215,9 @@ impl SurvivalistObjective {
             // `isliving(M.current)`, then the real guns on the body.
             Self::StealGuns => {
                 world.get::<Stat>(owner).is_some() && real_guns_on(world, owner) >= GUNS_TO_STEAL
+            }
+            Self::StealMagic => {
+                world.get::<Stat>(owner).is_some() && magic_on(world, owner) >= MAGIC_TO_STEAL
             }
             Self::Survive => considered_alive(world, owner),
         }
@@ -199,11 +241,51 @@ pub fn real_guns_on(world: &World, owner: Entity) -> usize {
         .count()
 }
 
+/// The magical artefacts `owner` carries (`steal_n_of_type/summon_magic/check_completion`): spell
+/// books with uses left and anything of `GLOB.summoned_magic_objectives`.
+pub fn magic_on(world: &World, owner: Entity) -> usize {
+    use ss13_mapload::antag::SUMMONED_MAGIC_OBJECTIVES;
+    all_contents(world, owner)
+        .into_iter()
+        .filter(|&e| {
+            let Some(item) = world.get::<DmItem>(e) else {
+                return false;
+            };
+            if is_under(&item.path, SPELL_GRANTER) {
+                // A granter gets its uses on its first read: unread, it has its one use.
+                return world
+                    .get::<crate::martial::GranterUses>(e)
+                    .is_none_or(|u| u.0 > 0);
+            }
+            SUMMONED_MAGIC_OBJECTIVES
+                .iter()
+                .any(|root| is_under(&item.path, root))
+        })
+        .count()
+}
+
 impl Survivalist {
+    pub fn name(&self) -> &'static str {
+        if self.magic {
+            MAGIC_ANTAG_NAME
+        } else {
+            ANTAG_NAME
+        }
+    }
+
+    pub fn objectives(&self) -> [SurvivalistObjective; 2] {
+        if self.magic {
+            MAGIC_OBJECTIVES
+        } else {
+            OBJECTIVES
+        }
+    }
+
     fn info(&self, world: &World, owner: Entity) -> BrotherInfo {
         BrotherInfo {
-            antag_name: ANTAG_NAME.to_owned(),
-            objectives: OBJECTIVES
+            antag_name: self.name().to_owned(),
+            objectives: self
+                .objectives()
                 .iter()
                 .enumerate()
                 .map(|(i, o)| ObjectiveInfo {
@@ -230,10 +312,11 @@ impl ServerUi for SurvivalistInfoWindow {
     type UserParam = ();
     type Act = ();
 
-    fn static_data(_: &Survivalist) -> BrotherInfo {
+    fn static_data(s: &Survivalist) -> BrotherInfo {
         BrotherInfo {
-            antag_name: ANTAG_NAME.to_owned(),
-            objectives: OBJECTIVES
+            antag_name: s.name().to_owned(),
+            objectives: s
+                .objectives()
                 .iter()
                 .enumerate()
                 .map(|(i, o)| ObjectiveInfo {
@@ -317,7 +400,7 @@ pub fn give_guns(world: &mut World, mob: Entity) -> bool {
         || world
             .get::<crate::antag::wizard::server::Wizard>(mob)
             .is_some()
-        || world.get::<Survivalist>(mob).is_some()
+        || world.get::<Survivalist>(mob).is_some_and(|s| !s.magic)
     {
         return false;
     }
@@ -328,7 +411,7 @@ pub fn give_guns(world: &mut World, mob: Entity) -> bool {
     });
     // `!length(to_equip.mind.antag_datums)`.
     if survivor && world.get::<AntagHudData>(mob).is_none() {
-        add_survivalist(world, mob);
+        add_survivalist(world, mob, false);
         info!("{mob} was made into a survivalist by summon guns, and trusts no one!");
     }
     let Some(gun) = crate::construction::spawn_detached(world, path) else {
@@ -366,29 +449,122 @@ pub fn give_guns(world: &mut World, mob: Entity) -> bool {
     true
 }
 
-/// `COMSIG_GLOB_CREWMEMBER_JOINED` while Summon Guns stands: a gun per cast for each new crew
-/// human (`equip_latejoiner`).
+/// `/proc/summon_magic(user, survivor_probability)`.
+pub fn summon_magic(world: &mut World, user: Option<Entity>, survivor_probability: f32) {
+    if let Some(user) = user {
+        chat_to(world, user, Span::Warning, "You summoned magic!");
+    }
+    info!("Summon Magic was triggered by {user:?}");
+    let mut controller = world
+        .get_resource::<SummonMagic>()
+        .cloned()
+        .unwrap_or_default();
+    controller.survivor_probability = survivor_probability;
+    controller.latejoin_magic += 1;
+    world.insert_resource(controller);
+    for mob in affected(world) {
+        give_magic(world, mob);
+    }
+}
+
+/// `/proc/give_magic(to_equip)`. `true` when a gift was given.
+pub fn give_magic(world: &mut World, mob: Entity) -> bool {
+    use ss13_mapload::antag::{SUMMONED_MAGIC, SUMMONED_SPECIAL_MAGIC};
+    let Some(probability) = world
+        .get_resource::<SummonMagic>()
+        .map(|c| c.survivor_probability)
+    else {
+        return false;
+    };
+    if world.get::<Stat>(mob).is_none_or(|s| *s == Stat::Dead)
+        || world.get::<PlayerMob>(mob).is_none()
+        || world
+            .get::<crate::antag::wizard::server::Wizard>(mob)
+            .is_some()
+        || world.get::<Survivalist>(mob).is_some_and(|s| s.magic)
+    {
+        return false;
+    }
+    let (survivor, special, path) = with_rng(world, |_, rng| {
+        let survivor = rng.prob(probability);
+        let special = rng.prob(SPECIALIST_MAGIC_PROB);
+        let list = if special {
+            SUMMONED_SPECIAL_MAGIC
+        } else {
+            SUMMONED_MAGIC
+        };
+        (
+            survivor,
+            special,
+            list[rng.range(0, list.len() as i64 - 1) as usize],
+        )
+    });
+    if survivor && world.get::<AntagHudData>(mob).is_none() {
+        add_survivalist(world, mob, true);
+        info!("{mob} was made into a survivalist by summon magic, and trusts no one!");
+    }
+    let Some(gift) = crate::construction::spawn_detached(world, path) else {
+        warn!("no prototype for {path}");
+        return false;
+    };
+    world.flush();
+    world.entity_mut(gift).insert(Networked);
+    if let Some(pos) = crate::explosions::turf_of(world, mob) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, SUMMON_MAGIC_SOUND, 50.0, true),
+        );
+    }
+    let in_hand = crate::antag::wizard::server::give(world, mob, gift);
+    let name = world
+        .get::<Name>(gift)
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    let place = if in_hand {
+        "in your hand"
+    } else {
+        "at your feet"
+    };
+    chat_to(
+        world,
+        mob,
+        Span::Warning,
+        format!("{} appears {place}!", crate::forensics::capitalize(&name)),
+    );
+    if special {
+        chat_to(world, mob, Span::Notice, "You feel incredibly lucky.");
+    }
+    true
+}
+
+/// `COMSIG_GLOB_CREWMEMBER_JOINED` while Summon Guns or Summon Magic stands: a gift per cast for
+/// each new crew human (`equip_latejoiner`).
 fn equip_latejoiners(
-    controller: Option<Res<SummonGuns>>,
+    guns: Option<Res<SummonGuns>>,
+    magic: Option<Res<SummonMagic>>,
     joined: Query<Entity, (Added<PlayerJob>, With<HumanLook>)>,
     mut commands: Commands,
 ) {
-    let Some(controller) = controller else {
+    let guns = guns.map_or(0, |c| c.latejoin_guns);
+    let magic = magic.map_or(0, |c| c.latejoin_magic);
+    if guns == 0 && magic == 0 {
         return;
-    };
-    let times = controller.latejoin_guns;
+    }
     for mob in &joined {
         commands.queue(move |world: &mut World| {
-            for _ in 0..times {
+            for _ in 0..guns {
                 give_guns(world, mob);
+            }
+            for _ in 0..magic {
+                give_magic(world, mob);
             }
         });
     }
 }
 
-/// `add_antag_datum(/datum/antagonist/survivalist/guns)`: the objectives, the greeting and the
-/// info panel. `false` if `mob` already is one.
-pub fn add_survivalist(world: &mut World, mob: Entity) -> bool {
+/// `add_antag_datum(/datum/antagonist/survivalist/guns)` (`magic`: `/magic`): the objectives,
+/// the greeting and the info panel. `false` if `mob` already is one.
+pub fn add_survivalist(world: &mut World, mob: Entity, magic: bool) -> bool {
     if world.get::<Survivalist>(mob).is_some() || world.get_entity(mob).is_err() {
         return false;
     }
@@ -397,7 +573,9 @@ pub fn add_survivalist(world: &mut World, mob: Entity) -> bool {
         .and_then(|c| world.get::<ClientToken>(c))
         .map(|t| t.0.clone())
         .unwrap_or_default();
-    world.entity_mut(mob).insert(Survivalist { key });
+    let survivalist = Survivalist { key, magic };
+    let (name, objectives) = (survivalist.name(), survivalist.objectives());
+    world.entity_mut(mob).insert(survivalist);
     if world.get::<AntagHudData>(mob).is_none() {
         world.entity_mut(mob).insert(AntagHudData::default());
     }
@@ -406,10 +584,15 @@ pub fn add_survivalist(world: &mut World, mob: Entity) -> bool {
     };
     // `greet`: the default greeting, the message, the objectives.
     // shortcut: `span_big` is drawn bold (no big span in the chat).
-    tell(world, client, Span::Bold, format!("Вы - {ANTAG_NAME}."));
-    tell(world, client, Span::Bold, GREET);
+    tell(world, client, Span::Bold, format!("Вы - {name}."));
+    tell(
+        world,
+        client,
+        Span::Bold,
+        if magic { MAGIC_GREET } else { GREET },
+    );
     tell(world, client, Span::Notice, "Ваши текущие задачи:");
-    for (i, objective) in OBJECTIVES.iter().enumerate() {
+    for (i, objective) in objectives.iter().enumerate() {
         world.write_message(SendChat {
             clients: vec![client],
             message: ChatMessage {
@@ -422,9 +605,10 @@ pub fn add_survivalist(world: &mut World, mob: Entity) -> bool {
         });
     }
     world.write_message(OpenUi::new::<AntagHudUi>(client, mob, mob, ""));
-    world.write_message(OpenUi::new::<SurvivalistInfoWindow>(
-        client, mob, mob, ANTAG_NAME,
-    ));
+    if magic {
+        tell(world, client, Span::Notice, MAGIC_GREET_NOTICE);
+    }
+    world.write_message(OpenUi::new::<SurvivalistInfoWindow>(client, mob, mob, name));
     true
 }
 
@@ -435,9 +619,9 @@ fn open_info(world: &mut World, mut acts: Local<MessageCursor<UiActed<AntagHudUi
         .map(|a| (a.client, a.actor, a.source))
         .collect();
     for (client, actor, source) in pending {
-        if world.get::<Survivalist>(source).is_some() {
+        if let Some(name) = world.get::<Survivalist>(source).map(Survivalist::name) {
             world.write_message(OpenUi::new::<SurvivalistInfoWindow>(
-                client, actor, source, ANTAG_NAME,
+                client, actor, source, name,
             ));
         }
     }
@@ -476,9 +660,12 @@ pub fn roundend_report(world: &mut World, _end: RoundEnd) -> Vec<ChatMessage> {
             ]));
         }
         out.push(line(vec![if won {
-            ChatSegment::new(Span::GreenText, format!("{ANTAG_NAME} был успешен!"))
+            ChatSegment::new(
+                Span::GreenText,
+                format!("{} был успешен!", survivalist.name()),
+            )
         } else {
-            ChatSegment::new(Span::RedText, format!("{ANTAG_NAME} провалился!"))
+            ChatSegment::new(Span::RedText, format!("{} провалился!", survivalist.name()))
         }]));
     }
     out
@@ -536,5 +723,35 @@ mod tests {
         assert!(!SurvivalistObjective::StealGuns.check_completion(&world, crew));
         let report = roundend_report(&mut world, RoundEnd::default());
         assert_eq!(report.len(), 5);
+    }
+
+    #[test]
+    fn summon_magic_makes_amateur_magicians() {
+        let mut world = World::new();
+        world.init_resource::<Messages<SendChat>>();
+        world.init_resource::<Messages<OpenUi>>();
+        world.insert_resource(SummonMagic {
+            survivor_probability: 100.0,
+            latejoin_magic: 1,
+        });
+        let client = world.spawn_empty().id();
+        let crew = world.spawn((Stat::Conscious, PlayerMob { client })).id();
+        give_magic(&mut world, crew);
+        assert_eq!(world.get::<Survivalist>(crew).map(|s| s.magic), Some(true));
+        // An amateur magician gets no more magic, but still guns (and no second datum).
+        assert!(!give_magic(&mut world, crew));
+        world.insert_resource(SummonGuns {
+            survivor_probability: 100.0,
+            latejoin_guns: 1,
+        });
+        give_guns(&mut world, crew);
+        assert_eq!(world.get::<Survivalist>(crew).map(|s| s.magic), Some(true));
+        assert!(!SurvivalistObjective::StealMagic.check_completion(&world, crew));
+        let report = roundend_report(&mut world, RoundEnd::default());
+        assert!(
+            report
+                .iter()
+                .any(|m| m.segments.iter().any(|s| s.text.contains(MAGIC_ANTAG_NAME)))
+        );
     }
 }

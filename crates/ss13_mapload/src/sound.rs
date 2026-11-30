@@ -951,6 +951,7 @@ pub mod files {
         "sound/effects/magic/repulse.ogg",
         "sound/effects/magic/smoke.ogg",
         "sound/effects/magic/summon_guns.ogg",
+        "sound/effects/magic/summon_magic.ogg",
         "sound/effects/magic/summonitems_generic.ogg",
         "sound/effects/magic/swap.ogg",
         "sound/effects/nightmare_poof.ogg",

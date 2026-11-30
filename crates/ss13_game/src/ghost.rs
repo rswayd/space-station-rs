@@ -32,6 +32,11 @@ use crate::server::{MoveQueue, PlayerMob, Players};
 /// `INVISIBILITY_OBSERVER` and `SEE_INVISIBLE_OBSERVER`.
 pub const INVISIBILITY_OBSERVER: u8 = 60;
 pub const SEE_INVISIBLE_OBSERVER: u8 = 60;
+/// tg `GLOB.observer_default_invisibility`: what new ghosts get (the wizard's "G-G-G-Ghosts!"
+/// sets 0, `crate::events::wizard_extra`). Absent: [`INVISIBILITY_OBSERVER`].
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObserverInvisibility(pub u8);
+
 /// `GHOST_PLANE`.
 pub const GHOST_PLANE: i16 = 5;
 /// `/mob/dead/observer` `icon`, `icon_state`; `MOB_LAYER` (inherited).
@@ -145,6 +150,9 @@ pub(crate) fn spawn_ghost(
     if icon.is_none() {
         warn!("no {GHOST_ICON:?} icon state; the ghost is drawn as a missing state");
     }
+    let invisibility = world
+        .get_resource::<ObserverInvisibility>()
+        .map_or(INVISIBILITY_OBSERVER, |i| i.0);
     let ghost = world
         .spawn((
             Ghost { body },
@@ -162,7 +170,7 @@ pub(crate) fn spawn_ghost(
                 overlays: vec![],
                 scale: [1.0, 1.0],
             },
-            Invisibility(INVISIBILITY_OBSERVER),
+            Invisibility(invisibility),
             Networked,
             PlayerMob { client },
             queue,
