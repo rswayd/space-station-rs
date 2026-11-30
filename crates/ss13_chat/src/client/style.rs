@@ -25,7 +25,7 @@ pub struct SpanStyle {
 /// The `font-size` of a span class, relative to the chat's.
 pub fn span_size(span: Span) -> f32 {
     match span {
-        Span::GreenText | Span::RedText | Span::CultLarge => 1.85,
+        Span::GreenText | Span::RedText | Span::CultLarge | Span::UserDanger => 1.85,
         Span::CommandHeadset | Span::Clown => 1.6,
         Span::ReallyBig => 2.45,
         _ => 1.0,
@@ -86,6 +86,9 @@ pub fn span_style(span: Span) -> SpanStyle {
         Span::ReallyBig => (CHAT_TEXT, false, false),
         Span::Hierophant => (Color::hsl(279.9, 0.836, 0.594), true, true),
         Span::NiceGreen => (Color::hsl(132.8, 0.934, 0.296), false, false),
+        Span::BoldNiceGreen => (Color::hsl(132.8, 0.934, 0.296), true, false),
+        Span::Green => (Color::hsl(132.9, 1.0, 0.506), false, false),
+        Span::UserDanger => (Color::hsl(0.0, 0.736, 0.445), true, false),
         // `chat-dark.scss`.
         Span::Blue => (Color::hsl(224.1, 1.0, 0.565), false, false),
         Span::Red => (Color::hsl(0.0, 1.0, 0.5), false, false),

@@ -78,6 +78,8 @@ pub fn give_title(world: &mut World, mob: Entity) {
             offset: OFFSET,
             width: WIDTH,
             centered: true,
+            height: 32,
+            valign: ss13_shared::MaptextVAlign::Top,
         }),
     );
     let Some(rpg_title) = job.map(|j| j.rpg_title).filter(|t| !t.is_empty()) else {

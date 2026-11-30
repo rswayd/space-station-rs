@@ -241,6 +241,8 @@ fn tick_countdowns(world: &mut World) {
             offset: [0, 0],
             width: crate::maptext::DEFAULT_WIDTH,
             centered: kind.centered(),
+            height: 32,
+            valign: ss13_shared::MaptextVAlign::Top,
         });
         crate::maptext::set(world, countdown, maptext);
         if let Some(mut c) = world.get_mut::<Countdown>(countdown) {

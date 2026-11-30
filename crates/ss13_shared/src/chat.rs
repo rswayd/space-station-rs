@@ -115,6 +115,12 @@ pub enum Span {
     Hierophant,
     /// `.nicegreen` (`span_nicegreen`: good moodlets, pleasant feedback).
     NiceGreen,
+    /// `.boldnicegreen` (`span_boldnicegreen`).
+    BoldNiceGreen,
+    /// `.green` (`span_green`).
+    Green,
+    /// `.userdanger` (`span_userdanger`: red, bold, 185%; the syndicate megaphone).
+    UserDanger,
     /// tg `emoji_parse`: the segment is one emoji, drawn as this icon state of `EMOJI_SET`; its
     /// text (`:name:`) is what a client without the icon shows and what logs keep.
     Emoji(crate::IconStateId),

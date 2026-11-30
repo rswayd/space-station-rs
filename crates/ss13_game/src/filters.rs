@@ -57,7 +57,11 @@ pub fn remove_filter(world: &mut World, atom: Entity, name: &str) {
 
 /// tg `outline_filter(size, color)`.
 pub fn outline(size: f32, color: [u8; 4]) -> Filter {
-    Filter::Outline { size, color }
+    Filter::Outline {
+        size,
+        color,
+        pulse: None,
+    }
 }
 
 /// Items that outline themselves in `Initialize`: (type, filter name, priority, size, color).

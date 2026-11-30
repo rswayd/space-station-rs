@@ -51,7 +51,12 @@ pub struct Appearance {
 pub enum Filter {
     /// `type = "outline"`: a `size`-pixel border of `color` (RGBA) around the opaque pixels
     /// (tg `outline_filter`: heretic blades, cursed mobs, rusted walls).
-    Outline { size: f32, color: [u8; 4] },
+    Outline {
+        size: f32,
+        color: [u8; 4],
+        /// `animate(filter, alpha = ...)` with `loop = -1`; `None` = steady.
+        pulse: Option<AlphaPulse>,
+    },
     /// `type = "alpha"` with an icon: drawn only where `mask` (its first frame, facing south)
     /// is opaque, the mask moved by `offset` pixels (+y up); `inverse` (`MASK_INVERSE`): only
     /// where it is not (tg closet contents clipped to the closet while its door closes).
@@ -60,12 +65,66 @@ pub enum Filter {
         offset: [i16; 2],
         inverse: bool,
     },
+    /// `type = "wave"` (tg `wave_filter`, `apply_wibbly_filters`): pixels displaced by a sine
+    /// wave of amplitude `size` pixels running along `(x, y)`, whose length is the wavelength
+    /// in pixels; `offset` is the phase in wavelengths. `flags & WAVE_SIDEWAYS`: `sideways`.
+    Wave {
+        x: f32,
+        y: f32,
+        size: f32,
+        offset: FilterCycle,
+        sideways: bool,
+    },
+    /// `type = "rays"` (tg `rays_filter`): `density` rays of `color` (RGBA) and length `size`
+    /// pixels out of `center` (pixels from the icon's center, +y up), cut below `threshold`
+    /// and shaped by `factor` (BYOND's defaults: `density` 10, `threshold` 0.5, `factor` 0);
+    /// `offset` turns the pattern. Drawn over the atom (`FILTER_OVERLAY`, BYOND's default)
+    /// unless `underlay`.
+    Rays {
+        size: f32,
+        color: [u8; 4],
+        density: f32,
+        threshold: f32,
+        factor: f32,
+        center: [f32; 2],
+        offset: FilterCycle,
+        underlay: bool,
+    },
+}
+
+/// A filter's `offset` and its looping `animate`: from `from` to `to` over `cycle_ds`
+/// deciseconds, then from `from` again (`loop = -1`); `cycle_ds` 0 = stays at `from`.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilterCycle {
+    pub from: f32,
+    pub to: f32,
+    pub cycle_ds: f32,
+}
+
+impl FilterCycle {
+    pub const fn fixed(offset: f32) -> Self {
+        Self {
+            from: offset,
+            to: offset,
+            cycle_ds: 0.0,
+        }
+    }
+}
+
+/// A filter's alpha (a multiplier of its color's, 255 = as is) looping between two values:
+/// to `alpha[0]` over `time_ds[0]` deciseconds, then to `alpha[1]` over `time_ds[1]`, again
+/// and again (tg `animate(filter, alpha = 110, time = 1.5 SECONDS, loop = -1)` then
+/// `animate(alpha = 40, time = 2.5 SECONDS)`).
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlphaPulse {
+    pub alpha: [u8; 2],
+    pub time_ds: [f32; 2],
 }
 
 /// BYOND `maptext`: plain text drawn with the atom (tg `MAPTEXT()`: the small pixel font),
-/// in a `width`-pixel box whose bottom-left corner is `offset` pixels from the atom's
-/// (`maptext_x`/`maptext_y`, +y up; `maptext_width`, BYOND's default 32). Lines wrap at the
-/// box's width.
+/// in a `width` x `height` pixel box whose bottom-left corner is `offset` pixels from the
+/// atom's (`maptext_x`/`maptext_y`, +y up; `maptext_width`/`maptext_height`, BYOND's default
+/// 32 x 32). Lines wrap at the box's width; what overflows the box is cut.
 #[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Maptext {
     pub text: String,
@@ -73,8 +132,20 @@ pub struct Maptext {
     pub color: [u8; 4],
     pub offset: [i16; 2],
     pub width: u16,
+    pub height: u16,
     /// `<div align='center'>`: lines centered in the box; else left-aligned.
     pub centered: bool,
+    /// `valign` (BYOND's default: top).
+    pub valign: MaptextVAlign,
+}
+
+/// BYOND maptext `valign`: where the lines sit in the box.
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaptextVAlign {
+    #[default]
+    Top,
+    Middle,
+    Bottom,
 }
 
 /// BYOND `mouse_opacity` (`MOUSE_OPACITY_TRANSPARENT` 0, `MOUSE_OPACITY_ICON` 1,

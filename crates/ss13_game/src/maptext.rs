@@ -30,6 +30,8 @@ pub fn plain(text: impl Into<String>, offset: [i16; 2], width: u16) -> Maptext {
         offset,
         width,
         centered: false,
+        height: 32,
+        valign: ss13_shared::MaptextVAlign::Top,
     }
 }
 
@@ -47,6 +49,8 @@ pub fn status_lines(line1: &str, line2: &str, text: [u8; 4], header: [u8; 4]) ->
         offset: LINES_OFFSET,
         width: DEFAULT_WIDTH,
         centered: true,
+        height: 32,
+        valign: ss13_shared::MaptextVAlign::Top,
     })
 }
 

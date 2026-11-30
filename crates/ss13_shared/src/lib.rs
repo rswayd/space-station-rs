@@ -15,8 +15,8 @@ pub mod tile;
 pub mod ui;
 
 pub use appearance::{
-    ABOVE_LIGHTING_PLANE, Appearance, EMISSIVE_PLANE, Filter, IconStateId, LIGHTING_PLANE, Layer,
-    Maptext, MouseOpacity, Overlay,
+    ABOVE_LIGHTING_PLANE, AlphaPulse, Appearance, EMISSIVE_PLANE, Filter, FilterCycle, IconStateId,
+    LIGHTING_PLANE, Layer, Maptext, MaptextVAlign, MouseOpacity, Overlay,
 };
 pub use dir::{Dir, Facing};
 pub use light::{

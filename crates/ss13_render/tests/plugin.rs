@@ -453,6 +453,7 @@ fn underlays_masks_outlines_and_maptext() {
     a.filters = vec![Filter::Outline {
         size: 1.0,
         color: [255, 0, 0, 255],
+        pulse: None,
     }];
     a.maptext = Some(Maptext {
         text: "12".into(),
@@ -460,6 +461,8 @@ fn underlays_masks_outlines_and_maptext() {
         offset: [0, -20],
         width: 32,
         centered: true,
+        height: 32,
+        valign: ss13_shared::MaptextVAlign::Top,
     });
     app.world_mut().entity_mut(e).insert(a.clone());
     app.update();

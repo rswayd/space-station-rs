@@ -175,6 +175,8 @@ pub fn filter_fx(filters: &[Filter], own: Option<Mask>, pixel_offset: Vec2) -> O
             }
             Filter::Outline { .. } => outline_seen = true,
             Filter::AlphaMask { .. } => {}
+            // shortcut: wave and rays filters are not drawn yet; the render wave adds them.
+            Filter::Wave { .. } | Filter::Rays { .. } => {}
         }
     }
     fx.mask.is_some().then_some(fx)
@@ -183,7 +185,9 @@ pub fn filter_fx(filters: &[Filter], own: Option<Mask>, pixel_offset: Vec2) -> O
 /// The atom's first outline filter with a visible size.
 pub fn outline_filter(filters: &[Filter]) -> Option<(f32, [u8; 4])> {
     filters.iter().find_map(|f| match *f {
-        Filter::Outline { size, color } if size.is_finite() && size > 0.0 => Some((size, color)),
+        Filter::Outline { size, color, .. } if size.is_finite() && size > 0.0 => {
+            Some((size, color))
+        }
         _ => None,
     })
 }
@@ -293,6 +297,7 @@ mod tests {
             Filter::Outline {
                 size: 1.0,
                 color: [0, 0, 0, 255],
+                pulse: None,
             },
             Filter::AlphaMask {
                 mask: state,
