@@ -413,6 +413,7 @@ impl ServerUi for JobSelectionWindow {
 pub fn fallback_jobs() -> JobsData {
     let item = |slot, path: &str| (slot, path.to_owned());
     JobsData {
+        extra_templates: Vec::new(),
         departments: vec![Department {
             path: "/datum/job_department/undefined".into(),
             name: "No Department".into(),
