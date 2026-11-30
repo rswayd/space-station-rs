@@ -93,6 +93,11 @@ pub(super) fn gain(world: &mut World, mob: Entity, equipment: bool, converted: b
             ss13_chat::language::LanguageSource::Cultist,
         );
     });
+    handle_clown_mutation(world, mob, true);
+    desensitize(world, mob, true);
+    set_cult_faction(world, mob, true);
+    // `give_antag_moodies`.
+    crate::mood::add_event(world, mob, ANTAG_MOODLET, &CULT_MOOD);
     if risen {
         set_eyes(world, mob, true);
     }
@@ -112,6 +117,7 @@ pub(super) fn gain(world: &mut World, mob: Entity, equipment: bool, converted: b
 pub(super) fn greet(world: &mut World, mob: Entity) {
     let name = antag_name(world, mob);
     chat_to(world, mob, Span::Bold, format!("Вы - {name}."));
+    crate::sound::play_stinger(world, mob, STINGER);
     let lines: Vec<String> = world
         .resource::<CultTeam>()
         .objectives
@@ -206,6 +212,7 @@ pub(super) fn make_cult_leader(world: &mut World, mob: Entity) {
          призывать живых культистов к вашей локации единожды. Используйте свои способности для \
          победы любой ценой.",
     );
+    grant_master(world, mob);
 }
 
 /// `setup_objectives`: the sacrifice target and the summoning areas.
@@ -324,6 +331,11 @@ pub fn remove_cultist(world: &mut World, mob: Entity, silent: bool) {
         set_eyes(world, mob, false);
     }
     set_halo(world, mob, false);
+    drop_master(world, mob);
+    handle_clown_mutation(world, mob, false);
+    desensitize(world, mob, false);
+    set_cult_faction(world, mob, false);
+    crate::mood::clear_event(world, mob, ANTAG_MOODLET);
     world
         .entity_mut(mob)
         .remove::<(Cultist, AntagHudData, CultPrompt, CultInfo)>();
@@ -419,6 +431,9 @@ pub fn check_size(world: &mut World) {
     if risen && !team.cult_risen {
         world.resource_mut::<CultTeam>().cult_risen = true;
         for &m in &team.members {
+            // BandaStation: `SEND_SOUND(mind.current, sound(SFX_HALLUCINATION_I_SEE_YOU))`.
+            let file = crate::sound::pick_file(world, &I_SEE_YOU);
+            send_sound(world, m, file, 100.0);
             chat_to(
                 world,
                 m,
@@ -432,6 +447,9 @@ pub fn check_size(world: &mut World) {
     if ascendent && !team.cult_ascendent {
         world.resource_mut::<CultTeam>().cult_ascendent = true;
         for &m in &team.members {
+            // BandaStation: `SEND_SOUND(mind.current, sound(SFX_HALLUCINATION_I_M_HERE))`.
+            let file = crate::sound::pick_file(world, &I_M_HERE);
+            send_sound(world, m, file, 100.0);
             chat_to(
                 world,
                 m,
@@ -522,6 +540,9 @@ pub fn refresh(world: &mut World, mob: Entity) {
             cultist.carving.is_some(),
         ));
     }
+    if let Some(master) = world.get::<CultMaster>(mob).copied() {
+        buttons.extend(master_buttons(world, master, background, border));
+    }
     for spell in &cultist.spells {
         let def = spell.spell.def();
         buttons.push(button(
@@ -554,6 +575,9 @@ pub(super) fn trigger_buttons(
         if !can_act(world, actor) {
             continue;
         }
+        if trigger_master(world, client, actor, &id) {
+            continue;
+        }
         if id == COMM_ID {
             open_text(world, client, actor, TextKind::Communion);
         } else if id == MAGIC_ID {
@@ -564,5 +588,85 @@ pub(super) fn trigger_buttons(
         {
             activate_spell(world, client, actor, n);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Datum effects
+
+/// `stinger_sound`.
+const STINGER: &str = "sound/music/antag/bloodcult/bloodcult_gain.ogg";
+/// `SFX_HALLUCINATION_I_SEE_YOU`, `SFX_HALLUCINATION_I_M_HERE`.
+const I_SEE_YOU: [&str; 2] = [
+    "sound/effects/hallucinations/i_see_you1.ogg",
+    "sound/effects/hallucinations/i_see_you2.ogg",
+];
+const I_M_HERE: [&str; 2] = [
+    "sound/effects/hallucinations/im_here1.ogg",
+    "sound/effects/hallucinations/im_here2.ogg",
+];
+/// `"antag_moodlet_[type]"` of `antag_moodlet = /datum/mood_event/cult`.
+pub const ANTAG_MOODLET: &str = "antag_moodlet_/datum/antagonist/cult";
+pub const CULT_MOOD: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "cult",
+    description: "Я узрел правду, восславим же всемогущего!",
+    mood_change: 12.0,
+    timeout: 0.0,
+    hidden: true,
+};
+
+/// `handle_clown_mutation`: a clown cultist loses the clown's clumsiness (and gets it back on
+/// leaving the cult).
+pub(super) fn handle_clown_mutation(world: &mut World, mob: Entity, removing: bool) {
+    if world.get::<HumanLook>(mob).is_none() || job_title(world, mob).as_deref() != Some("Clown") {
+        return;
+    }
+    let Some(id) = crate::genetics::mutation_id("/datum/mutation/clumsy") else {
+        return;
+    };
+    if removing {
+        crate::genetics::remove_mutation(world, mob, id, crate::genetics::SOURCE_CLOWN);
+        chat_to(
+            world,
+            mob,
+            Span::BoldNotice,
+            "Ваши тренировки позволили вам преодолеть свою клоунскую натуру, позволив вам владеть \
+             оружием, не нанося себе вреда.",
+        );
+    } else {
+        crate::genetics::ensure_dna(world, mob);
+        crate::genetics::add_mutation(world, mob, id, crate::genetics::SOURCE_CLOWN);
+    }
+}
+
+/// `desensitized_modifier = DESENSITIZED_THRESHOLD`: `on_gain` multiplies the mind's
+/// `desensitized_level` by it, `on_removal` divides it back.
+fn desensitize(world: &mut World, mob: Entity, gained: bool) {
+    use crate::mind::{DESENSITIZED_MINIMUM, DESENSITIZED_THRESHOLD, MindData};
+    let factor = DESENSITIZED_THRESHOLD.max(DESENSITIZED_MINIMUM);
+    if let Some(mut mind) = world.get_mut::<MindData>(mob) {
+        if gained {
+            mind.desensitized_level *= factor;
+        } else {
+            mind.desensitized_level /= factor;
+        }
+    }
+}
+
+/// `add_faction(FACTION_CULT)` / `remove_faction`: a mob without a faction is `neutral`.
+fn set_cult_faction(world: &mut World, mob: Entity, on: bool) {
+    use crate::mobs::Faction;
+    use crate::mobs::cult_pets::FACTION_CULT;
+    let mut factions = world
+        .get::<Faction>(mob)
+        .map_or_else(|| vec![Faction::NEUTRAL.to_owned()], |f| f.0.clone());
+    factions.retain(|f| f != FACTION_CULT);
+    if on {
+        factions.push(FACTION_CULT.to_owned());
+    }
+    if factions == [Faction::NEUTRAL] {
+        world.entity_mut(mob).remove::<Faction>();
+    } else {
+        world.entity_mut(mob).insert(Faction(factions));
     }
 }

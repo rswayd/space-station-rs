@@ -925,6 +925,10 @@ pub(super) fn narsie_rises(world: &mut World, pos: TilePos) {
         }
     }
     update_info(world);
+    // The master's abilities stop working while she stands.
+    if let Some(leader) = world.resource::<CultTeam>().leader {
+        refresh(world, leader);
+    }
     let mut q = world.query_filtered::<Entity, With<ClientToken>>();
     let clients: Vec<Entity> = q.iter(world).collect();
     world.write_message(SendChat {

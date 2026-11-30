@@ -11,7 +11,7 @@
 Check Antagonists, Traitor Panel разума (выдача ролей и целей), Team Panel (см. ../antagonists/antag-framework.md).
 
 - **Код:** [`check_antagonists.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/check_antagonists.dm#L1), [`antag_panel.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/antag_panel.dm#L1), [`team_panel.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/team_panel.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_admin`: «make antag» предатель/кровный брат из панели игроков, view-only сводка (антагонисты, принудительные правила, события) вместо Dynamic Panel. Нет Traitor Panel целей, Team Panel, Check Antagonists
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_admin`: «make antag» предатель/кровный брат из панели игроков, view-only сводка (антагонисты, принудительные правила, события) вместо Dynamic Panel. Нет Traitor Panel целей, Team Panel, Check Antagonists; перенесено из ../antagonists/cult.md: команды датума культиста в Traitor Panel (`get_admin_commands`: Dagger, Dagger and Metal, Remove Dagger and Metal, Make Cult Leader / Demote From Leader — `demote_from_leader` уже есть в `crates/ss13_game/src/antag/cult/server/master.rs`)
 
 ### Управление раундом
 Start Now, задержка старта, End Round, Reboot World/Cancel Reboot, смена карты, задержка конца раунда, звук конца раунда.

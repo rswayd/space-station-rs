@@ -282,6 +282,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: CultJob) 
         CultJob::Erase => finish_erase(world, mob, action),
         CultJob::Carve => finish_carving(world, mob),
         CultJob::Shackle => finish_shackle(world, mob, action),
+        CultJob::Reckoning(chant) => finish_reckoning(world, mob, action, chant),
     }
 }
 
