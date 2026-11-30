@@ -316,13 +316,14 @@ pub fn add_fingerprint(world: &mut World, target: Entity, suspect: Entity, ignor
     }
     add_fibers(world, target, suspect);
     let gloves = world.get::<Inventory>(suspect).and_then(|i| i.gloves);
-    if let Some(gloves) = gloves {
-        if !ignore_gloves && !bare_hands(world, suspect) {
-            if gloves != target {
-                add_fingerprint(world, gloves, suspect, true);
-            }
-            return;
+    if let Some(gloves) = gloves
+        && !ignore_gloves
+        && !bare_hands(world, suspect)
+    {
+        if gloves != target {
+            add_fingerprint(world, gloves, suspect, true);
         }
+        return;
     }
     let Some(print) = mob_fingerprint(world, suspect) else {
         return;

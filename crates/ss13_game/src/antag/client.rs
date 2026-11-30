@@ -649,9 +649,11 @@ fn item_row(item: &UplinkItemRecord, data: &UplinkData, compact: bool) -> impl S
             desc.push_str("\n\n");
             desc.push_str(LOCK_WARNING);
         }
-        let name_tooltip = insufficient_population
-            .then(|| population_tooltip.clone())
-            .unwrap_or_default();
+        let name_tooltip = if insufficient_population {
+            population_tooltip.clone()
+        } else {
+            Default::default()
+        };
         let lock = insufficient_population.then(|| {
             EntityScene(
                 bsn! { Node { margin: UiRect::right(px(8)) } Children [ @Icon { @name: "lock" } ] },
