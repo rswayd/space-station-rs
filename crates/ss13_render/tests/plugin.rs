@@ -8,7 +8,7 @@ use bevy::time::TimeUpdateStrategy;
 use ss13_render::atlas::frame_rect;
 use ss13_render::synthetic::{BADGE, BIG, BLINK, FLOOR, HAT, MOB, WALKER};
 use ss13_render::{Animated, IconAtlas, Overlays, RenderPlugin};
-use ss13_shared::{Appearance, Dir, Facing, IconStateId, Layer, Overlay, TilePos};
+use ss13_shared::{Appearance, Dir, Facing, Filter, IconStateId, Layer, Maptext, Overlay, TilePos};
 
 fn app(name: &str) -> App {
     let root = std::env::temp_dir().join(format!("ss13_render_it_{name}_{}", std::process::id()));
@@ -391,5 +391,160 @@ fn overlay_planes_and_facings() {
     assert_eq!(
         app.world().get::<Visibility>(east),
         Some(&Visibility::Inherited)
+    );
+}
+
+#[test]
+fn underlays_masks_outlines_and_maptext() {
+    use bevy::sprite_render::SpriteMaterial;
+    use ss13_render::fx::{Extras, Fx, OutlineOf, SpriteFx};
+
+    let mut app = app("fx");
+    let mut a = look(MOB, 4.0);
+    a.overlays = vec![
+        overlay(HAT),
+        Overlay {
+            below: true,
+            ..overlay(BADGE)
+        },
+        Overlay {
+            mask: Some(MOB),
+            pixel_offset: [2, 0],
+            ..overlay(BADGE)
+        },
+    ];
+    let e = app
+        .world_mut()
+        .spawn((TilePos::new(1, 1, 1), Facing(Dir::East), a.clone()))
+        .id();
+    let plain = app
+        .world_mut()
+        .spawn((TilePos::new(2, 1, 1), look(MOB, 4.0)))
+        .id();
+    app.update();
+
+    let world = app.world();
+    let [hat, under, masked] = overlay_sprites(&app, e)[..] else {
+        panic!("three overlays");
+    };
+    let z = |e| world.get::<Transform>(e).unwrap().translation.z;
+    assert!(z(under) < 0.0, "an underlay is under its parent");
+    assert!(z(hat) > 0.0 && z(masked) > z(hat));
+    // Only the masked overlay leaves the plain sprite path.
+    let fx = world.get::<Fx>(masked).unwrap();
+    assert_eq!(fx.mask.unwrap().state, MOB);
+    assert!(fx.mask.unwrap().follow);
+    assert!(world.get::<SpriteMaterial<SpriteFx>>(masked).is_some());
+    for plain in [e, hat, under, plain] {
+        assert!(world.get::<Fx>(plain).is_none());
+        assert!(world.get::<SpriteMaterial<SpriteFx>>(plain).is_none());
+    }
+    let material = &world.get::<SpriteMaterial<SpriteFx>>(masked).unwrap().0;
+    let params = world
+        .resource::<Assets<SpriteFx>>()
+        .get(material)
+        .unwrap()
+        .params;
+    assert_eq!(params.flags & 1, 1, "mask on");
+    let mask_rect = rect(&app, MOB, Dir::East, 0).unwrap();
+    assert_eq!(params.mask_rect.xy(), mask_rect.min);
+
+    // An outline filter and maptext: one outline per drawn sprite, under the atom, and the text.
+    a.filters = vec![Filter::Outline {
+        size: 1.0,
+        color: [255, 0, 0, 255],
+    }];
+    a.maptext = Some(Maptext {
+        text: "12".into(),
+        color: [255, 255, 255, 255],
+        offset: [0, -20],
+        width: 32,
+        centered: true,
+    });
+    app.world_mut().entity_mut(e).insert(a.clone());
+    app.update();
+    let world = app.world();
+    let z = |e| world.get::<Transform>(e).unwrap().translation.z;
+    let extras = world.get::<Extras>(e).unwrap().0.clone();
+    let outlines: Vec<_> = extras
+        .iter()
+        .filter_map(|&x| world.get::<OutlineOf>(x).map(|o| (x, *o)))
+        .collect();
+    assert_eq!(outlines.len(), 4, "the base and three overlays");
+    for (x, o) in &outlines {
+        assert!(z(*x) < z(under));
+        let src = world.get::<Sprite>(o.source).unwrap().rect.unwrap();
+        let grown = world.get::<Sprite>(*x).unwrap().rect.unwrap();
+        assert_eq!(grown.size(), src.size() + 2.0);
+        assert!(world.get::<SpriteMaterial<SpriteFx>>(*x).is_some());
+    }
+    let text = extras
+        .iter()
+        .find_map(|&x| world.get::<Text2d>(x).map(|t| (x, t.0.clone())))
+        .unwrap();
+    assert_eq!(text.1, "12");
+    assert!(z(text.0) > z(masked));
+
+    // Without them the extras go.
+    a.filters.clear();
+    a.maptext = None;
+    app.world_mut().entity_mut(e).insert(a);
+    app.update();
+    assert!(app.world().get::<Extras>(e).unwrap().0.is_empty());
+    for x in extras {
+        assert!(app.world().get_entity(x).is_err());
+    }
+}
+
+#[test]
+fn a_skewed_pose_shears_the_global_transform() {
+    use ss13_render::animate::TransformAnims;
+    use ss13_shared::animation::{AnimationStep, TransformAnimation};
+
+    let mut app = app("skew");
+    app.add_plugins(bevy::transform::TransformPlugin);
+    let mut a = look(MOB, 4.0);
+    a.overlays = vec![overlay(HAT)];
+    let e = app
+        .world_mut()
+        .spawn((TilePos::new(0, 0, 1), Facing(Dir::South), a))
+        .id();
+    app.update();
+    let mut anims = TransformAnims::default();
+    anims.play(
+        TransformAnimation {
+            // Sheared at once, then held.
+            steps: vec![
+                AnimationStep {
+                    skew: [0.0, 0.5],
+                    ..AnimationStep::rest(0.0)
+                },
+                AnimationStep {
+                    skew: [0.0, 0.5],
+                    ..AnimationStep::rest(600.0)
+                },
+            ],
+            loops: 0,
+        },
+        0.0,
+    );
+    app.world_mut().entity_mut(e).insert(anims);
+    app.update();
+    let world = app.world();
+    let global = world.get::<GlobalTransform>(e).unwrap();
+    // The tile centre stays; a point 10 pixels right of it rises by 5.
+    let center = Vec3::new(16.0, 16.0, 0.0);
+    let moved = global.transform_point(center + Vec3::X * 10.0) - global.transform_point(center);
+    assert!(
+        (moved.xy() - Vec2::new(10.0, 5.0)).length() < 1e-4,
+        "{moved}"
+    );
+    let hat = overlay_sprites(&app, e)[0];
+    let hat_global = world.get::<GlobalTransform>(hat).unwrap();
+    let moved =
+        hat_global.transform_point(center + Vec3::X * 10.0) - hat_global.transform_point(center);
+    assert!(
+        (moved.xy() - Vec2::new(10.0, 5.0)).length() < 1e-4,
+        "overlay {moved}"
     );
 }

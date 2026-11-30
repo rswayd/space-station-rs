@@ -8,8 +8,11 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
+use bevy::sprite_render::SpriteMaterial;
+use bevy::text::{FontSize, FontSource, Justify, LineBreak, TextBounds, TextLayout};
 use ss13_shared::{
-    Appearance, Dir, EMISSIVE_PLANE, Facing, IconStateId, LevelStack, Overlay, TILE_SIZE, TilePos,
+    Appearance, Dir, EMISSIVE_PLANE, Facing, Filter, IconStateId, LevelStack, Maptext, Overlay,
+    TILE_SIZE, TilePos,
 };
 
 use crate::ActiveZ;
@@ -74,7 +77,10 @@ fn shade(color: Color, offset: f32) -> Color {
 }
 use crate::anim::frame_at;
 use crate::atlas::{IconAtlas, frame_count, frame_rect};
-use crate::order::{DrawOrder, overlay_z};
+use crate::fx::{
+    Extras, Fx, Mask, OutlineOf, SpriteFx, filter_fx, outline_filter, outline_pad, outline_sprite,
+};
+use crate::order::{DrawOrder, MAPTEXT_Z, OUTLINE_Z, overlay_z, underlay_z};
 
 /// The icon state a sprite entity (base or overlay) currently shows.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -102,22 +108,120 @@ pub struct Overlays(pub Vec<Entity>);
 /// ([`crate::lighting`]).
 pub const EMISSIVE_LAYER: usize = 1;
 
-/// Local z of overlay `i` of a base sprite at `base_z`. An overlay on another plane than its
-/// parent (above the lighting) is ordered as a sprite of that plane at the parent's layer.
+/// Local z of each overlay relative to the base sprite: underlays (`below`) under it, the
+/// others over it, each kind in list order.
+pub fn overlay_slots(overlays: &[Overlay]) -> Vec<f32> {
+    let under = overlays.iter().filter(|o| o.below).count();
+    let (mut u, mut o) = (0, 0);
+    overlays
+        .iter()
+        .map(|overlay| {
+            if overlay.below {
+                u += 1;
+                underlay_z(u - 1, under)
+            } else {
+                o += 1;
+                overlay_z(o - 1)
+            }
+        })
+        .collect()
+}
+
+/// Local z of an overlay in `slot` of a base sprite at `base_z`. An overlay on another plane
+/// than its parent (above the lighting) is ordered as a sprite of that plane at the parent's
+/// layer.
 fn overlay_local_z(
     order: &DrawOrder,
     appearance: &Appearance,
     overlay: &Overlay,
-    i: usize,
+    slot: f32,
     base_z: f32,
     tiebreak: u32,
 ) -> f32 {
     match overlay.plane {
         Some(plane) if plane != appearance.plane && plane != EMISSIVE_PLANE => {
-            order.z(plane, appearance.layer.0, tiebreak) - base_z + overlay_z(i)
+            order.z(plane, appearance.layer.0, tiebreak) - base_z + slot
         }
-        _ => overlay_z(i),
+        _ => slot,
     }
+}
+
+/// The family `ss13_ui_kit` registers (DejaVu Sans: the bundled face with Cyrillic).
+pub const MAPTEXT_FONT_FAMILY: &str = "DejaVu Sans";
+/// tg `MAPTEXT`'s small pixel font, icon pixels (as runechat's).
+const MAPTEXT_PX: f32 = 7.0;
+/// Text is laid out this many times larger and scaled down, so the camera's zoom magnifies
+/// sharp glyphs.
+const MAPTEXT_SUPERSAMPLE: f32 = 4.0;
+/// BYOND's default `maptext_height`: the box's top, where the text starts.
+// shortcut: the contract carries no `maptext_height`; every box is 32 pixels high until one
+// needs another.
+const MAPTEXT_HEIGHT: f32 = 32.0;
+
+/// BYOND maptext of an atom whose base sprite is drawn `offset` from its corner.
+fn maptext_bundle(maptext: &Maptext, offset: Vec2, color: Color) -> impl Bundle {
+    let top_left = offset + pixels(maptext.offset) + Vec2::new(0.0, MAPTEXT_HEIGHT);
+    let justify = if maptext.centered {
+        Justify::Center
+    } else {
+        Justify::Left
+    };
+    (
+        Text2d::new(maptext.text.clone()),
+        TextFont {
+            font: FontSource::Family(MAPTEXT_FONT_FAMILY.into()),
+            font_size: FontSize::Px(MAPTEXT_PX * MAPTEXT_SUPERSAMPLE),
+            ..default()
+        },
+        TextColor(color),
+        TextLayout::new(justify, LineBreak::WordBoundary),
+        TextBounds::new_horizontal(f32::from(maptext.width) * MAPTEXT_SUPERSAMPLE),
+        Anchor::TOP_LEFT,
+        Transform::from_translation(top_left.extend(MAPTEXT_Z)).with_scale(Vec3::new(
+            1.0 / MAPTEXT_SUPERSAMPLE,
+            1.0 / MAPTEXT_SUPERSAMPLE,
+            1.0,
+        )),
+    )
+}
+
+/// Puts the effects on a sprite entity, or takes them off.
+fn set_fx(entity: &mut EntityCommands, fx: Option<Fx>) {
+    match fx {
+        Some(fx) => entity.insert(fx),
+        None => entity.remove::<(Fx, SpriteMaterial<SpriteFx>)>(),
+    };
+}
+
+/// An outline sprite of a source sprite built as `built`, drawn `pixel_offset` from the atom's
+/// icon and turned by `rotation` in the base's frame (`placement`).
+fn spawn_outline(
+    commands: &mut Commands,
+    base: Entity,
+    source: Entity,
+    (sprite, anchor): (&Sprite, &Anchor),
+    filters: &[Filter],
+    outline: (f32, [u8; 4]),
+    (pixel_offset, rotation): (Vec2, Quat),
+) -> Option<Entity> {
+    let pad = outline_pad(outline.0);
+    let (sprite, anchor) = outline_sprite(sprite, anchor, pad)?;
+    let filtered = filter_fx(filters, None, pixel_offset).unwrap_or_default();
+    Some(
+        commands
+            .spawn((
+                sprite,
+                anchor,
+                OutlineOf { source, pad },
+                Fx {
+                    outline: Some(outline),
+                    ..filtered
+                },
+                Transform::from_xyz(0.0, 0.0, OUTLINE_Z).with_rotation(rotation),
+                ChildOf(base),
+            ))
+            .id(),
+    )
 }
 
 /// Overlays on another plane than their parent (emissive masks aside).
@@ -254,6 +358,7 @@ type AppearanceItem<'a> = (
     Option<&'a mut Transform>,
     Option<&'a Overlays>,
     Option<&'a crate::animate::Flick>,
+    Option<&'a Extras>,
 );
 
 /// Rebuilds the sprite and overlays of every entity whose `Appearance` or `Facing` changed (or
@@ -288,7 +393,9 @@ pub fn sync_appearance(
         return;
     }
     let now = time.elapsed_secs_f64();
-    for (entity, appearance, pos, facing, icon, anim, transform, overlays, flick) in &mut entities {
+    for (entity, appearance, pos, facing, icon, anim, transform, overlays, flick, extras) in
+        &mut entities
+    {
         let dirty = appearance.is_changed()
             || pos.is_added()
             || facing.as_ref().is_some_and(Ref::is_changed)
@@ -323,9 +430,11 @@ pub fn sync_appearance(
             // Rekeyed: overlays on other planes follow their plane's new rank.
             if crosses_planes(&appearance) {
                 let children = overlays.map_or(&[][..], |o| &o.0);
-                for (i, (o, &child)) in appearance.overlays.iter().zip(children).enumerate() {
+                let slots = overlay_slots(&appearance.overlays);
+                for ((o, &child), slot) in appearance.overlays.iter().zip(children).zip(slots) {
                     if let Ok(mut t) = overlay_transforms.get_mut(child) {
-                        t.translation.z = overlay_local_z(&order, &appearance, o, i, z, tiebreak);
+                        t.translation.z =
+                            overlay_local_z(&order, &appearance, o, slot, z, tiebreak);
                     }
                 }
             }
@@ -348,9 +457,38 @@ pub fn sync_appearance(
             icon.zip(Some(anim)),
             now,
         );
+        let filters = &appearance.filters;
+        let outline = outline_filter(filters);
+        let mut new_extras = Vec::new();
+        for &e in extras.map_or(&[][..], |x| &x.0) {
+            commands.entity(e).despawn();
+        }
+        if let Some(outline) = outline {
+            new_extras.extend(spawn_outline(
+                &mut commands,
+                entity,
+                entity,
+                (&built.0, &built.1),
+                filters,
+                outline,
+                (Vec2::ZERO, Quat::IDENTITY),
+            ));
+        }
+        if let Some(maptext) = &appearance.maptext {
+            let color = shade(tint(Some(maptext.color)), level);
+            let text = commands
+                .spawn((maptext_bundle(maptext, offset, color), ChildOf(entity)))
+                .id();
+            new_extras.push(text);
+        }
         insert_sprite(&mut commands.entity(entity), base, built);
+        set_fx(
+            &mut commands.entity(entity),
+            filter_fx(filters, None, Vec2::ZERO),
+        );
 
         let old: &[Entity] = overlays.map_or(&[], |o| &o.0);
+        let slots = overlay_slots(&appearance.overlays);
         let mut kept = Vec::with_capacity(appearance.overlays.len());
         for (i, overlay) in appearance.overlays.iter().enumerate() {
             let icon = IconSprite {
@@ -370,7 +508,7 @@ pub fn sync_appearance(
                 prev,
                 now,
             );
-            let local_z = overlay_local_z(&order, &appearance, overlay, i, z, tiebreak);
+            let local_z = overlay_local_z(&order, &appearance, overlay, slots[i], z, tiebreak);
             let child = match old.get(i) {
                 Some(&e) => {
                     if let Ok(mut t) = overlay_transforms.get_mut(e) {
@@ -386,14 +524,37 @@ pub fn sync_appearance(
                     ))
                     .id(),
             };
+            let shown = overlay.shown_for(dir);
+            let emissive = overlay.plane == Some(EMISSIVE_PLANE);
+            if let Some(outline) = outline.filter(|_| shown && !emissive) {
+                new_extras.extend(spawn_outline(
+                    &mut commands,
+                    entity,
+                    child,
+                    (&built.0, &built.1),
+                    filters,
+                    outline,
+                    (pixels(overlay.pixel_offset), own_turn),
+                ));
+            }
+            let own_mask = overlay.mask.map(|state| Mask {
+                state,
+                offset: Vec2::ZERO,
+                inverse: false,
+                follow: true,
+            });
             let mut child_commands = commands.entity(child);
             insert_sprite(&mut child_commands, icon, built);
-            child_commands.insert(if overlay.shown_for(dir) {
+            set_fx(
+                &mut child_commands,
+                filter_fx(filters, own_mask, pixels(overlay.pixel_offset)),
+            );
+            child_commands.insert(if shown {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
             });
-            if overlay.plane == Some(EMISSIVE_PLANE) {
+            if emissive {
                 child_commands.insert(RenderLayers::layer(EMISSIVE_LAYER));
             } else {
                 child_commands.remove::<RenderLayers>();
@@ -406,6 +567,9 @@ pub fn sync_appearance(
         if !kept.is_empty() || overlays.is_some() {
             commands.entity(entity).insert(Overlays(kept));
         }
+        if !new_extras.is_empty() || extras.is_some() {
+            commands.entity(entity).insert(Extras(new_extras));
+        }
     }
 }
 
@@ -414,19 +578,26 @@ pub fn strip_removed(
     mut commands: Commands,
     mut lost_appearance: RemovedComponents<Appearance>,
     mut lost_pos: RemovedComponents<TilePos>,
-    drawn: Query<Option<&Overlays>, With<IconSprite>>,
+    drawn: Query<(Option<&Overlays>, Option<&Extras>), With<IconSprite>>,
 ) {
     for entity in lost_appearance.read().chain(lost_pos.read()) {
         // Despawned entities fail the query; their overlays went with them.
-        let Ok(overlays) = drawn.get(entity) else {
+        let Ok((overlays, extras)) = drawn.get(entity) else {
             continue;
         };
-        for &o in overlays.map_or(&[][..], |o| &o.0) {
+        let overlays = overlays.map_or(&[][..], |o| &o.0);
+        for &o in overlays.iter().chain(extras.map_or(&[][..], |x| &x.0)) {
             commands.entity(o).despawn();
         }
-        commands
-            .entity(entity)
-            .remove::<(Sprite, IconSprite, Animated, Overlays)>();
+        commands.entity(entity).remove::<(
+            Sprite,
+            IconSprite,
+            Animated,
+            Overlays,
+            Extras,
+            Fx,
+            SpriteMaterial<SpriteFx>,
+        )>();
     }
 }
 
