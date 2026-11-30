@@ -221,6 +221,8 @@ pub fn decompose(world: &mut World, food: Entity) {
         let all = from.total_volume;
         from.trans_to(&chem, &mut into, all, 1.0, None, false, false);
         world.entity_mut(result).insert(Reagents(into));
+        // `COMSIG_OBJ_DECOMPOSITION_RESULT` of a burned mess.
+        crate::food_items::cooked_result(world, result);
     }
     let name = name_of(world, food);
     let ants = if dm.ant_attracting { " and ants" } else { "" };

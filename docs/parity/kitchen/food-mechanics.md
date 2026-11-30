@@ -5,7 +5,7 @@
 Базовый тип еды: при `Initialize` получает реагенты (`food_reagents`), объём, размер укуса, вкусы, тип пищи (`foodtypes`) и подключает компонент `edible`, элементы обработки, готовки и мусора.
 
 - **Код:** [`/obj/item/food`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/food/_food.dm#L2), [`proc/make_edible()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/food/_food.dm#L130), [`/datum/component/edible`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/food/edible.dm#L17)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_mapload/src/food.rs` (`DmFood` для всех `/obj/item/food`, с `foodtypes`, `crafting_complexity`, данными гниения и сушки), `crates/ss13_game/src/food.rs`: нет кастомных материалов и сигналов компонента для других систем
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_mapload/src/food.rs` (`DmFood` для всех `/obj/item/food`, с `foodtypes`, `crafting_complexity`, данными гниения и сушки), `crates/ss13_game/src/food.rs`: нет кастомных материалов (в т.ч. `subjectname`/`subjectjob` мяса: имена человеческих бургеров, стейков и котлет — из food-items.md) и сигналов компонента для других систем
 
 ### Поедание и кормление
 Еда в руке, кликнутая на себя вне боевого режима, съедается по укусам (`eat_time`, сообщения о сытости, отказ при переедании); на другого — после 3 с, по одному укусу. Закрытый рот (маска) мешает.
@@ -37,7 +37,7 @@ _«Вкус» описано в [../mobs/hunger-taste.md](../mobs/hunger-taste.m
 У еды есть `foodtypes` (мясо, овощи, жареное, токсичное...), у языка вида — списки любимого, нелюбимого и токсичного; от этого зависят мудлеты, рвота от токсичной еды и качество.
 
 - **Код:** [`/datum/component/edible`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/food/edible.dm#L17) (проверка `foodtypes`, `get_perceived_food_quality`), [`/obj/item/organ/tongue`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/surgery/organs/internal/tongue/_tongue.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/food.rs` (`perceived_quality`, `check_liked`, `examine_lines`): `foodtypes` из `DmFood`, язык человека (любит JUNKFOOD|FRIED, не любит GROSS|RAW|CLOTH|BUGS|GORE, токсично TOXIC; без языка — вкус 0), раз в 5 с укусов — сообщения tg («Что это, черт побери, было?!», «Эта пища была ужасна...», «Это … пища.»), в осмотре — состав и как выглядит; нет мудлетов, отвращения (disgust) и рвоты, аллергий, видов кроме человека, `FRIED` от фритюра
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/food.rs` (`perceived_quality`, `check_liked`, `examine_lines`): `foodtypes` из `DmFood`, язык человека (любит JUNKFOOD|FRIED, не любит GROSS|RAW|CLOTH|BUGS|GORE, токсично TOXIC; без языка — вкус 0), раз в 5 с укусов — сообщения tg («Что это, черт побери, было?!», «Эта пища была ужасна...», «Это … пища.»), в осмотре — состав и как выглядит; нет мудлетов, отвращения (disgust; в т.ч. от осмотра сэндвича смерти — из food-items.md) и рвоты, аллергий, видов кроме человека, `FRIED` от фритюра
 
 ### Качество блюда и баффы еды
 Скрафченная еда имеет сложность рецепта; качество (с учётом вкусов едока) даёт мудлет от «отвратительно» до «фантастически», а сложные блюда — временные баффы.

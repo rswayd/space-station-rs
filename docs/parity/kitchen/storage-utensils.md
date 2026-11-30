@@ -29,7 +29,7 @@
 Вилка (подцепляет кусок омлета, колет), ложка (зачерпывает 5 ед. супа из миски), половник, пластиковые варианты; кухонный нож режет еду.
 
 - **Код:** [`/obj/item/kitchen`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/equipment/kitchen_utensils.dm#L12), [`/obj/item/kitchen/fork`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/equipment/kitchen_utensils.dm#L23), [`/obj/item/kitchen/spoon`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/equipment/kitchen_utensils.dm#L202), [`/obj/item/kitchen/spoon/soup_ladle`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/equipment/kitchen_utensils.dm#L350), [`/obj/item/knife/kitchen`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/food_and_drinks/equipment/kitchen_utensils.dm#L92)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/food.rs`: нож как инструмент нарезки есть; вилка и ложки как приборы не работают
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/food.rs`: нож как инструмент нарезки есть; вилка и ложки как приборы не работают (в т.ч. кусок омлета на вилку, `forkload` — из food-items.md)
 
 ### Скалка
 Инструмент раскатки теста (`TOOL_ROLLINGPIN`), заодно дубинка; «нелегальная» версия.

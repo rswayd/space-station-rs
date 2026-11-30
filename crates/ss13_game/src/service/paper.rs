@@ -236,7 +236,16 @@ pub(super) fn add_parts(world: &mut World, e: Entity, path: &str) {
         if world.get::<Paper>(e).is_some() {
             return;
         }
-        let text = service_data(world, e).text;
+        let mut text = service_data(world, e).text;
+        // `paperslip/fortune/Initialize`: `default_raw_text = pick(GLOB.wisdoms)` (the fortune
+        // cookie's trash).
+        if is_under(path, "/obj/item/paper/paperslip/fortune") {
+            let wisdoms = &crate::mobs::wisdoms::WISDOMS;
+            let i = world
+                .get_resource_mut::<crate::combat::CombatRng>()
+                .map_or(0, |mut rng| rng.range(0, wisdoms.len() as u32 - 1) as usize);
+            text = wisdoms[i].to_owned();
+        }
         let mut paper = Paper::default();
         if !text.is_empty() {
             // `add_raw_text(replace_text_keys(default_raw_text))`: no user to fill them from.

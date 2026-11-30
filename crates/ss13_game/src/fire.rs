@@ -927,13 +927,19 @@ pub fn fire_damage(world: &mut World, thing: Entity, amount: f32) {
             let amount = amount * (1.0 - armor / 100.0).clamp(0.0, 1.0);
             let at = crate::chem::map_pos(world, thing);
             let name = crate::chem::name_of(world, thing);
+            let path = world
+                .get::<DmItem>(thing)
+                .map(|i| i.path.clone())
+                .unwrap_or_default();
             let huge = world
                 .get::<ss13_mapload::contents::DmWeight>(thing)
                 .is_some_and(|w| w.w_class >= 5);
             crate::explosions::ex_act::damage_item(world, thing, amount);
             // `/obj/item/burn()`: burnt to ash.
+            // The goliath slab's own `burn()` cooks it instead.
             if world.get_entity(thing).is_err()
                 && let Some(at) = at
+                && !crate::food_items::burn(world, &path, at, &name)
             {
                 item_ash(world, at, &name, huge);
             }

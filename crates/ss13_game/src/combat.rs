@@ -565,6 +565,7 @@ fn melee(
                         brute,
                     );
                     crate::botany::unique::on_item_attack(world, attacker, target, weapon_entity);
+                    crate::food_items::after_attack(world, target, weapon_entity);
                     crate::mining::crusher::after_attack(
                         world,
                         attacker,
@@ -870,7 +871,8 @@ fn item_hit_sound(world: &mut World, item: Entity, at: TilePos) {
         .unwrap_or_default()
         .w_class;
     let volume = crate::sound::clamped_volume(dm.force, w_class);
-    let file = if dm.force <= 0.0 {
+    // `TRAIT_CUSTOM_TAP_SOUND`: a mime's baguette sword (`crate::food_items`).
+    let file = if dm.force <= 0.0 && !crate::food_items::custom_tap_sound(world, item) {
         files::TAP
     } else {
         crate::sound::hitsound(dm)

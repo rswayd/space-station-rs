@@ -831,6 +831,7 @@ pub fn microwave_act(
         source.trans_to(&chem, &mut target.0, total, 1.0, None, false, false);
     }
     crate::food::warm_bonus(world, item, made);
+    crate::food_items::microwave_cooked(world, item, made);
     world.despawn(item);
     Some(made)
 }

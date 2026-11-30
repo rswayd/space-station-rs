@@ -210,6 +210,9 @@ pub fn item_interaction(
             );
             return true;
         }
+        if crate::food_items::before_feed(world, mob, held, target) {
+            return true;
+        }
         try_to_eat(world, actor, target);
         return true;
     }
@@ -289,10 +292,12 @@ fn can_consume(world: &mut World, actor: Actor, eater: Entity) -> bool {
     !crate::afflictions::blocks_eating(world, eater)
 }
 
-/// The food a held item eats with: itself, what tongs hold or a plate's first food
-/// (`crate::kitchen_ware`).
+/// The food a held item eats with: itself, what tongs hold, a plate's first food
+/// (`crate::kitchen_ware`) or a pancake stack's top one (`crate::food_items`).
 fn food_of(world: &World, item: Entity) -> Entity {
-    crate::kitchen_ware::held_food(world, item).unwrap_or(item)
+    crate::kitchen_ware::held_food(world, item)
+        .or_else(|| crate::food_items::pancake_top(world, item))
+        .unwrap_or(item)
 }
 
 /// tg `TryToEat` up to its `do_after`. `actor.item` is the food, or tongs or a plate with it.
@@ -577,6 +582,10 @@ fn take_bite(world: &mut World, eater: Entity, feeder: Entity, food: Entity) {
     // `COMSIG_FOOD_EATEN`.
     crate::botany::produce::on_eaten(world, eater, food);
     crate::food_storage::on_eaten(world, eater, feeder, food);
+    crate::food_items::on_eaten(world, eater, food);
+    if world.get_entity(food).is_err() {
+        return;
+    }
     let text = taste_message(&chem, &bite, &dm.tastes, taste_sensitivity(world, eater));
     taste(world, eater, text);
     check_liked(world, eater, food, &dm);
@@ -819,7 +828,7 @@ pub fn perceived_quality(dm: &DmFood, handmade: bool, palate: Option<Palate>) ->
 
 /// tg `get_liked_foodtypes`, `get_disliked_foodtypes`, `get_toxic_foodtypes` of a carbon: the
 /// tongue organ's tastes after the taste quirks (`crate::quirks`).
-fn palate_of(world: &World, mob: Entity) -> Option<Palate> {
+pub(crate) fn palate_of(world: &World, mob: Entity) -> Option<Palate> {
     use crate::medical::organs::{Slot, lacks, state};
     world.get::<crate::medical::wounds::Limbs>(mob)?;
     if lacks(world, mob, Slot::Tongue) {
@@ -866,6 +875,9 @@ fn check_liked(world: &mut World, eater: Entity, food: Entity, dm: &DmFood) {
         || crate::medical::liver::check_liked(world, eater, food)
     {
         LIKED_CHANGE
+    } else if let Some(liked) = crate::food_items::check_liked(world, eater, food) {
+        // `FOOD_ALLERGIC` -> `FOOD_QUALITY_DANGEROUS`, below the toxic threshold.
+        if liked { LIKED_CHANGE } else { TOXIC_QUALITY }
     } else {
         perceived_quality(dm, handmade, palate_of(world, eater))
     };
@@ -896,6 +908,7 @@ fn check_liked(world: &mut World, eater: Entity, food: Entity, dm: &DmFood) {
 
 /// The edible's examine: its food types and how good it looks to `viewer`.
 pub fn examine_lines(world: &World, food: Entity, viewer: Entity, lines: &mut Vec<(Span, String)>) {
+    crate::food_items::examine_lines(world, food, viewer, lines);
     let Some(dm) = world.get::<DmFood>(food) else {
         return;
     };
@@ -1211,6 +1224,7 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
     }
     world.flush();
     crate::custom_food::on_processed(world, food, &results);
+    crate::food_items::created_from_processing(world, food, &results);
     if let Some(original) = &original {
         crate::botany::species::used_for_processing(world, food, pos, original);
     }
@@ -1401,14 +1415,13 @@ mod tests {
 /// `/obj/item/food/egg`, what it cracks into and the mess it leaves.
 const EGG: &str = "/obj/item/food/egg";
 const RAW_EGG: &str = "/obj/item/food/rawegg";
+const SPORE_SACK: &str = "/obj/item/food/spore_sack";
+const RAW_SPORE_EGG: &str = "/obj/item/food/rawegg/spore";
 const EGG_SMUDGE: &str = "/obj/effect/decal/cleanable/food/egg_smudge";
 const CHICK: &str = "/mob/living/basic/chick";
 /// `chick_throw_prob`.
 const CHICK_THROW_PROB: f32 = 13.0;
 const CANNED: &str = "/obj/item/food/canned";
-const CREAM_PIE: &str = "/obj/item/food/pie/cream";
-const CREAM_PIE_NOSTUN: &str = "/obj/item/food/pie/cream/nostun";
-const PIE_SMUDGE: &str = "/obj/effect/decal/cleanable/food/pie_smudge";
 const DONK_POCKET: &str = "/obj/item/food/donkpocket";
 const OMNIZINE: &str = "/datum/reagent/medicine/omnizine";
 
@@ -1441,8 +1454,10 @@ fn donk_omnizine(path: &str) -> f32 {
 }
 
 /// The `added_reagents` of a donk pocket's `bakeable`/`microwavable`: the warmed `made` gets
-/// the omnizine of the cold `source`.
+/// the omnizine of the cold `source`. A burned mess turns to bad food first
+/// (`crate::food_items::cooked_result`).
 pub fn warm_bonus(world: &mut World, source: Entity, made: Entity) {
+    crate::food_items::cooked_result(world, made);
     let amount = donk_omnizine(&item_path(world, source));
     if amount <= 0.0 {
         return;
@@ -1499,9 +1514,15 @@ pub fn crack_egg(
     griddle: Entity,
     pixel: Option<[i8; 2]>,
 ) -> bool {
-    if !is_under(&item_path(world, egg), EGG) {
+    // `spore_sack/interact_with_atom_secondary` cracks the same way.
+    let path = item_path(world, egg);
+    let raw_path = if is_under(&path, SPORE_SACK) {
+        RAW_SPORE_EGG
+    } else if is_under(&path, EGG) {
+        RAW_EGG
+    } else {
         return false;
-    }
+    };
     let Some(count) = world
         .get::<crate::cooking::Griddle>(griddle)
         .map(|g| g.items.len())
@@ -1515,7 +1536,7 @@ pub fn crack_egg(
     let Some(&pos) = world.get::<TilePos>(griddle) else {
         return true;
     };
-    let Some(raw) = crate::construction::spawn_obj(world, RAW_EGG, pos) else {
+    let Some(raw) = crate::construction::spawn_obj(world, raw_path, pos) else {
         return true;
     };
     // `reagents.trans_to(broken_egg, total_volume, copy_only = TRUE)`.
@@ -1551,14 +1572,14 @@ pub fn crack_egg(
     true
 }
 
-/// `throw_impact` of an egg and `/datum/component/splat` of a cream pie, thrown and not
-/// caught: `hit` is what it hit (`None`: it landed). True when the item is gone.
-// shortcut: the cream on the face (`/datum/component/face_decal/splat`, its moodlet and
-// memory) and the egg's reagents on what it hit (`reagents.expose(TOUCH)`) are not here.
+/// `throw_impact` of an egg, thrown and not caught (the splatting foods:
+/// `crate::food_items::splat`): `hit` is what it hit (`None`: it landed). True when the item is
+/// gone.
 pub fn thrown(world: &mut World, item: Entity, hit: Option<Entity>) -> bool {
-    let path = item_path(world, item);
-    let (egg, pie) = (is_under(&path, EGG), is_under(&path, CREAM_PIE));
-    if !(egg || pie) || world.get::<CarriedBy>(item).is_some() {
+    if crate::food_items::splat(world, item, hit) {
+        return true;
+    }
+    if !is_under(&item_path(world, item), EGG) || world.get::<CarriedBy>(item).is_some() {
         return false;
     }
     let Some(pos) = hit
@@ -1567,46 +1588,49 @@ pub fn thrown(world: &mut World, item: Entity, hit: Option<Entity>) -> bool {
     else {
         return false;
     };
-    if egg {
-        crate::construction::spawn_obj(world, EGG_SMUDGE, pos);
-        if world.resource_mut::<CombatRng>().chance(CHICK_THROW_PROB) {
-            crate::mobs::spawn::spawn_mob(world, CHICK, pos);
-        }
+    crate::construction::spawn_obj(world, EGG_SMUDGE, pos);
+    if world.resource_mut::<CombatRng>().chance(CHICK_THROW_PROB) {
+        spawn_impact_chick(world, item, pos);
+    }
+    // `reagents.expose(hit_atom, TOUCH)`: what it hit, or the floor it landed on.
+    let target = hit.or_else(|| crate::construction::turf_at(world, pos));
+    if let (Some(target), Some(holder)) = (target, world.get::<Reagents>(item).map(|r| r.0.clone()))
+    {
+        crate::janitor::expose(world, target, &holder, 1.0);
+    }
+    if world.get_entity(item).is_ok() {
         world.entity_mut(item).despawn();
-        return true;
     }
-    crate::construction::spawn_obj(world, PIE_SMUDGE, pos);
-    if let Some(victim) = hit.filter(|&h| world.get::<crate::health::Health>(h).is_some()) {
-        // `stun_and_blur`.
-        if !is_under(&path, CREAM_PIE_NOSTUN) {
-            crate::status_effects::apply(
-                world,
-                victim,
-                crate::status_effects::Incap::Paralyze,
-                2.0,
-            );
-        }
-        let has_head = world
-            .get::<crate::medical::wounds::Limbs>(victim)
-            .is_none_or(|l| !l.limb(crate::zone::BodyZone::Head).missing);
-        if has_head {
-            crate::vision::set_eye_blur_if_lower(world, victim, 2.0);
-        }
-        let (who, what) = (name_of(world, victim), name_of(world, item));
-        visible(
-            world,
-            victim,
-            &format!("Вам в лицо прилетает {what}!"),
-            &format!("{who} получает в лицо {what}!"),
-            Span::Warning,
-        );
-        crate::sound::playsound(
-            world,
-            crate::sound::PlaySound::new(pos, "desecration", 50.0, true),
-        );
-    }
-    world.entity_mut(item).despawn();
     true
+}
+
+/// `GLOB.chicks_from_eggs`: chicks hatched by thrown eggs.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct ChicksFromEggs(pub usize);
+
+/// `spawn_impact_chick`: one chick, at 3% a jackpot of up to 4, never past `MAX_CHICKENS`
+/// chicks from eggs.
+fn spawn_impact_chick(world: &mut World, egg: Entity, pos: TilePos) {
+    let hatched = world.get_resource_or_init::<ChicksFromEggs>().0;
+    let remaining = crate::mobs::farm::MAX_CHICKENS.saturating_sub(hatched);
+    if remaining < 1 {
+        return;
+    }
+    let count = if world.resource_mut::<CombatRng>().chance(97.0) {
+        1
+    } else {
+        remaining.min(4)
+    };
+    let text = if count > 1 {
+        format!("{count} chicks come out of the egg! Jackpot!")
+    } else {
+        "A chick comes out of the cracked egg!".to_owned()
+    };
+    visible(world, egg, &text, &text, Span::Notice);
+    for _ in 0..count {
+        crate::mobs::spawn::spawn_mob(world, CHICK, pos);
+    }
+    world.resource_mut::<ChicksFromEggs>().0 += count;
 }
 
 const MONKEY_CUBE: &str = "/obj/item/food/monkeycube";

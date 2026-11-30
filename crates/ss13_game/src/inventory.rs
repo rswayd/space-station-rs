@@ -1407,6 +1407,7 @@ type MobItem<'a> = (
     Has<crate::legcuffs::Legcuffed>,
     Has<crate::pyrotechnics::Cryostylane>,
     Option<&'a crate::health::DamageStates>,
+    Option<&'a crate::food_items::FaceDecal>,
 );
 
 /// Look and HUD of mobs whose inventory changed (pickups, drops, swaps; spawn counts).
@@ -1432,6 +1433,7 @@ fn refresh_mobs(
             legcuffed,
             cyan,
             damage,
+            face,
         ),
     ) in &mut mobs
     {
@@ -1497,6 +1499,12 @@ fn refresh_mobs(
         // tg `update_damage_overlays` (`crate::health::DamageStates`).
         if let (Some(damage), Some(icons)) = (damage, icons.as_deref()) {
             blood.extend(crate::health::damage_overlays(damage, icons));
+        }
+        // `/datum/component/face_decal`: cream (or ink) on the head.
+        if let (Some(face), Some(icons)) = (face, icons.as_deref())
+            && let Some(decal) = crate::food_items::face_decal_overlay(face, body, icons)
+        {
+            blood.push(decal);
         }
         // tg `update_worn_handcuffs`.
         if cuffed && let Some(cuffs) = icons.as_deref().and_then(crate::restraints::overlay) {
