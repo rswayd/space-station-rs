@@ -87,6 +87,15 @@ pub(crate) fn overload_lighting(world: &mut World, apc: Entity) {
 // the station levels per call (an event every few minutes): ~65k tiles on MetaStation.
 pub fn random_station_turf(world: &mut World) -> Option<TilePos> {
     let levels = station_levels(world);
+    random_station_turf_in(world, levels)
+}
+
+/// [`random_station_turf`] limited to `levels` (tg `get_safe_random_station_turf(areas)` with
+/// the station areas of one level).
+pub fn random_station_turf_in(
+    world: &mut World,
+    levels: std::ops::RangeInclusive<u16>,
+) -> Option<TilePos> {
     let index = world.resource::<ss13_world::SpatialIndex>();
     let areas = world.resource::<ss13_mapload::Areas>();
     let mut by_area: Vec<(Entity, Vec<TilePos>)> = Vec::new();

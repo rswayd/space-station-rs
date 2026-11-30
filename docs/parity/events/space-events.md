@@ -6,19 +6,19 @@
 После объявления с обратным отсчётом (направление удара) станцию обстреливают волны метеоров со стороны; уровень задаёт таблицу типов (`meteors_normal`, `meteors_threatening`, `meteors_catastrophic` с шансом тунгуски). Щиты метеорной защиты (станционная цель) сбивают их.
 
 - **Код:** [`/datum/round_event_control/meteor_wave`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/meteors/meteor_wave_events.dm#L3), [`/datum/round_event_control/meteor_wave/threatening`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/meteors/meteor_wave_events.dm#L59), [`/datum/round_event_control/meteor_wave/catastrophic`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/meteors/meteor_wave_events.dm#L71), [`meteor_waves.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/meteors/meteor_waves.dm#L7)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/meteors.rs`: объявление, волна 2 мин по 5 метеоров каждые 6 с из таблиц tg, метеоры летят от края уровня станции к противоположному (10 клеток/с), таранят клетки `ex_act` и ломают стены/пол через ChangeTurf (`crates/ss13_game/src/explosions/ex_act.rs`), кластерные, блюспейс и тунгуска по tg, взрывы `meteor_effect` настоящие (`crates/ss13_game/src/explosions/`: блокировка, вспышка, звук и тряска взрыва); электромагнитный — `empulse(3, 8)` на месте (`crate::emp`, без звука); нет тряски и звука удара тяжёлых метеоров, карпов, гринглоу, щитов метеорной защиты и Хэллоуина
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/meteors.rs`: объявление, волна 2 мин по 5 метеоров каждые 6 с из таблиц tg, метеоры летят от края уровня станции к противоположному (10 клеток/с), таранят клетки `ex_act` и ломают стены/пол через ChangeTurf (`crates/ss13_game/src/explosions/ex_act.rs`), кластерные, блюспейс, тунгуска, электромагнитные, облучённые (гринглоу), замороженный карп и тыквенные на Хэллоуин (`catastrophic_wave`) по tg; у тяжёлых — тряска экрана и звук удара уровню; щиты метеорной защиты сбивают их (`crates/ss13_game/src/station_goals.rs`). Сами метеоры — ../effects/meteors.md (там ✅)
 
 ### Meteor Wave: Meaty
 Волна «мясных» метеоров (`meateors`): при ударе разлетаются мясом и потрохами, редкий ксено-вариант.
 
 - **Код:** [`/datum/round_event_control/meteor_wave/meaty`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/meteors/meteor_wave_events.dm#L83)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/meteors.rs` `MEATEORS`: мясные метеоры бьют `ex_act` только то, во что врезались; нет крови, гибов и выпадения мяса/органов (нет прототипов)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/meteors.rs` `MEATEORS`: волна мясных метеоров (ксено-вариант по весам tg) — кровь на клетках вне космоса, `ex_act` только того, во что врезались, мясо и органы с `setup_extra_drops`, гибы (`crate::effects::gibs`). Подробности — ../effects/meteors.md (там ✅)
 
 ### Major Space Dust / Space Dust: Minor
 Major — волна космической пыли (`meteors_dust`), царапает обшивку; Minor — одиночная пылинка, частое фоновое событие (вес 200).
 
 - **Код:** [`/datum/round_event_control/meteor_wave/dust_storm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/meteors/meteor_wave_events.dm#L96), [`/datum/round_event_control/space_dust`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/dust.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/meteors.rs`: Major — волна пыли с объявлением (шанс 85%, тексты BandaStation), Minor — одна пылинка (вес 200); пыль пролетает решётки и столы, `ex_act` лёгкий; без звука
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/meteors.rs`: Major — волна пыли с объявлением (шанс 85%, тексты BandaStation), Minor — одна пылинка (вес 200, `start_when` 1); пыль пролетает решётки и столы, `ex_act` лёгкий, удар со звуком `smg/shot.ogg` (`meteorsound`)
 
 ### Sandstorm (Directional / Classic)
 Directional: после предупреждения одна сторона станции минутами перемалывается песчаными метеорами (`meteors_sandstorm`); Classic (только админы): со всех сторон, очень разрушительно.
@@ -30,7 +30,7 @@ Directional: после предупреждения одна сторона с�
 Один случайный метеор (`meteors_stray`) брошен в сторону станции без волны.
 
 - **Код:** [`/datum/round_event_control/stray_meteor`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/meteors/stray_meteor_event.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/meteors.rs`: один метеор из `meteors_stray` и объявление с его сигнатурой; без выбора типа админом
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/meteors.rs`: один метеор из `meteors_stray` (веса удваиваются емагнутым щитом) и объявление с его сигнатурой. Перенесено в ./framework.md (Force Event): админский выбор типа метеора (`event_admin_setup/listed_options/stray_meteor`)
 
 ### Dark Matt-eor
 Админское событие: метеор тёмной материи, после удара порождает сингулярность.
@@ -54,13 +54,13 @@ Directional: после предупреждения одна сторона с�
 Косяк космических карпов (иногда с «магикарпом») появляется у краёв станции и плывёт через неё; объявление о миграции.
 
 - **Код:** [`/datum/round_event_control/carp_migration`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/carp_migration.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/carp_migration.rs`: объявление, карп (5% мегакарп) на каждом `carpspawn`, путь косяка: безопасная клетка станции (`// shortcut:` случайная точка спавна экипажа) и край уровня; нет оповещения призраков и админ-настройки
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/carp_migration.rs`: объявление на 3 тике, старт через 40–60, карп (5% мегакарп) на каждом `carpspawn`, путь косяка на уровень: безопасная клетка станционной зоны этого уровня (`get_safe_random_station_turf`, `events::electrical_storm::random_station_turf_in`) и край уровня от неё в случайном направлении; вес ×3 и прочее под трейтом нашествия карпов (`crate::station_traits`). Перенесено: оповещение призраков `announce_to_ghosts` — в ../mobs/ghosts.md, админ-настройка — в ./framework.md (Force Event)
 
 ### Mice Migration
 Орда мышей вылезает на станцию, грызёт провода; с шансом приходит Крысиный король.
 
 - **Код:** [`/datum/round_event_control/mice_migration`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/mice_migration.dm#L1)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/mice_migration.rs` + `crates/ss13_game/src/mobs/spawn.rs` `trigger_migration`: 5–15 мышей на открытых проводах станции с пригодным воздухом, объявление с писком; нет Крысиного короля и прочих `vermin_chances` (нет мобов)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/mice_migration.rs` + `crates/ss13_game/src/mobs/spawn.rs` `trigger_migration`: 5–15 мест на открытых проводах станции с пригодным воздухом, тип по `vermin_chances` (мышь 72, улитка 16, горностай 7, детёныш 3, Крысиный король 2; под трейтом `spider_infestation` — 50% паук техтоннелей), объявление с писком. Проверено: юнит-тест `mobs::spawn::tests`. Перенесено: поведение улиток, горностаев и Крысиного короля — в ../mobs/basic-mobs-space-fauna.md; сам трейт «Нашествие пауков» — в ../round/station-traits-goals.md
 
 ### Space Vines (кудзу)
 В случайной точке прорастает космическая лоза, расползается по полу, получает мутации (ядовитая, взрывная, газовая и др.), может породить мухоловок; вырубается острым или огнём.
