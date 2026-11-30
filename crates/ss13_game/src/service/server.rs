@@ -30,10 +30,17 @@ impl Plugin for ServiceServerPlugin {
         app.add_click_handler(ClickPhase::AttackSelf, 3000, |w, c| {
             crate::service::server::attack_self(w, c.client, c.mob, c.target)
         });
-        // A pen or stamp on the paper in the other hand.
+        // A pen or stamp on the paper in the other hand, a labeler on the item there.
         app.add_click_handler(ClickPhase::OtherHand, 900, |w, c| {
             c.held.is_some_and(|h| {
-                crate::service::server::item_interaction(w, c.client, c.mob, h, c.target)
+                super::paper::labeler_click(w, c.mob, h, c.target, None)
+                    || crate::service::server::item_interaction(w, c.client, c.mob, h, c.target)
+            })
+        });
+        // The hand labeler and the labels it stuck, where the cursor was.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 1696, |w, c| {
+            c.held.is_some_and(|h| {
+                super::paper::labeler_click(w, c.mob, h, c.target, c.modifiers.pixel)
             })
         });
         // tg `attack_hand` of paper bins, bookcases and desk bells.
@@ -54,6 +61,10 @@ impl Plugin for ServiceServerPlugin {
         app.add_click_handler(ClickPhase::OtherHand, 901, |w, c| match c.held {
             Some(h) => super::cards::item_interaction(w, c.client, c.mob, h, c.target, false),
             None => super::cards::attack_hand(w, c.client, c.mob, c.target, false),
+        });
+        // `folder/attack_hand` with a right click: the first thing inside into the hand.
+        app.add_click_handler(ClickPhase::EmptyHand, 3196, |w, c| {
+            c.modifiers.right && super::office::folder_right_click(w, c.client, c.mob, c.target)
         });
         // `papercutter/attack_hand_secondary`: a right click cuts its paper.
         app.add_click_handler(ClickPhase::EmptyHand, 3201, |w, c| {
@@ -111,6 +122,7 @@ impl Plugin for ServiceServerPlugin {
             .add_systems(ss13_world::MapInit, super::library::shelve_mapped_books)
             .add_systems(ss13_world::MapInit, super::stationery::file_mapped_items)
             .add_systems(ss13_world::MapInit, super::stationery::arm_mapped_cutters)
+            .add_systems(ss13_world::MapInit, super::paper::bin_mapped_pens)
             .add_systems(
                 Update,
                 (
@@ -125,6 +137,8 @@ impl Plugin for ServiceServerPlugin {
                     run_timers.run_if(any_with_component::<ServiceTimer>),
                     super::office::load_starting_toner
                         .run_if(any_with_component::<super::office::StartingToner>),
+                    super::office::fill_premade_folders
+                        .run_if(any_with_component::<super::office::FolderContent>),
                     super::clown::squeak_on_moves.after(ss13_world::WorldSystems::Movement),
                     super::cards::drop_unheld_wield
                         .run_if(any_with_component::<super::cards::DeckWielded>),
@@ -151,7 +165,7 @@ pub(super) enum PendingAsk {
     WriteWhere {
         paper: Entity,
         pen: Entity,
-        fields: Vec<(usize, usize)>,
+        fields: Vec<super::paper::WriteSpot>,
     },
     /// Clipboards, folders, the photocopier and the fax.
     Office(super::office::OfficeAsk),
@@ -161,6 +175,8 @@ pub(super) enum PendingAsk {
     Art(super::art::ArtAsk),
     /// The hand labeler's label.
     Label { labeler: Entity },
+    /// The captain's pen's skin (a radial).
+    PenSkin { pen: Entity },
     /// A book off a bookcase; the list as it was asked.
     TakeBook { case: Entity, books: Vec<Entity> },
     /// The chaplain's names, the null rod, the beacon, the bible's skin, the altar.
@@ -271,6 +287,7 @@ pub fn interact(world: &mut World, client: Entity, mob: Entity, target: Entity) 
 /// of the paper cutter. True when it was theirs.
 pub fn click_alt(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
     super::cards::click_alt(world, client, mob, target)
+        || super::paper::pen_click_alt(world, client, mob, target)
         || super::photo::click_alt(world, client, mob, target)
         || super::stationery::click_alt(world, client, mob, target)
         || super::office::fold_plane(world, client, mob, target)
@@ -340,6 +357,9 @@ fn prompt_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswe
             }
             (PendingAsk::Label { labeler }, None) => {
                 super::paper::label_answer(world, actor, labeler, "");
+            }
+            (PendingAsk::PenSkin { pen }, Some(PromptAnswer::Item(i))) => {
+                super::paper::pen_skin_answer(world, actor, pen, i);
             }
             (PendingAsk::TakeBook { case, books }, Some(PromptAnswer::Item(i))) => {
                 if let Some(&book) = books.get(i) {
@@ -415,6 +435,7 @@ fn window_status(
     users: Query<(&Inventory, Option<&TilePos>)>,
     positions: Query<&TilePos>,
     stored: Query<&crate::storage::StoredIn>,
+    burning: Query<(), With<crate::fire::Burning>>,
 ) {
     for mut window in &mut windows {
         if ![
@@ -424,6 +445,11 @@ fn window_status(
         ]
         .contains(&window.interface)
         {
+            continue;
+        }
+        // `paper/ui_status`: a burning paper is hard to read.
+        if burning.contains(window.source) {
+            window.cap_status(UiStatus::Close);
             continue;
         }
         let source = match stored.get(window.source) {

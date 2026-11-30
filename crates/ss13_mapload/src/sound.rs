@@ -497,7 +497,8 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 559] = [
+    pub const GAME_CODE: [&str; 560] = [
+        "sound/items/pen_click.ogg",
         "sound/mobs/humanoids/ethereal/ethereal_revive_fail.ogg",
         "sound/items/weapons/zapbang.ogg",
         "sound/effects/curse/curse1.ogg",

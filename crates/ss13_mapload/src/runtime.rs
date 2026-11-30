@@ -1141,6 +1141,15 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/paper",
     "/obj/item/paperplane",
     "/obj/item/toner",
+    // Photocopied paperwork, a folder cut apart, the premade folders' contents
+    // (`ss13_game::service::office`).
+    "/obj/item/paperwork/photocopy",
+    "/obj/item/stack/sheet/cardboard",
+    "/obj/item/documents/nanotrasen",
+    "/obj/item/documents/syndicate/red",
+    "/obj/item/documents/syndicate/blue",
+    "/obj/item/documents/syndicate/mining",
+    "/obj/item/paperwork/ancient",
     "/obj/item/plate/oven_tray",
     "/obj/item/rack_parts",
     "/obj/item/reagent_containers/cup/beaker/large",

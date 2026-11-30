@@ -915,6 +915,8 @@ fn hit_living(world: &mut World, item: Entity, thrown: &Thrown, mob: Entity) {
     for message in chat {
         world.write_message(message);
     }
+    // `paperplane/throw_impact`: a plane may hit the eyes.
+    crate::service::paperplane_hit(world, item, mob);
     if dm.throwforce <= 0.0 {
         return;
     }

@@ -219,6 +219,25 @@ pub fn replacement(world: &World, user: Option<Entity>, key: &str) -> Option<Str
     })
 }
 
+/// `GLOB.paper_replacements[key].name`; `None` for an unknown key.
+pub fn replacement_name(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "name" => "Имя",
+        "age" => "Возраст",
+        "sign" => "Подпись",
+        "time" => "Текущее время",
+        "date" => "Текущая дата",
+        "datetime" => "Текущая дата и время",
+        "station_name" => "Название станции",
+        "bank_id" => "Номер банковского счета",
+        "job" => "Должность",
+        "department" => "Отдел",
+        "species" => "Раса",
+        "gender" => "Пол",
+        _ => return None,
+    })
+}
+
 /// `"DD/MM/<station year>"` and `server_timestamp()` (`hh:mm:ss`, UTC).
 fn timestamp() -> (String, String) {
     let secs = web_time::SystemTime::now()

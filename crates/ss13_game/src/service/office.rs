@@ -5,23 +5,29 @@
 //! - A clipboard holds papers (the last clipped on top) and one pen. A paper clips on, a pen
 //!   slots in, anything else is used on the top paper. In hand it lists its papers (tgui
 //!   `Clipboard` as a list): read, write with its pen, take out, move to the top; take the pen.
-//! - A folder holds papers; in hand it lists them to read or take out.
-//! - Alt-click folds a paper into a paper plane (in the hands when next to it); the plane in
-//!   hand unfolds; a stamp stamps the paper inside, a pen refuses.
+//! - A folder holds papers, photos, secret documents and paperwork (the premade ones start with
+//!   theirs); in hand it lists them to read, look at or take out, a right click takes the first
+//!   one out. A pen renames it (`folder - 'name'`, or back), a knife or wirecutters cut an empty
+//!   one into cardboard.
+//! - Alt-click folds a paper into a paper plane (in the hands when next to it), drawn with the
+//!   paper's colour and stamps (`paperplane_carbon` for a carbon copy); the plane in hand
+//!   unfolds; a stamp stamps the paper inside, a pen refuses. A thrown plane may hit a human's
+//!   uncovered eyes (2%, the syndicate plane's 100%).
 //! - The photocopier holds blank paper (30, the prebuilt one starts full with a toner
 //!   cartridge), a toner cartridge and the paper to copy. An empty hand lists its actions (tgui
 //!   `Photocopier` as a list): copy `num_copies` (1-10) copies, each `PAPER_TONER_USE /
 //!   toner_efficiency` of toner and one sheet, one every `time_to_print`; take the original or
 //!   the cartridge out. A blank paper or a paper bin's sheets refill it. A photo is copied too
-//!   (`PHOTO_TONER_USE`), without what is written on its back.
+//!   (`PHOTO_TONER_USE`), without what is written on its back, and paperwork (10 sheets; not a
+//!   photocopy of it).
 //! - The fax machine takes a paper, paper plane or canvas; an empty hand lists the station's
 //!   faxes to send it to (and the Central Command network), or takes it out. The receiving fax
 //!   says who sent it and drops it 1.9 s later.
 // shortcut: tier-1 stock parts (30 sheets, efficiency 2, 4 s per copy) and one blank paper
 // kind; photos are copied in colour only (no greyscale mode); forms ([`super::blanks`]) are
 // a list (category: name) instead of the window's tabs; no ass copies,
-// payment, emag, toner colour or pixel shifting; folders cannot be renamed or cut apart;
-// planes have no eye hits, carbon look or stamp overlays; the fax has no wires, jams,
+// payment, emag, toner colour or pixel shifting; folding never makes the syndicate plane
+// (`TRAIT_PAPER_MASTER` comes from the uplink's origami kit); the fax has no wires, jams,
 // history, emag network or multitool renaming, and a fax to Central Command reaches the
 // CentCom fax machines without the admins' request panel (admin group).
 
@@ -42,8 +48,14 @@ use crate::tools::tell;
 const CLIPBOARD: &str = "/obj/item/clipboard";
 const FOLDER: &str = "/obj/item/folder";
 pub const PAPERPLANE: &str = "/obj/item/paperplane";
+const PAPERPLANE_SYNDICATE: &str = "/obj/item/paperplane/syndicate";
+const CARBON_COPY: &str = "/obj/item/paper/carbon_copy";
 const PEN: &str = "/obj/item/pen";
 const CANVAS: &str = "/obj/item/canvas";
+const PAPERSLIP: &str = "/obj/item/paper/paperslip";
+const CARDBOARD: &str = "/obj/item/stack/sheet/cardboard";
+/// `MAX_NAME_LEN`.
+const MAX_NAME_LEN: u32 = 42;
 pub const TONER: &str = "/obj/item/toner";
 const COPIER: &str = "/obj/machinery/photocopier";
 const FAX: &str = "/obj/machinery/fax";
@@ -62,8 +74,9 @@ const PRINT_SECS: f64 = 4.0;
 const PAPER_TONER_USE: f32 = 0.125;
 /// `PHOTO_TONER_USE` (`PHOTO_PAPER_USE` is one sheet).
 const PHOTO_TONER_USE: f32 = 0.625;
-/// `DOCUMENT_PAPER_USE`.
+/// `DOCUMENT_PAPER_USE`, `PAPERWORK_PAPER_USE`.
 const DOCUMENT_PAPER_USE: u32 = 20;
+const PAPERWORK_PAPER_USE: u32 = 10;
 const MAX_COPIES: u32 = 10;
 /// `/obj/machinery/fax/receive`: `addtimer(vend_item, 1.9 SECONDS)`.
 const FAX_VEND_SECS: f64 = 1.9;
@@ -78,9 +91,57 @@ pub struct Clipboard {
     pub top: Option<Entity>,
 }
 
-/// `/obj/item/folder`: holds papers.
+/// `/obj/item/folder`: holds papers, photos, secret documents and paperwork.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Folder;
+
+/// `/datum/component/rename` of a folder: the name it had before (`rename_reset`).
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Renamed {
+    pub original: String,
+}
+
+/// A premade folder's `Initialize` content, made after map load (see [`StartingToner`]).
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct FolderContent(&'static str);
+
+/// `folders_premade.dm`: the folders made with something inside.
+const FOLDER_CONTENTS: [(&str, &str); 5] = [
+    (
+        "/obj/item/folder/documents",
+        "/obj/item/documents/nanotrasen",
+    ),
+    (
+        "/obj/item/folder/syndicate/red",
+        "/obj/item/documents/syndicate/red",
+    ),
+    (
+        "/obj/item/folder/syndicate/blue",
+        "/obj/item/documents/syndicate/blue",
+    ),
+    (
+        "/obj/item/folder/syndicate/mining",
+        "/obj/item/documents/syndicate/mining",
+    ),
+    (
+        "/obj/item/folder/ancient_paperwork",
+        "/obj/item/paperwork/ancient",
+    ),
+];
+
+/// Puts each premade folder's content in.
+pub(super) fn fill_premade_folders(world: &mut World) {
+    let mut folders = world.query::<(Entity, &FolderContent)>();
+    let folders: Vec<(Entity, &'static str)> = folders.iter(world).map(|(e, c)| (e, c.0)).collect();
+    for (folder, content) in folders {
+        world.entity_mut(folder).remove::<FolderContent>();
+        let Some(item) = crate::construction::spawn_detached(world, content) else {
+            continue;
+        };
+        put_inside(world, item, folder);
+        refresh_folder(world, folder);
+    }
+}
 
 /// `/obj/item/paperplane`: the paper inside it is `internal_paper`.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
@@ -159,11 +220,23 @@ pub enum OfficeAsk {
         fax: Entity,
         acts: Vec<FaxAct>,
     },
+    /// `tool_renaming`: "Rename" (item 0) or "Reset" (item 1) of a folder.
+    RenameWhat {
+        folder: Entity,
+        pen: Entity,
+    },
+    /// The folder's new name.
+    RenameText {
+        folder: Entity,
+        pen: Entity,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HolderAct {
     Read(Entity),
+    /// A folder's photo (tgui `Folder`'s examine).
+    View(Entity),
     Write(Entity),
     Take(Entity),
     Top(Entity),
@@ -192,6 +265,9 @@ pub(super) fn add_parts(world: &mut World, e: Entity, path: &str) {
         world.entity_mut(e).insert(Clipboard::default());
     } else if is_under(path, FOLDER) {
         world.entity_mut(e).insert(Folder);
+        if let Some(&(_, content)) = FOLDER_CONTENTS.iter().find(|(f, _)| is_under(path, f)) {
+            world.entity_mut(e).insert(FolderContent(content));
+        }
     } else if is_under(path, PAPERPLANE) {
         world.entity_mut(e).insert(PaperPlane);
     } else if is_under(path, TONER) {
@@ -254,6 +330,22 @@ fn papers_in(world: &World, holder: Entity) -> Vec<Entity> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Everything inside `holder`, in order.
+fn contents_of(world: &World, holder: Entity) -> Vec<Entity> {
+    world
+        .get::<Stored>(holder)
+        .map(|s| s.items().to_vec())
+        .unwrap_or_default()
+}
+
+/// `folder_insertables`: papers, photos, secret documents, paperwork.
+fn folder_insertable(world: &World, item: Entity) -> bool {
+    world.get::<Paper>(item).is_some()
+        || world.get::<super::photo::Photo>(item).is_some()
+        || crate::misc_items::documents::is_documents(world, item)
+        || world.get::<super::Paperwork>(item).is_some()
 }
 
 fn inside(world: &World, item: Entity, container: Entity) -> bool {
@@ -370,13 +462,21 @@ fn insert_paper(world: &mut World, client: Entity, paper: Entity, holder: Entity
             Span::Notice,
             format!("You clip {what} onto {onto}."),
         );
+    } else if let Some(item) = world.get::<ss13_mapload::DmItem>(paper).cloned()
+        && !item.pickup_sound.is_empty()
+        && let Some(pos) = map_pos(world, holder)
+    {
+        // `interact_with_insertables`: the item's `pickup_sound`.
+        let sound = crate::sound::PlaySound::new(pos, item.pickup_sound, 15.0, item.sound_vary)
+            .ignore_walls(false);
+        crate::sound::playsound(world, sound);
     }
     refresh_holder(world, holder);
 }
 
 /// tg `click_alt` of a paper -> `make_plane`. True when `paper` is a paper the mob holds or is
 /// next to.
-pub(super) fn fold_plane(world: &mut World, client: Entity, mob: Entity, paper: Entity) -> bool {
+pub(super) fn fold_plane(world: &mut World, _client: Entity, mob: Entity, paper: Entity) -> bool {
     if world.get::<Paper>(paper).is_none() {
         return false;
     }
@@ -394,11 +494,107 @@ pub(super) fn fold_plane(world: &mut World, client: Entity, mob: Entity, paper: 
     };
     put_inside(world, paper, plane);
     world.entity_mut(plane).insert(PaperPlane);
+    // `paperplane/Initialize(paper_made_of)`: the paper's colour, a scattered offset.
+    let color = world.get::<Appearance>(paper).and_then(|a| a.color);
+    let offset = {
+        let mut rng = world.resource_mut::<crate::combat::CombatRng>();
+        [rng.range(0, 18) as i16 - 9, rng.range(0, 16) as i16 - 8]
+    };
+    if let Some(mut look) = world.get_mut::<Appearance>(plane) {
+        look.color = color;
+        look.pixel_offset = offset;
+    }
+    refresh_plane(world, plane);
     if held || in_reach(world, mob, plane) {
         to_hands(world, mob, plane);
     }
-    tell(world, client, Span::Notice, "folded into a plane");
+    crate::balloon::balloon_alert(world, mob, plane, "folded into a plane");
     true
+}
+
+/// `paperplane/Initialize` and `update_overlays`: `paperplane_carbon` for a carbon copy, a
+/// `paperplane_<stamp>` per stamp of the paper's `stamp_cache`.
+pub(super) fn refresh_plane(world: &mut World, plane: Entity) {
+    let Some(paper) = papers_in(world, plane).first().copied() else {
+        return;
+    };
+    let icon = icon_of(world, plane);
+    let carbon = is_under(&item_path(world, paper), CARBON_COPY);
+    let base = world
+        .get::<DmAtom>(plane)
+        .map(|a| a.icon_state.clone())
+        .unwrap_or_default();
+    let state = if carbon {
+        format!("{base}_carbon")
+    } else {
+        base.clone()
+    };
+    super::server::set_icon_state(world, plane, &icon, &state);
+    let stamps = world
+        .get::<Paper>(paper)
+        .map(|p| p.stamp_cache.clone())
+        .unwrap_or_default();
+    let wanted: Vec<Overlay> = world
+        .get_resource::<IconIndex>()
+        .map(|index| {
+            stamps
+                .iter()
+                .filter_map(|stamp| index.get(&icon, &format!("{base}_{stamp}")))
+                .map(Overlay::new)
+                .collect()
+        })
+        .unwrap_or_default();
+    set_overlays(world, plane, wanted);
+}
+
+/// `paperplane/throw_impact` on a human it was not caught by: `hit_probability` percent (2, the
+/// syndicate plane's 100) to hit uncovered eyes: blur, eye damage, 4 s paralysis, a scream.
+pub fn plane_hit(world: &mut World, plane: Entity, mob: Entity) {
+    if world.get::<PaperPlane>(plane).is_none()
+        || world.get::<crate::human::HumanLook>(mob).is_none()
+    {
+        return;
+    }
+    let chance = if is_under(&item_path(world, plane), PAPERPLANE_SYNDICATE) {
+        100.0
+    } else {
+        2.0
+    };
+    if !world
+        .resource_mut::<crate::combat::CombatRng>()
+        .chance(chance)
+    {
+        return;
+    }
+    if crate::clothing::cover::eyes_covered(world, mob).is_some() {
+        return;
+    }
+    use crate::medical::organs::{self, Slot};
+    let eyes = organs::organ(world, mob, Slot::Eyes);
+    let (what, who) = (name_of(world, plane), name_of(world, mob));
+    if let Some(at) = map_pos(world, mob) {
+        let socket = if eyes.is_some() { "" } else { " socket" };
+        let lines = crate::pull::visible_message(
+            world,
+            at,
+            ss13_shared::chat::ChatChannel::Combat,
+            (
+                Span::Danger,
+                format!("The {what} hits {who} in the eye{socket}!"),
+            ),
+            &[],
+        );
+        for line in lines {
+            world.write_message(line);
+        }
+    }
+    crate::vision::adjust_eye_blur(world, mob, 12.0);
+    if eyes.is_some() {
+        let damage = world.resource_mut::<crate::combat::CombatRng>().range(6, 8) as f32;
+        organs::adjust_organ_loss(world, mob, Slot::Eyes, damage);
+    }
+    crate::status_effects::apply(world, mob, crate::status_effects::Incap::Paralyze, 4.0);
+    crate::speech::run_emote(world, mob, "scream");
 }
 
 /// `paperplane/attack_self`: the paper back into the hands, the plane gone.
@@ -440,7 +636,11 @@ pub(super) fn attack_self(world: &mut World, client: Entity, mob: Entity, item: 
 /// clipboard's pen, take out, move to the top; take the pen out.
 fn holder_menu(world: &mut World, client: Entity, mob: Entity, holder: Entity) {
     let board = world.get::<Clipboard>(holder).copied();
-    let mut papers = papers_in(world, holder);
+    let mut papers = if board.is_some() {
+        papers_in(world, holder)
+    } else {
+        contents_of(world, holder)
+    };
     papers.reverse();
     if let Some(top) = board.and_then(|b| b.top)
         && let Some(i) = papers.iter().position(|&p| p == top)
@@ -451,7 +651,11 @@ fn holder_menu(world: &mut World, client: Entity, mob: Entity, holder: Entity) {
     let pen = board.and_then(|b| b.pen);
     let mut acts = Vec::new();
     for (i, &paper) in papers.iter().enumerate() {
-        acts.push(HolderAct::Read(paper));
+        if world.get::<Paper>(paper).is_some() {
+            acts.push(HolderAct::Read(paper));
+        } else if world.get::<super::photo::Photo>(paper).is_some() {
+            acts.push(HolderAct::View(paper));
+        }
         if pen.is_some() {
             acts.push(HolderAct::Write(paper));
         }
@@ -472,6 +676,7 @@ fn holder_menu(world: &mut World, client: Entity, mob: Entity, holder: Entity) {
         .iter()
         .map(|act| match *act {
             HolderAct::Read(p) => format!("Read: {}", name_of(world, p)),
+            HolderAct::View(p) => format!("Examine: {}", name_of(world, p)),
             HolderAct::Write(p) => format!("Write on: {}", name_of(world, p)),
             HolderAct::Take(p) => format!("Take out: {}", name_of(world, p)),
             HolderAct::Top(p) => format!("Move to the top: {}", name_of(world, p)),
@@ -558,6 +763,16 @@ pub(super) fn answer(world: &mut World, actor: Entity, ask: OfficeAsk, answer: P
                 state.copies = (n.round().max(1.0) as u32).min(MAX_COPIES);
             }
         }
+        (OfficeAsk::RenameWhat { folder, pen }, PromptAnswer::Item(i)) => {
+            if at_hand(world, actor, folder) && super::paper::pen_at_hand(world, actor, pen) {
+                rename_what(world, client, actor, folder, pen, i);
+            }
+        }
+        (OfficeAsk::RenameText { folder, pen }, PromptAnswer::Text(text)) => {
+            if at_hand(world, actor, folder) && super::paper::pen_at_hand(world, actor, pen) {
+                rename_folder(world, client, folder, &text);
+            }
+        }
         (OfficeAsk::Fax { fax, acts }, PromptAnswer::Item(i)) => {
             if let Some(&act) = acts.get(i)
                 && in_reach(world, actor, fax)
@@ -576,15 +791,16 @@ fn holder_act(world: &mut World, client: Entity, actor: Entity, holder: Entity, 
         HolderAct::Read(paper) if inside(world, paper, holder) => {
             super::paper::read(world, client, actor, paper);
         }
+        HolderAct::View(photo) if inside(world, photo, holder) => {
+            super::photo::show(world, client, actor, photo);
+        }
         HolderAct::Write(paper) if inside(world, paper, holder) => {
             let Some(pen) = world.get::<Clipboard>(holder).and_then(|b| b.pen) else {
                 return;
             };
-            if crate::vision::is_blind(world, actor) {
-                tell(world, client, Span::Warning, "You can't see to write!");
-                return;
+            if super::paper::can_write(world, client, actor, pen) {
+                super::paper::start_writing(world, client, actor, paper, pen);
             }
-            super::paper::start_writing(world, client, actor, paper, pen);
         }
         HolderAct::Take(paper) if inside(world, paper, holder) => {
             to_hands(world, actor, paper);
@@ -642,7 +858,12 @@ pub(super) fn item_interaction(
     target: Entity,
 ) -> bool {
     let held_paper = world.get::<Paper>(held).is_some();
-    if is_paper_holder(world, held) && world.get::<Paper>(target).is_some() {
+    if world.get::<Clipboard>(held).is_some() && world.get::<Paper>(target).is_some() {
+        insert_paper(world, client, target, held);
+        return true;
+    }
+    // `folder/interact_with_atom`: an insertable picked up into the held folder.
+    if world.get::<Folder>(held).is_some() && folder_insertable(world, target) {
         insert_paper(world, client, target, held);
         return true;
     }
@@ -673,9 +894,36 @@ pub(super) fn item_interaction(
         refresh_clipboard(world, target);
         return true;
     }
-    if world.get::<Folder>(target).is_some() && held_paper {
-        insert_paper(world, client, held, target);
-        return true;
+    if world.get::<Folder>(target).is_some() {
+        if folder_insertable(world, held) {
+            insert_paper(world, client, held, target);
+            return true;
+        }
+        let behaviour = world
+            .get::<ss13_mapload::DmTool>(held)
+            .map(|t| t.behaviour.clone())
+            .unwrap_or_default();
+        if behaviour == "knife" || behaviour == "cutters" {
+            cut_apart(world, mob, target);
+            return true;
+        }
+        // The pen's `tool_renaming` (`UNIQUE_RENAME | RENAME_NO_DESC`).
+        if matches!(super::paper::writing(world, held), Some(Writing::Pen(_))) {
+            if super::paper::can_write(world, client, mob, held) {
+                ask_list(
+                    world,
+                    client,
+                    mob,
+                    "Customization",
+                    vec!["Rename".to_owned(), "Reset".to_owned()],
+                    OfficeAsk::RenameWhat {
+                        folder: target,
+                        pen: held,
+                    },
+                );
+            }
+            return true;
+        }
     }
     if world.get::<PaperPlane>(target).is_some() {
         return match super::paper::writing(world, held) {
@@ -693,6 +941,8 @@ pub(super) fn item_interaction(
                 if let Some(paper) = papers_in(world, target).first().copied() {
                     super::paper::stamp(world, client, mob, held, paper, &state, &icon);
                 }
+                refresh_plane(world, target);
+                crate::forensics::server::add_fingerprint(world, target, mob, false);
                 true
             }
             None => false,
@@ -705,6 +955,173 @@ pub(super) fn item_interaction(
         return fax_insert(world, client, mob, held, target);
     }
     false
+}
+
+/// `folder/Destroy`: what is `INDESTRUCTIBLE` inside goes to its drop location first.
+pub(super) fn folder_destroyed(world: &mut World, folder: Entity) {
+    if world.get::<Folder>(folder).is_none() {
+        return;
+    }
+    let Some(at) = map_pos(world, folder) else {
+        return;
+    };
+    for item in contents_of(world, folder) {
+        let indestructible = world
+            .get::<ss13_mapload::DmItem>(item)
+            .is_some_and(|i| i.resistance_flags & crate::obj_damage::INDESTRUCTIBLE != 0);
+        if indestructible {
+            take_out(world, item, at);
+        }
+    }
+}
+
+/// `folder/sharp_thing_act`: an empty folder cut into cardboard, into the hands.
+fn cut_apart(world: &mut World, mob: Entity, folder: Entity) {
+    let name = name_of(world, folder);
+    if world
+        .get::<Stored>(folder)
+        .is_some_and(|s| !s.items().is_empty())
+    {
+        crate::balloon::balloon_alert(world, mob, folder, &format!("empty {name} first!"));
+        return;
+    }
+    crate::balloon::balloon_alert(world, mob, folder, "cut apart");
+    let Some(pos) = map_pos(world, folder) else {
+        return;
+    };
+    world.despawn(folder);
+    if let Some(sheet) = crate::construction::spawn_stack(world, CARDBOARD, pos, 1) {
+        to_hands(world, mob, sheet);
+    }
+}
+
+/// `tool_renaming/async_rename`'s choice.
+fn rename_what(
+    world: &mut World,
+    client: Entity,
+    actor: Entity,
+    folder: Entity,
+    pen: Entity,
+    choice: usize,
+) {
+    if choice == 0 {
+        let name = name_of(world, folder);
+        let prompt = ask_world(
+            world,
+            Ask::new(
+                client,
+                actor,
+                "Object Name",
+                format!("What do you want to name {name}?"),
+                PromptKind::Text {
+                    default: name,
+                    max_length: MAX_NAME_LEN,
+                    multiline: false,
+                },
+            ),
+        );
+        world
+            .entity_mut(prompt)
+            .insert(PendingAsk::Office(OfficeAsk::RenameText { folder, pen }));
+        return;
+    }
+    // "Reset": `qdel(rename)` -> `rename_reset`.
+    if let Some(renamed) = world.get::<Renamed>(folder).cloned() {
+        world.entity_mut(folder).remove::<Renamed>();
+        super::server::set_name(world, folder, &renamed.original);
+    }
+    let name = name_of(world, folder);
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("You have successfully reset {name}'s name."),
+    );
+}
+
+/// `AddComponent(/datum/component/rename, nameformat(input))`: `folder - 'input'`, with the
+/// pen's scratch.
+fn rename_folder(world: &mut World, client: Entity, folder: Entity, text: &str) {
+    let old = name_of(world, folder);
+    let text = text.trim();
+    if text.is_empty() || text == old {
+        tell(
+            world,
+            client,
+            Span::Notice,
+            format!("You changed {old} to... well... {old}."),
+        );
+        return;
+    }
+    if world.get::<Renamed>(folder).is_none() {
+        world.entity_mut(folder).insert(Renamed {
+            original: old.clone(),
+        });
+    }
+    let text: String = text.chars().take(MAX_NAME_LEN as usize).collect();
+    super::server::set_name(world, folder, &format!("folder - '{text}'"));
+    if let Some(pos) = map_pos(world, folder) {
+        let sound = crate::sound::PlaySound::new(pos, "writing_pen", 50.0, true)
+            .extrarange(crate::sound::SHORT_RANGE_SOUND_EXTRARANGE)
+            .falloff_exponent(crate::sound::SOUND_FALLOFF_EXPONENT + 3.0)
+            .ignore_walls(false);
+        crate::sound::playsound(world, sound);
+    }
+    let name = name_of(world, folder);
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("You have successfully renamed the {old} to {name}."),
+    );
+}
+
+/// `folder/attack_hand` with a right click: the first thing inside into the hand (a sealed
+/// biscuit refuses). True when `target` is a folder holding something.
+pub(super) fn folder_right_click(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    target: Entity,
+) -> bool {
+    if world.get::<Folder>(target).is_none() {
+        return false;
+    }
+    let Some(first) = contents_of(world, target).first().copied() else {
+        return false;
+    };
+    if world
+        .get::<super::Biscuit>(target)
+        .is_some_and(|b| !b.cracked)
+    {
+        crate::balloon::balloon_alert(world, mob, target, "open first!");
+        return true;
+    }
+    to_hands(world, mob, first);
+    let (what, from) = (name_of(world, first), name_of(world, target));
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("You remove {what} from {from}."),
+    );
+    refresh_folder(world, target);
+    true
+}
+
+/// `folder/examine`: how to take the first thing out (not from a sealed biscuit).
+pub(super) fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    if world.get::<Folder>(target).is_none()
+        || world
+            .get::<super::Biscuit>(target)
+            .is_some_and(|b| !b.cracked)
+    {
+        return;
+    }
+    if let Some(&first) = contents_of(world, target).first() {
+        let name = name_of(world, first);
+        lines.push((Span::Notice, format!("Right-click to remove {name}.")));
+    }
 }
 
 /// `attack_hand` -> `ui_interact` of the photocopier and the fax.
@@ -749,6 +1166,25 @@ fn copier_insert(
         tell(world, client, Span::Warning, "flatten paper first!");
         return true;
     }
+    // No infinite paper chain: the original paperwork makes the copies.
+    if world
+        .get::<super::Paperwork>(held)
+        .is_some_and(|w| w.photocopy)
+    {
+        tell(world, client, Span::Warning, "too blurry!");
+        let what = name_of(world, held);
+        tell(
+            world,
+            client,
+            Span::Warning,
+            format!("The {what} is far too messy to produce a good copy!"),
+        );
+        return true;
+    }
+    if is_under(&item_path(world, held), PAPERSLIP) {
+        tell(world, client, Span::Warning, "too small!");
+        return true;
+    }
     if let Some(bin) = world.get::<PaperBin>(held).cloned() {
         copier_take_bin(world, client, copier, held, bin);
         return true;
@@ -758,6 +1194,7 @@ fn copier_insert(
         Some(paper) => paper.is_empty(),
         None if crate::misc_items::documents::is_documents(world, held) => false,
         None if super::photo::copyable(world, held) => false,
+        None if world.get::<super::Paperwork>(held).is_some() => false,
         None => return false,
     };
     if blank {
@@ -1080,6 +1517,11 @@ fn copy_cost(world: &World, original: Entity) -> (u32, f32) {
         )
     } else if super::photo::copyable(world, original) {
         (1, PHOTO_TONER_USE)
+    } else if world.get::<super::Paperwork>(original).is_some() {
+        (
+            PAPERWORK_PAPER_USE,
+            PAPER_TONER_USE * PAPERWORK_PAPER_USE as f32,
+        )
     } else {
         (1, PAPER_TONER_USE)
     }
@@ -1119,6 +1561,8 @@ pub(super) fn next_copy(world: &mut World, copier: Entity) {
         crate::misc_items::documents::make_copy(world, original, pos)
     } else if super::photo::copyable(world, original) {
         super::photo::copy_photo(world, original, pos)
+    } else if world.get::<super::Paperwork>(original).is_some() {
+        super::stationery::copy_paperwork(world, original, pos)
     } else {
         let copy = crate::construction::spawn_obj(world, PAPER, pos);
         if let Some(copy) = copy {

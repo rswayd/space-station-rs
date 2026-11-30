@@ -128,7 +128,7 @@ const TYPES: &str = r##"{
     "/turf/closed": { "parent": "/turf", "declared_vars": { "density": 1, "opacity": 1 } },
     "/turf/closed/wall": { "parent": "/turf/closed", "declared_vars": { "icon_state": "wall" } },
     "/area": { "parent": "/atom", "declared_vars": { "requires_power": 0 } },
-    "/area/space": { "parent": "/area" }
+    "/area/space": { "parent": "/area", "declared_vars": { "static_lighting": 0 } }
   }
 }"##;
 

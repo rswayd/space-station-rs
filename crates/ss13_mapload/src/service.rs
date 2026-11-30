@@ -3,7 +3,8 @@
 //! `starting_title`/`starting_author`/`starting_content`, `code/modules/library/book.dm`) and a
 //! die's sides (`/obj/item/dice` `sides`, `code/game/objects/items/dice.dm`) and a fax
 //! machine's network name (`/obj/machinery/fax` `fax_name`, `code/modules/paperwork/fax.dm`),
-//! as the [`DmService`] component. Map var edits of those vars apply too.
+//! as the [`DmService`] component; a paper's `show_written_words` too. Map var edits of those
+//! vars apply too. DM's `\[` / `\]` escapes in the texts become plain brackets.
 
 use bevy::prelude::*;
 use serde_json::Value;
@@ -176,11 +177,14 @@ pub struct DmService {
     pub author: String,
     /// `sides` of a die.
     pub sides: u32,
+    /// `!show_written_words` of a paper: no `_words` sprite once written on (scraps, pamphlets).
+    pub hide_words: bool,
 }
 
 /// (root type, var, [`DmService`] field).
-const VARS: [(&str, &str, &str); 6] = [
+const VARS: [(&str, &str, &str); 7] = [
     (PAPER_ROOT, "default_raw_text", "text"),
+    (PAPER_ROOT, "show_written_words", "hide_words"),
     (BOOK_ROOT, "starting_content", "text"),
     (BOOK_ROOT, "starting_title", "title"),
     (BOOK_ROOT, "starting_author", "author"),
@@ -192,6 +196,23 @@ fn str_ron(s: &str) -> String {
     ron::to_string(s).expect("strings always serialize")
 }
 
+/// A DM string literal's text: `\[` and `\]` (brackets that are not embedded expressions) are
+/// plain brackets.
+fn text_ron(s: &str) -> String {
+    str_ron(&s.replace("\\[", "[").replace("\\]", "]"))
+}
+
+/// `show_written_words` (truthy unless 0 or null) as `hide_words`.
+fn hide_words_ron(value: Option<&Value>) -> String {
+    let shown = value.is_none_or(|v| match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        _ => true,
+    });
+    (!shown).to_string()
+}
+
 /// A dumped value as the field's RON; strings that are expressions (`"[station_name()]"`)
 /// become empty.
 fn json_ron(key: &str, value: Option<&Value>) -> String {
@@ -199,7 +220,10 @@ fn json_ron(key: &str, value: Option<&Value>) -> String {
         let n = value.and_then(Value::as_f64).unwrap_or(6.0);
         return (n.max(1.0) as u32).to_string();
     }
-    str_ron(value.and_then(Value::as_str).unwrap_or_default())
+    if key == "hide_words" {
+        return hide_words_ron(value);
+    }
+    text_ron(value.and_then(Value::as_str).unwrap_or_default())
 }
 
 /// Converter fields of `path`: the vars it declares; the roots also get what they inherit.
@@ -231,8 +255,11 @@ pub fn ext_field(path: &str, var: &str, value: Val) -> Result<Field, Skip> {
     let ron = match (key, value) {
         ("sides", Val::Num(n)) => (n.max(1.0) as u32).to_string(),
         ("sides", _) => return Err(Skip::Unsupported),
+        ("hide_words", Val::Num(n)) => (n == 0.0).to_string(),
+        ("hide_words", Val::Null) => true.to_string(),
+        ("hide_words", _) => return Err(Skip::Unsupported),
         (_, Val::Null) => str_ron(""),
-        (_, Val::Str(s)) => str_ron(s),
+        (_, Val::Str(s)) => text_ron(s),
         _ => return Err(Skip::Unsupported),
     };
     Ok(ext(SERVICE_COMPONENT, key, ron))
@@ -247,7 +274,10 @@ mod tests {
         "/atom": { "parent": "/datum" },
         "/obj": { "parent": "/atom" },
         "/obj/item": { "parent": "/obj" },
-        "/obj/item/paper": { "parent": "/obj/item", "declared_vars": { "default_raw_text": null } },
+        "/obj/item/paper": { "parent": "/obj/item", "declared_vars": {
+            "default_raw_text": null, "show_written_words": 1 } },
+        "/obj/item/paper/crumpled": { "parent": "/obj/item/paper", "declared_vars": {
+            "default_raw_text": "Buy \\[milk\\]", "show_written_words": 0 } },
         "/obj/item/paper/fluff/sop": { "parent": "/obj/item/paper",
             "declared_vars": { "default_raw_text": "Rule one" } },
         "/obj/item/paper/fluff/station": { "parent": "/obj/item/paper",
@@ -272,6 +302,15 @@ mod tests {
         assert_eq!(ron_of(&sop, "text").as_deref(), Some("\"Rule one\""));
         let station = type_fields(&types, "/obj/item/paper/fluff/station");
         assert_eq!(ron_of(&station, "text").as_deref(), Some("\"\""));
+        assert_eq!(ron_of(&root, "hide_words").as_deref(), Some("false"));
+        assert_eq!(
+            ron_of(&sop, "hide_words"),
+            None,
+            "inherited from the root's data"
+        );
+        let scrap = type_fields(&types, "/obj/item/paper/crumpled");
+        assert_eq!(ron_of(&scrap, "text").as_deref(), Some("\"Buy [milk]\""));
+        assert_eq!(ron_of(&scrap, "hide_words").as_deref(), Some("true"));
         let d20 = type_fields(&types, "/obj/item/dice/d20");
         assert_eq!(ron_of(&d20, "sides").as_deref(), Some("20"));
         assert!(type_fields(&types, "/obj/item").is_empty());
@@ -281,6 +320,8 @@ mod tests {
     fn var_edits_set_text_and_sides() {
         let f = ext_field("/obj/item/paper", "default_raw_text", Val::Str("hi")).unwrap();
         assert_eq!(ron_of(&[f], "text").as_deref(), Some("\"hi\""));
+        let f = ext_field("/obj/item/paper", "show_written_words", Val::Num(0.0)).unwrap();
+        assert_eq!(ron_of(&[f], "hide_words").as_deref(), Some("true"));
         let f = ext_field("/obj/item/dice/d20", "sides", Val::Num(4.0)).unwrap();
         assert_eq!(ron_of(&[f], "sides").as_deref(), Some("4"));
         assert!(ext_field("/obj/item/book", "sides", Val::Num(4.0)).is_err());

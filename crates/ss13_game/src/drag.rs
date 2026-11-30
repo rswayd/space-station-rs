@@ -304,11 +304,12 @@ fn drag(world: &mut World, client: Entity, from: DragEnd, to: DragEnd, pixel: Op
     {
         return;
     }
-    // `drag_pickup` of card decks and boomboxes.
+    // `drag_pickup` of card decks, boomboxes and paper bins.
     if to == End::World(mob)
         && matches!(from, End::World(_))
         && (crate::service::cards::drag_pickup(world, mob, dragged)
-            || crate::instruments::boombox::drag_pickup(world, mob, dragged))
+            || crate::instruments::boombox::drag_pickup(world, mob, dragged)
+            || crate::service::bin_drag_pickup(world, mob, dragged))
     {
         return;
     }
