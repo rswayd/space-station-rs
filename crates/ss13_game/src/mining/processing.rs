@@ -14,8 +14,9 @@
 //!   `setAlloy` and `toggle` (on/off).
 //! - The unloading machine (`input_dir` west, `output_dir` east) moves the ore that comes onto
 //!   its input tile, or the ore inside an ore box there, onto its output tile.
-// shortcut: these machines are not taken apart or built (no machine family), and the input
-// tile is read every tick rather than on `COMSIG_ATOM_ENTERED`.
+// tg has no boards for these, so they are never taken apart or built. The input tile is read
+// every tick rather than on `COMSIG_ATOM_ENTERED`: the furnace's store has no limit and the
+// unloader takes all ore, so only what they refuse (stacks without silo materials) waits there.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
