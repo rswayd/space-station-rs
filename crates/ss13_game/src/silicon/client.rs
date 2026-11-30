@@ -11,7 +11,7 @@
 //! - `StationAlertConsole`: a section per alarm type, the alarmed areas, and for the AI each
 //!   area's camera button.
 //! - `RoboticsControlConsole`: a section per cyborg (status, charge, model, master AI) with
-//!   its Lockdown / Release button.
+//!   its Lockdown / Release and Detonate buttons asking a second click (`Button.Confirm`).
 //! - `AiRestorer`: the restorer's AI (integrity bar, Functional / Nonfunctional, laws) and its
 //!   Begin Reconstruction button.
 //! - `StateLawUi`: a checkbox per law (hacked red, core blue, supplied green) and the State
@@ -23,8 +23,7 @@
 //!   the rack's links.
 // shortcut: the static is plain dark tiles, not tg's animated `cameravis.dmi` static.
 // shortcut: the console's camera view pane is the main map view (no `ByondUi` map in the window).
-// shortcut: the robotics console has no drones tab (`drones.md`) and its Lockdown and Detonate
-// buttons no confirmation (`Button.Confirm`); upgrade with a confirm button in ss13_ui_kit.
+// shortcut: the robotics console has no drones tab (`drones.md`).
 // shortcut: the law rack's link menus are inline button lists (tgui `Floating` popups), one
 // screw button per slot instead of two, no AI face display and no tooltips.
 
@@ -705,23 +704,71 @@ impl ClientUi for RoboticsConsoleUi {
     const HEIGHT: f32 = 460.0;
 
     fn content(_: &(), data: &RoboticsConsoleData) -> impl Scene {
-        let sections: Vec<Box<dyn SceneList>> = if data.cyborgs.is_empty() {
-            vec![Box::new(EntityScene(bsn! {
-                @NoticeBox
-                Children [ Text("No cyborg units detected within access parameters") ]
-            }))]
-        } else {
-            data.cyborgs
-                .iter()
-                .map(|borg| cyborg_section(borg, data.can_hack, data.can_detonate))
-                .collect()
-        };
-        bsn! {
-            @WindowContent
-            Children [
-                @Section { @fill: true, @scrollable: true } Children [ {sections} ]
-            ]
-        }
+        robotics_view(data, &UiLocalState::default())
+    }
+
+    fn content_local(_: &(), data: &RoboticsConsoleData, local: &UiLocalState) -> impl Scene {
+        robotics_view(data, local)
+    }
+}
+
+fn robotics_view(data: &RoboticsConsoleData, local: &UiLocalState) -> impl Scene + use<> {
+    let sections: Vec<Box<dyn SceneList>> = if data.cyborgs.is_empty() {
+        vec![Box::new(EntityScene(bsn! {
+            @NoticeBox
+            Children [ Text("No cyborg units detected within access parameters") ]
+        }))]
+    } else {
+        data.cyborgs
+            .iter()
+            .map(|borg| cyborg_section(borg, data.can_hack, data.can_detonate, local))
+            .collect()
+    };
+    bsn! {
+        @WindowContent
+        Children [
+            @Section { @fill: true, @scrollable: true } Children [ {sections} ]
+        ]
+    }
+}
+
+/// Local key of the robotics console's armed `Button.Confirm` (one at a time, like tgui's
+/// click-elsewhere reset).
+const ROBOTICS_CONFIRM: &str = "confirm";
+
+/// The local value naming one confirm button: its act and cyborg.
+pub fn confirm_key(act: &str, borg_ref: &str) -> String {
+    format!("{act}:{borg_ref}")
+}
+
+/// tgui-core `Button.Confirm`: the first click arms it ("Confirm?", red), the second acts.
+fn confirm_button(
+    act: &str,
+    params: ActParams,
+    (icon, label, color): (&str, &str, UiColor),
+    local: &UiLocalState,
+) -> Box<dyn SceneList> {
+    let borg_ref = params.0.first().map_or("", |(_, v)| v.as_str());
+    let key = confirm_key(act, borg_ref);
+    let icon = icon.to_owned();
+    if local.get(ROBOTICS_CONFIRM) == key {
+        let act = act.to_owned();
+        let disarm = set_local(ROBOTICS_CONFIRM, String::new());
+        Box::new(EntityScene(bsn! {
+            @ss13_ui_kit::Button { @icon: icon, @content: "Confirm?" }
+            ss13_ui_kit::Button { color: UiColor::Bad }
+            Act({act})
+            params
+            disarm
+        }))
+    } else {
+        let label = label.to_owned();
+        let arm = set_local(ROBOTICS_CONFIRM, key);
+        Box::new(EntityScene(bsn! {
+            @ss13_ui_kit::Button { @icon: icon, @content: label }
+            ss13_ui_kit::Button { color: color }
+            arm
+        }))
     }
 }
 
@@ -746,7 +793,12 @@ pub fn cyborg_charge(charge: Option<u32>) -> (UiColor, String) {
     }
 }
 
-fn cyborg_section(borg: &RoboticsCyborg, can_hack: bool, can_detonate: bool) -> Box<dyn SceneList> {
+fn cyborg_section(
+    borg: &RoboticsCyborg,
+    can_hack: bool,
+    can_detonate: bool,
+    local: &UiLocalState,
+) -> Box<dyn SceneList> {
     let (icon, label, color) = if borg.locked_down {
         ("unlock", "Release", UiColor::Good)
     } else {
@@ -763,19 +815,14 @@ fn cyborg_section(borg: &RoboticsCyborg, can_hack: bool, can_detonate: bool) -> 
             hack_params
         })));
     }
-    list.push(Box::new(EntityScene(bsn! {
-        @ss13_ui_kit::Button { @icon: icon, @content: label }
-        ss13_ui_kit::Button { color: color }
-        Act({STOPBOT.to_owned()})
-        params
-    })));
+    list.push(confirm_button(STOPBOT, params, (icon, label, color), local));
     if can_detonate {
-        list.push(Box::new(EntityScene(bsn! {
-            @ss13_ui_kit::Button { @icon: "bomb", @content: "Detonate" }
-            ss13_ui_kit::Button { color: UiColor::Bad }
-            Act({KILLBOT.to_owned()})
-            detonate_params
-        })));
+        list.push(confirm_button(
+            KILLBOT,
+            detonate_params,
+            ("bomb", "Detonate", UiColor::Bad),
+            local,
+        ));
     }
     let buttons: Box<dyn SceneList> = Box::new(EntityScene(bsn! {
         Node { column_gap: px(4) }
@@ -1327,6 +1374,8 @@ mod tests {
         assert_eq!(cyborg_charge(Some(30)).0, UiColor::Bad);
         assert_eq!(cyborg_charge(Some(70)).0, UiColor::Average);
         assert_eq!(cyborg_charge(Some(71)), (UiColor::Good, "71%".to_owned()));
+        assert_ne!(confirm_key(STOPBOT, "1"), confirm_key(KILLBOT, "1"));
+        assert_ne!(confirm_key(STOPBOT, "1"), confirm_key(STOPBOT, "2"));
     }
 
     fn cams(n: usize) -> Vec<CameraEntry> {
