@@ -18,15 +18,20 @@
 //!   (`crate::machine_frame`); alt-click with the panel open turns the input and output a
 //!   quarter clockwise. tg's ORM has no part upgrades: `ore_multiplier` and `point_upgrade`
 //!   are its type's.
-// shortcut: no request console ore notices, I/O overlays, silo holds or logs.
+//! - Its sprite shows `-open` with the panel open and `-off` unpowered; powered, a blue input
+//!   and a red output arrow (with emissives) a tile off on their sides.
+//! - Ore taken from the input tile starts a 5 s timer; then, on a station level, the requests
+//!   consoles that receive ore updates get "Now available in <area>:" with every material's
+//!   sheets (`send_console_message`, `crate::wallmount::requests::send_ore_update`).
+// shortcut: no silo holds or logs (the silo's own window).
 
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
 use ss13_mapload::research::{MAX_STACK_SIZE, SHEET_MATERIAL_AMOUNT, build_type};
-use ss13_mapload::{DmItem, DmName, DmOre, DmOreRedemption};
+use ss13_mapload::{DmAtom, DmItem, DmName, DmOre, DmOreRedemption, IconIndex};
 use ss13_shared::chat::Span;
-use ss13_shared::{Dir, TilePos};
+use ss13_shared::{Appearance, Dir, EMISSIVE_PLANE, Overlay, TilePos};
 use ss13_tgui::UiInterface as _;
 use ss13_tgui::UiStatus;
 use ss13_tgui::interfaces::vending::ProductIcon;
@@ -53,6 +58,12 @@ use crate::science::techweb::ResearchDb;
 const LOCAL_SHEETS: f64 = 50.0;
 /// `RND_CATEGORY_INITIAL`.
 const INITIAL: &str = "initial";
+/// `addtimer(CALLBACK(src, PROC_REF(send_console_message)), 5 SECONDS)`.
+const NOTIFY_DELAY_SECS: f64 = 5.0;
+/// The I/O arrows (`unres_<dir>`).
+const IO_DMI: &str = "icons/obj/doors/airlocks/station/overlays.dmi";
+const COLOR_MODERATE_BLUE: [u8; 4] = [0x55, 0x5c, 0xc2, 0xff];
+const COLOR_SECURITY_RED: [u8; 4] = [0xcb, 0x00, 0x00, 0xff];
 
 /// An ORM's live state.
 #[derive(Component, Clone, Debug, Default)]
@@ -63,6 +74,8 @@ pub struct OreRedemption {
     pub silo: Option<Entity>,
     /// The smelter alloys (`stored_research.researched_designs`): design indices.
     pub alloys: Vec<usize>,
+    /// `console_notify_timer`: when the requests consoles hear of the stock.
+    pub notify_at: Option<f64>,
 }
 
 pub(super) struct OrmPlugin;
@@ -75,6 +88,8 @@ impl Plugin for OrmPlugin {
                 Update,
                 (
                     input_tiles.run_if(any_with_component::<OreRedemption>),
+                    console_notices.run_if(any_with_component::<OreRedemption>),
+                    orm_looks,
                     orm_acts.in_set(UiSystems::Handle),
                     unpowered_windows.in_set(UiSystems::StatusHook),
                 ),
@@ -124,6 +139,7 @@ pub fn setup(world: &mut World, orm: Entity) {
         points: 0.0,
         silo,
         alloys,
+        notify_at: None,
     });
     if silo.is_none() {
         let size = (LOCAL_SHEETS * SHEET_MATERIAL_AMOUNT) as u32 * materials as u32;
@@ -307,8 +323,161 @@ fn input_tiles(world: &mut World) {
                 ores.extend(stored_ores(world, e));
             }
         }
+        if ores.is_empty() {
+            continue;
+        }
         for ore in ores {
             smelt(world, orm, ore);
+        }
+        // `console_notify_timer`: 5 s for a load to go in before the requests consoles hear.
+        let t = crate::tools::now(world);
+        if let Some(mut machine) = world.get_mut::<OreRedemption>(orm)
+            && machine.notify_at.is_none()
+        {
+            machine.notify_at = Some(t + NOTIFY_DELAY_SECS);
+        }
+    }
+}
+
+/// `send_console_message`: on a station level, "Now available in <area>:" with every stored
+/// material's sheets to the requests consoles that receive ore updates, when there is any.
+// Cost: per tick a pass over the ORMs (one or two); the report once per load.
+fn console_notices(world: &mut World) {
+    let t = crate::tools::now(world);
+    let mut q = world.query::<(Entity, &OreRedemption, &TilePos)>();
+    let due: Vec<(Entity, TilePos)> = q
+        .iter(world)
+        .filter(|(_, o, _)| o.notify_at.is_some_and(|at| t >= at))
+        .map(|(e, _, p)| (e, *p))
+        .collect();
+    for (orm, pos) in due {
+        // tg leaves `console_notify_timer` set off station, so that ORM never reports again;
+        // here the timer clears either way.
+        if let Some(mut machine) = world.get_mut::<OreRedemption>(orm) {
+            machine.notify_at = None;
+        }
+        let Some(store) = store_of(world, orm) else {
+            continue;
+        };
+        if !crate::comms_server::on_station_level(world, pos) {
+            continue;
+        }
+        let amounts = world
+            .get::<MaterialStore>(store)
+            .map(|s| s.amounts.clone())
+            .unwrap_or_default();
+        if amounts.iter().all(|&n| n == 0) {
+            continue;
+        }
+        let names: Vec<String> = world
+            .get_resource::<ResearchDb>()
+            .map(|db| db.materials.iter().map(|m| m.name.clone()).collect())
+            .unwrap_or_default();
+        let appended: Vec<(String, String)> = names
+            .iter()
+            .zip(&amounts)
+            .map(|(name, &units)| {
+                let sheets = f64::from(units) / SHEET_MATERIAL_AMOUNT;
+                (
+                    ss13_shared::capitalize(name),
+                    format!("{} sheets", dm_number(sheets)),
+                )
+            })
+            .collect();
+        let area = crate::bots::area_name(world, pos);
+        let message = format!("Now available in {area}:");
+        crate::wallmount::requests::send_ore_update(
+            world,
+            Some(pos),
+            "Ore Redemption Machine",
+            &message,
+            appended,
+        );
+    }
+}
+
+/// A number as DM prints it: whole ones without a point, others to at most 4 decimals.
+fn dm_number(n: f64) -> String {
+    if n.fract() == 0.0 {
+        return format!("{n:.0}");
+    }
+    let text = format!("{n:.4}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// `update_icon_state` and `update_overlays`: `-open` with the panel open, `-off` unpowered;
+/// while powered the input (blue) and output (red) arrows a tile off, with their emissives.
+// Cost: per tick a pass over the ORMs (one or two), work only when one changed.
+#[allow(clippy::type_complexity)]
+fn orm_looks(
+    mut orms: Query<(
+        Entity,
+        Ref<DmOreRedemption>,
+        Ref<OreRedemption>,
+        &DmAtom,
+        &mut Appearance,
+        Option<Ref<Unpowered>>,
+        Option<Ref<crate::construction::PanelOpen>>,
+    )>,
+    mut removed: RemovedComponents<Unpowered>,
+    icons: Option<Res<IconIndex>>,
+) {
+    let Some(icons) = icons else {
+        return;
+    };
+    let repowered: Vec<Entity> = removed.read().collect();
+    for (orm, dm, state, atom, mut look, unpowered, panel) in &mut orms {
+        let dirty = dm.is_changed()
+            || state.is_added()
+            || unpowered.as_ref().is_some_and(|u| u.is_added())
+            || panel.as_ref().is_some_and(|p| p.is_changed())
+            || repowered.contains(&orm);
+        if !dirty {
+            continue;
+        }
+        let open = panel.as_ref().is_some_and(|p| p.0);
+        let powered = unpowered.is_none();
+        let suffix = if open {
+            "-open"
+        } else if powered {
+            ""
+        } else {
+            "-off"
+        };
+        if let Some(id) = icons.get(&atom.icon, &format!("{}{suffix}", atom.icon_state))
+            && look.icon_state != id
+        {
+            look.icon_state = id;
+        }
+        let mut arrows = Vec::new();
+        if powered {
+            let input = Dir::from_bits(dm.input_dir).unwrap_or(Dir::North);
+            for (dir, color) in [
+                (input, COLOR_MODERATE_BLUE),
+                (input.reverse(), COLOR_SECURITY_RED),
+            ] {
+                let Some(id) = icons.get(IO_DMI, &format!("unres_{}", dir as u8)) else {
+                    continue;
+                };
+                let (dx, dy) = dir.offset();
+                arrows.push(Overlay {
+                    color: Some(color),
+                    pixel_offset: [(dx * 32) as i16, (dy * 32) as i16],
+                    ..Overlay::new(id)
+                });
+            }
+            let lights: Vec<Overlay> = arrows
+                .iter()
+                .map(|a| Overlay {
+                    color: None,
+                    plane: Some(EMISSIVE_PLANE),
+                    ..a.clone()
+                })
+                .collect();
+            arrows.extend(lights);
+        }
+        if look.overlays != arrows {
+            look.overlays = arrows;
         }
     }
 }
@@ -681,5 +850,17 @@ pub fn smelt_alloy(world: &mut World, orm: Entity, user: Entity, design: usize, 
         crate::construction::spawn_manufactured(world, &build_path, out, amount);
     } else {
         crate::construction::spawn_obj(world, &build_path, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dm_number;
+
+    #[test]
+    fn sheets_print_like_dm_numbers() {
+        assert_eq!(dm_number(12.0), "12");
+        assert_eq!(dm_number(12.5), "12.5");
+        assert_eq!(dm_number(0.25), "0.25");
     }
 }

@@ -267,3 +267,51 @@ fn ore_chunks_fire_sand_storms_and_containers() {
     assert_eq!(app.world().get::<Stack>(crystal).map(|s| s.amount), Some(1));
     assert_eq!(stack_amount(app.world(), poly), 1);
 }
+
+#[test]
+fn ore_updates_reach_only_the_consoles_that_take_them() {
+    use ss13_game::wallmount::requests::{RequestsConsole, send_ore_update};
+    let assets = fixture_assets();
+    let mut app = testing::server_app(fixture_map(&assets, &["map.dmm"]), |_| {});
+    app.update();
+    let world = app.world_mut();
+    let listening = world
+        .spawn((
+            FLOOR,
+            RequestsConsole {
+                department: "Cargo Bay".into(),
+                receive_ore_updates: true,
+                ..default()
+            },
+        ))
+        .id();
+    let deaf = world
+        .spawn((
+            NEXT_TO_TROUGH,
+            RequestsConsole {
+                department: "Mining".into(),
+                ..default()
+            },
+        ))
+        .id();
+    let stock = vec![("Iron".to_owned(), "12.5 sheets".to_owned())];
+    assert!(send_ore_update(
+        world,
+        Some(FLOOR),
+        "Ore Redemption Machine",
+        "Now available in Cargo Bay:",
+        stock.clone()
+    ));
+    let got = &world.get::<RequestsConsole>(listening).unwrap().messages;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].content, "Now available in Cargo Bay:");
+    assert_eq!(got[0].appended, stock);
+    assert_eq!(got[0].request_type, "Ore Update");
+    assert!(
+        world
+            .get::<RequestsConsole>(deaf)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+}
