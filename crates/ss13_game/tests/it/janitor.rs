@@ -457,9 +457,11 @@ fn condenser_mob_mopping_cart_and_soap_slip() {
     // Walking onto soap: no `NO_SLIP_WHEN_WALKING`, a slip.
     s.drop_active();
     s.send(0, ClientIntent::ToggleMoveIntent);
+    s.step_to(Dir::South, TilePos::new(3, 4, 1));
     s.step_to(Dir::South, SPAWN);
-    s.step_to(Dir::East, MOP);
-    s.step_to(Dir::South, SOAP);
+    // Onto the soap from the west, clear of the mop and bucket tile.
+    s.step_to(Dir::South, TilePos::new(3, 2, 1));
+    s.step_to(Dir::East, SOAP);
     s.run_until("slipped on the soap", |s| s.knocked_down());
 }
 
