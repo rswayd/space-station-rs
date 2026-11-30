@@ -253,10 +253,19 @@ fn play(world: &mut World, at: TilePos, file: &str) {
     crate::sound::playsound(world, crate::sound::PlaySound::new(at, file, 50.0, true));
 }
 
-/// `resurface/Activate`: everything locked, the jump starts.
+/// The AI's `resurface/Activate`: only when scared or the target is close.
 pub fn start_resurface(world: &mut World, mob: Entity, target: Entity) -> bool {
     let now = now(world);
-    if !should_resurface(world, mob, Some(target), now) {
+    should_resurface(world, mob, Some(target), now) && resurface(world, mob, target)
+}
+
+/// `resurface/Activate`: everything locked, the jump starts. False while busy or on cooldown.
+pub fn resurface(world: &mut World, mob: Entity, target: Entity) -> bool {
+    let now = now(world);
+    if !world
+        .get::<Bileworm>(mob)
+        .is_some_and(|b| b.phase == Phase::Idle && now >= b.resurface_ready)
+    {
         return false;
     }
     if let Some(mut b) = world.get_mut::<Bileworm>(mob) {
@@ -292,12 +301,43 @@ fn unburrow_spot(world: &World, at: TilePos, rng: &mut CombatRng) -> Option<Tile
     (!spots.is_empty()).then(|| spots[rng.range(0, spots.len() as u32 - 1) as usize])
 }
 
-/// `devour/Activate`: a knocked-out living meal on a misc floor. False when refused.
+/// The AI's `devour/Activate` on its execution target.
 pub fn start_devour(world: &mut World, mob: Entity, meal: Entity) -> bool {
     let now = now(world);
-    if devour_ready(world, mob, now) != Some(meal) || meal == mob {
+    devour_ready(world, mob, now) == Some(meal) && meal != mob && devour(world, mob, meal, now)
+}
+
+/// `ability_available` of devour: idle and off its shared cooldown.
+pub fn can_devour(world: &World, mob: Entity, now: f64) -> bool {
+    world
+        .get::<Bileworm>(mob)
+        .is_some_and(|b| b.phase == Phase::Idle && now >= b.devour_ready)
+}
+
+/// `devour/Activate` on what a player's bileworm clicked. False when refused.
+pub fn player_devour(world: &mut World, mob: Entity, meal: Entity) -> bool {
+    let now = now(world);
+    if !can_devour(world, mob, now) {
         return false;
     }
+    if meal == mob {
+        tell(
+            world,
+            mob,
+            Span::Warning,
+            "Нельзя съесть самого себя!".to_owned(),
+        );
+        return false;
+    }
+    if world.get::<Health>(meal).is_none() {
+        tell(world, mob, Span::Warning, "Это не еда!".to_owned());
+        return false;
+    }
+    devour(world, mob, meal, now)
+}
+
+/// `devour/Activate`'s checks: a knocked-out meal on a misc floor.
+fn devour(world: &mut World, mob: Entity, meal: Entity, now: f64) -> bool {
     if !crate::status_effects::knocked_out(world, meal) {
         tell(
             world,

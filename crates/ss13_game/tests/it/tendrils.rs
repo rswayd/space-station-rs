@@ -241,7 +241,12 @@ const AT: TilePos = TilePos::new(7, 3, 1);
 fn a_tendril_infects_the_floor_and_strikes_a_player() {
     let mut s = Station::start("strikes");
     s.run_for(0.5);
-    s.tendril();
+    let tendril = s.tendril();
+    assert_eq!(
+        s.0.get::<ss13_game::devices::gps::Gps>(tendril).tag,
+        "Eerie Signal",
+        "its GPS signal"
+    );
     assert_eq!(s.turf_path(AT), NECROPOLIS_FLOOR, "dist 0: always infected");
     assert_eq!(
         s.turf_path(TilePos::new(2, 3, 1)),

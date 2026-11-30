@@ -11,8 +11,9 @@
 //! for 30 s ("emp" overlay, the window closes, "слабо шипит" when used).
 // shortcut: no alt-click tracking toggle (the inventory's alt-click chain is shared; the window's
 // power button does the same), no bearings to linked levels (`get_linked_z_angle`), no
-// `visible_debug` floor tagging, no GPS on non-items but emagged meteor shields (no tendrils or
-// kheiral cuffs), the pAI's `inventory_state` is the item's default.
+// `visible_debug` floor tagging, the pAI's `inventory_state` is the item's default. Non-items
+// get a [`Gps::fixed`] from their own modules (meteor shields, ore vents, kheiral cuffs,
+// tendrils).
 // Cost: the views of GPS units with an open window, once a second, each one pass over the GPS
 // units (dozens on a station).
 

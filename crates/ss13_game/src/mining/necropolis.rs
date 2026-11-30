@@ -20,21 +20,30 @@
 //!   health) or lashes tentacles along the four cardinals and then the diagonals (10 + 10 and
 //!   reeled in), farther away it sends a spike trail after the target (15, wide under 60%);
 //!   hurt with a hostile within 2 it stabs all around (15, every 4 s). Its heart beats faster
-//!   the more hurt it is while it has a target.
-// shortcut: no GPS signal, achievements, emissive overlay or `block_mining_mob_respawns` (the
+//!   the more hurt it is while it has a target. Every attack is telegraphed (lines along the
+//!   lash and the stab, circles under cross spikes); tentacles fly a tile a tick with their beam,
+//!   a lash's tentacle that misses holds for 1.2 s and reels in whoever walks into its beam,
+//!   then retracts; the snatched are thrown at the tendril. Spikes come out of the ground (cross
+//!   spikes on the open tiles it sees) and impale 0.3 s later, then whoever walks on them for a
+//!   moment; a chaser's spikes stop hurting once one of them hit.
+//! - Its GPS signal is "Eerie Signal" (`/datum/component/gps`), gone with it.
+// shortcut: no achievements, emissive overlay or `block_mining_mob_respawns` (the
 // cave population does not respawn here), no reinforcement call; add each with its mechanic.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
-use ss13_shared::{Dir, TilePos};
+use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
+use ss13_shared::{Appearance, Dir, TilePos};
 use ss13_world::SpatialIndex;
 
 use crate::combat::CombatRng;
 use crate::construction::{baseturfs_of, change_turf, path_of, scrape_away, turf_at};
+use crate::effects::temp_visual::{self, Telegraph, Visual};
 use crate::health::{DamageType, Health, Stat};
 use crate::looping_sound::defs::TENDRIL_HEARTBEAT;
 use crate::mobs::BasicMob;
 use crate::sound::{PlaySound, playsound};
+use crate::zone::BodyZone;
 
 pub const TENDRIL: &str = "/mob/living/basic/mining/tendril";
 pub const NECROPOLIS_CHEST: &str = "/obj/structure/closet/crate/necropolis";
@@ -45,6 +54,8 @@ pub const NECROPOLIS_FLOOR: &str = "/turf/open/indestructible/necropolis";
 const ASTEROID: &str = "/turf/open/misc/asteroid";
 const MINERAL: &str = "/turf/closed/mineral";
 const DESTROYED_SOUND: &str = "sound/effects/tendril_destroyed.ogg";
+/// `AddComponent(/datum/component/gps, "Eerie Signal")`.
+const GPS_TAG: &str = "Eerie Signal";
 /// The infection radius (`range(4)`, `get_dist_euclidean > 4.5` skipped).
 const RADIUS: f32 = 4.5;
 /// `/datum/component/regenerator`: `regeneration_delay`, `brute_per_second`.
@@ -247,7 +258,10 @@ fn attach(add: On<Add<BasicMob>>, mobs: Query<&BasicMob>, mut commands: Commands
             last_brute,
             damaged_at: now,
         });
-        world.entity_mut(mob).insert(TendrilCombat::default());
+        world.entity_mut(mob).insert((
+            TendrilCombat::default(),
+            crate::devices::gps::Gps::fixed(GPS_TAG),
+        ));
         crate::looping_sound::start(world, mob, &TENDRIL_HEARTBEAT);
     });
 }
@@ -339,6 +353,8 @@ pub fn on_death(world: &mut World, mob: Entity, pos: TilePos) {
         return;
     };
     crate::looping_sound::cancel(world, mob, TENDRIL_HEARTBEAT.path, true);
+    // `DEL_ON_DEATH` takes the signal with it.
+    world.entity_mut(mob).remove::<crate::devices::gps::Gps>();
     // `playsound(turf, 'tendril_destroyed.ogg', 200, FALSE, 50, TRUE, TRUE)`.
     let mut sound = PlaySound::new(pos, DESTROYED_SOUND, 200.0, false);
     sound.extrarange = 50.0;
@@ -386,9 +402,11 @@ fn restore(world: &mut World) {
 // The `tendril` AI tree (`tendril.bt.json`) with its four abilities, run here as one state
 // machine: the tree only picks a target and fires whichever ability is ready, and the abilities
 // are timelines of telegraphs and hits (`SLEEP_CHECK_DEATH`).
-// shortcut: no telegraph or spike visuals (the hits land on tg's timings), the tentacles hit at
-// once instead of flying, a snatched mob is put next to the tendril instead of thrown
-// (`throw_at(gentle)`), cross spikes ignore line of sight (`oview`), no `call_reinforcements`.
+// `snatch_react` is left out: its `tendril_melee` is disabled while the lash runs
+// (`disable_cooldown_actions`) and the snatched land before the lash ends, so it never fires.
+// shortcut: the tentacle's beam does not follow its tip back as it retracts (`temp_visual::beam`
+// draws between still tiles; add with a beam that tracks a mover); no `call_reinforcements`
+// (mob AI's).
 
 /// `BB_AGGRO_RANGE` and `target_loss_distance`.
 const AGGRO_RANGE: u32 = 9;
@@ -422,6 +440,28 @@ const REVENGE_RANGE: u32 = 2;
 const BEAT_NORMAL: f64 = 1.8;
 const BEAT_FAST: f64 = 1.0;
 const BEAT_FRANTIC: f64 = 0.4;
+/// `SSprojectiles` (a tick, 0.05 s) at `speed = 1`: a tile a tick; `tentacle_lash` `duration`
+/// and `stab`'s; `retract_speed`.
+const TENTACLE_STEP: f64 = 0.05;
+const LASH_HOLD: f64 = 1.2;
+const STAB_HOLD: f64 = 0.2;
+const RETRACT_SPEED: f64 = 2.5;
+/// `spawn_spikes`: the spikes a second after the circles; the inverse wave 2.2 s after the
+/// first (its 1.8 s and the 0.4 s between).
+const WAVE_DELAY: f64 = 1.0;
+const INVERSE_WAVE: f64 = 2.2;
+/// `emerging_ground_spike/tendril`: `duration`, `hit_entry`, `position_variance`; `single`'s.
+const SPIKE_SECS: f64 = 0.8;
+const SPIKE_HIT_ENTRY: f64 = 0.35;
+const SPIKE_VARIANCE: u32 = 3;
+const SINGLE_SECS: f64 = 1.2;
+const SINGLE_HIT_ENTRY: f64 = 0.45;
+const SINGLE_VARIANCE: u32 = 5;
+const MONSTERS_DMI: &str = "icons/mob/simple/lavaland/lavaland_monsters.dmi";
+const PROJECTILES_DMI: &str = "icons/obj/weapons/guns/projectiles.dmi";
+/// `Beam(firer, "goliath_tentacle")`.
+const TENTACLE_BEAM: &str = "goliath_tentacle";
+const SPLORT_SOUND: &str = "sound/misc/splort.ogg";
 const CHASER_SOUND: &str = "sound/effects/magic/demon_attack1.ogg";
 const SPIKE_HIT_SOUND: &str = "sound/items/weapons/slice.ogg";
 const TENTACLE_HIT_SOUND: &str = "sound/effects/wounds/pierce1.ogg";
@@ -443,25 +483,66 @@ const ALL_DIRS: [Dir; 8] = [
     Dir::SouthWest,
 ];
 
-/// A hit an ability lands later.
+/// A step of an ability that comes later.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Strike {
-    /// Tentacles along these directions (`tendril_lash`).
+    /// Warning lines along these directions: to the end of the lash's reach
+    /// (`telegraphing/line`), or one tile for the stab (`line/short`).
+    Warn { dirs: Vec<Dir>, short: bool },
+    /// Tentacles fired along these directions (`tendril_lash`).
     Lash(Vec<Dir>),
-    /// Spikes coming out of these tiles (`tendril_cross_spikes`).
-    Spikes(Vec<TilePos>),
-    /// Short tentacles all around (`tendril_melee`).
+    /// Short tentacles fired all around (`tendril_melee`).
     Stab,
+    /// A wave of cross spikes: circles on its tiles now, the spikes a second later.
+    Wave { inverse: bool },
+    /// The spikes of a wave come out of these tiles.
+    Spikes(Vec<TilePos>),
 }
 
 /// A spike trail after the target (`effect_trail/tendril_chaser`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chaser {
+    pub id: u32,
     pub pos: TilePos,
     pub target: Entity,
     pub next_step: f64,
     pub until: f64,
     pub wide: bool,
+}
+
+/// A spike out of the ground (`emerging_ground_spike/tendril`): `harm_delay` after it came
+/// out it impales who stands on it, then whoever walks onto it until `entry_until`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spike {
+    pub pos: TilePos,
+    pub harm_at: f64,
+    pub entry_until: f64,
+    /// Its visual is gone (`duration`): until then no chaser raises another spike here.
+    pub until: f64,
+    /// The chaser that raised it: it hurts only while that chaser lives.
+    pub chaser: Option<u32>,
+    pub impaled: bool,
+    /// `hit_loser`.
+    pub hit: bool,
+    /// Who stood on it at the last look, to see who walks in.
+    pub present: Vec<Entity>,
+}
+
+/// A tentacle in flight, or holding still at the end of its reach (`/obj/projectile/
+/// tentacle_lash` and its `stab`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tentacle {
+    pub dir: Dir,
+    /// Its tip.
+    pub pos: TilePos,
+    pub left: i32,
+    pub stab: bool,
+    pub next_step: f64,
+    pub holds_until: Option<f64>,
+    /// The living on its beam at the last look (`COMSIG_BEAM_ENTERED`).
+    pub present: Vec<Entity>,
+    /// Its tip and beam while it holds.
+    pub shown: Vec<Entity>,
 }
 
 /// The tendril's AI state: its target, the abilities' cooldowns, what is still to land.
@@ -477,6 +558,9 @@ pub struct TendrilCombat {
     pub stab_ready: f64,
     pub strikes: Vec<(f64, Strike)>,
     pub chasers: Vec<Chaser>,
+    pub next_chaser: u32,
+    pub spikes: Vec<Spike>,
+    pub tentacles: Vec<Tentacle>,
     /// Brute damage at the last look (`revenge_ability` reacts to being hurt).
     pub seen_brute: f32,
 }
@@ -594,107 +678,439 @@ fn sound(world: &mut World, at: TilePos, file: &str, vol: f32, vary: bool) {
     playsound(world, s);
 }
 
-/// The first victim along `dir` within `range` tiles, stopping at a blocked tile.
-fn first_along(world: &World, from: TilePos, dir: Dir, range: i32) -> Option<(Entity, TilePos)> {
-    let mut pos = from;
-    for _ in 0..range {
-        pos = pos.step(dir);
-        if !open_tile(world, pos) {
-            return None;
-        }
-        if let Some(&v) = victims_on(world, pos).first() {
-            return Some((v, pos));
-        }
-    }
-    None
+/// `isopenturf`.
+fn open_turf(world: &World, pos: TilePos) -> bool {
+    world.resource::<SpatialIndex>().in_bounds(pos)
+        && turf_at(world, pos)
+            .and_then(|t| path_of(world, t))
+            .is_some_and(|p| is_under(&p, "/turf/open"))
 }
 
-/// One [`Strike`] landing.
-fn land(world: &mut World, tendril: Entity, at: TilePos, strike: Strike) {
+/// `dir2angle`, clockwise from north.
+fn angle_of(dir: Dir) -> u16 {
+    match dir {
+        Dir::North => 0,
+        Dir::NorthEast => 45,
+        Dir::East => 90,
+        Dir::SouthEast => 135,
+        Dir::South => 180,
+        Dir::SouthWest => 225,
+        Dir::West => 270,
+        Dir::NorthWest => 315,
+    }
+}
+
+/// `v` on `pos`, turned `angle` degrees.
+fn show(world: &mut World, pos: TilePos, v: Visual, angle: u16) -> Option<Entity> {
+    let e = temp_visual::spawn(world, pos, v)?;
+    if let Some(mut look) = world.get_mut::<Appearance>(e) {
+        look.rotation = angle;
+    }
+    Some(e)
+}
+
+/// The tentacle's tip (`/obj/projectile/tentacle_lash` `tentacle_spike`).
+fn tip(secs: f64) -> Visual {
+    Visual {
+        dir: Some(Dir::South),
+        ..Visual::new(PROJECTILES_DMI, "tentacle_spike", secs)
+    }
+}
+
+/// The warning lines (`telegraphing/line`) along `dirs` up to the lash's reach, stopping at a
+/// blocked tile; `short`: the stab's one tile (`line/short`) on each open turf around.
+fn warn(world: &mut World, at: TilePos, dirs: &[Dir], short: bool) {
+    let line = |world: &mut World, pos: TilePos, dir: Dir, kind: Telegraph| {
+        temp_visual::spawn(
+            world,
+            pos,
+            Visual {
+                dir: Some(dir),
+                ..kind.visual()
+            },
+        );
+    };
+    for &dir in dirs {
+        let mut pos = at.step(dir);
+        if short {
+            if open_turf(world, pos) {
+                line(world, pos, dir, Telegraph::LineShort);
+            }
+            continue;
+        }
+        for _ in 0..LASH_RANGE {
+            if !open_tile(world, pos) {
+                break;
+            }
+            line(world, pos, dir, Telegraph::Line);
+            pos = pos.step(dir);
+        }
+    }
+}
+
+/// `shoot_projectile` along each of `dirs`: the lash's tentacles or the stab's.
+fn fire(c: &mut TendrilCombat, at: TilePos, dirs: &[Dir], stab: bool, now: f64) {
+    for &dir in dirs {
+        c.tentacles.push(Tentacle {
+            dir,
+            pos: at,
+            left: if stab { STAB_RANGE } else { LASH_RANGE },
+            stab,
+            next_step: now,
+            holds_until: None,
+            present: Vec::new(),
+            shown: Vec::new(),
+        });
+    }
+}
+
+/// `tendril_cross_spikes/spawn_spikes`: the wave's open tiles in view get a circle, and a
+/// second later their spikes.
+fn wave(
+    world: &mut World,
+    tendril: Entity,
+    at: TilePos,
+    inverse: bool,
+    c: &mut TendrilCombat,
+    now: f64,
+) {
+    let reduced = health_ratio(world, tendril) <= SPIKES_HEALTH_THRESHOLD;
+    let tiles: Vec<TilePos> = spike_pattern(at, inverse, reduced)
+        .into_iter()
+        .filter(|&p| {
+            open_turf(world, p)
+                && crate::mobs::ai::behaviors::can_see(world, at, p, SPIKE_RANGE as u32)
+        })
+        .collect();
+    for &p in &tiles {
+        temp_visual::telegraph(world, p, Telegraph::CircleShort);
+    }
+    c.strikes.push((now + WAVE_DELAY, Strike::Spikes(tiles)));
+}
+
+/// One [`Strike`] coming.
+fn land(
+    world: &mut World,
+    tendril: Entity,
+    at: TilePos,
+    strike: Strike,
+    c: &mut TendrilCombat,
+    now: f64,
+) {
     match strike {
-        Strike::Lash(dirs) => {
-            for dir in dirs {
-                let Some((victim, _)) = first_along(world, at, dir, LASH_RANGE) else {
-                    continue;
-                };
-                hit(world, victim, LASH_DAMAGE);
-                // `snatch_target`: "You're snatched", more damage, reeled in.
-                if let Some(client) = world
-                    .get::<crate::server::PlayerMob>(victim)
-                    .map(|p| p.client)
-                {
-                    crate::tools::tell(
-                        world,
-                        client,
-                        ss13_shared::chat::Span::UserDanger,
-                        "Щупальца некрополисного тендрила хватают вас!",
-                    );
-                }
-                hit(world, victim, SNATCH_DAMAGE);
-                let next = at.step(dir);
-                if open_tile(world, next) && world.get_entity(victim).is_ok() {
-                    world.entity_mut(victim).insert(next);
-                }
-                sound(world, next, TENTACLE_HIT_SOUND, 50.0, false);
-            }
-        }
+        Strike::Warn { dirs, short } => warn(world, at, &dirs, short),
+        Strike::Lash(dirs) => fire(c, at, &dirs, false, now),
+        Strike::Stab => fire(c, at, &ALL_DIRS, true, now),
+        Strike::Wave { inverse } => wave(world, tendril, at, inverse, c, now),
         Strike::Spikes(tiles) => {
-            let mut hit_any = false;
             for pos in tiles {
-                for victim in victims_on(world, pos) {
-                    hit(world, victim, SPIKE_DAMAGE);
-                    if !hit_any {
-                        sound(world, pos, SPIKE_HIT_SOUND, 50.0, true);
-                        hit_any = true;
-                    }
-                }
-            }
-        }
-        Strike::Stab => {
-            for dir in ALL_DIRS {
-                if let Some((victim, pos)) = first_along(world, at, dir, STAB_RANGE) {
-                    hit(world, victim, STAB_DAMAGE);
-                    sound(world, pos, TENTACLE_HIT_SOUND, 50.0, false);
+                if open_turf(world, pos) {
+                    raise_spike(world, c, pos, true, None, now);
                 }
             }
         }
     }
-    let _ = tendril;
 }
 
-/// The chasers' steps: a spike on each tile they enter (and beside it when wide); the first
-/// one that hurts ends the chaser (`chaser/harm_mob`).
+/// The living on a holding tentacle's beam that it may reel in (`on_beam_entered`: not the
+/// tendril's faction, not dead).
+fn beam_victims(world: &World, tendril: Entity, at: TilePos, t: &Tentacle) -> Vec<Entity> {
+    let mut out = Vec::new();
+    let mut pos = at;
+    for _ in 0..LASH_RANGE {
+        if pos == t.pos {
+            break;
+        }
+        pos = pos.step(t.dir);
+        out.extend(
+            victims_on(world, pos)
+                .into_iter()
+                .filter(|&v| hostile(world, tendril, v)),
+        );
+    }
+    out
+}
+
+/// `snatch_target`: "You're snatched", more hurt, and thrown at the tendril.
+fn snatch(world: &mut World, at: TilePos, victim: Entity) {
+    crate::tools::tell_mob(
+        world,
+        victim,
+        ss13_shared::chat::Span::UserDanger,
+        "Щупальца некрополисного тендрила хватают вас!",
+    );
+    crate::mobs::lavaland::hurt(
+        world,
+        victim,
+        DamageType::Brute,
+        SNATCH_DAMAGE,
+        Some(BodyZone::Chest),
+    );
+    if world.get_entity(victim).is_err() {
+        return;
+    }
+    // `throw_at(firer, range, 1, gentle = TRUE)`: too slow to crash into anything.
+    crate::throw::throw_at(world, victim, at, LASH_RANGE as u32, 1.0);
+    if let Some(&pos) = world.get::<TilePos>(victim) {
+        sound(world, pos, TENTACLE_HIT_SOUND, 50.0, true);
+    }
+}
+
+/// The tentacle's `Destroy`: its visuals go and its tip slides back to the tendril
+/// (`retract_speed` times faster than it flew).
+fn end_tentacle(world: &mut World, at: TilePos, t: &Tentacle) {
+    for &e in &t.shown {
+        world.try_despawn(e).ok();
+    }
+    if t.pos == at {
+        return;
+    }
+    let (dx, dy) = (t.pos.x - at.x, t.pos.y - at.y);
+    let dist = f64::from(dx * dx + dy * dy).sqrt();
+    // `anim_time`: tiles / (`speed` × `SSprojectiles.wait` × `retract_speed`), deciseconds.
+    let time_ds = dist / RETRACT_SPEED;
+    let offset = [(dx * 32) as i16, (dy * 32) as i16];
+    let v = Visual {
+        offset,
+        ..tip(time_ds / 10.0)
+    };
+    let Some(holder) = show(world, at, v, angle_of(t.dir)) else {
+        return;
+    };
+    let step = AnimationStep {
+        offset: [-f32::from(offset[0]), -f32::from(offset[1])],
+        ..AnimationStep::rest(time_ds as f32)
+    };
+    crate::animation::play(
+        world,
+        holder,
+        Animation::Transform(TransformAnimation {
+            steps: vec![step],
+            loops: 1,
+        }),
+    );
+}
+
+/// The tentacles fly a tile a tick (`speed = 1`, `SSprojectiles`), hit the first living mob
+/// in their way (a lash's reels it in) or end at a blocked tile; one out of reach holds still
+/// (`on_range`, `duration`), and a lash's reels in whoever walks into its beam.
+// Cost: per tick, per tentacle out (at most eight per tendril, for a second or two).
+fn step_tentacles(
+    world: &mut World,
+    tendril: Entity,
+    at: TilePos,
+    c: &mut TendrilCombat,
+    now: f64,
+) {
+    let mut keep = Vec::new();
+    for mut t in std::mem::take(&mut c.tentacles) {
+        if let Some(until) = t.holds_until {
+            let on_beam = beam_victims(world, tendril, at, &t);
+            let entered = on_beam.iter().copied().find(|v| !t.present.contains(v));
+            if let Some(victim) = entered.filter(|_| !t.stab) {
+                snatch(world, at, victim);
+                end_tentacle(world, at, &t);
+                continue;
+            }
+            if now >= until {
+                end_tentacle(world, at, &t);
+                continue;
+            }
+            t.present = on_beam;
+            keep.push(t);
+            continue;
+        }
+        let step = if Dir::CARDINALS.contains(&t.dir) {
+            TENTACLE_STEP
+        } else {
+            TENTACLE_STEP * std::f64::consts::SQRT_2
+        };
+        let mut gone = false;
+        while now >= t.next_step {
+            t.next_step += step;
+            let next = t.pos.step(t.dir);
+            if !open_tile(world, next) {
+                gone = true;
+                break;
+            }
+            t.pos = next;
+            t.left -= 1;
+            show(world, next, tip(step), angle_of(t.dir));
+            temp_visual::beam(world, at, next, TENTACLE_BEAM, step);
+            if let Some(&victim) = victims_on(world, next).first() {
+                let damage = if t.stab { STAB_DAMAGE } else { LASH_DAMAGE };
+                hit(world, victim, damage);
+                sound(world, next, TENTACLE_HIT_SOUND, 50.0, true);
+                if !t.stab {
+                    snatch(world, at, victim);
+                }
+                gone = true;
+                break;
+            }
+            if t.left <= 0 {
+                let hold = if t.stab { STAB_HOLD } else { LASH_HOLD };
+                t.holds_until = Some(now + hold);
+                t.shown = temp_visual::beam(world, at, next, TENTACLE_BEAM, hold);
+                t.shown
+                    .extend(show(world, next, tip(hold), angle_of(t.dir)));
+                t.present = beam_victims(world, tendril, at, &t);
+                break;
+            }
+        }
+        if gone {
+            end_tentacle(world, at, &t);
+        } else {
+            keep.push(t);
+        }
+    }
+    c.tentacles = keep;
+}
+
+/// `emerging_ground_spike/tendril` (`spikes_stabbing`) or its `single` (`spike`) out of `pos`,
+/// a few pixels off (`position_variance`).
+fn raise_spike(
+    world: &mut World,
+    c: &mut TendrilCombat,
+    pos: TilePos,
+    single: bool,
+    chaser: Option<u32>,
+    now: f64,
+) {
+    let (state, secs, entry, variance) = if single {
+        ("spike", SINGLE_SECS, SINGLE_HIT_ENTRY, SINGLE_VARIANCE)
+    } else {
+        (
+            "spikes_stabbing",
+            SPIKE_SECS,
+            SPIKE_HIT_ENTRY,
+            SPIKE_VARIANCE,
+        )
+    };
+    let offset = {
+        let mut rng = world.resource_mut::<CombatRng>();
+        let mut roll = || rng.range(0, 2 * variance) as i16 - variance as i16;
+        [roll(), roll()]
+    };
+    temp_visual::spawn(
+        world,
+        pos,
+        Visual {
+            offset,
+            ..Visual::new(MONSTERS_DMI, state, secs)
+        },
+    );
+    c.spikes.push(Spike {
+        pos,
+        harm_at: now + SPIKE_HARM_DELAY,
+        entry_until: now + SPIKE_HARM_DELAY + entry,
+        until: now + secs,
+        chaser,
+        impaled: false,
+        hit: false,
+        present: Vec::new(),
+    });
+}
+
+/// `harm_mob`: 15 brute to the chest of one lying down, else mostly to a leg.
+fn impale(world: &mut World, victim: Entity) {
+    let zone = if crate::status_effects::incapacitation(world, victim).resting {
+        BodyZone::Chest
+    } else {
+        // `standing_damage_zones`: chest 1, right leg 3, left leg 3.
+        match world.resource_mut::<CombatRng>().range(1, 7) {
+            1 => BodyZone::Chest,
+            2..=4 => BodyZone::RLeg,
+            _ => BodyZone::LLeg,
+        }
+    };
+    crate::mobs::lavaland::hurt(world, victim, DamageType::Brute, SPIKE_DAMAGE, Some(zone));
+    crate::tools::tell_mob(
+        world,
+        victim,
+        ss13_shared::chat::Span::UserDanger,
+        "Вас пронзает костяной шип!",
+    );
+}
+
+/// The spikes strike (`impale`): who stands on one `harm_delay` after it came out (`slice`,
+/// or `splort` when nobody), then who walks onto it for `hit_entry` more. A chaser's spike
+/// hurts only while its chaser lives, and its first hit ends the chaser (`chaser/harm_mob`).
+fn impale_spikes(world: &mut World, c: &mut TendrilCombat, now: f64) {
+    let mut spikes = std::mem::take(&mut c.spikes);
+    spikes.retain(|s| now < s.until);
+    for s in &mut spikes {
+        if now < s.harm_at || (s.impaled && now >= s.entry_until) {
+            continue;
+        }
+        let first = !s.impaled;
+        let on = victims_on(world, s.pos);
+        let mut hurt_any = false;
+        for &victim in &on {
+            if !first && s.present.contains(&victim) {
+                continue;
+            }
+            if let Some(id) = s.chaser {
+                if !c.chasers.iter().any(|ch| ch.id == id) {
+                    continue;
+                }
+                c.chasers.retain(|ch| ch.id != id);
+            }
+            impale(world, victim);
+            hurt_any = true;
+        }
+        if first {
+            let (file, vol) = if hurt_any {
+                (SPIKE_HIT_SOUND, 50.0)
+            } else {
+                (SPLORT_SOUND, 25.0)
+            };
+            sound(world, s.pos, file, vol, true);
+        } else if hurt_any && !s.hit {
+            sound(world, s.pos, SPIKE_HIT_SOUND, 50.0, true);
+        }
+        s.impaled = true;
+        s.hit |= hurt_any;
+        s.present = on;
+    }
+    c.spikes = spikes;
+}
+
+/// The chasers step towards their target every 0.5 s (`move_towards`, through anything) and
+/// raise a spike on each tile they enter (and beside it when wide) where none stands yet. A
+/// chaser ends with its time, or when its target dies or is gone (`on_target_invalid`).
 fn step_chasers(world: &mut World, c: &mut TendrilCombat, now: f64) {
+    let mut moved = Vec::new();
     let mut keep = Vec::new();
     for mut ch in std::mem::take(&mut c.chasers) {
         if now >= ch.until {
             continue;
         }
+        let goal = world
+            .get_entity(ch.target)
+            .ok()
+            .filter(|e| e.get::<Stat>().is_none_or(|s| *s != Stat::Dead))
+            .and_then(|e| e.get::<TilePos>().copied());
+        let Some(goal) = goal.filter(|g| g.z == ch.pos.z) else {
+            continue;
+        };
         if now < ch.next_step {
             keep.push(ch);
             continue;
         }
         ch.next_step = now + CHASER_STEP;
-        let Some(&goal) = world
-            .get_entity(ch.target)
-            .ok()
-            .and_then(|e| e.get::<TilePos>())
-        else {
-            continue;
-        };
-        if goal.z != ch.pos.z {
-            continue;
-        }
         let dx = (goal.x - ch.pos.x).signum();
         let dy = (goal.y - ch.pos.y).signum();
-        let Some(dir) = ALL_DIRS.into_iter().find(|d| d.offset() == (dx, dy)) else {
-            // On the target's tile: its spike is already there.
-            keep.push(ch);
-            continue;
-        };
-        ch.pos = ch.pos.step(dir);
+        // On the target's tile it stays put.
+        if let Some(dir) = ALL_DIRS.into_iter().find(|d| d.offset() == (dx, dy)) {
+            ch.pos = ch.pos.step(dir);
+            moved.push((ch.id, ch.pos, dir, ch.wide));
+        }
+        keep.push(ch);
+    }
+    c.chasers = keep;
+    for (id, pos, dir, wide) in moved {
         let mut tiles = Vec::new();
-        if ch.wide {
+        if wide {
             let back = dir.reverse().offset();
             for d in Dir::CARDINALS {
                 let (ox, oy) = d.offset();
@@ -702,27 +1118,17 @@ fn step_chasers(world: &mut World, c: &mut TendrilCombat, now: f64) {
                 if (ox != 0 && ox == back.0) || (oy != 0 && oy == back.1) {
                     continue;
                 }
-                tiles.push(ch.pos.step(d));
+                tiles.push(pos.step(d));
             }
         } else {
-            tiles.push(ch.pos);
+            tiles.push(pos);
         }
-        let mut struck = false;
-        for pos in tiles {
-            if !open_tile(world, pos) {
-                continue;
+        for p in tiles {
+            if open_turf(world, p) && !c.spikes.iter().any(|s| s.pos == p) {
+                raise_spike(world, c, p, false, Some(id), now);
             }
-            for victim in victims_on(world, pos) {
-                hit(world, victim, SPIKE_DAMAGE);
-                sound(world, pos, SPIKE_HIT_SOUND, 50.0, true);
-                struck = true;
-            }
-        }
-        if !struck {
-            keep.push(ch);
         }
     }
-    c.chasers = keep;
 }
 
 /// The `tendril` AI tree and abilities, and the heartbeat (`update_heartbeat`).
@@ -748,8 +1154,10 @@ fn combat(world: &mut World) {
             .partition(|(t, _)| *t <= now);
         c.strikes = later;
         for (_, strike) in due {
-            land(world, mob, at, strike);
+            land(world, mob, at, strike, &mut c, now);
         }
+        step_tentacles(world, mob, at, &mut c, now);
+        impale_spikes(world, &mut c, now);
         step_chasers(world, &mut c, now);
         // Target upkeep.
         let lost = c.target.is_some_and(|t| {
@@ -783,6 +1191,7 @@ fn combat(world: &mut World) {
                 })
             {
                 // `tendril_melee/Activate(warning = TRUE)`: 0.5 s warning, 0.5 s after.
+                warn(world, at, &ALL_DIRS, true);
                 c.strikes.push((now + 0.5, Strike::Stab));
                 c.busy_until = now + 1.0;
                 c.stab_ready = c.busy_until + STAB_COOLDOWN;
@@ -792,30 +1201,33 @@ fn combat(world: &mut World) {
                     .and_then(|p| at.chebyshev(*p))
                     .unwrap_or(u32::MAX);
                 if dist <= CLOSE_RANGE && now >= c.spikes_ready {
-                    // Cross spikes: wave, 0.4 s, the inverse wave; chasers die with it and
-                    // the chaser's cooldown resets after (`on_ability_started/finished`).
-                    let reduced = ratio <= SPIKES_HEALTH_THRESHOLD;
+                    // Cross spikes: a wave (1.8 s), 0.4 s, the inverse wave; chasers die with
+                    // it and the chaser's cooldown resets after (`on_ability_started/finished`).
                     c.chasers.clear();
-                    c.strikes.push((
-                        now + 1.0 + SPIKE_HARM_DELAY,
-                        Strike::Spikes(spike_pattern(at, false, reduced)),
-                    ));
-                    c.strikes.push((
-                        now + 3.2 + SPIKE_HARM_DELAY,
-                        Strike::Spikes(spike_pattern(at, true, reduced)),
-                    ));
+                    wave(world, mob, at, false, &mut c, now);
+                    c.strikes
+                        .push((now + INVERSE_WAVE, Strike::Wave { inverse: true }));
                     c.busy_until = now + 4.0;
                     c.spikes_ready = c.busy_until + SPIKES_COOLDOWN;
                     c.chaser_ready = c.busy_until;
                 } else if dist <= CLOSE_RANGE && now >= c.lash_ready {
+                    warn(world, at, &Dir::CARDINALS, false);
                     c.strikes
                         .push((now + 1.2, Strike::Lash(Dir::CARDINALS.to_vec())));
+                    let diagonals = Strike::Warn {
+                        dirs: DIAGONALS.to_vec(),
+                        short: false,
+                    };
+                    c.strikes.push((now + 3.0, diagonals));
                     c.strikes
                         .push((now + 4.2, Strike::Lash(DIAGONALS.to_vec())));
                     c.busy_until = now + 6.0;
                     c.lash_ready = now + 5.4 + LASH_COOLDOWN;
                 } else if dist > CLOSE_RANGE && dist <= AGGRO_RANGE && now >= c.chaser_ready {
+                    let id = c.next_chaser;
+                    c.next_chaser = id.wrapping_add(1);
                     c.chasers.push(Chaser {
+                        id,
                         pos: at,
                         target,
                         next_step: now,
