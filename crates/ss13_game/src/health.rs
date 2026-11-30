@@ -523,6 +523,152 @@ pub fn restat(world: &mut World, mob: Entity) {
     }
 }
 
+/// The bodyparts' `brutestate`/`burnstate` (`update_bodypart_damage_state`: `round(damage /
+/// max_damage * 3)`) and `dmg_overlay_type` of a human, by [`BodyZone::index`]; `None` for a
+/// missing part or one without damage overlays. Changing it redraws the body
+/// (`crate::inventory`, tg `update_damage_overlays`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DamageStates(pub [Option<(&'static str, u8, u8)>; 6]);
+
+/// `dam_mob.dmi`.
+const DAM_MOB_DMI: &str = "icons/mob/effects/dam_mob.dmi";
+/// `DAMAGE_LAYER`, `DAMAGE_OVERLAY_LAYER`.
+const DAMAGE_LAYER: f32 = 20.0;
+const DAMAGE_OVERLAY_LAYER: f32 = 19.9;
+/// `BLOOD_COLOR_RED` (`get_bloodtype()?.get_damage_color()`).
+// shortcut: every blood type bleeds red here (no blood type colours yet).
+const DAMAGE_BLOOD_COLOR: [u8; 4] = [0xAA, 0x10, 0x10, 0xFF];
+
+/// `dmg_overlay_type` of a species' bodyparts: `null` for ethereal, plasmaman, jelly, skeleton,
+/// golem and ghost parts, `monkey` for monkeys; a robotic limb's is `robotic`.
+fn dmg_overlay_type(species: crate::species::SpeciesId, robotic: bool) -> Option<&'static str> {
+    use crate::species::SpeciesId::*;
+    if robotic {
+        return Some("robotic");
+    }
+    match species {
+        Ethereal | Lustrous | Plasmaman | Jelly | Slime | Luminescent | Stargazer | Skeleton
+        | Golem | Spirit | Ghost => None,
+        Monkey => Some("monkey"),
+        _ => Some("human"),
+    }
+}
+
+/// The damage states of a human's bodyparts.
+pub fn damage_states(
+    health: &Health,
+    species: crate::species::SpeciesId,
+    limbs: Option<&crate::medical::wounds::Limbs>,
+) -> DamageStates {
+    let state = |dam: f32, max: f32| ((dam / max * 3.0) + 0.5).floor().clamp(0.0, 3.0) as u8;
+    let mut out = [None; 6];
+    for zone in BodyZone::ALL {
+        if !health.has_part(zone) {
+            continue;
+        }
+        let robotic = limbs.is_some_and(|l| l.limb(zone).robotic);
+        let Some(kind) = dmg_overlay_type(species, robotic) else {
+            continue;
+        };
+        let part = health.part(zone);
+        out[zone.index()] = Some((
+            kind,
+            state(part.brute, zone.max_damage()),
+            state(part.burn, zone.max_damage()),
+        ));
+    }
+    DamageStates(out)
+}
+
+/// `get_bodypart_damage_state` of every bodypart: the blood (tinted), the cuts over it
+/// (`RESET_COLOR`) and the burns, as `(layer, overlay)`.
+pub fn damage_overlays(
+    states: &DamageStates,
+    icons: &ss13_mapload::IconIndex,
+) -> Vec<(f32, ss13_shared::Overlay)> {
+    let mut out = Vec::new();
+    for zone in BodyZone::ALL {
+        let Some((kind, brute, burn)) = states.0[zone.index()] else {
+            continue;
+        };
+        let name = match zone {
+            BodyZone::Head => "head",
+            BodyZone::Chest => "chest",
+            BodyZone::LArm => "l_arm",
+            BodyZone::RArm => "r_arm",
+            BodyZone::LLeg => "l_leg",
+            BodyZone::RLeg => "r_leg",
+        };
+        let mut push = |layer: f32, state: String, color: Option<[u8; 4]>| {
+            if let Some(id) = icons.get(DAM_MOB_DMI, &state) {
+                out.push((
+                    layer,
+                    ss13_shared::Overlay {
+                        color,
+                        ..ss13_shared::Overlay::new(id)
+                    },
+                ));
+            }
+        };
+        if brute > 0 {
+            push(
+                DAMAGE_LAYER,
+                format!("{kind}_{name}_{brute}0"),
+                Some(DAMAGE_BLOOD_COLOR),
+            );
+            push(
+                DAMAGE_OVERLAY_LAYER,
+                format!("{kind}_{name}_{brute}0_overlay"),
+                Some([255; 4]),
+            );
+        }
+        if burn > 0 {
+            push(DAMAGE_LAYER, format!("{kind}_{name}_0{burn}"), None);
+        }
+    }
+    out
+}
+
+/// A human's [`DamageStates`] follow its damage; a change redraws the body.
+// Cost: on damage changes only, a few float ops per bodypart.
+fn sync_damage_states(
+    mobs: Query<
+        (
+            Entity,
+            &Health,
+            Option<&crate::species::Species>,
+            Option<&crate::medical::wounds::Limbs>,
+            Option<&DamageStates>,
+        ),
+        (
+            With<crate::human::HumanLook>,
+            Or<(Changed<Health>, Changed<crate::medical::wounds::Limbs>)>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    for (mob, health, species, limbs, old) in &mobs {
+        let new = damage_states(
+            health,
+            species.map_or_else(Default::default, |s| s.0),
+            limbs,
+        );
+        if old == Some(&new) {
+            continue;
+        }
+        commands.queue(move |world: &mut World| {
+            let Ok(mut entity) = world.get_entity_mut(mob) else {
+                return;
+            };
+            entity.insert(new);
+            // The body is redrawn on an inventory change (`crate::inventory`).
+            if let Some(mut inventory) = entity.get_mut::<crate::inventory::Inventory>() {
+                inventory.set_changed();
+            }
+        });
+    }
+}
+
 /// tg `TRAIT_DEATHCOMA` with `TRAIT_FAKEDEATH` (a changeling's regenerative stasis): the mob
 /// keeps [`Stat::Dead`], so it looks and examines dead and cannot act, but it is alive: its
 /// steps do not ghostize it and objectives count it alive (tg gives it `UNCONSCIOUS`).
@@ -880,7 +1026,10 @@ impl Plugin for HealthServerPlugin {
             .add_plugins(crate::death::DeathPlugin)
             .add_systems(
                 Update,
-                body_state.in_set(HealthSystems).before(UiSystems::Open),
+                (
+                    body_state.in_set(HealthSystems).before(UiSystems::Open),
+                    sync_damage_states.in_set(HealthSystems),
+                ),
             )
             .add_systems(
                 Update,
@@ -1269,6 +1418,44 @@ mod tests {
         assert_eq!(hurt(100.0).1, Stat::SoftCrit);
         assert_eq!(hurt(130.0).1, Stat::HardCrit);
         assert_eq!(hurt(200.0).1, Stat::Dead);
+    }
+
+    #[test]
+    fn damage_states_round_a_third_of_max_damage() {
+        use crate::species::SpeciesId;
+        let mut health = Health::default();
+        let mut stat = Stat::Conscious;
+        apply_damage_zone(
+            &mut health,
+            &mut stat,
+            BodyZone::Chest,
+            DamageType::Brute,
+            100.0,
+        );
+        apply_damage_zone(
+            &mut health,
+            &mut stat,
+            BodyZone::LArm,
+            DamageType::Burn,
+            8.0,
+        );
+        let states = damage_states(&health, SpeciesId::Human, None);
+        // 100 / 200 * 3 = 1.5 -> 2; 8 / 50 * 3 = 0.48 -> 0.
+        assert_eq!(states.0[BodyZone::Chest.index()], Some(("human", 2, 0)));
+        assert_eq!(states.0[BodyZone::LArm.index()], Some(("human", 0, 0)));
+        // Ethereal parts draw no damage; a missing part has no state.
+        assert!(
+            damage_states(&health, SpeciesId::Ethereal, None)
+                .0
+                .iter()
+                .all(Option::is_none)
+        );
+        health.missing = 1 << BodyZone::Head.index();
+        assert_eq!(damage_states(&health, SpeciesId::Monkey, None).0[0], None);
+        assert_eq!(
+            damage_states(&health, SpeciesId::Monkey, None).0[1],
+            Some(("monkey", 2, 0))
+        );
     }
 
     #[test]
