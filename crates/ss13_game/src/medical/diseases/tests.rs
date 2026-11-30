@@ -74,3 +74,76 @@ fn facing_covers_the_front_cone() {
     assert!(!faces(Dir::North, at, TilePos::new(6, 5, 1)));
     assert!(!faces(Dir::North, at, TilePos::new(5, 3, 1)));
 }
+
+#[test]
+fn vomiting_drains_heals_tox_stuns_and_upsets() {
+    use bevy::ecs::message::Messages;
+    let mut world = World::new();
+    world.insert_resource(Time::<()>::default());
+    world.insert_resource(SpatialIndex::default());
+    world.insert_resource(CombatRng(5));
+    world.init_resource::<Messages<ss13_net::chat::server::SendChat>>();
+    world.init_resource::<Messages<crate::sound::PlaySound>>();
+    let mut health = Health::default();
+    health.adjust(DamageType::Tox, 10.0);
+    let mob = world
+        .spawn((
+            health,
+            Stat::Conscious,
+            crate::hunger::Hunger::new(300.0),
+            crate::mood::Mood::default(),
+            TilePos::new(1, 1, 0),
+        ))
+        .id();
+    assert!(vomit_full(
+        &mut world,
+        mob,
+        vomit_flags::DEFAULT,
+        TOXIC_VOMIT,
+        10.0,
+        1,
+        0.1
+    ));
+    assert_eq!(
+        world.get::<crate::hunger::Hunger>(mob).unwrap().nutrition,
+        290.0
+    );
+    assert_eq!(world.get::<Health>(mob).unwrap().tox, 7.0);
+    let effects = world
+        .get::<crate::status_effects::StatusEffects>(mob)
+        .unwrap();
+    assert_eq!(effects.remaining(Incap::Stun), 8.0);
+    assert!(
+        world
+            .get::<crate::mood::Mood>(mob)
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.id == "vomit")
+    );
+    assert_eq!(
+        world.resource::<Messages<crate::sound::PlaySound>>().len(),
+        1,
+        "the splat"
+    );
+    // A toxin lover only throws up when forced.
+    world.get_mut::<Health>(mob).unwrap().mods.tox_lover = true;
+    assert!(!vomit_full(
+        &mut world,
+        mob,
+        vomit_flags::DEFAULT,
+        TOXIC_VOMIT,
+        10.0,
+        1,
+        0.1
+    ));
+    assert!(vomit_full(
+        &mut world,
+        mob,
+        vomit_flags::DEFAULT | vomit_flags::FORCE,
+        TOXIC_VOMIT,
+        10.0,
+        0,
+        0.1
+    ));
+}

@@ -109,8 +109,20 @@ pub fn after_eat(world: &mut World, eater: Entity) {
     if !fly {
         return;
     }
-    // `MOB_VOMIT_MESSAGE | MOB_VOMIT_FORCE | MOB_VOMIT_HARM`, `distance = 2`.
-    super::diseases::vomit_with(world, eater, 0.0, false, false, 2, true);
+    // `MOB_VOMIT_MESSAGE | MOB_VOMIT_FORCE | MOB_VOMIT_HARM`, `distance = 2`, `purge_ratio =
+    // 0.67`.
+    {
+        use super::diseases::vomit_flags::{FORCE, HARM, MESSAGE};
+        super::diseases::vomit_full(
+            world,
+            eater,
+            MESSAGE | FORCE | HARM,
+            super::diseases::TOXIC_VOMIT,
+            0.0,
+            2,
+            0.67,
+        );
+    }
     if let Some(at) = crate::chem::map_pos(world, eater) {
         crate::sound::playsound(
             world,

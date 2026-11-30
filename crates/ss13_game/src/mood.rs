@@ -121,6 +121,18 @@ pub mod events {
     pub const HANDCUFFED: MoodEvent =
         ev("handcuffed", "Похоже, я получу за свои выходки.", -1.0, 0.0);
     pub const ON_FIRE: MoodEvent = ev("on_fire", "Я ГОРЮ!!!", -12.0, 0.0);
+    pub const VOMIT: MoodEvent = ev(
+        "vomit",
+        "Меня только что вырвало. Отвратительно.",
+        -2.0,
+        120.0,
+    );
+    pub const VOMITSELF: MoodEvent = ev(
+        "vomitself",
+        "Меня только что вырвало на самого себя. Это просто отвратительно.",
+        -4.0,
+        180.0,
+    );
     pub const SUFFOCATION: MoodEvent = ev("suffocation", "НЕ МОГУ... ДЫШАТЬ...", -12.0, 0.0);
     pub const COLD: MoodEvent = ev("cold", "Здесь слишком холодно.", -5.0, 0.0);
     pub const HOT: MoodEvent = ev("hot", "Становится слишком жарко.", -5.0, 0.0);
