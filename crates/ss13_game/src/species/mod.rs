@@ -2004,11 +2004,16 @@ mod tests {
             .spawn((
                 Health::default(),
                 crate::health::Stat::Conscious,
+                crate::inventory::Inventory::default(),
                 Species(SpeciesId::Snail),
             ))
             .id();
         let human = world
-            .spawn((Health::default(), crate::health::Stat::Conscious))
+            .spawn((
+                Health::default(),
+                crate::health::Stat::Conscious,
+                crate::inventory::Inventory::default(),
+            ))
             .id();
         assert!(!crate::janitor::try_slip(&mut world, snail, (2.0, false)));
         assert!(crate::janitor::try_slip(&mut world, human, (2.0, false)));

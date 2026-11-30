@@ -471,6 +471,24 @@ pub fn item_interaction(
     let Some(state) = world.get::<DisposalBin>(target).cloned() else {
         return false;
     };
+    // `bin/item_interaction`: a trash bag is emptied into the bin, it stays in hand.
+    if !state.chute
+        && world.get::<CarriedBy>(held).is_some_and(|c| c.0 == mob)
+        && world.get::<DmItem>(held).is_some_and(|i| {
+            ss13_mapload::fidelity::is_under(&i.path, "/obj/item/storage/bag/trash")
+        })
+    {
+        let items: Vec<Entity> = world
+            .get::<crate::storage::Stored>(held)
+            .map(|s| s.items().to_vec())
+            .unwrap_or_default();
+        for item in items {
+            put_inside(world, item, target);
+        }
+        tell(world, client, Span::Warning, "Вы опустошаете мешок.");
+        refresh_look(world, target);
+        return true;
+    }
     if world
         .get::<crate::combat::CombatMode>(mob)
         .is_some_and(|c| c.0)

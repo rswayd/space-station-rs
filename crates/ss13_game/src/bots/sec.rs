@@ -751,41 +751,13 @@ fn commence_wash(world: &mut World, mob: Entity, target: Entity) {
         return;
     }
     if world.get::<Health>(target).is_some() {
-        wash_carbon(world, target);
+        crate::janitor::wash_carbon(world, target, crate::janitor::CLEAN_WASH);
         crate::fire::extinguish_mob(world, target);
     } else {
         crate::janitor::wash(world, target, crate::janitor::CLEAN_WASH);
         if world.get_entity(target).is_ok() {
             crate::fire::extinguish_obj(world, target);
         }
-    }
-}
-
-/// `/mob/living/carbon/wash`: the mob itself, then what it holds and the worn items nothing
-/// covers (glasses under a mask or helmet that covers the eyes stay).
-fn wash_carbon(world: &mut World, target: Entity) {
-    use crate::clothing::cover::{eyes_covered, obscured, slot_hidden};
-    use ss13_shared::protocol::InventorySlot;
-    crate::janitor::wash(world, target, crate::janitor::CLEAN_WASH);
-    let Some(inventory) = world.get::<Inventory>(target).cloned() else {
-        return;
-    };
-    let hidden = obscured(world, target);
-    let glasses_covered = eyes_covered(world, target).is_some_and(|c| Some(c) != inventory.eyes);
-    let worn = inventory.equipped().filter(|&item| {
-        inventory.slot_of(item).is_some_and(|slot| {
-            !slot_hidden(hidden, slot) && !(slot == InventorySlot::Eyes && glasses_covered)
-        })
-    });
-    let items: Vec<Entity> = inventory
-        .hands
-        .iter()
-        .flatten()
-        .copied()
-        .chain(worn)
-        .collect();
-    for item in items {
-        crate::janitor::wash(world, item, crate::janitor::CLEAN_WASH);
     }
 }
 

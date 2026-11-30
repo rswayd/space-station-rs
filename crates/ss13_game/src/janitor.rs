@@ -18,11 +18,17 @@
 //!   `(T − 0 °C) / 2 × (1 s / 1.5 s)` deciseconds (instantly above 100 °C).
 //! - Entering a wet tile slips a living mob that is standing (water: unless it walks): 0.5 s
 //!   paralyze (BandaStation), a knockdown of the wetness' intensity (water 6 s) and 3 s daze.
-//! - A mop (15 u) is wetted with a right click on a mop bucket or janitorial cart (100 u, open
-//!   container, filled by pouring); a click with it cleans the clicked thing after 1.5 s:
-//!   washes it if it holds 1 u of a cleaning reagent (water, space cleaner), then exposes it to
-//!   ten times its reagents (water ≥ 5 u wets the floor: `MakeSlippery(water, 10 s, 60 s)`)
-//!   and loses 1 u. Soap cleans after its `cleanspeed` and loses a use.
+//! - A mop (15 u) is wetted with a right click on a mop bucket (100 u) or janitorial cart
+//!   (250 u, open containers, filled by pouring or at a sink); a click with it cleans the
+//!   clicked thing (a mob too) after 1.5 s (the advanced mop 0.8 s, its condenser adds 0.5 u
+//!   of water a second): washes it if it holds 1 u of a cleaning reagent (water, space
+//!   cleaner), then exposes it to ten times its reagents (water ≥ 5 u wets the floor:
+//!   `MakeSlippery(water, 10 s, 60 s)`) and loses 1 u. Soap cleans after its `cleanspeed` and
+//!   loses a use; lying on the floor it slips (8 s, omega 12 s; walking does not help). While
+//!   cleaned, a target wears bubbles and no second cleaner starts on it.
+//! - The janitorial cart holds a trash bag, a mop, a broom, a space cleaner, a light replacer
+//!   and four signs (overlays), gives them back by hand (a radial menu), a right click puts
+//!   items into its bag, a crowbar dumps its bucket on the floor.
 //! - Spray bottles are `crate::sprays`; `expose_by` is `reagents.expose(target, methods, ...)`:
 //!   what the reagents do to a turf, an object or a mob, and what soaks into the blood
 //!   (`penetrates_skin`, less bio armour).
@@ -30,13 +36,11 @@
 //!   (`WALK_DELAY` 4 deciseconds per tile).
 // The cleaning skill (`crate::skills`) shortens the do_after (`min(speed + offset, 1)`), soaks
 // less from the mop and spares soap uses; a clean that washed gives experience.
-// shortcut: no bubbles overlay,
-// no `TRAIT_CURRENTLY_CLEANING` (two mobs may scrub one tile at once), mobs are not washed
-// (soap and mops skip them; items lose their traces, `crate::forensics`); no footprints, blood
-// trails, flying hit splatters or bloody shoes; blood bloodiness does not decay while drying and dried blood keeps its name;
-// no ice (wet floors below 0 °C just do not dry), lube, galoshes or noslip shoes, no sliding
-// and no gravity check; the advanced mop does not self-wet; the cart holds no tools; no
-// sinks, so buckets are filled by pouring.
+// shortcut: no footprints, blood trails, flying hit splatters or bloody shoes; blood
+// bloodiness does not decay while drying and dried blood keeps its name; no ice (wet floors
+// below 0 °C just do not dry), lube as a slip kind of its own, sliding and no gravity check;
+// slippery items do not make their wearer slippery (`slot_whitelist`); add with lube and
+// clown gear.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -46,7 +50,7 @@ use ss13_net::server::IntentReceived;
 use ss13_reagents::{Holder, Owner, flags, round_to};
 use ss13_shared::chat::Span;
 use ss13_shared::protocol::{ClickModifiers, ClientIntent};
-use ss13_shared::{Appearance, Overlay, TilePos};
+use ss13_shared::{Appearance, IconStateId, Overlay, TilePos};
 use ss13_world::{Density, Moved, SpatialIndex, WorldSystems};
 
 use crate::chem::{Chem, Reagents, TransferAmount};
@@ -110,6 +114,7 @@ const MOP_ADVANCED: &str = "/obj/item/mop/advanced";
 const MOP_BUCKET: &str = "/obj/structure/mop_bucket";
 const JANICART: &str = "/obj/structure/mop_bucket/janitorialcart";
 const SOAP: &str = "/obj/item/soap";
+const TRASH_BAG: &str = "/obj/item/storage/bag/trash";
 const SPRAY: &str = "/obj/item/reagent_containers/spray";
 const FUEL: &str = "/datum/reagent/fuel";
 const URANIUM: &str = "/datum/reagent/uranium";
@@ -132,6 +137,14 @@ pub const WATER_COOLING_TEMPERATURE: f32 = 2.0;
 const REAGENT_CLEANS: u32 = 1 << 7;
 /// `/obj/item/mop` `mopspeed`, deciseconds.
 const MOPSPEED: f32 = 15.0;
+/// `/obj/item/mop/advanced` `mopspeed`.
+const MOPSPEED_ADVANCED: f32 = 8.0;
+/// `/obj/item/mop/advanced` `refill_rate`, units a second.
+const MOP_REFILL_RATE: f32 = 0.5;
+const EFFECTS_DMI: &str = "icons/effects/effects.dmi";
+const CLICK: &str = "sound/machines/click.ogg";
+const SLIP_SOUND: &str = "sound/misc/slip.ogg";
+const SLOSH: &str = "sound/effects/slosh.ogg";
 
 /// tg `move_intent == MOVE_INTENT_WALK`.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
@@ -212,6 +225,29 @@ pub struct Soap {
     pub uses: u32,
 }
 
+/// `/obj/item/storage/bag/trash`: its sprite shows how full it is.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrashBag;
+
+/// `TRAIT_CURRENTLY_CLEANING`: a cleaner's do_after is under way on this atom.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CurrentlyCleaning;
+
+/// `/datum/component/slippery` of an item lying on the floor: entering its tile slips.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Slippery {
+    /// `knockdown_time`, seconds.
+    pub knockdown: f32,
+    /// `NO_SLIP_WHEN_WALKING`.
+    pub walking_safe: bool,
+}
+
+/// `/obj/item/mop/advanced` `refill_enabled`: the condenser wets it with water.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MopCondenser {
+    pub enabled: bool,
+}
+
 /// What a finished cleaning do_after does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanJob {
@@ -221,6 +257,8 @@ pub enum CleanJob {
     Soap,
     /// The janitor's key finding the right key for a door (`attempt_open_door`).
     AccessKey,
+    /// A crowbar dumping a janitorial cart's bucket (`crowbar_act`).
+    CartDump,
 }
 
 #[derive(Resource, Default)]
@@ -245,9 +283,31 @@ impl Plugin for JanitorServerPlugin {
         app.add_click_handler(ClickPhase::AttackSelf, 3190, |w, c| {
             crate::janitor::broom_attack_self(w, c.client, c.mob, c.target)
         });
+        // The advanced mop's condenser switch.
+        app.add_click_handler(ClickPhase::AttackSelf, 3198, |w, c| {
+            crate::janitor::mop_attack_self(w, c.mob, c.target)
+        });
         // tg washing machine `attack_hand` (door), `attack_hand_secondary` (start).
         app.add_click_handler(ClickPhase::EmptyHand, 3468, |w, c| {
             crate::janitor::washer_attack_hand(w, c.client, c.target, c.modifiers.right)
+        });
+        // tg janitorial cart `item_interaction(_secondary)`: tools into their places, a
+        // crowbar, items into its trash bag.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 2698, |w, c| {
+            c.held.is_some_and(|h| {
+                crate::janitor::cart_item_interaction(
+                    w,
+                    c.client,
+                    c.mob,
+                    h,
+                    c.target,
+                    c.modifiers.right,
+                )
+            })
+        });
+        // tg janitorial cart `attack_hand(_secondary)`.
+        app.add_click_handler(ClickPhase::EmptyHand, 3478, |w, c| {
+            crate::janitor::cart_attack_hand(w, c.client, c.mob, c.target, c.modifiers.right)
         });
         // tg washing machine `item_interaction`: a load goes in.
         app.add_click_handler(ClickPhase::HeldOnTarget, 3510, |w, c| {
@@ -262,10 +322,15 @@ impl Plugin for JanitorServerPlugin {
         });
         app.add_observer(add_washer)
             .add_observer(add_access_key)
+            .add_observer(clean_ended)
             .add_systems(
                 Update,
                 (
                     finish_washing.run_if(any_with_component::<WashingMachine>),
+                    condense_mops.run_if(any_with_component::<MopCondenser>),
+                    cart_menu_answers
+                        .in_set(ss13_tgui::server::UiSystems::Handle)
+                        .after(ss13_tgui::prompt::PromptSystems::Answer),
                     expire_key_access.run_if(any_with_component::<AccessKey>),
                 ),
             );
@@ -283,10 +348,12 @@ impl Plugin for JanitorServerPlugin {
                     (
                         condensation,
                         slip_on_entered,
+                        slip_on_items,
                         sweep_on_moved,
                         wet_floors,
                         dry_blood,
                         bucket_overlays,
+                        trash_bag_looks,
                     )
                         .chain()
                         .after(ss13_atmos::AtmosSystems::Fire)
@@ -332,14 +399,38 @@ fn add_item_parts(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Com
                 living: false,
             },
         )));
+        if is_under(&item.path, MOP_ADVANCED) {
+            commands
+                .entity(add.entity)
+                .insert(MopCondenser { enabled: true });
+        }
+    } else if is_under(&item.path, TRASH_BAG) {
+        commands.entity(add.entity).insert(TrashBag);
     } else if is_under(&item.path, SOAP) {
-        let uses = match item.path.as_str() {
-            "/obj/item/soap/nanotrasen" | "/obj/item/soap/nanotrasen/cyborg" => 300,
-            "/obj/item/soap/omega" => 800,
-            "/obj/item/soap/drone" => u32::MAX,
-            _ => 100,
+        let uses = soap_uses(&item.path);
+        // `AddComponent(/datum/component/slippery, 80)`; the omega soap's 120 is super lube's.
+        let knockdown = if item.path == "/obj/item/soap/omega" {
+            12.0
+        } else {
+            8.0
         };
-        commands.entity(add.entity).insert(Soap { uses });
+        commands.entity(add.entity).insert((
+            Soap { uses },
+            Slippery {
+                knockdown,
+                walking_safe: false,
+            },
+        ));
+    }
+}
+
+/// `/obj/item/soap` `uses` of each kind.
+fn soap_uses(path: &str) -> u32 {
+    match path {
+        "/obj/item/soap/nanotrasen" | "/obj/item/soap/nanotrasen/cyborg" => 300,
+        "/obj/item/soap/omega" => 800,
+        "/obj/item/soap/drone" => u32::MAX,
+        _ => 100,
     }
 }
 
@@ -349,9 +440,16 @@ fn add_bucket_reagents(add: On<Add<DmObj>>, objs: Query<&DmObj>, mut commands: C
         return;
     };
     if is_under(&obj.path, MOP_BUCKET) {
+        // `janitorialcart/Initialize`: `reagents.maximum_volume *= 2.5`.
+        let volume = if is_under(&obj.path, JANICART) {
+            commands.entity(add.entity).insert(JaniCart);
+            250.0
+        } else {
+            100.0
+        };
         commands.entity(add.entity).insert((
             Reagents(Holder::new(
-                100.0,
+                volume,
                 flags::OPENCONTAINER,
                 Owner {
                     path: obj.path.clone(),
@@ -492,7 +590,40 @@ pub fn wash_turf(world: &mut World, pos: TilePos, clean_types: u32, all_contents
     let mut cleaned = turf_at(world, pos).is_some_and(|t| crate::stickers::clean_act(world, t));
     cleaned |= turf_at(world, pos).is_some_and(|t| crate::effects::thermite::clean_act(world, t));
     for e in on_tile {
-        cleaned |= wash(world, e, clean_types);
+        cleaned |= wash_carbon(world, e, clean_types);
+    }
+    cleaned
+}
+
+/// `/mob/living/carbon/wash`: the mob itself, then what it holds and the worn items nothing
+/// covers (glasses under a mask or helmet that covers the eyes stay). Anything without an
+/// inventory is just washed.
+pub fn wash_carbon(world: &mut World, target: Entity, clean_types: u32) -> bool {
+    use crate::clothing::cover::{eyes_covered, obscured, slot_hidden};
+    use ss13_shared::protocol::InventorySlot;
+    let mut cleaned = wash(world, target, clean_types);
+    if world.get::<Health>(target).is_none() {
+        return cleaned;
+    }
+    let Some(inventory) = world.get::<crate::inventory::Inventory>(target).cloned() else {
+        return cleaned;
+    };
+    let hidden = obscured(world, target);
+    let glasses_covered = eyes_covered(world, target).is_some_and(|c| Some(c) != inventory.eyes);
+    let worn = inventory.equipped().filter(|&item| {
+        inventory.slot_of(item).is_some_and(|slot| {
+            !slot_hidden(hidden, slot) && !(slot == InventorySlot::Eyes && glasses_covered)
+        })
+    });
+    let items: Vec<Entity> = inventory
+        .hands
+        .iter()
+        .flatten()
+        .copied()
+        .chain(worn)
+        .collect();
+    for item in items {
+        cleaned |= wash(world, item, clean_types);
     }
     cleaned
 }
@@ -964,23 +1095,74 @@ fn slip_on_entered(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
         if crate::tables::platform_on(world, m.to) {
             continue;
         }
-        // Active MOD magboots (`TRAIT_NO_SLIP_WATER`, `TRAIT_NO_SLIP_ICE`), the MOD anti-slip
-        // module, worn `clothing_traits` (`crate::clothing::traits`).
-        if crate::modsuit::modules::resists_slip(world, m.entity, slip.1, slip.0)
-            || crate::modsuit::modules::resists_wet_slip(world, m.entity, wet)
-            || crate::clothing::traits::resists_wet_slip(world, m.entity, wet)
-        {
+        if resists(world, m.entity, slip, wet) {
             continue;
         }
         try_slip(world, m.entity, slip);
     }
 }
 
+/// Active MOD magboots (`TRAIT_NO_SLIP_WATER`, `TRAIT_NO_SLIP_ICE`), the MOD anti-slip module,
+/// worn `clothing_traits` (`crate::clothing::traits`) against a slip of wetness `wet`.
+fn resists(world: &World, mob: Entity, slip: (f32, bool), wet: u8) -> bool {
+    crate::modsuit::modules::resists_slip(world, mob, slip.1, slip.0)
+        || crate::modsuit::modules::resists_wet_slip(world, mob, wet)
+        || crate::clothing::traits::resists_wet_slip(world, mob, wet)
+}
+
+/// The slippery component of items lying on the tile a mob entered (`Slip` through
+/// `connect_loc_behalf`); without `GALOSHES_DONT_HELP`, what keeps a mob up on water helps.
+// Cost: one tile lookup per mob step, as the wet floor's.
+fn slip_on_items(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
+    let moved: Vec<Moved> = cursor
+        .read(world.resource::<Messages<Moved>>())
+        .copied()
+        .collect();
+    for m in moved {
+        // A wet floor that just slipped it laid it down (`body_position` is set at once in tg).
+        let down = world
+            .get::<crate::status_effects::StatusEffects>(m.entity)
+            .is_some_and(|e| e.remaining(Incap::Knockdown) > 0.0);
+        if world.get::<Health>(m.entity).is_none() || down {
+            continue;
+        }
+        let slippery = world
+            .resource::<SpatialIndex>()
+            .on_tile(m.to)
+            .iter()
+            .find_map(|&e| world.get::<Slippery>(e).map(|s| (e, *s)));
+        let Some((item, slippery)) = slippery else {
+            continue;
+        };
+        let slip = (slippery.knockdown, slippery.walking_safe);
+        if resists(world, m.entity, slip, TURF_WET_WATER) {
+            continue;
+        }
+        try_slip_on(world, m.entity, slip, Some(item));
+    }
+}
+
 /// `/turf/open/handle_slip` of a standing mob; true when it slipped.
-pub fn try_slip(world: &mut World, mob: Entity, (knockdown, walking_safe): (f32, bool)) -> bool {
+pub fn try_slip(world: &mut World, mob: Entity, slip: (f32, bool)) -> bool {
+    try_slip_on(world, mob, slip, None)
+}
+
+/// [`try_slip`] on `slippable` ("You slipped on the ...").
+pub fn try_slip_on(
+    world: &mut World,
+    mob: Entity,
+    (knockdown, walking_safe): (f32, bool),
+    slippable: Option<Entity>,
+) -> bool {
     // `/mob/living/carbon/human/slip`: `TRAIT_NO_SLIP_ALL` (snailpeople); `handle_slip`: no
-    // slipping off the ground (`MOVETYPES_NOT_TOUCHING_GROUND`).
-    if crate::species::has_trait(world, mob, crate::species::Trait::NoSlipAll)
+    // slipping off the ground (`MOVETYPES_NOT_TOUCHING_GROUND`). Only carbons reach
+    // `handle_slip` (`/mob/living/slip` does nothing).
+    let entity = world.entity(mob);
+    let carbon = entity.contains::<crate::inventory::Inventory>()
+        && !entity.contains::<crate::silicon::Silicon>()
+        && !entity.contains::<crate::mobs::BasicMob>();
+    if !carbon
+        || crate::species::has_trait(world, mob, crate::species::Trait::NoSlipAll)
         || crate::multiz::flies(world, mob)
         || world.get::<Stat>(mob) == Some(&Stat::Dead)
         || world.get::<BodyPosition>(mob).is_some_and(|b| b.lying())
@@ -989,7 +1171,16 @@ pub fn try_slip(world: &mut World, mob: Entity, (knockdown, walking_safe): (f32,
         return false;
     }
     if let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
-        tell(world, client, Span::Notice, "Вы поскользнулись!");
+        let text = match slippable {
+            Some(on) => format!("Вы поскользнулись на {}!", crate::chem::name_of(world, on)),
+            None => "Вы поскользнулись!".to_owned(),
+        };
+        tell(world, client, Span::Notice, text);
+    }
+    if let Some(&pos) = world.get::<TilePos>(mob) {
+        let mut sound = crate::sound::PlaySound::new(pos, SLIP_SOUND, 50.0, true);
+        sound.extrarange = -3.0;
+        crate::sound::playsound(world, sound);
     }
     // BandaStation `paralyze_time = 0.5 SECONDS`, tg `daze = 3 SECONDS`.
     crate::status_effects::apply(world, mob, Incap::Paralyze, 0.5);
@@ -1161,6 +1352,45 @@ fn obj_path(world: &World, e: Entity) -> String {
         .unwrap_or_default()
 }
 
+/// `/obj/item/storage/bag/trash/update_icon_state`: `<state>1` from one item, `2` from 11,
+/// `3` from 20.
+fn trash_bag_looks(
+    filled: Query<Entity, (With<TrashBag>, Changed<crate::storage::Stored>)>,
+    mut emptied: RemovedComponents<crate::storage::Stored>,
+    mut bags: Query<
+        (
+            &ss13_mapload::DmAtom,
+            Option<&crate::storage::Stored>,
+            &mut Appearance,
+        ),
+        With<TrashBag>,
+    >,
+    icons: Option<Res<IconIndex>>,
+) {
+    let Some(icons) = icons else {
+        return;
+    };
+    let changed: Vec<Entity> = filled.iter().chain(emptied.read()).collect();
+    for bag in changed {
+        let Ok((atom, stored, mut appearance)) = bags.get_mut(bag) else {
+            continue;
+        };
+        let count = stored.map_or(0, |s| s.items().len());
+        let suffix = match count {
+            0 => "",
+            1..=10 => "1",
+            11..=19 => "2",
+            _ => "3",
+        };
+        let state = format!("{}{suffix}", atom.icon_state);
+        if let Some(id) = icons.get(&atom.icon, &state)
+            && appearance.icon_state != id
+        {
+            appearance.icon_state = id;
+        }
+    }
+}
+
 /// `water_icon` of a mop bucket or cart with reagents.
 fn bucket_overlays(
     mut buckets: Query<(&DmObj, &Reagents, &mut Appearance), Changed<Reagents>>,
@@ -1204,7 +1434,6 @@ pub fn item_interaction(
         mob,
         item: Some(held),
     };
-    // `SHOULD_SKIP_INTERACTION`: living mobs are attacked, not cleaned.
     let living = world.get::<Health>(target).is_some();
     if is_under(&path, MOP) {
         if is_under(&obj_path(world, target), MOP_BUCKET) {
@@ -1214,15 +1443,18 @@ pub fn item_interaction(
             }
             return false; // `clean_blacklist`
         }
-        if living {
+        // `clean_blacklist`: sinks and buckets take the click (`crate::plumbing`).
+        if is_under(&obj_path(world, target), "/obj/structure/sink")
+            || is_under(
+                &item_path(world, target),
+                "/obj/item/reagent_containers/cup/bucket",
+            )
+        {
             return false;
         }
         return start_mop(world, actor, target);
     }
     if is_under(&path, SOAP) {
-        if living {
-            return false;
-        }
         let speed = match path.as_str() {
             "/obj/item/soap/homemade" => 30.0,
             "/obj/item/soap/nanotrasen" | "/obj/item/soap/nanotrasen/cyborg" => 28.0,
@@ -1233,7 +1465,7 @@ pub fn item_interaction(
         };
         // `AddComponent(/datum/component/cleaner, cleanspeed, 0.1)`: less scaling for soap.
         let speed = speed * (cleaning_speed(world, mob) + 0.1).min(1.0);
-        do_after(world, actor, target, speed, 0, Job::Clean(CleanJob::Soap));
+        start_clean(world, actor, target, speed, CleanJob::Soap);
         return true;
     }
     if is_under(&path, PUSHBROOM) {
@@ -1282,6 +1514,61 @@ fn wet_mop(world: &mut World, client: Entity, mop: Entity, bucket: Entity) {
     world.entity_mut(bucket).insert(Reagents(from));
     world.entity_mut(mop).insert(Reagents(to));
     tell(world, client, Span::Notice, "Вы смачиваете швабру.");
+    if let Some(&pos) = world.get::<TilePos>(bucket) {
+        crate::sound::playsound(world, crate::sound::PlaySound::new(pos, SLOSH, 25.0, true));
+    }
+}
+
+/// `/obj/item/mop/advanced/attack_self`: the condenser switch.
+pub fn mop_attack_self(world: &mut World, mob: Entity, item: Entity) -> bool {
+    let on = {
+        let Some(mut condenser) = world.get_mut::<MopCondenser>(item) else {
+            return false;
+        };
+        condenser.enabled = !condenser.enabled;
+        condenser.enabled
+    };
+    let text = if on {
+        "конденсатор включён"
+    } else {
+        "конденсатор выключен"
+    };
+    crate::balloon::balloon_alert(world, mob, mob, text);
+    if let Some(&pos) = world.get::<TilePos>(mob) {
+        crate::sound::playsound(world, crate::sound::PlaySound::new(pos, CLICK, 30.0, true));
+    }
+    true
+}
+
+/// `/obj/item/mop/advanced/process`: `refill_rate` units of water a second up to its volume.
+// Cost: the advanced mops only (one or two a round), one holder update each per tick.
+fn condense_mops(
+    time: Res<Time>,
+    chem: Option<Res<Chem>>,
+    mut mops: Query<(&MopCondenser, &mut Reagents)>,
+) {
+    let Some(chem) = chem else {
+        return;
+    };
+    let Some(water) = chem.0.id(WATER) else {
+        return;
+    };
+    for (condenser, mut reagents) in &mut mops {
+        let room = reagents.0.maximum_volume - reagents.0.total_volume;
+        if !condenser.enabled || room <= 0.0 {
+            continue;
+        }
+        reagents.0.add_reagent(
+            &chem.0,
+            water,
+            room.min(MOP_REFILL_RATE * time.delta_secs()),
+            ss13_reagents::DEFAULT_REAGENT_TEMPERATURE,
+            None,
+            None,
+            true,
+            false,
+        );
+    }
 }
 
 /// `/obj/item/mop/should_clean`, then the cleaner's `do_after(mopspeed)`.
@@ -1300,16 +1587,78 @@ fn start_mop(world: &mut World, actor: Actor, target: Entity) -> bool {
             .iter()
             .any(|r| r.volume >= 1.0 && chem.0.def(r.id).chemical_flags & REAGENT_CLEANS != 0)
     });
-    let speed = MOPSPEED * cleaning_speed(world, actor.mob).min(1.0);
-    do_after(
-        world,
-        actor,
-        target,
-        speed,
-        0,
-        Job::Clean(CleanJob::Mop { wash }),
-    );
+    let mopspeed = if is_under(&item_path(world, mop), MOP_ADVANCED) {
+        MOPSPEED_ADVANCED
+    } else {
+        MOPSPEED
+    };
+    let speed = mopspeed * cleaning_speed(world, actor.mob).min(1.0);
+    start_clean(world, actor, target, speed, CleanJob::Mop { wash });
     true
+}
+
+/// The cleaner's `clean()`: nothing while `target` is already being cleaned
+/// (`TRAIT_CURRENTLY_CLEANING`), else the bubbles go on it for the do_after.
+fn start_clean(world: &mut World, actor: Actor, target: Entity, speed: f32, job: CleanJob) {
+    if world.get::<CurrentlyCleaning>(target).is_some()
+        || !do_after(world, actor, target, speed, 0, Job::Clean(job))
+    {
+        return;
+    }
+    let pending = world
+        .get::<DoAfter>(actor.mob)
+        .is_some_and(|d| d.target == target && d.job == Job::Clean(job));
+    if !pending {
+        return;
+    }
+    world.entity_mut(target).insert(CurrentlyCleaning);
+    let Some(bubbles) = world
+        .get_resource::<IconIndex>()
+        .and_then(|i| i.get(EFFECTS_DMI, "bubbles"))
+    else {
+        return;
+    };
+    if let Some(mut appearance) = world.get_mut::<Appearance>(target) {
+        // `low_bubble` on `GAME_PLANE` over a floor, else the target's own plane.
+        let plane = (appearance.plane < crate::effects::temp_visual::GAME_PLANE)
+            .then_some(crate::effects::temp_visual::GAME_PLANE);
+        appearance.overlays.push(Overlay {
+            plane,
+            ..Overlay::new(bubbles)
+        });
+    }
+}
+
+/// The end of `clean()`, done or interrupted: the bubbles and the trait come off.
+fn clean_ended(remove: On<Remove<DoAfter>>, actions: Query<&DoAfter>, mut commands: Commands) {
+    let Ok(action) = actions.get(remove.entity) else {
+        return;
+    };
+    if !matches!(
+        action.job,
+        Job::Clean(CleanJob::Mop { .. } | CleanJob::Soap)
+    ) {
+        return;
+    }
+    let target = action.target;
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(target).is_err()
+            || world
+                .entity_mut(target)
+                .take::<CurrentlyCleaning>()
+                .is_none()
+        {
+            return;
+        }
+        let bubbles = world
+            .get_resource::<IconIndex>()
+            .and_then(|i| i.get(EFFECTS_DMI, "bubbles"));
+        if let Some(bubbles) = bubbles
+            && let Some(mut appearance) = world.get_mut::<Appearance>(target)
+        {
+            appearance.overlays.retain(|o| o.icon_state != bubbles);
+        }
+    });
 }
 
 /// `get_skill_modifier(/datum/skill/cleaning, SKILL_SPEED_MODIFIER)`.
@@ -1343,7 +1692,7 @@ fn decals_in(world: &World, target: Entity) -> Vec<String> {
 /// The cleaner's `clean()` experience (`grant_xp` with `call_wash`).
 fn clean_and_learn(world: &mut World, mob: Entity, target: Entity) {
     let decals = decals_in(world, target);
-    let washed = wash(world, target, CLEAN_SCRUB);
+    let washed = wash_carbon(world, target, CLEAN_SCRUB);
     let xp = crate::skills::cleaning_experience(&decals, washed);
     crate::skills::adjust_experience(world, mob, crate::skills::Skill::Cleaning, xp, false);
 }
@@ -1357,6 +1706,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: CleanJob)
     };
     match job {
         CleanJob::AccessKey => key_opens_door(world, action.client, mob, item, target),
+        CleanJob::CartDump => cart_dumped(world, action.client, target),
         CleanJob::Mop { wash: do_wash } => {
             if do_wash {
                 clean_and_learn(world, mob, target);
@@ -1401,6 +1751,487 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: CleanJob)
                 world.entity_mut(item).insert(soap);
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Janitorial cart.
+
+const CART_DMI: &str = "icons/obj/service/janitor.dmi";
+/// `max_signs`.
+const CART_MAX_SIGNS: usize = 4;
+/// `crowbar_act`: `use_tool(src, user, 5 SECONDS)`.
+const CART_DUMP_DS: f32 = 50.0;
+
+/// `/obj/structure/mop_bucket/janitorialcart`: what it carries is its contents (`StoredIn`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JaniCart;
+
+/// The cart's places (`mybag`, `mymop`, `mybroom`, `myspray`, `myreplacer`, `held_signs`), in
+/// the order of `attack_hand`'s list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CartSlot {
+    Bag,
+    Mop,
+    Broom,
+    Spray,
+    Replacer,
+    Sign,
+}
+
+impl CartSlot {
+    fn of(path: &str) -> Option<Self> {
+        Some(if is_under(path, TRASH_BAG) {
+            Self::Bag
+        } else if is_under(path, MOP) {
+            Self::Mop
+        } else if is_under(path, PUSHBROOM) {
+            Self::Broom
+        } else if is_under(path, "/obj/item/reagent_containers/spray/cleaner") {
+            Self::Spray
+        } else if is_under(path, "/obj/item/lightreplacer") {
+            Self::Replacer
+        } else if is_under(path, "/obj/item/clothing/suit/caution") {
+            Self::Sign
+        } else {
+            return None;
+        })
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bag => "Мусорный мешок",
+            Self::Mop => "Швабра",
+            Self::Broom => "Метла",
+            Self::Spray => "Распылитель",
+            Self::Replacer => "Заменитель ламп",
+            Self::Sign => "Знак",
+        }
+    }
+}
+
+/// On a prompt: the cart it is the radial menu of, and its places.
+#[derive(Component, Clone, Debug)]
+struct CartMenu(Entity, Vec<CartSlot>);
+
+/// What the cart carries, by place.
+fn cart_contents(world: &World, cart: Entity) -> Vec<(CartSlot, Entity)> {
+    world
+        .get::<crate::storage::Stored>(cart)
+        .map(|s| s.items().to_vec())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| Some((CartSlot::of(&item_path(world, e))?, e)))
+        .collect()
+}
+
+fn cart_holds(world: &World, cart: Entity, slot: CartSlot) -> Option<Entity> {
+    cart_contents(world, cart)
+        .into_iter()
+        .find(|&(s, _)| s == slot)
+        .map(|(_, e)| e)
+}
+
+/// `janitorialcart/update_overlays`.
+fn cart_look(world: &mut World, cart: Entity) {
+    let Some(icons) = world.get_resource::<IconIndex>() else {
+        return;
+    };
+    let ours: Vec<IconStateId> = [
+        "cart_garbage",
+        "cart_bluespace_garbage",
+        "cart_mop",
+        "cart_broom",
+        "cart_spray",
+        "cart_replacer",
+        "cart_sign1",
+        "cart_sign2",
+        "cart_sign3",
+        "cart_sign4",
+    ]
+    .into_iter()
+    .filter_map(|s| icons.get(CART_DMI, s))
+    .collect();
+    let contents = cart_contents(world, cart);
+    let signs = contents
+        .iter()
+        .filter(|(s, _)| *s == CartSlot::Sign)
+        .count();
+    let mut wanted: Vec<String> = Vec::new();
+    for &(slot, item) in &contents {
+        let state = match slot {
+            CartSlot::Bag
+                if is_under(
+                    &item_path(world, item),
+                    "/obj/item/storage/bag/trash/bluespace",
+                ) =>
+            {
+                "cart_bluespace_garbage"
+            }
+            CartSlot::Bag => "cart_garbage",
+            CartSlot::Mop => "cart_mop",
+            CartSlot::Broom => "cart_broom",
+            CartSlot::Spray => "cart_spray",
+            CartSlot::Replacer => "cart_replacer",
+            CartSlot::Sign => continue,
+        };
+        wanted.push(state.to_owned());
+    }
+    if signs > 0 {
+        wanted.push(format!("cart_sign{}", signs.min(CART_MAX_SIGNS)));
+    }
+    let icons = world.resource::<IconIndex>();
+    let wanted: Vec<IconStateId> = wanted
+        .iter()
+        .filter_map(|s| icons.get(CART_DMI, s))
+        .collect();
+    if let Some(mut appearance) = world.get_mut::<Appearance>(cart) {
+        appearance
+            .overlays
+            .retain(|o| !ours.contains(&o.icon_state));
+        appearance
+            .overlays
+            .extend(wanted.into_iter().map(Overlay::new));
+    }
+}
+
+/// `janitorialcart/item_interaction` (a tool into its place, a crowbar dumps the bucket) and
+/// `item_interaction_secondary` (into the trash bag; a mop is wetted by the bucket's own).
+pub fn cart_item_interaction(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    target: Entity,
+    right: bool,
+) -> bool {
+    if world.get::<JaniCart>(target).is_none() {
+        return false;
+    }
+    let path = item_path(world, held);
+    if right {
+        if is_under(&path, MOP) {
+            return false;
+        }
+        return cart_holds(world, target, CartSlot::Bag)
+            .is_some_and(|bag| crate::storage::attempt_insert(world, held, bag, Some(mob), true));
+    }
+    let combat = world
+        .get::<crate::combat::CombatMode>(mob)
+        .is_some_and(|c| c.0);
+    if !combat
+        && crate::tools::tool_of(world, held)
+            .is_some_and(|(k, _)| k == crate::tools::ToolKind::Crowbar)
+    {
+        let volume = world
+            .get::<Reagents>(target)
+            .map_or(0.0, |r| r.0.total_volume);
+        if volume < 1.0 {
+            crate::balloon::balloon_alert(world, mob, target, "ведро тележки пусто!");
+            return true;
+        }
+        let (user, cart) = (
+            crate::chem::name_of(world, mob),
+            crate::chem::name_of(world, target),
+        );
+        crate::balloon::balloon_alert_to_viewers(
+            world,
+            mob,
+            &format!("начинает опустошать {cart}..."),
+            Some(&format!("вы начинаете опустошать {cart}...")),
+            &[],
+        );
+        if let Some(&pos) = world.get::<TilePos>(mob) {
+            crate::security::show(
+                world,
+                pos,
+                crate::health::DEFAULT_MESSAGE_RANGE,
+                ss13_shared::chat::ChatChannel::Info,
+                (
+                    Span::Notice,
+                    format!("{user} начинает выливать ведро {cart}."),
+                ),
+                &[(
+                    mob,
+                    Span::Notice,
+                    format!("Вы начинаете выливать ведро {cart}..."),
+                )],
+            );
+        }
+        let actor = Actor {
+            client,
+            mob,
+            item: Some(held),
+        };
+        crate::tools::use_tool(
+            world,
+            actor,
+            target,
+            CART_DUMP_DS,
+            0,
+            Job::Clean(CleanJob::CartDump),
+        );
+        return true;
+    }
+    let Some(slot) = CartSlot::of(&path) else {
+        return false;
+    };
+    let full = if slot == CartSlot::Sign {
+        cart_contents(world, target)
+            .iter()
+            .filter(|(s, _)| *s == CartSlot::Sign)
+            .count()
+            >= CART_MAX_SIGNS
+    } else {
+        cart_holds(world, target, slot).is_some()
+    };
+    let name = crate::chem::name_of(world, held);
+    if full {
+        let text = match slot {
+            CartSlot::Sign => "стойка для знаков заполнена!".to_owned(),
+            _ => format!(
+                "уже есть {}!",
+                crate::chem::name_of(world, cart_holds(world, target, slot).unwrap_or(held))
+            ),
+        };
+        crate::balloon::balloon_alert(world, mob, target, &text);
+        return true;
+    }
+    // `insertable = FALSE` of the cyborg's bag of holding.
+    if path == "/obj/item/storage/bag/trash/bluespace/cyborg" {
+        crate::balloon::balloon_alert(world, mob, target, "нельзя вставить!");
+        return true;
+    }
+    if world
+        .get::<crate::inventory::CarriedBy>(held)
+        .is_none_or(|c| c.0 != mob)
+    {
+        return true;
+    }
+    crate::storage::put_inside(world, held, target);
+    let text = if slot == CartSlot::Bag {
+        format!("{name} прикреплён")
+    } else {
+        format!("{name} на месте")
+    };
+    crate::balloon::balloon_alert(world, mob, target, &text);
+    cart_look(world, target);
+    true
+}
+
+/// `janitorialcart/attack_hand` (the only thing, or a radial menu of them) and
+/// `attack_hand_secondary` (the mop).
+pub fn cart_attack_hand(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    target: Entity,
+    right: bool,
+) -> bool {
+    if world.get::<JaniCart>(target).is_none() {
+        return false;
+    }
+    if right {
+        if cart_holds(world, target, CartSlot::Mop).is_none() {
+            return false;
+        }
+        cart_take(world, mob, target, CartSlot::Mop);
+        return true;
+    }
+    let mut slots: Vec<CartSlot> = Vec::new();
+    for (slot, _) in cart_contents(world, target) {
+        if !slots.contains(&slot) {
+            slots.push(slot);
+        }
+    }
+    let Some(&first) = slots.first() else {
+        return false;
+    };
+    if slots.len() == 1 {
+        cart_take(world, mob, target, first);
+        return true;
+    }
+    slots.sort_by_key(|s| s.label());
+    let choices = slots
+        .iter()
+        .map(|&slot| ss13_tgui::prompt::RadialChoice {
+            name: slot.label().to_owned(),
+            icon: cart_holds(world, target, slot)
+                .and_then(|e| world.get::<Appearance>(e))
+                .map(|a| a.icon_state),
+        })
+        .collect();
+    let title = crate::chem::name_of(world, target);
+    if let Some(prompt) = crate::radial::show(
+        world,
+        crate::radial::RadialMenu {
+            client,
+            actor: mob,
+            anchor: target,
+            title,
+            choices,
+            require_near: true,
+        },
+    ) {
+        world.entity_mut(prompt).insert(CartMenu(target, slots));
+    }
+    true
+}
+
+/// The cart's radial answers, revalidated (`check_menu`, the place still filled).
+fn cart_menu_answers(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<ss13_tgui::prompt::PromptAnswered>>,
+) {
+    use ss13_tgui::prompt::{PromptAnswer, PromptAnswered};
+    let answers: Vec<(Entity, Entity, Option<PromptAnswer>)> = cursor
+        .read(world.resource::<Messages<PromptAnswered>>())
+        .map(|a| (a.prompt, a.actor, a.answer.clone()))
+        .collect();
+    for (prompt, actor, answer) in answers {
+        let Some(CartMenu(cart, slots)) = world.get::<CartMenu>(prompt).cloned() else {
+            continue;
+        };
+        let Some(PromptAnswer::Item(i)) = answer else {
+            continue;
+        };
+        let Some(&slot) = slots.get(i) else {
+            continue;
+        };
+        if world.get_entity(cart).is_ok() && crate::radial::can_still_use(world, actor, cart) {
+            cart_take(world, actor, cart, slot);
+        }
+    }
+}
+
+/// `user.put_in_hands` of the place's item (the first sign).
+fn cart_take(world: &mut World, mob: Entity, cart: Entity, slot: CartSlot) {
+    let Some(item) = cart_holds(world, cart, slot) else {
+        return;
+    };
+    let Some(inventory) = world.get::<crate::inventory::Inventory>(mob).cloned() else {
+        return;
+    };
+    let name = crate::chem::name_of(world, item);
+    let text = if slot == CartSlot::Bag {
+        format!("{name} откреплён")
+    } else {
+        format!("{name} извлечён")
+    };
+    crate::balloon::balloon_alert(world, mob, cart, &text);
+    crate::storage::put_in_hands(world, mob, &inventory, item);
+    cart_look(world, cart);
+}
+
+/// The crowbar's do_after: `reagents.expose(loc)`, then `clear_reagents`.
+fn cart_dumped(world: &mut World, client: Entity, cart: Entity) {
+    let Some(holder) = world.get::<Reagents>(cart).map(|r| r.0.clone()) else {
+        return;
+    };
+    if holder.total_volume < 1.0 {
+        return;
+    }
+    if let Some(turf) = world
+        .get::<TilePos>(cart)
+        .copied()
+        .and_then(|p| turf_at(world, p))
+    {
+        expose_methods(world, turf, &holder, TOUCH);
+    }
+    if let Some(mut r) = world.get_mut::<Reagents>(cart) {
+        r.0.clear();
+    }
+    let name = crate::chem::name_of(world, cart);
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("Вы выливаете содержимое ведра {name} на пол."),
+    );
+}
+
+/// The cart's and the soap's and the advanced mop's `examine`.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<(Span, String)>) {
+    if let Some(condenser) = world.get::<MopCondenser>(target) {
+        let state = if condenser.enabled {
+            "ВКЛ"
+        } else {
+            "ВЫКЛ"
+        };
+        lines.push((
+            Span::Notice,
+            format!("Переключатель конденсатора стоит на <b>{state}</b>."),
+        ));
+    }
+    if let Some(soap) = world.get::<Soap>(target) {
+        let max = soap_uses(&item_path(world, target));
+        let left = soap.uses as f64 / max as f64;
+        let text = if soap.uses == max {
+            "Похоже, его только что достали из упаковки."
+        } else if left <= 0.15 {
+            "От него остался крошечный кусочек, вряд ли он протянет долго."
+        } else if left <= 0.30 {
+            "Оно изрядно растворилось, но ещё послужит."
+        } else if left <= 0.50 {
+            "Лучшие дни его позади, но оно ещё вполне годится."
+        } else if left <= 0.75 {
+            "Оно немного уменьшилось, но прослужит ещё долго."
+        } else {
+            "Им немного попользовались, но оно ещё совсем свежее."
+        };
+        lines.push((Span::Notice, text.to_owned()));
+    }
+    if world.get::<JaniCart>(target).is_none() {
+        return;
+    }
+    let contents = cart_contents(world, target);
+    if !contents.is_empty() {
+        let mut carried: Vec<String> = contents
+            .iter()
+            .filter(|(s, _)| *s != CartSlot::Sign)
+            .map(|&(_, e)| crate::chem::name_of(world, e))
+            .collect();
+        carried.sort();
+        let signs: Vec<Entity> = contents
+            .iter()
+            .filter(|(s, _)| *s == CartSlot::Sign)
+            .map(|&(_, e)| e)
+            .collect();
+        if let Some(&sign) = signs.first() {
+            let name = crate::chem::name_of(world, sign);
+            carried.push(if signs.len() > 1 {
+                format!("{name} ×{}", signs.len())
+            } else {
+                name
+            });
+        }
+        lines.push((Span::Info, format!("<b>В ней:</b> {}.", carried.join(", "))));
+        lines.push((
+            Span::Notice,
+            "<b>ЛКМ</b> — достать вещь из тележки.".to_owned(),
+        ));
+        if cart_holds(world, target, CartSlot::Bag).is_some() {
+            lines.push((
+                Span::Notice,
+                "<b>ПКМ</b> предметом — положить его в мусорный мешок.".to_owned(),
+            ));
+        }
+        if cart_holds(world, target, CartSlot::Mop).is_some() {
+            lines.push((
+                Span::Notice,
+                "<b>ПКМ</b> — быстро достать швабру.".to_owned(),
+            ));
+        }
+    }
+    if world
+        .get::<Reagents>(target)
+        .is_some_and(|r| r.0.total_volume >= 1.0)
+    {
+        lines.push((Span::Notice, "<b>ПКМ</b> шваброй — смочить её.".to_owned()));
+        lines.push((
+            Span::Info,
+            "<b>Ломом</b> можно вылить ведро на пол.".to_owned(),
+        ));
     }
 }
 

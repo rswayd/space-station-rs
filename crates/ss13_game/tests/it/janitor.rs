@@ -69,6 +69,10 @@ const TYPES: &str = r##"{
     "/obj/item/mop": { "parent": "/obj/item", "declared_vars": { "name": "mop",
         "icon": { "resource": "icons/obj/service/janitor.dmi" }, "icon_state": "mop",
         "force": 8 } },
+    "/obj/item/mop/advanced": { "parent": "/obj/item/mop", "declared_vars": {
+        "name": "advanced mop", "icon_state": "advmop" } },
+    "/obj/structure/mop_bucket/janitorialcart": { "parent": "/obj/structure/mop_bucket",
+        "declared_vars": { "name": "janitorial cart", "icon_state": "cart" } },
     "/obj/item/soap": { "parent": "/obj/item", "declared_vars": { "name": "soap" } },
     "/obj/item/reagent_containers": { "parent": "/obj/item", "declared_vars": {
         "name": "Container", "icon": { "resource": "c.dmi" },
@@ -129,7 +133,7 @@ const TYPES: &str = r##"{
 
 /// Rows top-down, the last line is y = 1. The mob spawns on `s` (3,3); a water bottle `W`
 /// north-west, a mop bucket `K` west, a mop `M` east, a space cleaner spray `C` south, soap `P`
-/// south-east.
+/// south-east, an advanced mop `A` south-west, a janitorial cart `J` at (2,5).
 const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "f" = (/turf/open/floor,/area/space)
 "s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/space)
@@ -138,13 +142,15 @@ const MAP: &str = r##""w" = (/turf/closed/wall,/area/space)
 "M" = (/obj/item/mop,/turf/open/floor,/area/space)
 "C" = (/obj/item/reagent_containers/spray/cleaner,/turf/open/floor,/area/space)
 "P" = (/obj/item/soap,/turf/open/floor,/area/space)
+"A" = (/obj/item/mop/advanced,/turf/open/floor,/area/space)
+"J" = (/obj/structure/mop_bucket/janitorialcart,/turf/open/floor,/area/space)
 
 (1,1,1) = {"
 wwwwwwww
-wffffffw
+wJfffffw
 wWfffffw
 wKsMfffw
-wfCPfffw
+wACPfffw
 wwwwwwww
 "}
 "##;
@@ -156,9 +162,11 @@ const MOP: TilePos = TilePos::new(4, 3, 1);
 const SPRAY: TilePos = TilePos::new(3, 2, 1);
 const SOAP: TilePos = TilePos::new(4, 2, 1);
 const NORTH_EAST: TilePos = TilePos::new(4, 4, 1);
+const ADVANCED_MOP: TilePos = TilePos::new(2, 2, 1);
+const CART: TilePos = TilePos::new(2, 5, 1);
 
 /// Manifest order = `IconStateId`.
-const STATES: [(&str, &str); 22] = [
+const STATES: [(&str, &str); 25] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -181,6 +189,9 @@ const STATES: [(&str, &str); 22] = [
     ("icons/effects/blood.dmi", "drip2"),
     ("icons/effects/blood.dmi", "drip3"),
     ("icons/effects/blood.dmi", "drip5"),
+    ("icons/obj/service/janitor.dmi", "advmop"),
+    ("icons/obj/service/janitor.dmi", "cart"),
+    ("icons/obj/service/janitor.dmi", "cart_mop"),
 ];
 
 fn fixture_assets(test: &str) -> PathBuf {
@@ -196,6 +207,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/effect/decal/chempuff",
         "/obj/structure/mop_bucket",
         "/obj/item/mop",
+        "/obj/item/mop/advanced",
+        "/obj/structure/mop_bucket/janitorialcart",
         "/obj/item/soap",
         "/turf/open/floor",
         "/turf/closed/wall",
@@ -397,6 +410,57 @@ fn bleed_mop_slip_spray_soap() {
     s.run_until("scrubbed", |s| s.blood_on(NORTH_EAST) == 0);
     assert!(s.now() - started >= 3.4, "cleanspeed 3.5 s");
     assert_eq!(s.get::<Soap>(soap).uses, 99);
+}
+
+/// The advanced mop's condenser fills it with water and its switch stops it; a mob is mopped
+/// (bubbles while it lasts, 0.8 s); the mop goes into a janitorial cart and back into the hand;
+/// soap on the floor slips even a walking mob.
+#[test]
+fn condenser_mob_mopping_cart_and_soap_slip() {
+    use ss13_game::janitor::{CurrentlyCleaning, MopCondenser, mop_attack_self};
+    use ss13_game::storage::StoredIn;
+    let mut s = Station::start("condenser_mob_mopping_cart_and_soap_slip");
+    s.0.without_mood();
+    let a = s.mob();
+
+    // `refill_rate` 0.5 u/s up to its 10 u.
+    let mop = s.item_on(ADVANCED_MOP);
+    s.take(mop);
+    s.run_until("condensed full", |s| s.volume(mop) >= 9.99);
+    assert!(mop_attack_self(s.0.server.world_mut(), a, mop));
+    assert!(!s.get::<MopCondenser>(mop).enabled);
+
+    // Mopping oneself: the bubbles' trait while the do_after runs, 1 u spent after 0.8 s.
+    s.click(a);
+    s.run_until("cleaning", |s| s.try_get::<CurrentlyCleaning>(a).is_some());
+    let started = s.now();
+    s.run_until("cleaned", |s| s.try_get::<CurrentlyCleaning>(a).is_none());
+    assert!(s.now() - started >= 0.6, "mopspeed 0.8 s");
+    assert!((s.volume(mop) - 9.0).abs() < 0.01, "{}", s.volume(mop));
+    s.run_for(2.0);
+    assert!(s.volume(mop) < 9.5, "the condenser is off");
+
+    // Into the cart and back by hand.
+    let cart = s.on_tile(CART, |w, e| w.get::<DmObj>(e).is_some())[0];
+    assert_eq!(s.get::<Reagents>(cart).0.maximum_volume, 250.0);
+    s.step_to(Dir::North, TilePos::new(3, 4, 1));
+    s.click(cart);
+    s.run_until("mop in the cart", |s| {
+        s.try_get::<StoredIn>(mop).is_some_and(|i| i.0 == cart)
+    });
+    assert!(s.get::<Inventory>(a).active_item().is_none());
+    s.click(cart);
+    s.run_until("mop back in hand", |s| {
+        s.get::<Inventory>(a).active_item() == Some(mop)
+    });
+
+    // Walking onto soap: no `NO_SLIP_WHEN_WALKING`, a slip.
+    s.drop_active();
+    s.send(0, ClientIntent::ToggleMoveIntent);
+    s.step_to(Dir::South, SPAWN);
+    s.step_to(Dir::East, MOP);
+    s.step_to(Dir::South, SOAP);
+    s.run_until("slipped on the soap", |s| s.knocked_down());
 }
 
 /// tg `/atom/movable/screen/mov_intent`: a click on the HUD button toggles the move intent, and
