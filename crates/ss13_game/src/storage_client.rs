@@ -20,6 +20,7 @@ use ss13_shared::ui::{UiClientMessage, UiServerMessage};
 use ss13_shared::{Dir, IconStateId};
 use ss13_tgui::client::AppTguiClientExt;
 use ss13_tgui::{UiInterface, decode};
+use ss13_ui_kit::theme::{Bold, FontPx};
 
 use crate::hud::{HudIcon, StorageData, StorageUi, storage_grid};
 
@@ -180,7 +181,26 @@ fn draw_storage(
         };
         cell.observe(click_cell).observe(drop_on_cell);
         let cell = cell.id();
+        let number = data.items.get(i).map_or(0, |item| item.number);
         let item = data.items.get(i).and_then(|item| item.icon);
+        if number > 1 {
+            // tg `numerical_stacking`: the count as white maptext over the item.
+            commands.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(2),
+                    bottom: px(2),
+                    ..default()
+                },
+                Text::new(number.to_string()),
+                TextColor(Color::WHITE),
+                FontPx(12.0),
+                Bold(true),
+                ZIndex(1),
+                Pickable::IGNORE,
+                ChildOf(cell),
+            ));
+        }
         if let Some(icon) = item.and_then(|icon| item_image(atlas.as_deref_mut()?, icon)) {
             commands.spawn((
                 Node {

@@ -10,8 +10,7 @@
 //!   "Unzip"/"Zip" button does the same (`/datum/action/item_action/zipper`,
 //!   `crate::storage_quick`).
 //! - Unzipped, it slows its wearer by `zip_slowdown` (`crate::clothing::slowdown`).
-// shortcut: an interrupted zipping says nothing ("unzip failed!"), the `do_after` has no
-// failure hook; no speed potion (`on_speed_potioned`); the cursed living duffel bag's
+// shortcut: no speed potion (`on_speed_potioned`); the cursed living duffel bag's
 // `curse_of_hunger` is not ported.
 
 use bevy::prelude::*;
@@ -182,12 +181,22 @@ pub fn start(world: &mut World, client: Entity, mob: Entity, bag: Entity, zip: b
 /// End of the zipper `do_after`: `zipper_matches` (nobody zipped it meanwhile) and the bag is
 /// still on the user.
 pub fn complete(world: &mut World, mob: Entity, bag: Entity, zip: bool) {
-    let on_user = world.get::<Inventory>(mob).is_some_and(|i| i.holds(bag));
-    if !on_user || is_zipped(world, bag) == zip {
+    // `zipper_matches` is the `do_after`'s `extra_checks`: a mismatch fails it.
+    if is_zipped(world, bag) == zip {
+        failed(world, mob, zip);
+        return;
+    }
+    if !world.get::<Inventory>(mob).is_some_and(|i| i.holds(bag)) {
         return;
     }
     set_zipper(world, bag, zip);
     crate::balloon::balloon_alert(world, mob, bag, if zip { "zipped" } else { "unzipped" });
+}
+
+/// A failed zipper `do_after`: `user.balloon_alert(user, "unzip failed!")`.
+pub fn failed(world: &mut World, mob: Entity, zip: bool) {
+    let text = if zip { "zip failed!" } else { "unzip failed!" };
+    crate::balloon::balloon_alert(world, mob, mob, text);
 }
 
 /// `examine`.

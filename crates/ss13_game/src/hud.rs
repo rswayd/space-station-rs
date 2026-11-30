@@ -122,6 +122,9 @@ pub struct StoredItem {
     pub key: u64,
     /// `None`: an item without an icon.
     pub icon: Option<HudIcon>,
+    /// `numerical_stacking`: how many of its type and name the slot stands for (stacks count
+    /// their amount); the client labels it when above 1.
+    pub number: u32,
 }
 
 /// A tgui interface without a window, kept open on the player's mob while a storage is shown.

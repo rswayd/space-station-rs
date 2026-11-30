@@ -389,3 +389,33 @@ fn populate_contents_lowered() {
         [Return]
     );
 }
+
+#[test]
+fn holdable_reads_a_local_static_list() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dm_extract_holdable");
+    std::fs::create_dir_all(dir.join("code")).unwrap();
+    std::fs::write(dir.join("tgstation.dme"), "#include \"code\\things.dm\"\n").unwrap();
+    std::fs::write(
+        dir.join("code/things.dm"),
+        "/datum/storage\n\
+         /datum/storage/proc/set_holdable(can_hold_list, cant_hold_list, exception_hold_list)\n\
+         /obj/item/gun\n\
+         /obj/item/fish\n\
+         /datum/storage/duffel/syndicate/New()\n\
+         \t. = ..()\n\
+         \tvar/static/list/exception_type_list = list(\n\
+         \t\t/obj/item/gun,\n\
+         \t\t/obj/item/fish,\n\
+         \t)\n\
+         \tset_holdable(exception_hold_list = exception_type_list)\n",
+    )
+    .unwrap();
+    let env = load(&dir).unwrap();
+    let (dump, _) = extract(&env);
+    let lists = &dump.holdable["/datum/storage/duffel/syndicate"];
+    assert_eq!(
+        lists.exception_hold.as_deref(),
+        Some(&["/obj/item/gun".to_owned(), "/obj/item/fish".to_owned()][..])
+    );
+    assert!(!lists.unsupported);
+}
