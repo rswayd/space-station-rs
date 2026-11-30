@@ -70,6 +70,8 @@ const CHILL_SECS: f64 = 30.0;
 const CHILL_LIMIT: u32 = 5;
 /// `/datum/status_effect/realignment` `duration`.
 const REALIGN_SECS: f64 = 8.0;
+/// The status effect's `id`, its outline filter's name.
+const REALIGN_FILTER: &str = "realigment";
 /// `spell_max_level` of Realignment.
 const REALIGN_MAX_LEVEL: u32 = 10;
 
@@ -537,6 +539,15 @@ fn cast_realignment(world: &mut World, client: Entity, mob: Entity) {
     world.entity_mut(mob).insert(Realigning {
         until: t + REALIGN_SECS,
     });
+    // shortcut: the outline's alpha does not pulse (`animate(filter, alpha = 127 / 63)` loop); it
+    // stays at 127. Upgrade with filter animations in the contract.
+    crate::filters::add_filter(
+        world,
+        mob,
+        REALIGN_FILTER,
+        2.0,
+        crate::filters::outline(2.0, [0xd6, 0xe3, 0xe7, 127]),
+    );
     status_effects::set_timed(world, mob, Timed::Pacify, REALIGN_SECS as f32, true);
     crate::tools::tell(world, client, Span::Notice, "Мы начинаем выравнивать себя.");
     let mut level = world.get::<RealignLevel>(mob).cloned().unwrap_or_default();
@@ -611,6 +622,7 @@ pub fn tick(world: &mut World, t: f64) {
     for (e, until) in realigning {
         if until <= t {
             world.entity_mut(e).remove::<Realigning>();
+            crate::filters::remove_filter(world, e, REALIGN_FILTER);
             continue;
         }
         // `tick` every 0.2 s: -10 stamina and -1 s of every immobility.

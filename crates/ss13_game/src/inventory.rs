@@ -84,9 +84,9 @@ const ANY_SUIT_STORAGE: [&str; 22] = [
 const ID_WORN_DMI: &str = "icons/mob/clothing/id.dmi";
 /// `DEFAULT_UNIFORM_FILE`, `DEFAULT_SHOES_FILE` (`update_worn_undersuit`, `update_worn_shoes`).
 const UNIFORM_WORN_DMI: &str = "icons/mob/clothing/under/default.dmi";
-const SHOES_WORN_DMI: &str = "icons/mob/clothing/feet.dmi";
+pub(crate) const SHOES_WORN_DMI: &str = "icons/mob/clothing/feet.dmi";
 /// `update_worn_back` default file.
-const BACK_WORN_DMI: &str = "icons/mob/clothing/back.dmi";
+pub(crate) const BACK_WORN_DMI: &str = "icons/mob/clothing/back.dmi";
 /// `update_worn_ears` default file.
 const EARS_WORN_DMI: &str = "icons/mob/clothing/ears.dmi";
 
@@ -1511,7 +1511,11 @@ fn refresh_mobs(
             .unwrap_or_default();
         let mut blood = icons
             .as_deref()
-            .map(|icons| worn.blood(&shown, icons))
+            .map(|icons| {
+                let mut tinted = worn.blood(&shown, icons);
+                tinted.extend(worn.mod_overlays(&shown, icons));
+                tinted
+            })
             .unwrap_or_default();
         // tg `update_damage_overlays` (`crate::health::DamageStates`).
         if let (Some(damage), Some(icons)) = (damage, icons.as_deref()) {
@@ -1650,16 +1654,31 @@ fn item_sprites(
         if body && has_worn_sprites(&item.path) {
             continue;
         }
-        let dmi = if item.worn_icon.is_empty() {
-            default_dmi
-        } else {
-            &item.worn_icon
-        };
-        if let Some(id) = icons.get(dmi, &state(atom, &item.worn_icon_state)) {
+        if let Some(id) = worn_sprite(item, atom, default_dmi, icons) {
             out.push((layer, id));
         }
     }
     out
+}
+
+/// An item's worn sprite: `worn_icon_state || icon_state` from `worn_icon || default_dmi`.
+pub(crate) fn worn_sprite(
+    item: &DmItem,
+    atom: Option<&DmAtom>,
+    default_dmi: &str,
+    icons: &IconIndex,
+) -> Option<IconStateId> {
+    let dmi = if item.worn_icon.is_empty() {
+        default_dmi
+    } else {
+        &item.worn_icon
+    };
+    let state = if item.worn_icon_state.is_empty() {
+        atom.map(|a| a.icon_state.as_str()).unwrap_or_default()
+    } else {
+        item.worn_icon_state.as_str()
+    };
+    icons.get(dmi, state)
 }
 
 #[cfg(test)]

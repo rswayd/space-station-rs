@@ -49,6 +49,8 @@
 //!   `atmos_machinery` (feature `server`): pipe networks, vents, scrubbers, pumps, valves,
 //!   filters, mixers, thermomachines, canisters and portable machines, air alarms and their
 //!   tgui windows.
+//! - `filters` (feature `server`): atoms' named filters (tg `add_filter`), kept in their
+//!   appearance across rebuilds.
 //! - `fire` (feature `server`): open flames light hotspots, fire on mobs (fire stacks, stop drop
 //!   and roll) and flammable objects, gas tank reactions, space wind. `spacemove` (feature
 //!   `server`): zero gravity: pushing off, drifting, the weightless alert. `stumble` (feature
@@ -357,6 +359,8 @@ pub mod fake_light;
 pub mod falsewall;
 #[cfg(feature = "server")]
 pub mod fancy;
+#[cfg(feature = "server")]
+pub mod filters;
 #[cfg(feature = "server")]
 pub mod fire;
 #[cfg(feature = "server")]

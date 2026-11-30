@@ -19,7 +19,8 @@
 //!   30-60 s, and after one/two minutes lose hair, mutate, vomit and collapse
 //!   (`/datum/species/proc/handle_radiation`); it ends when their toxin damage is healed.
 //!   Potassium iodide and pentetic acid in the blood (`TRAIT_HALT_RADIATION_EFFECTS`) and a
-//!   radiation wash halt the effects. Uranium and polonium in the blood irradiate.
+//!   radiation wash halt the effects. Uranium and polonium in the blood irradiate. Whatever is
+//!   irradiated glows green (`rad_glow` outline).
 //! - The Geiger counter shows the perceived danger of pulses reaching it or its holder, and
 //!   scans a human or item for contamination after 2 s.
 //! - Uranium walls and false walls pulse (range 3, 3 s exposure) when touched, hit or bumped,
@@ -32,7 +33,7 @@
 //! Cost: a pulse visits `(2r + 1)^2` tiles and, per human or item there, a line of at most `r`
 //! tiles (tile insulation cached per pulse): a range 8 supermatter pulse every SSair fire is
 //! ~300 tiles. Irradiated mobs process every 2 s.
-// shortcut: no green glow filter on irradiated atoms, no MOD radiation counter panel or its
+// shortcut: no MOD radiation counter panel or its
 // clicking (`geiger_sound` on the module: the counter's own loop is [`geiger_click`]), no `/datum/status_effect/radiation_immunity`,
 // no showers (the wash hook is here); add with those mechanics.
 // shortcut: the `radioactive` element reaches uranium atoms by type ([`URANIUM_MATERIAL_ATOMS`]),
@@ -165,6 +166,9 @@ pub struct RadiationQueue {
 /// Radiation rolls, own stream.
 #[derive(Resource, Debug, Default)]
 pub struct RadiationRng(pub CombatRng);
+
+/// The irradiated glow's filter name.
+const RAD_GLOW: &str = "rad_glow";
 
 /// `/datum/component/irradiated` (`TRAIT_IRRADIATED`) on a human or item.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -522,6 +526,16 @@ pub fn add_irradiated(world: &mut World, target: Entity) {
         next_burn: now + f64::from(burn_in),
         clean_until: 0.0,
     });
+    // `create_glow`.
+    // shortcut: the glow's alpha does not pulse (`start_glow_loop`: 110 / 40); it keeps its first
+    // value. Upgrade with filter animations in the contract.
+    crate::filters::add_filter(
+        world,
+        target,
+        RAD_GLOW,
+        2.0,
+        crate::filters::outline(2.0, [0x39, 0xff, 0x14, 0x30]),
+    );
     if is_human(world, target) {
         damage(world, target, DamageType::Tox, IMMEDIATE_TOX);
         if let Some(mut alerts) = world.get_mut::<Alerts>(target) {
@@ -533,6 +547,7 @@ pub fn add_irradiated(world: &mut World, target: Entity) {
 /// The component's `Destroy`.
 fn remove_irradiated(world: &mut World, target: Entity) {
     world.entity_mut(target).remove::<Irradiated>();
+    crate::filters::remove_filter(world, target, RAD_GLOW);
     if let Some(mut alerts) = world.get_mut::<Alerts>(target)
         && alerts.get(AlertCategory::Irradiated).is_some()
     {

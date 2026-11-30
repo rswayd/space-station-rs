@@ -28,7 +28,7 @@
 //! - [`roundend_report`]: each nightmare and its objective.
 // shortcut: no
 // `is_safe_turf` check; the terrorize spell and its terror buildup, the light eater's butchering,
-// mining tool behaviour and crit glow, the heart's eating and transplant behaviour (a removed heart
+// mining tool behaviour, the heart's eating and transplant behaviour (a removed heart
 // only takes the blade away), the mood modifier and the shadow jaunt's purple look are not
 // ported; a carried light (a PDA's) goes out on the holder until it is switched again (the
 // item is not eaten for good); the brain's shadow walk stays with the antagonist, not the organ.
@@ -79,6 +79,8 @@ const DARK_HEALING: f32 = 0.5;
 /// `light_step_cooldown`, `reactivate_light_alert` timer.
 const LIGHT_STEP_COOLDOWN: f64 = 0.75;
 const LIGHT_ALERT_RESET: f64 = 1.0;
+/// The light eater's ready crit outline (`COLOR_CARP_RIFT_RED`, 5 px).
+const CRIT_GLOW: &str = "crit_glow";
 /// The light eater's `prepare_crit_timer`.
 const CRIT_DELAY: f64 = 7.0;
 /// `CLICK_CD_RAPID`.
@@ -839,6 +841,8 @@ fn tick_blades(world: &mut World) {
             eater.crit_at = None;
             eater.has_crit = true;
         }
+        let glow = crate::filters::outline(5.0, [0xff, 0x33, 0x00, 0x30]);
+        crate::filters::add_filter(world, blade, CRIT_GLOW, 3.0, glow);
         if let Some(client) = world.get::<PlayerMob>(owner).map(|p| p.client) {
             tell(world, client, Span::Notice, "critical strike ready");
         }
@@ -988,6 +992,7 @@ fn critical_hit(world: &mut World, user: Entity, blade: Entity, target: Entity) 
         eater.has_crit = false;
         eater.crit_at = None;
     }
+    crate::filters::remove_filter(world, blade, CRIT_GLOW);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -121,7 +121,7 @@ mod server {
         toggles,
     };
     use crate::click_handlers::{AddClickHandler, ClickPhase};
-    use crate::human::layers::{FACEMASK_LAYER, UNIFORM_LAYER};
+    use crate::human::layers::{FACEMASK_LAYER, GLOVES_LAYER, UNIFORM_LAYER};
     use crate::inventory::Inventory;
 
     pub use super::damage::ClothingJob;
@@ -350,20 +350,54 @@ mod server {
             {
                 out.push((FACEMASK_LAYER - 0.2, id));
             }
-            // MOD module overlays over their part or unit (`standing.layer + 0.1`).
+            out
+        }
+
+        /// MOD module overlays over their part or unit (`standing.layer + 0.1`); a
+        /// `mask_worn_overlay` one masked by the item's worn sprite.
+        pub fn mod_overlays(
+            &self,
+            shown: &Inventory,
+            icons: &IconIndex,
+        ) -> Vec<(f32, ss13_shared::Overlay)> {
             use crate::human::layers::{
-                BACK_LAYER, BELT_LAYER, GLOVES_LAYER, HEAD_LAYER, SHOES_LAYER, SUIT_LAYER,
+                BACK_LAYER, BELT_LAYER, HEAD_LAYER, SHOES_LAYER, SUIT_LAYER,
             };
-            for (item, layer) in [
-                (shown.back, BACK_LAYER),
-                (shown.belt, BELT_LAYER),
-                (shown.suit, SUIT_LAYER),
-                (shown.head, HEAD_LAYER),
-                (shown.gloves, GLOVES_LAYER),
-                (shown.shoes, SHOES_LAYER),
+            use crate::inventory::{BACK_WORN_DMI, SHOES_WORN_DMI};
+            let mut out = Vec::new();
+            for (item, layer, default_dmi) in [
+                (shown.back, BACK_LAYER, BACK_WORN_DMI),
+                (shown.belt, BELT_LAYER, "icons/mob/clothing/belt.dmi"),
+                (
+                    shown.suit,
+                    SUIT_LAYER,
+                    "icons/mob/clothing/suits/default.dmi",
+                ),
+                (
+                    shown.head,
+                    HEAD_LAYER,
+                    "icons/mob/clothing/head/default.dmi",
+                ),
+                (shown.gloves, GLOVES_LAYER, "icons/mob/clothing/hands.dmi"),
+                (shown.shoes, SHOES_LAYER, SHOES_WORN_DMI),
             ] {
-                if let Some(o) = item.and_then(|e| self.mod_overlays.get(e).ok()) {
-                    out.extend(o.0.iter().map(|&id| (layer - 0.1, id)));
+                let Some(e) = item else {
+                    continue;
+                };
+                let Ok(list) = self.mod_overlays.get(e) else {
+                    continue;
+                };
+                let mask = self.items.get(e).ok().and_then(|(dm, atom)| {
+                    crate::inventory::worn_sprite(dm, atom, default_dmi, icons)
+                });
+                for o in &list.0 {
+                    if o.masked && mask.is_none() {
+                        continue;
+                    }
+                    let mut overlay = ss13_shared::Overlay::new(o.icon_state);
+                    overlay.color = o.color;
+                    overlay.mask = mask.filter(|_| o.masked);
+                    out.push((layer - 0.1, overlay));
                 }
             }
             out

@@ -117,10 +117,16 @@ fn lantern_tick(world: &mut World) {
     }
 }
 
-/// `set_light_on`: bulky and announced when lit, back to normal when put out.
-// shortcut: no outline and wibbly filters (no filters in `Appearance`) and no flicker of the
-// light (`fire_flicker_middleman`).
+/// `set_light_on`: bulky, outlined and announced when lit, back to normal when put out.
+// shortcut: no wibbly filters (`apply_wibbly_filters`: no wave filter in `Appearance`) and no
+// flicker of the light (`fire_flicker_middleman`).
 fn set_light_on(world: &mut World, lantern: Entity, on: bool) {
+    if on {
+        let outline = crate::filters::outline(1.0, [0x0b, 0x80, 0x00, 255]);
+        crate::filters::add_filter(world, lantern, "lantern_pulse", 1.0, outline);
+    } else {
+        crate::filters::remove_filter(world, lantern, "lantern_pulse");
+    }
     if let Some(mut weight) = world.get_mut::<ss13_mapload::DmWeight>(lantern) {
         weight.w_class = if on { BULKY } else { NORMAL };
     }

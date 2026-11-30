@@ -15,7 +15,9 @@
 //! - Transmutation (no timer, [`RaceSwap`]): the chosen species until the book that cast it is
 //!   gone.
 //! - Indulgence (8 min): the desire painting's curse and starving nutrition.
-// shortcut: no curse outline filter; blood reagents in a catalyst do not count (only its
+//!
+//! Every curse but transmutation outlines the mob in its `curse_color` for its duration.
+// shortcut: blood reagents in a catalyst do not count (only its
 // forensic blood DNA); the species list is the roundstart one (tg `RACE_SWAP`); the off-z check
 // is the same z only (no multi-z stacks).
 
@@ -56,6 +58,17 @@ impl CurseKind {
             Self::Corrosion => "Проклятие коррозии",
             Self::Transmutation => "Проклятие преображения",
             Self::Indulgence => "Curse of Indulgence",
+        }
+    }
+
+    /// `curse_color` and `duration`: the outline the cursed mob wears until the curse ends.
+    fn outline(self) -> Option<([u8; 4], f64)> {
+        match self {
+            Self::Paralysis => Some(([0xf1, 0x9a, 0x9a, 255], PARALYSIS_SECS)),
+            Self::Corrosion => Some(([0xc1, 0xff, 0xc9, 255], CORROSION_SECS)),
+            Self::Transmutation => None,
+            // `COLOR_MAROON`.
+            Self::Indulgence => Some(([0x80, 0, 0, 255], INDULGENCE_SECS)),
         }
     }
 }
@@ -477,6 +490,12 @@ pub fn curse(
             }
         }
     }
+    // The parent `curse()`: the outline, and `uncurse` taking it off after `duration`.
+    if let Some((color, secs)) = kind.outline() {
+        use crate::filters::{add_filter, outline, remove_filter_in};
+        add_filter(world, mob, kind.name(), 2.0, outline(1.0, color));
+        remove_filter_in(world, mob, kind.name(), secs);
+    }
 }
 
 /// The curses' timers and ticks, and transmutations whose book is gone.
@@ -596,6 +615,23 @@ mod tests {
         assert!(world.get::<CorrosionCurse>(ending).is_none());
         // Ticks at 0, 1 and 2 s ran: the next is at 3 s.
         assert_eq!(world.get::<CorrosionCurse>(running).unwrap().next_tick, 3.0);
+    }
+
+    #[test]
+    fn curses_outline_their_victim_in_their_color() {
+        use crate::filters::{AtomFilters, outline};
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let mob = world.spawn_empty().id();
+        let book = world.spawn_empty().id();
+        curse(&mut world, mob, CurseKind::Corrosion, book, None);
+        let filters = world.get::<AtomFilters>(mob).expect("outlined");
+        assert!(filters.has("Проклятие коррозии"));
+        assert_eq!(filters.list(), [outline(1.0, [0xc1, 0xff, 0xc9, 255])]);
+        assert!(
+            world.get::<crate::filters::FilterTimers>(mob).is_some(),
+            "taken off with the curse"
+        );
     }
 
     #[test]
