@@ -153,6 +153,10 @@ pub fn equip_outfit(
         crate::storage::finish_item(world, item, 0);
         *target = Some(item);
     }
+    // `on_outfit_equip`: a space suit's regulator goes on.
+    if let Some(suit) = inventory.suit {
+        crate::clothing::spacesuit::outfit_equip(world, suit);
+    }
     // `if(accessory)`: pinned to the uniform; without one (or where it cannot go) it is deleted
     // (tg warns "No uniform present!").
     if let Some(path) = &outfit.accessory {
