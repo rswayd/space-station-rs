@@ -424,7 +424,20 @@ fn roundstart_cult_converts_sacrifices_and_summons_narsie() {
     let window = s.window(a, ActionButtonsUi::NAME).unwrap();
     let buttons: ActionButtonsData = s.latest_data(a, window);
     let ids: Vec<&str> = buttons.buttons.iter().map(|b| b.id.as_str()).collect();
-    assert_eq!(ids, ["cult_comm", "cult_blood_magic"]);
+    // The leader has the master's abilities too.
+    let expected: &[&str] = if team.leader == Some(ma) {
+        &[
+            "cult_comm",
+            "cult_blood_magic",
+            "cult_master_reckoning",
+            "cult_master_mark",
+            "cult_master_pulse",
+            "cult_master_pass",
+        ]
+    } else {
+        &["cult_comm", "cult_blood_magic"]
+    };
+    assert_eq!(ids, expected);
 
     // Communion: every cultist reads it, the crew does not.
     s.trigger(a, "cult_comm");
@@ -594,4 +607,221 @@ fn roundstart_cult_converts_sacrifices_and_summons_narsie() {
     });
     s.wait_chat(players[4], "Культ смог призвать своего бога!");
     s.wait_chat(players[4], "Культистами были:");
+}
+
+/// Five players in the lobby, the first two in the cult at round start.
+fn roundstart(s: &mut Station) -> Vec<usize> {
+    let players: Vec<usize> = (0..5).map(|_| s.connect()).collect();
+    for &p in &players {
+        s.lobby_act(p, CHARACTER_SETUP);
+        let (prefs, _) = s.wait_window(p, JobPrefsUi::NAME);
+        s.act(
+            p,
+            prefs,
+            SET_JOB_PREFERENCE,
+            &[("job", "Assistant"), ("level", "3")],
+        );
+        if p == players[0] || p == players[1] {
+            s.act(
+                p,
+                prefs,
+                SET_ANTAGS,
+                &[("antags", ROLE_CULTIST), ("toggled", "1")],
+            );
+        }
+    }
+    let ps = players.clone();
+    s.run_until("preferences stored", |s| {
+        ps.iter().all(|&p| {
+            s.server
+                .world()
+                .get::<ss13_game::round::JobPreferences>(s.players[p].link)
+                .is_some_and(|prefs| !prefs.levels.is_empty())
+        }) && ps[..2].iter().all(|&p| {
+            s.server
+                .world()
+                .get::<ss13_game::antag::dynamic::AntagPreferences>(s.players[p].link)
+                .is_some_and(|prefs| prefs.wants(ROLE_CULTIST))
+        })
+    });
+    for &p in &players {
+        s.lobby_act(p, TOGGLE_READY);
+    }
+    s.run_until("all ready", |s| {
+        ps.iter()
+            .all(|&p| s.received(p).lobby.as_ref().is_some_and(|(_, l)| l.ready))
+    });
+    s.start_now();
+    s.run_until("the round starts", |s| {
+        s.server.world().resource::<Ticker>().state() >= GameState::Playing
+    });
+    players
+}
+
+fn button_ids(s: &Station, p: usize) -> Vec<String> {
+    let window = s.window(p, ActionButtonsUi::NAME).unwrap();
+    let buttons: ActionButtonsData = s.latest_data(p, window);
+    buttons.buttons.iter().map(|b| b.id.clone()).collect()
+}
+
+/// The cult master marks a crew member for the cult (only cultists see the mark, which ends
+/// after 90 s), pulses the other cultist across the room, is refused Final Reckoning in a
+/// summoning area and calls the cult to them elsewhere, passes the mantle (asked, accepted),
+/// and the new master's death rings through the cult.
+#[test]
+fn cult_master_marks_pulses_reckons_and_passes_the_mantle() {
+    use ss13_tgui::interfaces::alert::AlertUi;
+
+    let mut s = Station::start("master");
+    let players = roundstart(&mut s);
+    let leader = s.team().leader.expect("a master");
+    let (lp, fp) = if s.mob(players[0]) == leader {
+        (players[0], players[1])
+    } else {
+        (players[1], players[0])
+    };
+    let (ml, mf) = (s.mob(lp), s.mob(fp));
+    let (crew_p, crew) = (players[2], s.mob(players[2]));
+    s.put(ml, TilePos::new(3, 3, 1));
+    s.put(mf, TilePos::new(8, 3, 1));
+    s.put(crew, TilePos::new(5, 2, 1));
+    s.wait_window(lp, ActionButtonsUi::NAME);
+    s.wait_chat(fp, "ваш Мастер культа!");
+
+    // Mark Target: the cult is told, its members see the glow, the crew does not.
+    s.trigger(lp, "cult_master_mark");
+    s.wait_chat(lp, "You prepare to mark a target for your cult.");
+    s.sees(lp, crew);
+    s.click(lp, crew);
+    s.wait_chat(
+        fp,
+        "как главный приоритет культа. Доберитесь туда немедленно!",
+    );
+    s.wait_chat(
+        lp,
+        "The marking rite is complete! It will last for 1 минута и 30 секунд seconds.",
+    );
+    let team = s.team();
+    assert_eq!(team.blood_target, Some(crew));
+    let mark = team.blood_mark.expect("the mark's image");
+    s.sees(fp, mark);
+    s.run_for(0.5);
+    assert!(
+        s.server
+            .world()
+            .resource::<Interest>()
+            .net_id(s.players[crew_p].link, mark)
+            .is_none(),
+        "the crew sees the blood mark"
+    );
+    s.server
+        .world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .set_relative_speed(10.0);
+    s.run_until("the mark ends", |s| s.team().blood_target.is_none());
+    s.server
+        .world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .set_relative_speed(1.0);
+    s.wait_chat(fp, "Кровавая метка закончилась!");
+    assert!(s.server.world().get_entity(mark).is_err());
+
+    // Eldritch Pulse: seize the other cultist, then send them to a floor tile.
+    s.trigger(lp, "cult_master_pulse");
+    s.wait_chat(lp, "You prepare to tear through the fabric of reality...");
+    s.sees(lp, mf);
+    s.click(lp, mf);
+    s.wait_chat(
+        lp,
+        "You reach through the veil with your mind's eye and seize",
+    );
+    let dest = TilePos::new(6, 4, 1);
+    let floor = ss13_game::construction::turf_at(s.server.world(), dest).unwrap();
+    s.sees(lp, floor);
+    s.click(lp, floor);
+    s.run_until("pulsed", |s| {
+        s.server.world().get::<TilePos>(mf) == Some(&dest)
+    });
+    s.wait_chat(lp, "A pulse of blood magic surges through you");
+
+    // Final Reckoning: not where the veil is weak (the bridge is a summoning area).
+    s.trigger(lp, "cult_master_reckoning");
+    s.wait_chat(lp, "The veil is too weak here!");
+    {
+        let world = s.server.world_mut();
+        let mut team = world.resource_mut::<CultTeam>();
+        for o in &mut team.objectives {
+            if let ss13_game::antag::cult::server::CultObjective::Eldergod { spots, .. } = o {
+                spots.clear();
+            }
+        }
+    }
+    s.put(mf, TilePos::new(10, 2, 1));
+    s.run_for(0.5);
+    s.trigger(lp, "cult_master_reckoning");
+    s.wait_chat(lp, "C'arta forbici!");
+    s.run_until("the cult is called", |s| {
+        let world = s.server.world();
+        let (a, b) = (world.get::<TilePos>(ml), world.get::<TilePos>(mf));
+        a.zip(b).and_then(|(a, b)| a.chebyshev(*b)) == Some(1)
+    });
+    assert!(s.team().reckoning_complete);
+    s.wait_chat(lp, "N'ath reth sh'yro eth d'rekkathnor!!!");
+    s.run_for(0.5);
+    assert!(
+        !button_ids(&s, lp)
+            .iter()
+            .any(|i| i == "cult_master_reckoning")
+    );
+
+    // Pass the Mantle: picked, confirmed, accepted.
+    s.trigger(lp, "cult_master_pass");
+    let list = s.wait_nth_window(lp, ListInputUi::NAME, 1);
+    let data: ListInputData = s.latest_data(lp, list);
+    assert_eq!(data.title, "Pass the Mantle");
+    assert_eq!(data.items.len(), 1);
+    s.act(lp, list, "submit", &[("entry", data.items[0].as_str())]);
+    let (confirm, _) = s.wait_window(lp, AlertUi::NAME);
+    s.act(lp, confirm, "choose", &[("choice", "Yes")]);
+    let (offer, _) = s.wait_window(fp, AlertUi::NAME);
+    s.act(fp, offer, "choose", &[("choice", "Yes")]);
+    s.run_until("the mantle passed", |s| s.team().leader == Some(mf));
+    s.wait_chat(
+        lp,
+        "Вы были понижены с Мастера культа. Теперь вы послушник!",
+    );
+    assert!(s.team().leader_passed_on);
+    s.run_for(0.5);
+    assert_eq!(button_ids(&s, lp), ["cult_comm", "cult_blood_magic"]);
+    assert_eq!(
+        button_ids(&s, fp),
+        [
+            "cult_comm",
+            "cult_blood_magic",
+            "cult_master_mark",
+            "cult_master_pulse"
+        ]
+    );
+
+    // The new master dies: the death rattle.
+    {
+        let world = s.server.world_mut();
+        let mut health = world.get::<Health>(mf).unwrap().clone();
+        health.adjust(ss13_game::health::DamageType::Brute, 300.0);
+        world.entity_mut(mf).insert((health, Stat::Dead));
+    }
+    s.wait_chat(lp, "Мастер культа, ");
+    s.wait_chat(lp, " пал в Bridge!");
+
+    // The sacrifice target's body is destroyed (not by the cult): a new target is picked.
+    let target_of = |s: &Station| match s.team().objectives[0] {
+        ss13_game::antag::cult::server::CultObjective::Sacrifice { target, .. } => target,
+        _ => None,
+    };
+    let old = target_of(&s).expect("a sacrifice target");
+    ss13_game::health::gib(s.server.world_mut(), old);
+    s.run_until("a new target", |s| target_of(s).is_some_and(|t| t != old));
+    let new = target_of(&s).unwrap();
+    assert!(s.server.world().get::<Cultist>(new).is_none());
+    assert!(!s.team().objectives[0].complete());
 }

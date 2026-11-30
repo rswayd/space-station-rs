@@ -699,6 +699,13 @@ pub fn soulstone_attack_self(world: &mut World, user: Entity, stone: Entity) -> 
     true
 }
 
+/// `release_shades(user)` of a stone of any kind (Final Reckoning).
+pub(super) fn release_shades_of(world: &mut World, user: Entity, stone: Entity) {
+    if let Some(kind) = kind_of(world, stone) {
+        release_shades(world, kind, user, stone);
+    }
+}
+
 /// `release_shades`.
 fn release_shades(world: &mut World, kind: StoneKind, user: Entity, stone: Entity) {
     let Some(shade) = state(world, stone).shade else {

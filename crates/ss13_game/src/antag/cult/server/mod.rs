@@ -22,12 +22,14 @@
 //! - Nar'Sie's rune, scribed in one of the three summoning areas after the sacrifice, called by
 //!   nine, summons her: the cult's objectives are done and the round ends after CentCom's
 //!   countdown (tg `begin_the_end`).
+// - The master ([`master`]): Final Reckoning, Mark Target (seen by cultists only), Eldritch
+//   Pulse, Pass the Mantle and the death rattle.
 // shortcut: the runes are Offer, Empower, Teleport, Revive, Barrier, Summon Cultist and Nar'Sie;
 // Boil Blood, Spirit Realm, Apocalypse and Manifest need projectiles, ghosts as players and
 // hallucinations (not ported). Blood magic is stun, teleport, shadow shackles, twisted
 // construction (plasteel into runed metal only: no construct shells, constructs or soulstones
 // until basic mobs exist), EMP and summon dagger; no equipment, horror,
-// veiling or blood rites. No cult master abilities (marks, final reckoning, pulse), no TTS.
+// veiling or blood rites. No TTS.
 // Structures: [`structures`]; soulstones, shades and shells: [`soulstone`]. A sacrifice leaves
 // a soulstone (with the shade of a body with a mind) and gibs what is left. Nar'Sie is a sprite that does not move or consume:
 // no singularity component. No cinematic or shuttle lockdown; its death sound (`demon_dies`) waits
@@ -72,6 +74,7 @@ use crate::zone::BodyZone;
 
 mod life;
 mod magic;
+mod master;
 mod membership;
 mod prompts;
 mod runes;
@@ -81,6 +84,7 @@ mod structures;
 mod windows;
 pub use life::*;
 use magic::*;
+pub use master::*;
 pub use membership::*;
 pub use prompts::*;
 pub use runes::*;
@@ -627,6 +631,13 @@ pub struct CultTeam {
     pub true_cultists: Vec<(Entity, String)>,
     pub narsie: Option<Entity>,
     pub ending: Option<Ending>,
+    /// `blood_target`, its image (an entity only cultists see) and when the mark ends.
+    pub blood_target: Option<Entity>,
+    pub blood_mark: Option<Entity>,
+    pub blood_target_until: Option<f64>,
+    /// `leader_passed_on`, `reckoning_complete`.
+    pub leader_passed_on: bool,
+    pub reckoning_complete: bool,
 }
 
 impl CultTeam {
@@ -679,6 +690,8 @@ pub enum PromptKind {
         empowered: bool,
     },
     RemoveSpell,
+    /// Pass the Mantle: the cultist to offer the Master role to.
+    PassMantle,
 }
 
 /// A list prompt on the cultist (`tgui_input_list`); `values[i]` belongs to `items[i]`.
@@ -720,6 +733,8 @@ pub enum CultJob {
     Erase,
     Carve,
     Shackle,
+    /// Final Reckoning's chant `1..=4`.
+    Reckoning(u8),
 }
 
 pub struct CultPlugin;
@@ -789,6 +804,12 @@ impl Plugin for CultPlugin {
                     construct_picked
                         .in_set(UiSystems::Handle)
                         .after(PromptSystems::Answer),
+                    alert_acts
+                        .in_set(UiSystems::Handle)
+                        .after(PromptSystems::Answer),
+                    master_clicks
+                        .after(crate::click::ResolveClicks)
+                        .run_if(resource_exists::<CultTeam>),
                     follow_stones.run_if(any_with_component::<Soulstone>),
                     (tag_pylons, pylons.run_if(any_with_component::<Pylon>))
                         .chain()
@@ -797,7 +818,7 @@ impl Plugin for CultPlugin {
             )
             .add_systems(
                 Update,
-                (cult_life, tick_ending)
+                (cult_life, tick_ending, tick_master, sync_cult_sight)
                     .chain()
                     .run_if(resource_exists::<CultTeam>)
                     .before(crate::health::HealthSystems)
@@ -879,6 +900,26 @@ fn active_arm(world: &World, mob: Entity) -> BodyZone {
         Some(0) => BodyZone::LArm,
         _ => BodyZone::RArm,
     }
+}
+
+/// `SEND_SOUND(mob, sound(file, volume))`: to the mob's player, wherever it is.
+fn send_sound(world: &mut World, mob: Entity, file: &str, volume: f32) {
+    use ss13_net::sound::server::SendSound;
+    let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) else {
+        return;
+    };
+    if !world.contains_resource::<Messages<SendSound>>() {
+        return;
+    }
+    world.write_message(SendSound {
+        client,
+        sound: ss13_shared::protocol::SoundEvent {
+            file: file.to_owned(),
+            volume,
+            speed: 1.0,
+            offset: None,
+        },
+    });
 }
 
 fn bleed(world: &mut World, mob: Entity, amount: f32) {

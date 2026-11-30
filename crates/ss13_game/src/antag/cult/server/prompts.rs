@@ -113,6 +113,7 @@ pub(super) fn list_acts(
                     remove_spell(world, actor, id);
                 }
             }
+            PromptKind::PassMantle => mantle_picked(world, client, actor, prompt.values[i]),
         }
     }
 }

@@ -67,7 +67,7 @@
 Глагол «Navigate» строит путь к выбранной точке (маяки, лестницы на другой z) и рисует линию на полу.
 
 - **Код:** [`proc/create_navigation()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/living/navigation.dm#L29), [`proc/find_nearest_stair_or_ladder()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/living/navigation.dm#L147)
-- **Статус в ss13-rs:** ❌ нет — глагол «Navigate» требует смены контракта: в протоколе нет вызова глаголов (`ClientIntent` без verb), выбор точки — `tgui_input_list`, линия пути — клиентские `images` на 1 игрока. Нужны: интент или кнопка-действие + окно выбора, путь — `crate::bots` A* (`get_path_to`), отрисовка — персональные оверлеи
+- **Статус в ss13-rs:** ❌ нет — глагол «Navigate» требует смены контракта: в протоколе нет вызова глаголов (`ClientIntent` без verb), выбор точки — `tgui_input_list`, линия пути — клиентские `images` на 1 игрока. Нужны: интент или кнопка-действие + окно выбора, путь — `crate::bots` A* (`get_path_to`), отрисовка — персональные оверлеи; перенесено из ../antagonists/cult.md: стрелка к кровавой метке культа (`/atom/movable/screen/navigate_arrow`, `HUD_CULTIST_ARROW`, `start_effect` цветом `COLOR_CULT_RED`) — вместе с экранной стрелкой навигации
 
 ### Поле зрения (FOV)
 Мобы с ограниченным полем зрения (некоторые шлемы, черты) не видят, что у них за спиной.
