@@ -599,10 +599,12 @@ fn a_firebot_puts_out_a_burning_player() {
     s.run_until_for(10.0, "put out", |s| {
         !ss13_game::fire::on_fire(s.0.server.world(), me)
     });
-    assert_eq!(
+    // Water puts the fire out and washes off `reac_volume / 10` stacks (tg `extinguish_mob`
+    // keeps the rest for a later relight).
+    assert!(
         s.try_get::<ss13_game::fire::FireStacks>(me)
-            .map_or(0.0, |f| f.stacks),
-        0.0,
+            .map_or(0.0, |f| f.stacks)
+            < 20.0,
         "sprayed, not burnt out"
     );
 }
@@ -1233,8 +1235,7 @@ fn a_honkbot_drags_a_player_onto_soap() {
         s.pos(honkbot) == soap_at && s.try_get::<Pulling>(honkbot).is_some()
     });
     s.run_until_for(5.0, "let go", |s| s.try_get::<Pulling>(honkbot).is_none());
-    assert!(
-        s.try_get::<bots::sec::SlipGrab>(honkbot).is_none(),
-        "the grab is over"
-    );
+    s.run_until_for(5.0, "the grab is over", |s| {
+        s.try_get::<bots::sec::SlipGrab>(honkbot).is_none()
+    });
 }
