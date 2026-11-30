@@ -140,7 +140,7 @@ wwwwwwwwwwww
 "}
 "##;
 
-const STATES: [(&str, &str); 9] = [
+const STATES: [(&str, &str); 10] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -150,6 +150,7 @@ const STATES: [(&str, &str); 9] = [
     ("rune.dmi", "1"),
     ("rune.dmi", "3"),
     ("narsie.dmi", "narsie"),
+    ("icons/effects/mouse_pointers/cult_target.dmi", "glow"),
 ];
 
 fn human_states() -> Vec<(String, String)> {
@@ -794,15 +795,15 @@ fn cult_master_marks_pulses_reckons_and_passes_the_mantle() {
     assert!(s.team().leader_passed_on);
     s.run_for(0.5);
     assert_eq!(button_ids(&s, lp), ["cult_comm", "cult_blood_magic"]);
-    assert_eq!(
-        button_ids(&s, fp),
-        [
-            "cult_comm",
-            "cult_blood_magic",
-            "cult_master_mark",
-            "cult_master_pulse"
-        ]
-    );
+    s.run_until("the new master's buttons", |s| {
+        button_ids(s, fp)
+            == [
+                "cult_comm",
+                "cult_blood_magic",
+                "cult_master_mark",
+                "cult_master_pulse",
+            ]
+    });
 
     // The new master dies: the death rattle.
     {

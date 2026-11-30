@@ -277,7 +277,7 @@ wwwwwwwwww
     )
 }
 
-const STATES: [(&str, &str); 40] = [
+const STATES: [(&str, &str); 42] = [
     ("b.dmi", "repairbot_box"),
     ("b.dmi", "repairbot1"),
     ("b.dmi", "hygienebot"),
@@ -318,6 +318,8 @@ const STATES: [(&str, &str); 40] = [
     ("b.dmi", "medbot_generic_idle"),
     ("b.dmi", "medbot_burn_idle"),
     ("b.dmi", "firebot1"),
+    ("b.dmi", "vibebot1"),
+    ("b.dmi", "vibebot0"),
 ];
 
 fn fixture(test: &str, map: &str) -> PathBuf {

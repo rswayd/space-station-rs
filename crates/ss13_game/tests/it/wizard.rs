@@ -663,6 +663,9 @@ fn wizard_book_pages_and_team() {
     let minion = s.players[m].mob;
     {
         let world = s.server.world_mut();
+        // `DevTraitor::Wizard` makes every joiner a wizard: this one starts as plain crew.
+        world.entity_mut(imposter).remove::<Wizard>();
+        world.entity_mut(minion).remove::<Wizard>();
         assert!(add_imposter(world, imposter, wizard));
         let w = world.get::<Wizard>(imposter).unwrap();
         assert!(w.imposter);
