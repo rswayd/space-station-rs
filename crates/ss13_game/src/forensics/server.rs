@@ -317,16 +317,7 @@ pub fn add_fingerprint(world: &mut World, target: Entity, suspect: Entity, ignor
     add_fibers(world, target, suspect);
     let gloves = world.get::<Inventory>(suspect).and_then(|i| i.gloves);
     if let Some(gloves) = gloves {
-        let passthrough = !covers(world, Some(gloves), HANDS)
-            || FINGERPRINT_PASSTHROUGH
-                .iter()
-                .any(|p| is_under(&path_of(world, gloves), p))
-            || crate::clothing::traits::has_trait(
-                world,
-                suspect,
-                crate::clothing::traits::FINGERPRINT_PASSTHROUGH,
-            );
-        if !ignore_gloves && !passthrough {
+        if !ignore_gloves && !bare_hands(world, suspect) {
             if gloves != target {
                 add_fingerprint(world, gloves, suspect, true);
             }
@@ -337,6 +328,23 @@ pub fn add_fingerprint(world: &mut World, target: Entity, suspect: Entity, ignor
         return;
     };
     edit(world, target, |f| push_unique(&mut f.fingerprints, print));
+}
+
+/// No gloves, or gloves that leave the hands bare: not covering `HANDS`, or with (or worn by
+/// someone with) `TRAIT_FINGERPRINT_PASSTHROUGH`.
+pub fn bare_hands(world: &World, mob: Entity) -> bool {
+    let Some(gloves) = world.get::<Inventory>(mob).and_then(|i| i.gloves) else {
+        return true;
+    };
+    !covers(world, Some(gloves), HANDS)
+        || FINGERPRINT_PASSTHROUGH
+            .iter()
+            .any(|p| is_under(&path_of(world, gloves), p))
+        || crate::clothing::traits::has_trait(
+            world,
+            mob,
+            crate::clothing::traits::FINGERPRINT_PASSTHROUGH,
+        )
 }
 
 /// `/datum/forensics/add_hiddenprint`: a player's ckey, name and the time, first and last.

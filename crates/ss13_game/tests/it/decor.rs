@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use ss13_game::decor::{RolledPoster, ShowcaseUnscrewed};
+use ss13_game::decor::{PosterTrap, RolledPoster, ShowcaseUnscrewed};
 use ss13_game::flora::Uprooted;
 use ss13_game::inventory::{CarriedBy, Inventory};
 use ss13_game::obj_damage::Anchored;
@@ -84,6 +84,8 @@ const TYPES: &str = r##"{
         "icon": { "resource": "p.dmi" }, "icon_state": "rolled_poster" } },
     "/obj/item/poster/traitor": { "parent": "/obj/item/poster", "declared_vars": {
         "name": "random traitor poster" } },
+    "/obj/item/shard": { "parent": "/obj/item", "declared_vars": {
+        "name": "shard", "icon": { "resource": "i.dmi" }, "icon_state": "toy" } },
     "/obj/item/stack": { "parent": "/obj/item", "declared_vars": { "amount": 1, "max_amount": 50 } },
     "/obj/item/stack/sheet": { "parent": "/obj/item/stack" },
     "/obj/item/stack/sheet/iron": { "parent": "/obj/item/stack/sheet" },
@@ -184,6 +186,7 @@ fn fixture_assets() -> PathBuf {
         "/obj/structure/sign/poster/traitor/accidents",
         "/obj/structure/sign/poster/traitor/starve",
         "/obj/item/stack/sheet/iron",
+        "/obj/item/shard",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -396,6 +399,42 @@ fn a_seditious_poster_hangs_as_a_random_one_that_demoralises() {
             .category,
         "evil poster"
     );
+}
+
+#[test]
+fn a_shard_trapped_poster_springs_on_whoever_rips_it() {
+    let mut s = Station::start();
+    let rolled = s.give_new("/obj/item/poster");
+    s.switch_hands();
+    let shard = s.give_new("/obj/item/shard");
+    s.run_for(1.0);
+    s.click(0, rolled);
+    s.run_until("trapped", |s| s.try_get::<PosterTrap>(rolled).is_some());
+    assert!(s.held().is_none(), "the shard left the hand");
+    assert!(s.try_get::<TilePos>(shard).is_none());
+
+    s.switch_hands();
+    let wall = s.turf_at(SOUTH_WALL);
+    s.run_for(1.0);
+    s.click(0, wall);
+    let hung = |s: &mut Station| {
+        let world = s.server.world();
+        world
+            .resource::<SpatialIndex>()
+            .on_tile(SPAWN)
+            .iter()
+            .copied()
+            .find(|&e| world.get::<PosterTrap>(e).is_some())
+    };
+    s.run_until("hung trapped", |s| hung(s).is_some());
+    let poster = hung(&mut s).unwrap();
+    assert_eq!(s.get::<PosterTrap>(poster).0, shard);
+
+    // No embedding data in the fixture: the shard falls at the ripper's feet.
+    s.run_for(1.0);
+    s.click(0, poster);
+    s.run_until("sprung", |s| s.try_get::<TilePos>(shard).is_some());
+    assert_eq!(*s.get::<TilePos>(shard), SPAWN);
 }
 
 #[test]
