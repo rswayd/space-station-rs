@@ -162,7 +162,7 @@ pub struct Grabbed(pub Entity);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct BroodLauncher {
     pub ready_at: f64,
-    hivelord: bool,
+    pub(super) hivelord: bool,
     on_hit_ready: f64,
     aggro: bool,
 }
@@ -522,12 +522,15 @@ pub fn unleash_tentacles(world: &mut World, goliath: Entity, target: Entity) -> 
     for dir in Dir::CARDINALS {
         spawn_tentacle(world, at.step(dir), None);
     }
-    let text = format!(
-        "{} запускает свои щупальца под {}!",
-        capitalize(&name(world, goliath)),
-        name(world, target)
-    );
-    visible(world, from, Span::Warning, text);
+    // A player's click on a turf names no victim.
+    if world.get::<Health>(target).is_some() {
+        let text = format!(
+            "{} запускает свои щупальца под {}!",
+            capitalize(&name(world, goliath)),
+            name(world, target)
+        );
+        visible(world, from, Span::Warning, text);
+    }
     if let Some(mut t) = world.get_mut::<Tentacles>(goliath) {
         t.ready_at = now + t.cooldown;
     }
@@ -829,7 +832,8 @@ pub fn launch_brood(world: &mut World, mob: Entity, target: Entity) -> bool {
             at: now + flight,
             spawn,
             creator: mob,
-            target: Some(target),
+            // `isliving(target) ? target : null`: a clicked turf is no target.
+            target: world.get::<Health>(target).is_some().then_some(target),
         },
     ));
     if let Some(mut l) = world.get_mut::<BroodLauncher>(mob) {

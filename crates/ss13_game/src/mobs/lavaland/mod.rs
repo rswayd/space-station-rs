@@ -34,6 +34,7 @@ pub mod abilities;
 pub mod ai;
 pub mod basilisk;
 pub mod bileworm;
+pub mod buttons;
 pub mod icemoon;
 pub mod minebot;
 pub mod mook;
@@ -181,6 +182,7 @@ pub(super) fn build(app: &mut App) {
     watcher::build(app);
     basilisk::build(app);
     bileworm::build(app);
+    buttons::build(app);
     app.add_systems(
         PostStartup,
         spawn::populate.after(super::megafauna::placement::place),

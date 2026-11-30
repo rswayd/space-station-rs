@@ -155,15 +155,23 @@ const BEAM_DMI: &str = "icons/effects/beam.dmi";
 
 /// tg `origin.Beam(target, icon_state, time)` between two still tiles: `/datum/beam/Draw`'s
 /// 32-pixel segments of `state` (`icons/effects/beam.dmi`) from the center of `from` to the
-/// center of `to`, each turned along the line, gone after `secs`.
+/// center of `to`, each turned along the line, gone after `secs`. Returns the segments, for a
+/// beam cut short (`qdel` of its datum).
 // shortcut: the last segment is squashed to the remaining length instead of cut (no
 // `DrawBox`, no soft fade at the tip), and the beam does not follow moving ends; add with the
 // first beam that tracks a mover.
-pub fn beam(world: &mut World, from: TilePos, to: TilePos, state: &'static str, secs: f64) {
+pub fn beam(
+    world: &mut World,
+    from: TilePos,
+    to: TilePos,
+    state: &'static str,
+    secs: f64,
+) -> Vec<Entity> {
+    let mut segments = Vec::new();
     let (dx, dy) = ((to.x - from.x) * 32, (to.y - from.y) * 32);
     let length = f64::from(dx * dx + dy * dy).sqrt().round() as i32;
     if length == 0 {
-        return;
+        return segments;
     }
     // `get_angle_raw`: clockwise from north.
     let angle = f64::from(dx)
@@ -206,14 +214,17 @@ pub fn beam(world: &mut World, from: TilePos, to: TilePos, state: &'static str, 
             dir: Some(Dir::South),
             ..Visual::new(BEAM_DMI, state, secs)
         };
-        if let Some(segment) = spawn(world, tile, visual)
+        let spawned = spawn(world, tile, visual);
+        if let Some(segment) = spawned
             && let Some(mut look) = world.get_mut::<Appearance>(segment)
         {
             look.rotation = angle.round() as u16 % 360;
             look.scale = [1.0, cut as f32 / 32.0];
         }
+        segments.extend(spawned);
         n += 32;
     }
+    segments
 }
 
 /// `QDEL_IN(src, duration)`.
