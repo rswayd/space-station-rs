@@ -13,7 +13,8 @@
 //!   to every console of the recipient department: its screen shows the priority, it beeps and
 //!   says who sent it (unless silent; an extreme message unmutes it), and messages to the
 //!   bridge, medbay, science, engineering, security, cargo bay or mining go out on that radio
-//!   channel through the announcement system.
+//!   channel through the announcement system. Consoles with the `ore_update` helper also get
+//!   the ORM's stock reports (`send_ore_update`, `crate::mining::orm`).
 //! - The emergency buttons call security, engineering or medical through the announcement
 //!   system for 5 minutes; from a console of a department BandaStation's RETA knows, the call
 //!   grants the called department temporary access (`crate::reta`), never from the caller's own
@@ -22,7 +23,7 @@
 //! - Every act is checked here at the moment of effect, and the quick reply again when it is
 //!   answered: power, panel, the actor's reach and consciousness, the hack for extreme priority,
 //!   known departments and request types.
-// shortcut: no ore updates (no ore redemption reports), speech filters on
+// shortcut: no speech filters on
 // announcements (`treat_message`), silicon or ghost use, wall frames or damage; the texts are
 // typed in the window's fields, cut to the act limits.
 
@@ -80,6 +81,8 @@ pub struct ConsoleMessage {
     pub request_type: String,
     /// `notify_channel`: the radio frequency the AAS relays it on.
     pub radio: Option<u16>,
+    /// `appended_list`: label and value lines under the content (the ORM's stock).
+    pub appended: Vec<(String, String)>,
 }
 
 /// A requests console's state (tg machine vars).
@@ -101,6 +104,8 @@ pub struct RequestsConsole {
     pub emergency: Option<(String, f64)>,
     pub has_mail_send_error: bool,
     pub announcement_ready_at: f64,
+    /// `receive_ore_updates` (the `ore_update` mapping helper).
+    pub receive_ore_updates: bool,
     /// `ui_static_data`: the request lists without this department.
     pub targets: RequestsStatic,
 }
@@ -219,12 +224,18 @@ pub(super) fn finish_init(world: &mut World, helpers: &[(String, TilePos)]) {
                 .can_send_announcements = true;
             continue;
         }
+        if kind == "/ore_update" {
+            world
+                .get_mut::<RequestsConsole>(*console)
+                .expect("listed")
+                .receive_ore_updates = true;
+            continue;
+        }
         let mut dir = world.resource_mut::<RequestsDirectory>();
         let list = match kind {
             "/assistance" => &mut dir.assistance,
             "/supplies" => &mut dir.supplies,
             "/information" => &mut dir.information,
-            // shortcut: `ore_update` (no ore redemption reports).
             _ => continue,
         };
         if !list.contains(department) {
@@ -498,6 +509,7 @@ pub fn ui_data(console: &RequestsConsole) -> RequestsData {
                 message_stamped_by: m.stamped_by.clone(),
                 priority: m.priority,
                 request_type: m.request_type.clone(),
+                appended_list: m.appended.clone(),
             })
             .collect(),
     }
@@ -840,6 +852,7 @@ pub fn send_message(
             priority,
             request_type: request_type.to_owned(),
             radio: notify_freq(recipient),
+            appended: Vec::new(),
         };
         // `/datum/signal/subspace/messaging/rc/broadcast`: every console of the department.
         let target = ckey(recipient);
@@ -864,6 +877,41 @@ pub fn send_message(
             if delivered { SOUND_SENT } else { SOUND_ERROR },
         );
     }
+}
+
+/// An `ore_update` signal (the ORM's `send_console_message`) through the message servers to
+/// every console that receives ore updates. False when no server relayed it.
+pub fn send_ore_update(
+    world: &mut World,
+    from: Option<TilePos>,
+    sender: &str,
+    message: &str,
+    appended: Vec<(String, String)>,
+) -> bool {
+    if !crate::telecomms::deliver_message(world, from).unwrap_or(true) {
+        return false;
+    }
+    let received = ConsoleMessage {
+        sender: sender.to_owned(),
+        time: round_timestamp(world),
+        content: message.to_owned(),
+        verified_by: sender.to_owned(),
+        stamped_by: String::new(),
+        priority: PRIORITY_NORMAL,
+        request_type: ORE_UPDATE_REQUEST.to_owned(),
+        radio: None,
+        appended,
+    };
+    let mut q = world.query::<(Entity, &RequestsConsole)>();
+    let consoles: Vec<Entity> = q
+        .iter(world)
+        .filter(|(_, c)| c.receive_ore_updates)
+        .map(|(e, _)| e)
+        .collect();
+    for e in consoles {
+        create_message(world, e, received.clone());
+    }
+    true
 }
 
 /// `create_message`: the new message on `console`.
@@ -1034,6 +1082,7 @@ mod tests {
             priority: PRIORITY_HIGH,
             request_type: ASSISTANCE_REQUEST.into(),
             radio: Some(FREQ_MEDICAL),
+            appended: Vec::new(),
         };
         assert_eq!(
             alert_of(&message),

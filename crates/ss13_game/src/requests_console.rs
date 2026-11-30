@@ -68,6 +68,8 @@ pub struct RequestMessage {
     pub message_stamped_by: String,
     pub priority: u8,
     pub request_type: String,
+    /// `appended_list`: label and value lines under the content.
+    pub appended_list: Vec<(String, String)>,
 }
 
 /// `ui_data` of `/obj/machinery/requests_console`, without the RETA fields (no RETA).

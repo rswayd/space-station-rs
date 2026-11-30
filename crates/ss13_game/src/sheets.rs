@@ -17,14 +17,14 @@
 //!   loses a point of its 30 `wetness` every air tick (0.5 s, `atmos_expose`) and at 0 one
 //!   piece becomes leather.
 //! - A bluespace crystal used in hand (`bscrystal.dm`, BandaStation's 1.5 s `do_after`) is
-//!   crushed: sparks, the portal sound, the user blinks up to 8 tiles away
-//!   (`do_teleport(precision = blink_range)`, bluespace channel), one crystal used.
+//!   crushed: sparks, the portal sound, the user blinks up to 8 tiles away (4 for an artificial
+//!   one; `do_teleport(precision = blink_range)`, bluespace channel), one crystal used. A thrown
+//!   one fizzles out on what it hits: `crate::mining::ores`.
 //! - Cardboard stamped with a clown stamp folds into a clown box, with a chameleon stamp into a
 //!   syndicate kit box (one sheet each, not inside a storage).
 // shortcut: the only hot tool is a lit welder (no lighters or matches yet); sparks and burn
 // projectiles do not ignite sheets; bananium sheets do not squeak or slip; wet hide is not dried
-// by drying racks, microwaves, grills or ovens, and a wooden peg leg is not repaired with wood;
-// a thrown bluespace crystal does not blink what it hits.
+// by drying racks, microwaves, grills or ovens, and a wooden peg leg is not repaired with wood.
 
 use bevy::prelude::*;
 use ss13_mapload::{DmItem, DmStack};
@@ -72,7 +72,10 @@ const BLUESPACE_CRYSTAL: &str = "/obj/item/stack/ore/bluespace_crystal";
 const SQUASH_DS: f32 = 15.0;
 /// `blink_range`.
 const BLINK_RANGE: i32 = 8;
-const SFX_PORTAL_ENTER: &str = "portal_enter";
+const ARTIFICIAL_CRYSTAL: &str = "/obj/item/stack/ore/bluespace_crystal/artificial";
+/// `/obj/item/stack/ore/bluespace_crystal/artificial::blink_range`.
+const ARTIFICIAL_BLINK_RANGE: i32 = 4;
+pub(crate) const SFX_PORTAL_ENTER: &str = "portal_enter";
 const PHASEIN_SOUND: &str = "sound/effects/phasein.ogg";
 
 /// The timed actions of this module ([`crate::construction::Job::Sheet`]).
@@ -354,7 +357,7 @@ fn crush_attack_self(world: &mut World, client: Entity, mob: Entity, item: Entit
 }
 
 /// The crush after its `do_after`: the crystal still in hand.
-fn crush(world: &mut World, client: Entity, mob: Entity, crystal: Entity) {
+fn crush(world: &mut World, _client: Entity, mob: Entity, crystal: Entity) {
     let held = world
         .get::<Inventory>(mob)
         .is_some_and(|inv| inv.hands.contains(&Some(crystal)));
@@ -364,23 +367,45 @@ fn crush(world: &mut World, client: Entity, mob: Entity, crystal: Entity) {
     let Some(pos) = world.get::<TilePos>(mob).copied() else {
         return;
     };
-    tell(
-        world,
-        client,
-        Span::Danger,
-        "Вы раздавливаете блюспейс-кристалл!",
+    let path = stack_path(world, crystal).unwrap_or_default();
+    let (user, thing) = (
+        crate::examine::name_of(world, mob),
+        crate::examine::name_of(world, crystal),
     );
+    let chat = crate::pull::visible_message(
+        world,
+        pos,
+        ss13_shared::chat::ChatChannel::Local,
+        (Span::Warning, format!("{user} раздавливает {thing}!")),
+        &[(mob, Span::Danger, format!("Вы раздавливаете {thing}!"))],
+    );
+    for message in chat {
+        world.write_message(message);
+    }
     crate::emp::do_sparks(world, pos);
     let mut sound = PlaySound::new(pos, SFX_PORTAL_ENTER, 50.0, true);
     sound.extrarange = crate::sound::SHORT_RANGE_SOUND_EXTRARANGE;
     playsound(world, sound);
+    blink_mob(world, mob, &path);
+    use_stack(world, crystal, 1);
+}
+
+/// `bluespace_crystal/blink_mob`: `mob` teleported up to the crystal type's `blink_range` away.
+pub(crate) fn blink_mob(world: &mut World, mob: Entity, crystal_path: &str) {
+    let Some(pos) = world.get::<TilePos>(mob).copied() else {
+        return;
+    };
+    let precision = if is_under(crystal_path, ARTIFICIAL_CRYSTAL) {
+        ARTIFICIAL_BLINK_RANGE
+    } else {
+        BLINK_RANGE
+    };
     let tele = crate::teleport::Tele {
-        precision: BLINK_RANGE,
+        precision,
         sound_in: Some(PHASEIN_SOUND),
         ..Default::default()
     };
     crate::teleport::do_teleport(world, mob, pos, tele);
-    use_stack(world, crystal, 1);
 }
 
 /// `/obj/item/stack/sheet/cardboard/item_interaction` with a clown or chameleon stamp.

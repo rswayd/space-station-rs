@@ -115,6 +115,7 @@ mod mood;
 mod multiz;
 mod nukeops;
 mod ordnance;
+mod ores;
 mod paperwork;
 mod paradox_clone;
 mod pda;

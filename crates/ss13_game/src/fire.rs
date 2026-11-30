@@ -332,6 +332,8 @@ pub fn fire_act(world: &mut World, thing: Entity, temperature: f64) {
         // Firecrackers go off.
     } else if crate::effects::thermite::fire_act(world, thing, temperature) {
         // A thermite coat lights at 1922 K.
+    } else if crate::mining::ores::fire_act(world, thing) {
+        // Ore melts, maybe into sheets.
     } else if world.get::<DmObj>(thing).is_some() {
         obj_fire_act(world, thing, temperature);
     }

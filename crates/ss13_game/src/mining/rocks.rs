@@ -13,8 +13,14 @@
 //!   `mineral_amt` of `mineral_type` ore, ends a scan flash on it and scrapes it away to its
 //!   floor. Explosions drill
 //!   rocks by severity and hardness (`ex_act`), kinetic blasts drill what they hit.
-//! - Random walls (`/turf/closed/mineral/random`) roll their ore at round start:
-//!   `prob(mineral_chance)` picks from [`RANDOM_ORES`] (1-5 ore, or a gibtonite wall).
+//! - Random walls (`/turf/closed/mineral/random`) roll their ore and veins at round start:
+//!   [`super::veins`]. A wall holding a gulag boulder drops it when drilled.
+//! - A golem's fists dig any wall in `tool_mine_speed` (`TRAIT_FIST_MINING`); a Hulk tears one
+//!   apart in 1.25 times that with a roar on the radio, an adult alien claws one apart in it;
+//!   `drill_aoe` drills a wall caught in an area blast by its hardness; a blob drills one with
+//!   `prob(50 × hardness)`, acid scrapes one away, a C-4 charge planted on one drills it.
+//! - The very strong rock (`/turf/closed/mineral/strong`): only a human master miner digs it,
+//!   into 5 adamantine (10%: mythril) and 100 experience; explosions and acid leave it be.
 //! - Gibtonite: digging it starts a chain reaction (`explosive_reaction`): a pulse every 0.5 s
 //!   for `det_time` (8-10) pulses, then `explosion(1, 3, 5)`; digging it again while active blows
 //!   it at once (`explosion(1, 2, 5)`). A mining scanner on it stops the reaction (`defuse`); a
@@ -24,29 +30,31 @@
 //!   it blows by its quality (`explosion(0, 1, 3)`, `(1, 2, 5)`, `(2, 4, 9)`). A mining scanner
 //!   or a multitool stops it at the lowest quality. An assembly holder with an igniter rigs to
 //!   it; a wrench takes the rig off.
-//! - Ore: a lit welder on a stack smelts it into its `refined_type` (`welder_act`); a
-//!   devastating blast destroys it, lighter ones leave it be.
-//! - The satchel takes only ore (`can_hold`) and scoops the ore under its carrier after every
-//!   step (`handle_move`): into an ore box the carrier pulls, else merged into its stacks or
-//!   inserted.
-//! - The ore box takes ore by hand or a satchel's ore; its `OreBox` window lists and empties it;
-//!   a crowbar (5 s) pries it apart into 4 planks and its contents.
+//! - Ore: a lit welder on a stack smelts it into its `refined_type` (`welder_act`; not plasma
+//!   ore); a devastating blast destroys it, lighter ones leave it be. Sand, fire, chunk
+//!   overlays and thrown ore: [`super::ores`].
+//! - The satchel takes only ore (`can_hold`; a boulder is refused with a hint) and scoops the
+//!   ore under its carrier after every step (`handle_move`): into an ore box the carrier pulls,
+//!   else merged into its stacks or inserted, with a rustle, a balloon and a line to the others
+//!   (at most every 2 s) and "bag full!" once when it is full. Ore that comes onto the carrier's
+//!   tile (`on_obj_entered`) is picked up too, unless it came from the hands or the satchel.
+//! - The ore box takes ore and boulders by hand or a satchel's ore; its `OreBox` window (opened
+//!   by examining it in reach, or by hand) lists ore by name and boulders as "Boulders" and
+//!   empties it; a crowbar (5 s) pries it apart into 4 planks and its contents.
 //! - Self-recharging guns (the PKA): empty unless carried by a mob (the ebow, cyborg and
 //!   minebot guns hold their charge); a carried one refills its cell `recharge_time` (1.6 s,
 //!   changed by cooldown modkits, `super::modkits`) after it runs low; a kinetic blast that
 //!   drills rock reloads it in `recharge_time` times the firer's mining speed if that is
 //!   sooner. Kinetic force does a quarter of its damage where the pressure is over 50 kPa.
-// shortcut: no ore veins (`spread_vein`), depth-based odds (`exposure_based`),
-// hulk/alien digging, `drill_aoe`, ore breaking on throw or melting in fire, the gibtonite ore's
-// two-handed grip, throw knockdown or admin notices, or the `extra` recharge time for several
-// carried PKAs.
+// shortcut: no gibtonite ore two-handed grip, throw knockdown or admin notices, or the `extra`
+// recharge time for several carried PKAs.
 // tg resets the reload timer on a drilled rock even when that delays it (and undoes the rapid
 // repeater's quick reload); here the sooner reload wins, as the comment there intends.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
-use ss13_mapload::mining::{GIBTONITE_ITEM, GIBTONITE_TURF, RANDOM_ORES};
-use ss13_mapload::{DmAtom, DmItem, DmMineral, DmName, DmOre, DmTool, IconIndex, MapSeed};
+use ss13_mapload::mining::GIBTONITE_ITEM;
+use ss13_mapload::{DmAtom, DmItem, DmMineral, DmName, DmOre, DmTool, IconIndex};
 use ss13_shared::chat::{ChatChannel, Span};
 use ss13_shared::{Appearance, TilePos};
 use ss13_tgui::server::{AppTguiExt, OpenUi, ServerUi, UiActed, UiParams, UiReject, UiSystems};
@@ -54,8 +62,7 @@ use ss13_world::{Bumped, Moved, SpatialIndex, WorldSystems};
 
 use super::{OreBoxData, OreBoxEntry, OreBoxUi, REMOVE_ALL};
 use crate::construction::{
-    Job, baseturfs_of, can_merge, change_turf, merge_into, scrape_away, spawn_obj, spawn_stack,
-    turf_at,
+    Job, can_merge, merge_into, scrape_away, spawn_obj, spawn_stack, turf_at,
 };
 use crate::explosions::{Explosion, Severity};
 use crate::health::Stat;
@@ -88,6 +95,23 @@ const EQUIPMENT_PRESSURE: f64 = 50.0;
 /// The gibtonite chain reaction's pulse.
 const PULSE_SECS: f64 = 0.5;
 const BREAK_STONE: &str = "sound/effects/break_stone.ogg";
+/// `DEFAULT_MESSAGE_RANGE`.
+const VIEW_RANGE: u32 = 7;
+/// `ORE_BAG_BALOON_COOLDOWN`.
+const SATCHEL_BALLOON_SECS: f64 = 2.0;
+const BOULDER: &str = "/obj/item/boulder";
+const METEOR_IMPACT: &str = "sound/effects/meteorimpact.ogg";
+const STRONG_ROCK: &str = "/turf/closed/mineral/strong";
+const MYTHRIL: &str = "/obj/item/stack/sheet/mineral/mythril";
+const ADAMANTINE: &str = "/obj/item/stack/sheet/mineral/adamantine";
+/// `attack_hulk`'s `pick(...)`, said with the radio prefix.
+const HULK_ROARS: [&str; 5] = [
+    ";RAAAAAAAARGH!",
+    ";HNNNNNNNNNGGGGGGH!",
+    ";GWAAAAAAAARRRHHH!",
+    "NNNNNNNNGGGGGGGGHH!",
+    ";AAAAAAARRRGH!",
+];
 
 /// A timed mining action ([`crate::construction::Job::Mining`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +138,10 @@ pub enum MiningJob {
     CrushBoulder,
     /// A shovel or a mining tool on sand, basalt or snow ([`super::digging`]).
     DigFloor,
+    /// A Hulk tearing a wall apart (`attack_hulk`).
+    DigHulk,
+    /// An alien clawing a wall apart (`attack_alien`).
+    DigAlien,
 }
 
 /// tg `GIBTONITE_*` stages.
@@ -153,13 +181,16 @@ pub(super) struct RocksPlugin;
 impl Plugin for RocksPlugin {
     fn build(&self, app: &mut App) {
         app.register_ui::<OreBoxUi>()
-            .add_systems(ss13_world::MapInit, roll_random_ores)
+            .init_resource::<OreLeftStorage>()
+            .add_observer(ore_left_storage)
+            .add_systems(ss13_world::MapInit, super::veins::roll_random_ores)
             .add_systems(
                 Update,
                 (
-                    (dig_on_bump, scoop_ore, recharge_guns)
+                    (dig_on_bump, scoop_ore, ore_arrivals, recharge_guns)
                         .chain()
                         .after(WorldSystems::Movement),
+                    ore_box_examined,
                     gibtonite_pulses.run_if(any_with_component::<Gibtonite>),
                     primed_ores.run_if(any_with_component::<GibPrimed>),
                     ore_box_acts.in_set(UiSystems::Handle),
@@ -180,77 +211,6 @@ fn item_path(world: &World, item: Entity) -> Option<&str> {
 
 fn obj_path(world: &World, e: Entity) -> Option<String> {
     crate::construction::path_of(world, e)
-}
-
-/// `/turf/closed/mineral/random/Initialize`: each random rock rolls its ore once.
-fn roll_random_ores(world: &mut World) {
-    let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
-    let mut rng = ss13_mapload::spawner::Rng::new(seed ^ 0x6d69_6e65);
-    let mut query =
-        world.query_filtered::<(Entity, &DmMineral, &TilePos), With<ss13_world::Mapped>>();
-    let rocks: Vec<(Entity, DmMineral, TilePos)> = query
-        .iter(world)
-        .map(|(e, m, p)| (e, m.clone(), *p))
-        .collect();
-    let total: u32 = RANDOM_ORES.iter().map(|(_, w)| w).sum();
-    let mut rolled = 0;
-    for (rock, mineral, pos) in rocks {
-        if mineral.gibtonite {
-            let det_time = rng.range(8, 10) as i32;
-            world.entity_mut(rock).insert(Gibtonite {
-                stage: GibStage::Unstruck,
-                det_time,
-                next_pulse: 0.0,
-            });
-            continue;
-        }
-        if mineral.mineral_chance <= 0.0 || !rng.prob(mineral.mineral_chance) {
-            continue;
-        }
-        let mut pick = (rng.next_u64() % u64::from(total)) as u32;
-        let ore = RANDOM_ORES
-            .iter()
-            .find(|(_, w)| {
-                if pick < *w {
-                    true
-                } else {
-                    pick -= w;
-                    false
-                }
-            })
-            .map(|(p, _)| *p)
-            .unwrap_or(RANDOM_ORES[0].0);
-        rolled += 1;
-        if ore == GIBTONITE_TURF {
-            let base = baseturfs_of(world, rock);
-            if let Some(turf) = change_turf(world, pos, GIBTONITE_TURF, base, false) {
-                let det_time = rng.range(8, 10) as i32;
-                world.entity_mut(turf).insert(Gibtonite {
-                    stage: GibStage::Unstruck,
-                    det_time,
-                    next_pulse: 0.0,
-                });
-            }
-            continue;
-        }
-        // `change_ore(random = TRUE)`.
-        let amount = rng.range(1, 5) as u32;
-        // `scan_state = initial(the_ore.scan_state)`.
-        let scan_state = world
-            .get_resource::<ss13_proto::Prototypes>()
-            .and_then(|p| p.get(ore))
-            .and_then(|p| p.get::<DmOre>())
-            .map(|o| o.scan_state.clone())
-            .unwrap_or_default();
-        if let Some(mut m) = world.get_mut::<DmMineral>(rock) {
-            m.mineral_type = ore.to_owned();
-            m.mineral_amt = amount;
-            m.scan_state = scan_state;
-        }
-    }
-    if rolled > 0 {
-        info!("mining: {rolled} random rocks got ore");
-    }
 }
 
 /// tg `/turf/closed/mineral/item_interaction` and the other mining clicks of a held item: a
@@ -277,12 +237,34 @@ pub fn item_interaction(
             return true;
         }
         if is_mining_tool(world, held) {
+            if is_strong(world, target) && !strong_rock_allows(world, client, mob) {
+                return true;
+            }
             manual_mine(world, actor, target);
             return true;
         }
         return false;
     }
     let target_path = obj_path(world, target).unwrap_or_default();
+    // `/obj/item/storage/bag/ore/item_interaction`.
+    if is_under(&target_path, ORE_BAG)
+        && item_path(world, held).is_some_and(|p| is_under(p, BOULDER))
+    {
+        let (boulder, bag) = (
+            crate::examine::name_of(world, held),
+            crate::examine::name_of(world, target),
+        );
+        tell(
+            world,
+            client,
+            Span::Warning,
+            format!(
+                "{} не помещается в {bag}. Может, сначала разбить его или найти рудный ящик.",
+                ss13_shared::capitalize(&boulder)
+            ),
+        );
+        return true;
+    }
     if is_under(&target_path, ORE_BOX) {
         return ore_box_interaction(world, actor, held, target);
     }
@@ -314,13 +296,20 @@ fn manual_mine(world: &mut World, actor: Actor, wall: Entity) {
     use_tool(world, actor, wall, speed, 0, Job::Mining(MiningJob::Dig));
 }
 
-/// tg `/turf/closed/mineral/attack_hand`: only weak walls come apart by hand. True when
-/// `target` is a weak wall.
+/// `TRAIT_FIST_MINING`: a golem's arms dig like a pickaxe.
+// shortcut: by species (golems have golem arms); bodypart traits are not modelled.
+pub fn fist_mining(world: &World, mob: Entity) -> bool {
+    crate::species::species_of(world, mob) == crate::species::SpeciesId::Golem
+}
+
+/// tg `/turf/closed/mineral/attack_hand`: weak walls come apart by hand in `hand_mine_speed`,
+/// any wall under mining fists in `tool_mine_speed`. True when handled.
 pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
     let Some(m) = world.get::<DmMineral>(target).cloned() else {
         return false;
     };
-    if !m.weak_turf {
+    let mining_arms = fist_mining(world, mob);
+    if !m.weak_turf && !mining_arms {
         return false;
     }
     if world.get::<DoAfter>(mob).is_some() {
@@ -331,23 +320,104 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, target: Entit
         mob,
         item: None,
     };
-    let speed = m.hand_mine_speed * mining_speed(world, mob);
-    if do_after(
+    let base = if mining_arms {
+        m.tool_mine_speed
+    } else {
+        m.hand_mine_speed
+    };
+    let speed = base * mining_speed(world, mob);
+    crate::balloon::balloon_alert(world, mob, target, "вытаскиваем куски...");
+    do_after(
         world,
         actor,
         target,
         speed,
         0,
         Job::Mining(MiningJob::DigByHand),
-    ) {
-        tell(
-            world,
+    );
+    true
+}
+
+/// tg `/turf/closed/mineral/attack_hulk`: torn apart in `tool_mine_speed × 1.25`. True when
+/// `target` is a mineral wall.
+pub fn attack_hulk(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
+    let Some(speed) = world.get::<DmMineral>(target).map(|m| m.tool_mine_speed) else {
+        return false;
+    };
+    if world.get::<DoAfter>(mob).is_none() {
+        let actor = Actor {
             client,
-            Span::Notice,
-            "You start pulling out pieces...",
+            mob,
+            item: None,
+        };
+        do_after(
+            world,
+            actor,
+            target,
+            speed * 1.25,
+            0,
+            Job::Mining(MiningJob::DigHulk),
         );
     }
     true
+}
+
+/// tg `/turf/closed/mineral/attack_alien`: clawed apart in `tool_mine_speed`. True when
+/// `target` is a mineral wall.
+pub fn attack_alien(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
+    let Some(speed) = world.get::<DmMineral>(target).map(|m| m.tool_mine_speed) else {
+        return false;
+    };
+    if world.get::<DoAfter>(mob).is_some() {
+        return true;
+    }
+    crate::balloon::balloon_alert(world, mob, target, "копаем...");
+    if let Some(&pos) = world.get::<TilePos>(target) {
+        playsound(world, PlaySound::new(pos, BREAK_STONE, 50.0, true));
+    }
+    let actor = Actor {
+        client,
+        mob,
+        item: None,
+    };
+    do_after(
+        world,
+        actor,
+        target,
+        speed,
+        0,
+        Job::Mining(MiningJob::DigAlien),
+    );
+    true
+}
+
+/// tg `drill_aoe`: a wall caught in an area blast (the mech's kinetic accelerator, a crusher
+/// trophy) is drilled unless it is harder than the base rock and the roll fails; walls with
+/// ore or a boulder always go.
+pub fn drill_aoe(world: &mut World, pos: TilePos, user: Option<Entity>, exp_multiplier: f32) {
+    let Some(wall) = turf_at(world, pos) else {
+        return;
+    };
+    let Some(m) = world.get::<DmMineral>(wall).cloned() else {
+        return;
+    };
+    let speed_change = f64::from(BASE_MINE_SPEED / m.tool_mine_speed.max(1.0));
+    let always = speed_change >= 1.0
+        || !m.mineral_type.is_empty()
+        || world.get::<super::veins::WallBoulder>(wall).is_some();
+    let chance = 100.0 * (1.0 - (1.0 - speed_change.sqrt()) * 1.5);
+    if always
+        || world
+            .get_resource_mut::<crate::combat::CombatRng>()
+            .is_some_and(|mut rng| rng.chance(chance as f32))
+    {
+        if let Some(user) = user
+            && exp_multiplier > 0.0
+        {
+            crate::skills::mining_experience(world, user, wall, exp_multiplier);
+        }
+        gets_drilled(world, pos, user);
+    }
 }
 
 /// tg `/turf/closed/mineral/Bumped`: walking into a wall with a mining tool in the active hand
@@ -403,12 +473,20 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: MiningJob
             if !is_box {
                 return;
             }
-            tell(
-                world,
-                action.client,
-                Span::Notice,
-                "You pry apart the ore box.",
+            let (user, name) = (
+                crate::examine::name_of(world, mob),
+                crate::examine::name_of(world, target),
             );
+            let chat = crate::pull::visible_message(
+                world,
+                action.target_pos,
+                ChatChannel::Local,
+                (Span::Notice, format!("{user} разламывает {name}.")),
+                &[(mob, Span::Notice, format!("Вы разламываете {name}."))],
+            );
+            for message in chat {
+                world.write_message(message);
+            }
             deconstruct_ore_box(world, target);
         }
         MiningJob::PickUpBeacon | MiningJob::CollectBeacon => {
@@ -420,6 +498,29 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: MiningJob
         MiningJob::ScanVent => super::vents::complete_scan(world, mob, action),
         MiningJob::CrushBoulder => super::boulders::complete_crush(world, mob, action),
         MiningJob::DigFloor => super::digging::complete(world, mob, action),
+        MiningJob::DigHulk => {
+            if world.get::<DmMineral>(target).is_none() {
+                return;
+            }
+            playsound(
+                world,
+                PlaySound::new(action.target_pos, METEOR_IMPACT, 100.0, true),
+            );
+            let roar = {
+                let mut rng = world.resource_mut::<crate::combat::CombatRng>();
+                HULK_ROARS[rng.range(0, HULK_ROARS.len() as u32 - 1) as usize]
+            };
+            world.write_message(ss13_net::server::IntentReceived {
+                client: action.client,
+                intent: ss13_shared::protocol::ClientIntent::Say(roar.into()),
+            });
+            gets_drilled(world, action.target_pos, Some(mob));
+        }
+        MiningJob::DigAlien => {
+            if world.get::<DmMineral>(target).is_some() {
+                gets_drilled(world, action.target_pos, Some(mob));
+            }
+        }
     }
 }
 
@@ -464,10 +565,22 @@ pub fn gets_drilled(world: &mut World, pos: TilePos, user: Option<Entity>) {
         scrape_away(world, pos, false);
         return;
     }
+    if is_strong(world, wall) {
+        strong_drilled(world, pos, user);
+        return;
+    }
+    let boulder = world
+        .get::<super::veins::WallBoulder>(wall)
+        .map(|b| b.0.clone());
     super::scanners::clear_overlays(world, pos);
     scrape_away(world, pos, false);
     if !mineral.mineral_type.is_empty() && mineral.mineral_amt > 0 {
         spawn_stack(world, &mineral.mineral_type, pos, mineral.mineral_amt);
+    }
+    // `spawned_boulder`.
+    // shortcut: no `platform_lifespan` (boulders make no lava platforms yet).
+    if let Some(boulder) = boulder {
+        spawn_obj(world, &boulder, pos);
     }
     playsound(world, PlaySound::new(pos, BREAK_STONE, 50.0, true));
 }
@@ -591,12 +704,15 @@ fn gibtonite_pulses(world: &mut World) {
 /// tg `/turf/closed/mineral/ex_act`: harder rocks resist light and heavy blasts. True when the
 /// turf of `pos` is a mineral wall.
 pub fn ex_act(world: &mut World, pos: TilePos, severity: Severity) -> bool {
-    let Some(speed) = turf_at(world, pos)
-        .and_then(|t| world.get::<DmMineral>(t))
-        .map(|m| m.tool_mine_speed)
+    let Some((wall, speed)) =
+        turf_at(world, pos).and_then(|t| Some((t, world.get::<DmMineral>(t)?.tool_mine_speed)))
     else {
         return false;
     };
+    // `strong/ex_act`: untouched.
+    if is_strong(world, wall) {
+        return true;
+    }
     let hardness = BASE_MINE_SPEED / speed.max(1.0);
     let drilled = match severity {
         Severity::Devastate => true,
@@ -611,6 +727,102 @@ pub fn ex_act(world: &mut World, pos: TilePos, severity: Severity) -> bool {
         gets_drilled(world, pos, None);
     }
     true
+}
+
+/// `ex_act(severity, target)` with the wall itself as the target (a C-4 charge planted on it):
+/// drilled whatever the severity. True when `pos` holds a mineral wall.
+pub fn ex_act_targeted(world: &mut World, pos: TilePos) -> bool {
+    let Some(wall) = turf_at(world, pos).filter(|&t| world.get::<DmMineral>(t).is_some()) else {
+        return false;
+    };
+    if !is_strong(world, wall) {
+        gets_drilled(world, pos, None);
+    }
+    true
+}
+
+/// `/turf/closed/mineral/blob_act`: `prob(50 × hardness)` drilled. True when `wall` is a
+/// mineral wall.
+pub fn blob_act(world: &mut World, wall: Entity) -> bool {
+    let Some(speed) = world.get::<DmMineral>(wall).map(|m| m.tool_mine_speed) else {
+        return false;
+    };
+    let Some(&pos) = world.get::<TilePos>(wall) else {
+        return true;
+    };
+    let chance = 50.0 * BASE_MINE_SPEED / speed.max(1.0);
+    if world
+        .get_resource_mut::<crate::combat::CombatRng>()
+        .is_some_and(|mut rng| rng.chance(chance))
+    {
+        gets_drilled(world, pos, None);
+    }
+    true
+}
+
+/// `/turf/closed/mineral/acid_melt`: scraped away (the strong rock resists). True when `pos`
+/// held a mineral wall.
+pub fn acid_melt(world: &mut World, pos: TilePos) -> bool {
+    let Some(wall) = turf_at(world, pos).filter(|&t| world.get::<DmMineral>(t).is_some()) else {
+        return false;
+    };
+    if !is_strong(world, wall) {
+        super::scanners::clear_overlays(world, pos);
+        scrape_away(world, pos, false);
+    }
+    true
+}
+
+/// `/turf/closed/mineral/strong`.
+pub fn is_strong(world: &World, wall: Entity) -> bool {
+    obj_path(world, wall).is_some_and(|p| is_under(&p, STRONG_ROCK))
+}
+
+fn master_miner(world: &World, mob: Entity) -> bool {
+    world.get::<crate::human::HumanLook>(mob).is_some()
+        && crate::skills::level(world, mob, crate::skills::Skill::Mining)
+            >= crate::skills::LEVEL_MASTER
+}
+
+/// `strong/item_interaction`: only a human master miner may try. tg's skill check
+/// (`!level >= SKILL_LEVEL_MASTER`) never refuses; the intended one is used.
+fn strong_rock_allows(world: &mut World, client: Entity, mob: Entity) -> bool {
+    if world.get::<crate::human::HumanLook>(mob).is_none() {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Только более развитый вид мог бы разбить такую скалу!",
+        );
+        return false;
+    }
+    if !master_miner(world, mob) {
+        tell(
+            world,
+            client,
+            Span::Warning,
+            "Скала кажется слишком прочной. Может, получится, когда стану мастером горного дела.",
+        );
+        return false;
+    }
+    true
+}
+
+/// `strong/gets_drilled`: only by a human master miner, into 5 adamantine (10%: mythril) and
+/// 100 mining experience.
+// shortcut: no `legendary_miner` award (achievements are not ported).
+fn strong_drilled(world: &mut World, pos: TilePos, user: Option<Entity>) {
+    let Some(user) = user.filter(|&u| master_miner(world, u)) else {
+        return;
+    };
+    let mythril = world
+        .get_resource_mut::<crate::combat::CombatRng>()
+        .is_some_and(|mut rng| rng.chance(10.0));
+    super::scanners::clear_overlays(world, pos);
+    scrape_away(world, pos, false);
+    spawn_stack(world, if mythril { MYTHRIL } else { ADAMANTINE }, pos, 5);
+    playsound(world, PlaySound::new(pos, BREAK_STONE, 50.0, true));
+    crate::skills::adjust_experience(world, user, crate::skills::Skill::Mining, 100.0, false);
 }
 
 fn is_gibtonite_ore(world: &World, e: Entity) -> bool {
@@ -830,8 +1042,9 @@ pub fn bullet_act(world: &mut World, firer: Entity, target: Entity) {
     }
 }
 
-/// `/obj/item/gibtonite/ex_act` (it primes, nothing else) and `/obj/item/stack/ore/ex_act`
-/// (destroyed by devastation, untouched by lighter blasts). True when `item` is one of them.
+/// `/obj/item/gibtonite/ex_act` (it primes, nothing else), `/obj/item/stack/ore/ex_act`
+/// (destroyed by devastation, untouched by lighter blasts) and `ore/glass/ex_act` (sand goes in
+/// any blast). True when `item` is one of them.
 pub fn item_ex_act(world: &mut World, item: Entity, severity: Severity) -> bool {
     if is_gibtonite_ore(world, item) {
         prime_ore(world, item, None);
@@ -840,14 +1053,21 @@ pub fn item_ex_act(world: &mut World, item: Entity, severity: Severity) -> bool 
     if !is_ore(world, item) {
         return false;
     }
+    if super::ores::sand_ex_act(world, item) {
+        return true;
+    }
     if severity >= Severity::Devastate {
         world.despawn(item);
     }
     true
 }
 
-/// `/obj/item/gibtonite/examine`.
+/// `/obj/item/gibtonite/examine`, `ore_box/examine`.
 pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    if obj_path(world, target).is_some_and(|p| is_under(&p, ORE_BOX)) {
+        lines.push((Span::Notice, "Можно разломать ломом.".into()));
+        return;
+    }
     if !is_gibtonite_ore(world, target) {
         return;
     }
@@ -878,22 +1098,15 @@ fn smelt_with_welder(world: &mut World, client: Entity, welder: Entity, ore: Ent
     else {
         return;
     };
+    if super::ores::plasma_refuses_welder(world, client, ore) {
+        return;
+    }
     if !crate::tools::tool_usable(world, welder, 0, 0.0) {
         let text = crate::tools::unusable_message(world, welder, 0);
         tell(world, client, Span::Warning, text);
         return;
     }
-    let path = item_path(world, ore).unwrap_or_default().to_owned();
-    let units: f64 = world
-        .get_resource::<crate::science::techweb::ResearchDb>()
-        .and_then(|db| db.stacks.get(&path))
-        .map_or(0.0, |m| m.iter().map(|(_, n)| n).sum());
-    // Sand is not a silo material: a sheet per unit, as tg's `/datum/material/sand`.
-    let sheets = if units > 0.0 {
-        units / ss13_mapload::research::SHEET_MATERIAL_AMOUNT
-    } else {
-        1.0
-    };
+    let sheets = super::ores::sheets_per_unit(world, ore);
     let used = ((1.0 / sheets).ceil() as u32).max(1);
     if crate::tools::stack_amount(world, ore) < used {
         return;
@@ -912,6 +1125,34 @@ fn carried_satchel(world: &World, mob: Entity) -> Option<Entity> {
         .iter()
         .filter_map(|&s| inventory.slot(s))
         .find(|&i| item_path(world, i).is_some_and(|p| is_under(p, ORE_BAG)))
+}
+
+/// A satchel's `spam_protection` and `ore_bag_balloon_cooldown`.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct SatchelAlerts {
+    spam_protection: bool,
+    balloon_ready_at: f64,
+}
+
+/// Ore that left a storage this tick, and which one (`old_loc` of `on_obj_entered`).
+#[derive(Resource, Default)]
+struct OreLeftStorage(Vec<(Entity, Entity)>);
+
+fn ore_left_storage(
+    remove: On<Remove<StoredIn>>,
+    ores: Query<&StoredIn, With<DmOre>>,
+    mut left: ResMut<OreLeftStorage>,
+) {
+    if let Ok(container) = ores.get(remove.entity) {
+        left.0.push((remove.entity, container.0));
+    }
+}
+
+fn pulled_ore_box(world: &World, mob: Entity) -> Option<Entity> {
+    world
+        .get::<crate::pull::Pulling>(mob)
+        .map(|p| p.0)
+        .filter(|&b| obj_path(world, b).is_some_and(|p| is_under(&p, ORE_BOX)))
 }
 
 /// tg `/obj/item/storage/bag/ore/handle_move` after each step of its carrier.
@@ -939,22 +1180,121 @@ fn scoop_ore(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
         if ores.is_empty() {
             continue;
         }
-        let pulled_box = world
-            .get::<crate::pull::Pulling>(m.entity)
-            .map(|p| p.0)
-            .filter(|&b| obj_path(world, b).is_some_and(|p| is_under(&p, ORE_BOX)));
+        let pulled_box = pulled_ore_box(world, m.entity);
         let mut picked = false;
         for ore in ores {
-            picked |= pickup_ore(world, bag, ore, pulled_box);
+            picked |= pickup_ore(world, m.entity, bag, ore, pulled_box);
         }
-        if picked {
-            playsound(world, PlaySound::new(m.to, "rustle", 50.0, true));
+        let mut alerts = world.get::<SatchelAlerts>(bag).copied().unwrap_or_default();
+        if !picked {
+            alerts.spam_protection = false;
+            world.entity_mut(bag).insert(alerts);
+            continue;
         }
+        playsound(world, PlaySound::new(m.to, "rustle", 50.0, true));
+        let t = crate::tools::now(world);
+        if t < alerts.balloon_ready_at {
+            continue;
+        }
+        alerts.spam_protection = false;
+        alerts.balloon_ready_at = t + SATCHEL_BALLOON_SECS;
+        world.entity_mut(bag).insert(alerts);
+        let user = crate::examine::name_of(world, m.entity);
+        let (balloon, others) = match pulled_box {
+            Some(ore_box) => {
+                let name = crate::examine::name_of(world, ore_box);
+                (
+                    "ссыпает руду в ящик",
+                    format!("{user} выгружает руду из-под себя в {name}."),
+                )
+            }
+            None => (
+                "собирает руду в сумку",
+                format!("{user} собирает руду у себя под ногами."),
+            ),
+        };
+        crate::balloon::balloon_alert(world, m.entity, bag, balloon);
+        // `visible_message(ignored_mobs = user)`.
+        let clients = crate::obj_damage::clients_in_range(world, m.to, VIEW_RANGE, &[m.entity]);
+        world.write_message(ss13_net::chat::server::SendChat {
+            clients,
+            message: ss13_shared::chat::ChatMessage::simple(
+                ChatChannel::Local,
+                Span::Notice,
+                others,
+            ),
+        });
     }
 }
 
-/// tg `pickup_ore`: into the pulled ore box, else merged into the satchel's stacks, else in.
-fn pickup_ore(world: &mut World, bag: Entity, ore: Entity, ore_box: Option<Entity>) -> bool {
+/// tg `on_obj_entered` and `on_atom_initialized_on`: ore that comes onto the tile of a mob with
+/// a satchel (spawned, stepped, landed or put out of another container; not from the hands or
+/// out of that satchel) is picked up. Cost: per ore arrival, one tile lookup.
+fn ore_arrivals(
+    new: Query<(Entity, &TilePos), Added<DmOre>>,
+    mut relocated: MessageReader<ss13_world::Relocated>,
+    mut moved: MessageReader<Moved>,
+    ores: Query<(), With<DmOre>>,
+    mut left: ResMut<OreLeftStorage>,
+    mut commands: Commands,
+) {
+    let taken = std::mem::take(&mut left.0);
+    let mut arrived: Vec<(Entity, TilePos, Option<Entity>)> =
+        new.iter().map(|(e, p)| (e, *p, None)).collect();
+    for r in relocated.read().filter(|r| ores.contains(r.entity)) {
+        let container = taken.iter().find(|(o, _)| *o == r.entity).map(|(_, c)| *c);
+        // Out of a hand: `old_loc` is the carrier, the satchel's `loc`.
+        if r.from.is_none() && container.is_none() {
+            continue;
+        }
+        arrived.push((r.entity, r.to, container));
+    }
+    arrived.extend(
+        moved
+            .read()
+            .filter(|m| ores.contains(m.entity))
+            .map(|m| (m.entity, m.to, None)),
+    );
+    if arrived.is_empty() {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        for (ore, pos, from) in arrived {
+            catch_ore(world, ore, pos, from);
+        }
+    });
+}
+
+fn catch_ore(world: &mut World, ore: Entity, pos: TilePos, from: Option<Entity>) {
+    if world.get::<TilePos>(ore) != Some(&pos) {
+        return;
+    }
+    let mobs: Vec<Entity> = world
+        .resource::<SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .copied()
+        .filter(|&e| world.get::<Inventory>(e).is_some())
+        .collect();
+    for mob in mobs {
+        let Some(bag) = carried_satchel(world, mob).filter(|&b| Some(b) != from) else {
+            continue;
+        };
+        let pulled_box = pulled_ore_box(world, mob);
+        pickup_ore(world, mob, bag, ore, pulled_box);
+        return;
+    }
+}
+
+/// tg `pickup_ore`: into the pulled ore box, else merged into the satchel's stacks, else in;
+/// a full satchel says so once ("bag full!") until something is picked up again.
+fn pickup_ore(
+    world: &mut World,
+    user: Entity,
+    bag: Entity,
+    ore: Entity,
+    ore_box: Option<Entity>,
+) -> bool {
     if let Some(ore_box) = ore_box {
         put_inside(world, ore, ore_box);
         return true;
@@ -978,12 +1318,20 @@ fn pickup_ore(world: &mut World, bag: Entity, ore: Entity, ore_box: Option<Entit
         put_inside(world, ore, bag);
         return true;
     }
+    let mut alerts = world.get::<SatchelAlerts>(bag).copied().unwrap_or_default();
+    if !alerts.spam_protection {
+        crate::balloon::balloon_alert(world, user, bag, "сумка полна!");
+        alerts.spam_protection = true;
+        world.entity_mut(bag).insert(alerts);
+    }
     false
 }
 
 /// tg `/obj/structure/ore_box/item_interaction` and `crowbar_act`.
 fn ore_box_interaction(world: &mut World, actor: Actor, held: Entity, ore_box: Entity) -> bool {
-    if world.get::<DmOre>(held).is_some() {
+    if world.get::<DmOre>(held).is_some()
+        || item_path(world, held).is_some_and(|p| is_under(p, BOULDER))
+    {
         put_inside(world, held, ore_box);
         return true;
     }
@@ -998,11 +1346,15 @@ fn ore_box_interaction(world: &mut World, actor: Actor, held: Entity, ore_box: E
         for ore in ores {
             put_inside(world, ore, ore_box);
         }
+        let (bag, name) = (
+            crate::examine::name_of(world, held),
+            crate::examine::name_of(world, ore_box),
+        );
         tell(
             world,
             actor.client,
             Span::Notice,
-            "You empty the ore into the ore box.",
+            format!("Вы высыпаете руду из {bag} в {name}."),
         );
         return true;
     }
@@ -1048,8 +1400,43 @@ pub fn dump_box(world: &mut World, ore_box: Entity) {
     }
 }
 
-/// An empty hand on an ore box opens its window (tg opens it on `examine`); on a weak wall,
-/// digs it. True when handled.
+/// `ore_box/examine`: "Can be pried apart." (`examine_lines`), and the window opens for an
+/// examiner in reach or a ghost.
+fn ore_box_examined(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<crate::click::ExamineClick>>,
+) {
+    let clicks: Vec<crate::click::ExamineClick> = cursor
+        .read(world.resource::<Messages<crate::click::ExamineClick>>())
+        .copied()
+        .collect();
+    for click in clicks {
+        if !obj_path(world, click.target).is_some_and(|p| is_under(&p, ORE_BOX)) {
+            continue;
+        }
+        let near = match (
+            world.get::<TilePos>(click.examiner),
+            world.get::<TilePos>(click.target),
+        ) {
+            (Some(a), Some(b)) => a.chebyshev(*b).is_some_and(|d| d <= 1),
+            _ => false,
+        };
+        if near || world.get::<crate::ghost::Ghost>(click.examiner).is_some() {
+            open_ore_box(world, click.client, click.examiner, click.target);
+        }
+    }
+}
+
+fn open_ore_box(world: &mut World, client: Entity, mob: Entity, ore_box: Entity) {
+    let name = world
+        .get::<DmName>(ore_box)
+        .map(|n| crate::vending::plain_name(&n.name).to_owned())
+        .unwrap_or_default();
+    world.write_message(OpenUi::new::<OreBoxUi>(client, mob, ore_box, name));
+}
+
+/// An empty hand on an ore box opens its window too (tg opens it on `examine` only); on a weak
+/// wall, digs it. True when handled.
 pub fn interact(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
     if attack_hand(world, client, mob, target) {
         return true;
@@ -1057,11 +1444,7 @@ pub fn interact(world: &mut World, client: Entity, mob: Entity, target: Entity) 
     if !obj_path(world, target).is_some_and(|p| is_under(&p, ORE_BOX)) {
         return false;
     }
-    let name = world
-        .get::<DmName>(target)
-        .map(|n| crate::vending::plain_name(&n.name).to_owned())
-        .unwrap_or_default();
-    world.write_message(OpenUi::new::<OreBoxUi>(client, mob, target, name));
+    open_ore_box(world, client, mob, target);
     true
 }
 
@@ -1089,8 +1472,14 @@ impl ServerUi for OreBoxUi {
     ) -> OreBoxData {
         let mut materials: Vec<OreBoxEntry> = Vec::new();
         for &item in stored.map(Stored::items).unwrap_or_default() {
-            let name = names.get(item).map(|n| n.name.clone()).unwrap_or_default();
-            let amount = stacks.get(item).map_or(1, |s| s.amount);
+            // Anything but ore is listed as "Boulders", one each.
+            let (name, amount) = match stacks.get(item) {
+                Ok(stack) => (
+                    names.get(item).map(|n| n.name.clone()).unwrap_or_default(),
+                    stack.amount,
+                ),
+                Err(_) => ("Boulders".to_owned(), 1),
+            };
             match materials.iter_mut().find(|m| m.name == name) {
                 Some(m) => m.amount += amount,
                 None => materials.push(OreBoxEntry { name, amount }),

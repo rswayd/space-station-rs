@@ -961,9 +961,12 @@ fn corrode(world: &mut World, target: Entity) -> bool {
         return true;
     }
     let wall = crate::construction::path_of(world, target).is_some_and(|p| {
-        is_under(&p, "/turf/closed/wall")
+        (is_under(&p, "/turf/closed/wall")
             && !is_under(&p, "/turf/closed/wall/r_wall")
-            && !is_under(&p, "/turf/closed/wall/rust")
+            && !is_under(&p, "/turf/closed/wall/rust"))
+            // `/turf/closed/mineral/acid_melt` (the strong rock's does nothing).
+            || (is_under(&p, "/turf/closed/mineral")
+                && !is_under(&p, "/turf/closed/mineral/strong"))
     });
     if !wall || world.get::<ss13_mapload::Turf>(target).is_none() {
         return false;
@@ -988,7 +991,9 @@ pub(super) fn corrosion_tick(world: &mut World) {
     for (target, c) in burning {
         if let Some(at) = c.melts_at {
             if t >= at {
-                if let Some(&pos) = world.get::<TilePos>(target) {
+                if let Some(&pos) = world.get::<TilePos>(target)
+                    && !crate::mining::rocks::acid_melt(world, pos)
+                {
                     crate::construction::dismantle_wall(world, target, pos);
                 }
                 continue;
@@ -1266,6 +1271,10 @@ pub(super) fn structure_click(
         item: None,
     };
     if caste.adult() && crate::doors::alien_pry(world, actor, target) {
+        return;
+    }
+    // `/turf/closed/mineral/attack_alien`.
+    if caste.adult() && crate::mining::rocks::attack_alien(world, client, mob, target) {
         return;
     }
     // `/obj/attack_alien` (`attack_generic`), not for loose items.

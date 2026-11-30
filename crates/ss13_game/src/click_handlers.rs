@@ -219,6 +219,7 @@
 //! | 1400 | `chem::item_interaction` |
 //! | 1405 | `golems::item_interaction` (minerals or a crowbar on the golem shell in the other hand) |
 //! | 1450 | `mining::hand_interaction` (modkits, point cards, gibtonite ore) |
+//! | 1459 | `mining::ores::break_off_crystal` (empty active hand: a crystal off the bluespace polycrystal) |
 //! | 1477 | `security::item_interaction` (a screwdriver, cell, conversion kit, crystal or diamond onto a baton in the other hand) |
 //! | 1491 | `gun_attachments::attach` (a seclite, suppressor, bayonet or screwdriver on the gun or a security helmet) |
 //! | 1483 | `gun_modes::try_sawoff` (a saw on the gun) |

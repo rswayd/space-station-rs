@@ -700,6 +700,10 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         if crate::effects::frozen::shatter(world, item) {
             return;
         }
+        // `bluespace_crystal/throw_impact` on the ground.
+        if crate::mining::ores::thrown(world, item, None) {
+            return;
+        }
         // Plants with liquid contents squash where they land.
         if crate::botany::produce::thrown(world, item, None) {
             return;
@@ -733,6 +737,10 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         // `bola/throw_impact`: not caught.
         if world.get_entity(item).is_ok() && world.get::<CarriedBy>(item).is_none() {
             crate::legcuffs::thrown(world, item, hit);
+        }
+        // Sand in the eyes, a bluespace crystal's blink: not caught.
+        if crate::mining::ores::thrown(world, item, Some(hit)) {
+            return;
         }
         if world.get_entity(item).is_err() {
             return;
@@ -775,6 +783,10 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         && (crate::food::thrown(world, item, Some(hit))
             || crate::toys::thrown(world, item, Some(hit)))
     {
+        return;
+    }
+    // `bluespace_crystal/throw_impact` on an object.
+    if world.get::<Health>(hit).is_none() && crate::mining::ores::thrown(world, item, Some(hit)) {
         return;
     }
     if world.get::<Health>(hit).is_none()

@@ -1,10 +1,10 @@
-//! The mining windows (client): tgui `OreBox.tsx`, `OreRedemptionMachine.tsx`,
-//! `ProduceConsole.tsx` and `StackingConsole.jsx`. The data is in [`super`], the server halves
+//! The mining windows (client): tgui `OreBox.tsx`, `OreContainer.tsx`, `OreRedemptionMachine.tsx`,
+//! `ProduceConsole.tsx`, `StackingConsole.jsx` and `ProcessingConsole.tsx`. The data is in [`super`], the server halves
 //! in [`super::rocks`], [`super::orm`], [`super::console`] and [`super::stacking`].
 //!
 //! Client-only state (`useState`): the ORM's materials/alloys tab, the console's tab and
 //! category ([`UiLocalState`] keys).
-// shortcut: no search bars, compact/condensed toggles, the ORM's custom release amount input
+// shortcut: no search bars (the ore container's too), compact/condensed toggles, the ORM's custom release amount input
 // (`[Max: n]` releases the maximum) or free-use counters.
 
 use bevy::scene::EntityScene;
@@ -24,9 +24,11 @@ pub struct MiningClientPlugin;
 impl Plugin for MiningClientPlugin {
     fn build(&self, app: &mut App) {
         app.register_ui_view::<OreBoxUi>()
+            .register_ui_view::<OreContainerUi>()
             .register_ui_view::<OrmUi>()
             .register_ui_view::<ProduceConsoleUi>()
-            .register_ui_view::<StackingConsoleUi>();
+            .register_ui_view::<StackingConsoleUi>()
+            .register_ui_view::<ProcessingConsoleUi>();
     }
 }
 
@@ -99,6 +101,67 @@ fn ore_box_view(data: &OreBoxData) -> impl Scene + use<> {
             @Section
             Children [
                 Text("Ores can be loaded here via a mining satchel or by hand. Boulders can also be stored here.\nGibtonite is not accepted.")
+            ]
+        ]
+    }
+}
+
+// --- Ore container ---------------------------------------------------------------------------
+
+impl ClientUi for OreContainerUi {
+    const WIDTH: f32 = 550.0;
+    const HEIGHT: f32 = 400.0;
+
+    fn content(_: &(), data: &OreContainerData) -> impl Scene {
+        ore_container_view(data)
+    }
+}
+
+fn ore_container_view(data: &OreContainerData) -> impl Scene + use<> {
+    let cells: Vec<_> = data
+        .ores
+        .iter()
+        .map(|ore| {
+            let image = sprite(ore.icon);
+            // `Orename`: the first word of the title-cased name.
+            let name = title_case(&ore.name)
+                .split(' ')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let amount = format!("Amount: {}", ore.amount);
+            let params = ActParams(vec![(ORE_REFERENCE.to_owned(), ore.id.clone())]);
+            let cell_name = Name::new(format!("ore container: {}", ore.name));
+            bsn! {
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    margin: UiRect::all(px(4)),
+                }
+                cell_name
+                Children [
+                    Node { width: px(64), height: px(64) } Children [ {image} ]
+                    --
+                    Text(name)
+                    --
+                    Text(amount)
+                    --
+                    @ss13_ui_kit::Button { @content: "Withdraw" }
+                    ss13_ui_kit::Button { color: UiColor::Transparent }
+                    Act({WITHDRAW.to_owned()})
+                    params
+                ]
+            }
+        })
+        .collect();
+    bsn! {
+        @WindowContent
+        Children [
+            @Section { @title: "Stock", @scrollable: true }
+            Node { flex_grow: 1.0, min_height: px(0) }
+            Children [
+                Node { flex_wrap: FlexWrap::Wrap }
+                Children [ {cells} ]
             ]
         ]
     }
@@ -623,6 +686,119 @@ fn stacking_content(data: &StackingData) -> impl Scene + use<> {
             --
             @Section { @title: "Stored Materials" }
             Children [ {stored} ]
+        ]
+    }
+}
+
+// --- Processing unit console -----------------------------------------------------------------
+
+impl ClientUi for ProcessingConsoleUi {
+    const WIDTH: f32 = 580.0;
+    const HEIGHT: f32 = 500.0;
+
+    fn content(_: &(), data: &ProcessingData) -> impl Scene {
+        processing_view(data)
+    }
+}
+
+/// `DisplayRow`: icon, name, sheets (materials) and the checkbox.
+fn processing_row(row: &ProcessingRow, action: &str, key: &str) -> impl Scene + use<> {
+    let image = sprite(row.icon);
+    let name = title_case(&row.name);
+    let amount: Option<EntityScene<_>> = row.sheets.map(|n| {
+        let text = format!("{n} {}", if n == 1 { "sheet" } else { "sheets" });
+        EntityScene(bsn! {
+            @TableCell { @collapsing: true, @content: text, @color: UiColor::Label }
+        })
+    });
+    let params = ActParams(vec![(key.to_owned(), row.id.to_string())]);
+    let check = if row.selected {
+        "check-square-o"
+    } else {
+        "square-o"
+    };
+    let act = action.to_owned();
+    let row_name = Name::new(format!("processing: {}", row.name));
+    bsn! {
+        @TableRow
+        row_name
+        Children [
+            @TableCell { @collapsing: true }
+            Children [ Node { width: px(24), height: px(24) } Children [ {image} ] ]
+            --
+            @TableCell { @collapsing: true, @content: name }
+            --
+            {amount}
+            --
+            @TableCell { @collapsing: true }
+            Children [
+                @ss13_ui_kit::Button { @icon: {check} }
+                ss13_ui_kit::Button { color: UiColor::Transparent }
+                Act(act)
+                params
+            ]
+        ]
+    }
+}
+
+fn processing_list(
+    rows: &[ProcessingRow],
+    action: &str,
+    key: &str,
+    empty: &str,
+) -> Box<dyn SceneList> {
+    if rows.is_empty() {
+        let text = empty.to_owned();
+        return Box::new(EntityScene(bsn! {
+            @NoticeBox { @danger: true } Children [ Text(text) ]
+        }));
+    }
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|r| processing_row(r, action, key))
+        .collect();
+    Box::new(EntityScene(bsn! { @Table Children [ {rows} ] }))
+}
+
+fn processing_view(data: &ProcessingData) -> impl Scene + use<> {
+    let materials = processing_list(
+        &data.materials,
+        SET_MATERIAL,
+        MATERIAL_VALUE,
+        "No material recipes found!",
+    );
+    let alloys = processing_list(
+        &data.alloys,
+        SET_ALLOY,
+        NEW_ALLOY,
+        "No alloy recipes found!",
+    );
+    let (label, color) = if data.state {
+        ("Deactivate", UiColor::Bad)
+    } else {
+        ("Activate", UiColor::Good)
+    };
+    bsn! {
+        @WindowContent
+        Children [
+            Node { flex_direction: FlexDirection::Column, flex_grow: 1.0 }
+            Children [
+                Node { flex_grow: 1.0, min_height: px(0) }
+                Children [
+                    @Section { @title: "Materials", @fill: true }
+                    Node { flex_grow: 1.2, flex_basis: px(0) }
+                    Children [ {materials} ]
+                    --
+                    @Section { @title: "Alloys", @fill: true }
+                    Node { flex_grow: 1.0, flex_basis: px(0) }
+                    Children [ {alloys} ]
+                ]
+                --
+                @ss13_ui_kit::Button { @icon: "arrows-spin", @content: label, @fluid: true }
+                ss13_ui_kit::Button { color: color }
+                Act({TOGGLE.to_owned()})
+                Name("processing: toggle")
+            ]
         ]
     }
 }

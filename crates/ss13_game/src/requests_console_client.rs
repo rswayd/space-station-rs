@@ -217,6 +217,23 @@ fn messages_tab(data: &RequestsData) -> Box<dyn SceneList> {
                 EntityScene(act_button("reply", "Quick Reply", QUICK_REPLY, params))
             });
             let content = m.content.clone();
+            let appended: Option<EntityScene<_>> = (!m.appended_list.is_empty()).then(|| {
+                let items: Vec<_> = m
+                    .appended_list
+                    .iter()
+                    .map(|(label, value)| {
+                        let (label, value) = (label.clone(), value.clone());
+                        bsn! {
+                            @LabeledListItem { @label: label }
+                            Children [ Text(value) ]
+                        }
+                    })
+                    .collect();
+                EntityScene(bsn! {
+                    @LabeledList
+                    Children [ {items} ]
+                })
+            });
             bsn! {
                 @Section { @title: title }
                 Children [
@@ -224,6 +241,8 @@ fn messages_tab(data: &RequestsData) -> Box<dyn SceneList> {
                     --
                     Node { margin: UiRect::bottom(px(4)) }
                     Children [ Text(content) ]
+                    --
+                    {appended}
                     --
                     @LabeledList
                     Children [
