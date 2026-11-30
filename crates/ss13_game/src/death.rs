@@ -479,7 +479,7 @@ fn suicide_answers(world: &mut World, mut answers: Local<MessageCursor<PromptAns
             continue;
         }
         if answer != Some(PromptAnswer::Button(0)) {
-            crate::balloon::balloon_alert(world, client, mob, "попытка самоубийства прервана!");
+            crate::balloon::balloon_alert(world, mob, mob, "попытка самоубийства прервана!");
             continue;
         }
         handle_suicide(world, client, mob);

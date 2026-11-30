@@ -241,7 +241,7 @@ impl Health {
 
     /// Adds `amount` (negative heals) of `kind`; no damage type goes below zero. Brute and burn
     /// go over the whole body (tg `take_overall_damage`/`heal_overall_damage`).
-    // shortcut: stamina damage is dropped (no stamina, stamcrit or exhaustion yet).
+    /// Stamina lives in `crate::status_effects` (`adjust_stamina`): it is ignored here.
     pub fn adjust(&mut self, kind: DamageType, amount: f32) {
         self.adjust_parts(kind, amount, ALL_PARTS);
     }
