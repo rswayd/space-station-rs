@@ -217,6 +217,14 @@ impl Plugin for FishingServerPlugin {
         app.add_click_handler(ClickPhase::HeldOnTarget, 50, |w, c| {
             c.held.is_some_and(|held| {
                 held_on_target(w, c.client, c.mob, held, c.target)
+                    || super::aquarium::multitool(
+                        w,
+                        c.client,
+                        c.mob,
+                        held,
+                        c.target,
+                        c.modifiers.right,
+                    )
                     || super::aquarium::item_interaction(w, c.client, c.mob, held, c.target)
                     || super::mount::item_interaction(w, c.client, c.mob, held, c.target)
                     || super::catalog::analyze(w, c.client, c.mob, held, c.target)
@@ -413,7 +421,7 @@ pub fn spot_of(world: &World, target: Entity) -> Option<(Entity, &'static FishSo
     own_source(world, turf).map(|s| (turf, s))
 }
 
-fn own_source(world: &World, e: Entity) -> Option<&'static FishSourceDef> {
+pub(super) fn own_source(world: &World, e: Entity) -> Option<&'static FishSourceDef> {
     if world.get::<super::aquarium::Aquarium>(e).is_some() {
         return fish_source(AQUARIUM_SOURCE);
     }
@@ -669,6 +677,7 @@ pub struct Row {
 /// `get_fish_table` of `source` at `spot`.
 fn fish_table(world: &World, spot: Entity, source: &'static FishSourceDef) -> Vec<Row> {
     if source.path == AQUARIUM_SOURCE {
+        let spot = super::aquarium::fishing_location(world, spot);
         let fish: Vec<Row> = world
             .get::<Stored>(spot)
             .map(|s| s.items().to_vec())
@@ -1048,7 +1057,7 @@ fn dispense(world: &mut World, mob: Entity, fishing: &Fishing) -> Option<Entity>
         // Still in the aquarium it was rolled in.
         Reward::Fish(e) => world
             .get::<StoredIn>(e)
-            .is_some_and(|s| s.0 == fishing.spot)
+            .is_some_and(|s| s.0 == super::aquarium::fishing_location(world, fishing.spot))
             .then(|| {
                 crate::storage::take_out(world, e, at);
                 e

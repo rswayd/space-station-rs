@@ -5,17 +5,19 @@
 // shortcut: the window opens on a hand click (tg: the panel opened by alt-click first, else the
 // fish are admired); no props, feed storage or autofeeding, plunging, beauty, breaking or
 // fish visuals inside; Assisted mode never falls back to stasis; the fish-porter has no
-// research-unlocked dimensions, multitool links or catch-and-release.
+// catch-and-release, no Randomizer dimension, and asks with a list instead of a radial menu.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::fishing::{
-    DmFish, FISH_SOURCES, FishSourceDef, PORTAL_SOURCE, PREFILLED_FISH, SYNDICATE_PORTAL_SOURCE,
-    fish_source,
+    BEACH_PORTAL_SOURCE, CHASM_PORTAL_SOURCE, DmFish, FISH_SOURCES, FishSourceDef,
+    HYPERSPACE_PORTAL_SOURCE, OCEAN_PORTAL_SOURCE, PORTAL_EXPERIMENT_REWARDS, PORTAL_SOURCE,
+    PREFILLED_FISH, RANDOM_PORTAL_SOURCE, SYNDICATE_PORTAL_SOURCE, fish_source,
 };
 use ss13_mapload::{DmAtom, DmItem, DmName, DmObj, IconIndex};
+use ss13_shared::TilePos;
 use ss13_shared::chat::Span;
 use ss13_shared::{Appearance, Overlay};
 use ss13_tgui::UiInterface as _;
@@ -119,13 +121,26 @@ pub struct FishPortal {
     pub emagged: bool,
     /// `all_destinations` (the deluxe one).
     pub all: bool,
+    /// `current_linked_atom`: the linked spot the open portal fishes in.
+    pub linked: Option<Entity>,
 }
+
+/// `linked_fishing_spots`: spots linked with a multitool, in link order.
+#[derive(Component, Clone, Debug, Default)]
+pub struct PortalLinks(pub Vec<(Entity, &'static FishSourceDef)>);
 
 /// The fish-porter's question, on the prompt.
 #[derive(Component, Clone, Debug)]
 struct PendingPortal {
     portal: Entity,
-    options: Vec<&'static FishSourceDef>,
+    options: Vec<(&'static FishSourceDef, Option<Entity>)>,
+}
+
+/// The fish-porter's unlink question (`multitool_act_secondary`), on the prompt.
+#[derive(Component, Clone, Debug)]
+struct PendingUnlink {
+    portal: Entity,
+    spots: Vec<Entity>,
 }
 
 /// `GLOB.fish_compatible_fluid_types`: whether a fish needing `required` lives in `fluid`.
@@ -159,6 +174,7 @@ pub(super) fn plugin(app: &mut App) {
                 portal_answers
                     .in_set(UiSystems::Handle)
                     .after(PromptSystems::Answer),
+                portal_links,
             ),
         );
 }
@@ -182,6 +198,7 @@ fn add_obj_parts(add: On<Add<DmObj>>, mut commands: Commands) {
                 active: None,
                 emagged: path == PORTAL_EMAGGED,
                 all: path == PORTAL_FULL,
+                linked: None,
             });
         }
     });
@@ -467,6 +484,11 @@ fn dimension_name(source: &FishSourceDef) -> String {
     match source.path {
         PORTAL_SOURCE => "Aquarium".to_owned(),
         SYNDICATE_PORTAL_SOURCE => "Syndicate".to_owned(),
+        BEACH_PORTAL_SOURCE => "Beach".to_owned(),
+        CHASM_PORTAL_SOURCE => "Chasm".to_owned(),
+        OCEAN_PORTAL_SOURCE => "Ocean".to_owned(),
+        HYPERSPACE_PORTAL_SOURCE => "Hyperspace".to_owned(),
+        RANDOM_PORTAL_SOURCE => "Randomizer".to_owned(),
         path => path.rsplit('/').next().unwrap_or(path).replace('_', " "),
     }
 }
@@ -484,6 +506,10 @@ fn portal_look(world: &mut World, portal: Entity) {
         names.push("portal_on");
         names.push(match source.path {
             SYNDICATE_PORTAL_SOURCE => "portal_syndicate",
+            BEACH_PORTAL_SOURCE => "portal_beach",
+            CHASM_PORTAL_SOURCE => "portal_chasm",
+            OCEAN_PORTAL_SOURCE => "portal_ocean",
+            HYPERSPACE_PORTAL_SOURCE => "portal_hyperspace",
             "/datum/fish_source/river" => "portal_river",
             "/datum/fish_source/ocean" | "/datum/fish_source/ice_fishing" => "portal_ocean",
             "/datum/fish_source/ocean/beach" | "/datum/fish_source/tizira" => "portal_beach",
@@ -524,20 +550,36 @@ fn portal_interact(world: &mut World, client: Entity, mob: Entity, portal: Entit
         tell(world, mob, Span::Warning, "no power!");
         return;
     }
-    let options: Vec<&'static FishSourceDef> = if state.all {
-        FISH_SOURCES.iter().collect()
+    let mut options: Vec<(String, &'static FishSourceDef, Option<Entity>)> = if state.all {
+        FISH_SOURCES
+            .iter()
+            .map(|s| (dimension_name(s), s, None))
+            .collect()
     } else {
-        [PORTAL_SOURCE]
+        let mut paths = vec![PORTAL_SOURCE];
+        paths.extend(state.emagged.then_some(SYNDICATE_PORTAL_SOURCE));
+        paths.extend(research_dimensions(world, portal));
+        paths
             .into_iter()
-            .chain(state.emagged.then_some(SYNDICATE_PORTAL_SOURCE))
             .filter_map(fish_source)
+            .map(|s| (dimension_name(s), s, None))
             .collect()
     };
+    trim_links(world, portal);
+    let links = world
+        .get::<PortalLinks>(portal)
+        .map(|l| l.0.clone())
+        .unwrap_or_default();
+    for (id, (spot, source)) in links.into_iter().enumerate() {
+        let name = crate::chem::name_of(world, spot);
+        options.push((format!("{} - {name}", id + 1), source, Some(spot)));
+    }
     if options.len() == 1 {
-        set_portal(world, portal, options.first().copied());
+        let source = options[0].1;
+        activate(world, mob, portal, source, None);
         return;
     }
-    let items = options.iter().map(|s| dimension_name(s)).collect();
+    let items = options.iter().map(|(n, ..)| n.clone()).collect();
     let prompt = ask_world(
         world,
         Ask::new(
@@ -551,14 +593,276 @@ fn portal_interact(world: &mut World, client: Entity, mob: Entity, portal: Entit
             },
         ),
     );
+    let options = options.into_iter().map(|(_, s, spot)| (s, spot)).collect();
     world
         .entity_mut(prompt)
         .insert(PendingPortal { portal, options });
 }
 
+/// `is_valid_z_level`: the same level, or both on the station.
+fn same_level(world: &World, a: TilePos, b: TilePos) -> bool {
+    let station = crate::events::controller::station_levels(world);
+    a.z == b.z || (station.contains(&a.z) && station.contains(&b.z))
+}
+
+/// `select_fish_source`'s techweb part: the rewards of the completed fish scanning
+/// experiments, when an R&D server shares the porter's level.
+fn research_dimensions(world: &mut World, portal: Entity) -> Vec<&'static str> {
+    let Some(at) = crate::chem::map_pos(world, portal) else {
+        return Vec::new();
+    };
+    let servers: Vec<TilePos> = world
+        .query_filtered::<&TilePos, With<crate::science::points::ResearchServer>>()
+        .iter(world)
+        .copied()
+        .collect();
+    if !servers.into_iter().any(|s| same_level(world, s, at)) {
+        return Vec::new();
+    }
+    let Some(web) = world.get_resource::<crate::science::techweb::Techweb>() else {
+        return Vec::new();
+    };
+    PORTAL_EXPERIMENT_REWARDS
+        .iter()
+        .filter(|(experiment, _)| web.completed_experiments.contains(*experiment))
+        .map(|&(_, reward)| reward)
+        .collect()
+}
+
+/// `RefreshParts`: `max_fishing_spots` (half the matter bins' tiers, rounded up) and
+/// `long_range_link` (a capacitor of tier 3+).
+fn link_limits(world: &World, portal: Entity) -> (usize, bool) {
+    use crate::stock_parts::PartKind;
+    let r = crate::stock_parts::ratings(world, portal);
+    let max = r.sum(PartKind::MatterBin).div_ceil(2) as usize;
+    (max, r.tiers(PartKind::Capacitor).any(|t| t >= 3))
+}
+
+/// `RefreshParts`' `linked_fishing_spots.len = max_fishing_spots`.
+// shortcut: trimmed when the porter is used or linked, not the moment its parts change.
+fn trim_links(world: &mut World, portal: Entity) {
+    let (max, _) = link_limits(world, portal);
+    let over = world
+        .get::<PortalLinks>(portal)
+        .is_some_and(|l| l.0.len() > max);
+    if !over {
+        return;
+    }
+    set_portal(world, portal, None);
+    if let Some(mut l) = world.get_mut::<PortalLinks>(portal) {
+        l.0.truncate(max);
+    }
+}
+
+/// `activate`: a linked spot must be in reach (the same level, or a long range link).
+fn activate(
+    world: &mut World,
+    mob: Entity,
+    portal: Entity,
+    source: &'static FishSourceDef,
+    spot: Option<Entity>,
+) {
+    if !powered(world, portal) {
+        tell(world, mob, Span::Warning, "no power!");
+        return;
+    }
+    let all = world.get::<FishPortal>(portal).is_some_and(|p| p.all);
+    if let Some(spot) = spot {
+        let (_, long_range) = link_limits(world, portal);
+        let reach = long_range
+            || matches!(
+                (crate::chem::map_pos(world, spot), crate::chem::map_pos(world, portal)),
+                (Some(a), Some(b)) if same_level(world, a, b)
+            );
+        if !reach && !all {
+            tell(world, mob, Span::Warning, "cannot reach linked!");
+            return;
+        }
+    }
+    set_portal(world, portal, Some(source));
+    if let Some(mut p) = world.get_mut::<FishPortal>(portal) {
+        p.linked = spot;
+    }
+}
+
+/// The atom an open portal fishes in: its linked spot, else itself
+/// (`/datum/fish_source/aquarium/get_fish_table`).
+pub fn fishing_location(world: &World, spot: Entity) -> Entity {
+    world
+        .get::<FishPortal>(spot)
+        .and_then(|p| p.linked)
+        .unwrap_or(spot)
+}
+
+/// A multitool on the porter (`multitool_act`, `_secondary`) or, holding the porter in its
+/// buffer, on another fishing spot (`fishing_spot/link_to_fish_porter`).
+pub fn multitool(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    target: Entity,
+    right: bool,
+) -> bool {
+    if crate::tools::tool_of(world, held).map(|t| t.0) != Some(crate::tools::ToolKind::Multitool) {
+        return false;
+    }
+    if world.get::<FishPortal>(target).is_some() {
+        if !powered(world, target) {
+            balloon(world, mob, target, "no power!");
+            return true;
+        }
+        if right {
+            ask_unlink(world, client, mob, target);
+            return true;
+        }
+        let unlink = crate::tools::multitool_buffer(world, held) == Some(target);
+        if unlink {
+            world
+                .entity_mut(held)
+                .remove::<crate::tools::MultitoolBuffer>();
+        } else {
+            crate::tools::set_multitool_buffer(world, held, target);
+        }
+        let text = format!("fish-porter {}linked", if unlink { "un" } else { "" });
+        balloon(world, mob, target, &text);
+        return true;
+    }
+    let Some(portal) = crate::tools::multitool_buffer(world, held)
+        .filter(|&p| world.get::<FishPortal>(p).is_some())
+    else {
+        return false;
+    };
+    let Some(source) = super::server::own_source(world, target) else {
+        return false;
+    };
+    link_spot(world, mob, portal, source, target);
+    true
+}
+
+/// `link_fishing_spot`.
+fn link_spot(
+    world: &mut World,
+    mob: Entity,
+    portal: Entity,
+    source: &'static FishSourceDef,
+    spot: Entity,
+) {
+    trim_links(world, portal);
+    let (max, _) = link_limits(world, portal);
+    let links = world
+        .get::<PortalLinks>(portal)
+        .map(|l| l.0.clone())
+        .unwrap_or_default();
+    if links.len() >= max {
+        balloon(world, mob, spot, "cannot link more!");
+        return;
+    }
+    if links.iter().any(|&(_, s)| std::ptr::eq(s, source)) {
+        balloon(world, mob, spot, "already linked!");
+        porter_sound(world, portal, "sound/machines/buzz/buzz-sigh.ogg", false);
+        return;
+    }
+    let mut links = links;
+    links.push((spot, source));
+    world.entity_mut(portal).insert(PortalLinks(links));
+    balloon(world, mob, spot, "fishing spot linked");
+    porter_sound(world, spot, "sound/machines/ping.ogg", true);
+}
+
+fn porter_sound(world: &mut World, at: Entity, file: &str, vary: bool) {
+    if let Some(pos) = crate::chem::map_pos(world, at) {
+        let mut sound = crate::sound::PlaySound::new(pos, file, 15.0, vary);
+        sound.extrarange = crate::sound::SHORT_RANGE_SOUND_EXTRARANGE;
+        crate::sound::playsound(world, sound);
+    }
+}
+
+fn balloon(world: &mut World, mob: Entity, source: Entity, text: &str) {
+    crate::balloon::balloon_alert(world, mob, source, text);
+}
+
+/// `multitool_act_secondary`: which linked spot to forget.
+fn ask_unlink(world: &mut World, client: Entity, mob: Entity, portal: Entity) {
+    let spots: Vec<Entity> = world
+        .get::<PortalLinks>(portal)
+        .map(|l| l.0.iter().map(|&(e, _)| e).collect())
+        .unwrap_or_default();
+    if spots.is_empty() {
+        balloon(world, mob, portal, "nothing to unlink!");
+        return;
+    }
+    let items = spots
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| format!("{} ({})", crate::chem::name_of(world, e), i + 1))
+        .collect();
+    let prompt = ask_world(
+        world,
+        Ask::new(
+            client,
+            mob,
+            "Fish-porter",
+            "Unlink a fishing spot",
+            PromptKind::List {
+                items,
+                default: None,
+            },
+        ),
+    );
+    world
+        .entity_mut(prompt)
+        .insert(PendingUnlink { portal, spots });
+}
+
+/// `unlink_fishing_spot`: an open portal to that spot closes.
+fn unlink_spot(world: &mut World, portal: Entity, spot: Entity) {
+    if world
+        .get::<FishPortal>(portal)
+        .is_some_and(|p| p.active.is_some() && p.linked == Some(spot))
+    {
+        set_portal(world, portal, None);
+    }
+    if let Some(mut l) = world.get_mut::<PortalLinks>(portal) {
+        l.0.retain(|&(e, _)| e != spot);
+    }
+}
+
+/// Linked spots that stopped being spots (deleted, `SIGNAL_REMOVETRAIT(TRAIT_FISHING_SPOT)`)
+/// unlink; an open portal to a spot that left its reach closes (`check_fishing_spot_z`,
+/// `on_fishing_spot_z_level_changed`). Only porters with links (a handful).
+fn portal_links(world: &mut World) {
+    let porters: Vec<(Entity, Vec<(Entity, &'static FishSourceDef)>)> = world
+        .query::<(Entity, &PortalLinks)>()
+        .iter(world)
+        .filter(|(_, l)| !l.0.is_empty())
+        .map(|(e, l)| (e, l.0.clone()))
+        .collect();
+    for (portal, links) in porters {
+        for (spot, source) in links {
+            let still = world.get_entity(spot).is_ok()
+                && super::server::own_source(world, spot).is_some_and(|s| std::ptr::eq(s, source));
+            if !still {
+                unlink_spot(world, portal, spot);
+            }
+        }
+        let Some(spot) = world.get::<FishPortal>(portal).and_then(|p| p.linked) else {
+            continue;
+        };
+        let near = matches!(
+            (crate::chem::map_pos(world, spot), crate::chem::map_pos(world, portal)),
+            (Some(a), Some(b)) if same_level(world, a, b)
+        );
+        if !near && !link_limits(world, portal).1 {
+            set_portal(world, portal, None);
+        }
+    }
+}
+
 fn set_portal(world: &mut World, portal: Entity, source: Option<&'static FishSourceDef>) {
     if let Some(mut p) = world.get_mut::<FishPortal>(portal) {
         p.active = source;
+        p.linked = None;
     }
     portal_look(world, portal);
 }
@@ -570,10 +874,25 @@ fn portal_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswe
         .map(|a| (a.prompt, a.actor, a.answer.clone()))
         .collect();
     for (prompt, actor, answer) in answers {
-        let Some(pending) = world.get::<PendingPortal>(prompt).cloned() else {
+        let Some(PromptAnswer::Item(i)) = answer else {
             continue;
         };
-        let Some(PromptAnswer::Item(i)) = answer else {
+        if let Some(pending) = world.get::<PendingUnlink>(prompt).cloned() {
+            let ready = world.get::<crate::health::Stat>(actor)
+                == Some(&crate::health::Stat::Conscious)
+                && crate::storage::in_reach(world, actor, pending.portal);
+            if ready && let Some(&spot) = pending.spots.get(i) {
+                let linked = world
+                    .get::<PortalLinks>(pending.portal)
+                    .is_some_and(|l| l.0.iter().any(|&(e, _)| e == spot));
+                if linked {
+                    unlink_spot(world, pending.portal, spot);
+                    balloon(world, actor, pending.portal, "fishing spot unlinked");
+                }
+            }
+            continue;
+        }
+        let Some(pending) = world.get::<PendingPortal>(prompt).cloned() else {
             continue;
         };
         let ready = world
@@ -582,8 +901,15 @@ fn portal_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAnswe
             && powered(world, pending.portal)
             && world.get::<crate::health::Stat>(actor) == Some(&crate::health::Stat::Conscious)
             && crate::storage::in_reach(world, actor, pending.portal);
-        if ready && let Some(&source) = pending.options.get(i) {
-            set_portal(world, pending.portal, Some(source));
+        if ready && let Some(&(source, spot)) = pending.options.get(i) {
+            let still_linked = spot.is_none_or(|s| {
+                world
+                    .get::<PortalLinks>(pending.portal)
+                    .is_some_and(|l| l.0.iter().any(|&(e, _)| e == s))
+            });
+            if still_linked {
+                activate(world, actor, pending.portal, source, spot);
+            }
         }
     }
 }
@@ -797,6 +1123,37 @@ mod tests {
         assert_eq!(
             dimension_name(fish_source(SYNDICATE_PORTAL_SOURCE).unwrap()),
             "Syndicate"
+        );
+    }
+
+    #[test]
+    fn completed_fish_experiments_unlock_dimensions_near_a_server() {
+        let mut world = World::new();
+        let mut web = crate::science::techweb::Techweb::default();
+        web.completed_experiments
+            .insert("/datum/experiment/scanning/fish".to_owned());
+        web.completed_experiments
+            .insert("/datum/experiment/scanning/fish/holographic".to_owned());
+        world.insert_resource(web);
+        let portal = world.spawn(TilePos::new(1, 1, 1)).id();
+        assert!(research_dimensions(&mut world, portal).is_empty());
+        world.spawn((
+            TilePos::new(5, 5, 2),
+            crate::science::points::ResearchServer::default(),
+        ));
+        // Another level, not the station's.
+        assert!(research_dimensions(&mut world, portal).is_empty());
+        world.spawn((
+            TilePos::new(5, 5, 1),
+            crate::science::points::ResearchServer::default(),
+        ));
+        let unlocked = research_dimensions(&mut world, portal);
+        assert_eq!(unlocked, [BEACH_PORTAL_SOURCE, RANDOM_PORTAL_SOURCE]);
+        // The Randomizer has no source yet: it is not offered.
+        assert!(fish_source(RANDOM_PORTAL_SOURCE).is_none());
+        assert_eq!(
+            dimension_name(fish_source(BEACH_PORTAL_SOURCE).unwrap()),
+            "Beach"
         );
     }
 }
