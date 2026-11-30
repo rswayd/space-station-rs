@@ -245,7 +245,7 @@ pub fn mineral_chances(path: &str) -> &'static [(&'static str, f32)] {
     MINERAL_TABLES
         .iter()
         .find(|(root, _)| is_under(path, root))
-        .map_or(&RANDOM_ORES[..], |(_, table)| table)
+        .map_or(&RANDOM_ORES[..], |&(_, table)| table)
 }
 
 /// `path` rolls the base table (with April Fools' bananium).
