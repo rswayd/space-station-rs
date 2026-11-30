@@ -20,8 +20,11 @@
 //! - Clicks of the pilot (`on_mouseclick`): middle toggles the safety, alt on the mech toggles
 //!   strafing; otherwise, facing the target, the left arm's (right click: the right arm's)
 //!   equipment acts on an adjacent target ([`super::equipment`]), else the mech punches it
-//!   (`mech_melee_attack`: mobs are pushed, or hit in combat mode; structures and machines take
-//!   `force * 3`).
+//!   (`mech_melee_attack` with the mech's `force` and `damtype`: mobs are pushed, or in combat
+//!   mode hit through their melee armor and knocked down (`force > 20`) or out (`force > 35`);
+//!   walls are dented or, with `force > 20`, knocked down with `prob(hardness + force)`;
+//!   windows take `force * 100` and their grilles `force * 10`, structures and machines
+//!   `force * 3`, vehicles and other mechs `force`).
 //! - Damage: the mech takes the hits instead of the pilot (`take_damage` with its armor and
 //!   tg's facing modifiers: front ×0.5, side ×1, back ×1.5); an item hit, a punch ("Nothing
 //!   happens"), an emitter beam. At 0 integrity (`atom_destruction`) the pilot is thrown out
@@ -39,7 +42,7 @@
 // shortcut: the Mecha window and the pilot's buttons (`super::panel`) have no equipment
 // selection, drill toggle, cargo eject, cabin seal, internals or DNA lock; the drill acts on
 // clicks while attached. No internal damage, overclock, thrusters, MMI/AI pilots, mouse
-// pointer, sounds, speech bubbles, armour-piercing melee hits on the pilot, thrown-item hits, wall punches
+// pointer, sounds, speech bubbles, armour-piercing melee hits on the pilot, thrown-item hits
 // or `TRAIT_HANDS_BLOCKED` for the HUD slots of a pilot.
 
 use std::collections::HashMap;
@@ -90,8 +93,7 @@ const MESSAGE_COOLDOWN_SECS: f64 = 2.0;
 /// `CLICK_CD_SLOW` (`melee_cooldown`), `CLICK_CD_MELEE`.
 const MELEE_COOLDOWN_SECS: f64 = 1.0;
 const CLICK_CD_MELEE_SECS: f64 = 0.8;
-/// `/obj/vehicle/sealed/mecha::force`, `destruction_sleep_duration`.
-const MECH_FORCE: f32 = 5.0;
+/// `destruction_sleep_duration`.
 const DESTRUCTION_SLEEP_SECS: f32 = 2.0;
 const SCANNING_MODULE: &str = "/obj/item/stock_parts/scanning_module";
 const CAPACITOR: &str = "/obj/item/stock_parts/capacitor";
@@ -264,6 +266,9 @@ pub struct Mech {
     pub diagnostic_created: bool,
     /// The Vim's `sound_cooldown`.
     pub next_noise: f64,
+    /// `force` and `damtype` of the punches (`mech_melee_attack`).
+    pub force: f32,
+    pub damtype: DamageType,
 }
 
 impl Mech {
@@ -296,6 +301,8 @@ impl Mech {
             trackers: Vec::new(),
             diagnostic_created: false,
             next_noise: 0.0,
+            force: d.force,
+            damtype: DamageType::from_dm(&d.damtype).unwrap_or(DamageType::Brute),
         }
     }
 
@@ -1561,7 +1568,7 @@ fn on_mouseclick(world: &mut World, click: MechClick) {
         return;
     }
     use_energy(world, mech, m.melee_energy_drain);
-    if mech_melee_attack(world, click, mech) {
+    if mech_melee_attack(world, click, mech, &m) {
         world.get_mut::<Mech>(mech).expect("checked").next_melee = now + MELEE_COOLDOWN_SECS;
     }
 }
@@ -1601,16 +1608,36 @@ pub fn dir_between(from: TilePos, to: TilePos) -> Option<Dir> {
     Dir::DMI_ORDER.into_iter().find(|d| d.offset() == (dx, dy))
 }
 
+/// tg `brute_attack_sound`, `burn_attack_sound` and `destroy_wall_sound` of every mech (the
+/// structures' and vehicles' own punch and welder sounds are the same files).
+const BRUTE_ATTACK_SOUND: &str = "sound/items/weapons/punch4.ogg";
+const BURN_ATTACK_SOUND: &str = "sound/items/tools/welder.ogg";
+const DESTROY_WALL_SOUND: &str = "sound/effects/meteorimpact.ogg";
+/// `attack_verbs`: "hit", "hits".
+const ATTACK_VERB: &str = "hit";
+const ATTACK_VERB_S: &str = "hits";
+
+fn attack_sound(world: &mut World, pos: TilePos, kind: DamageType) -> bool {
+    let file = match kind {
+        DamageType::Brute => BRUTE_ATTACK_SOUND,
+        DamageType::Burn => BURN_ATTACK_SOUND,
+        _ => return false,
+    };
+    crate::sound::playsound(world, crate::sound::PlaySound::new(pos, file, 50.0, true));
+    true
+}
+
 /// tg `mech_melee_attack` of the clicked atom. True when it hit (the melee cooldown starts).
-fn mech_melee_attack(world: &mut World, click: MechClick, mech: Entity) -> bool {
+fn mech_melee_attack(world: &mut World, click: MechClick, mech: Entity, m: &Mech) -> bool {
     let target = click.target;
+    let (force, kind) = (m.force, m.damtype);
     let combat = world.get::<CombatMode>(click.pilot).is_some_and(|c| c.0);
     let (mech_name, thing) = (name_of(world, mech), name_of(world, target));
     let Some(&pos) = world.get::<TilePos>(mech) else {
         return false;
     };
+    let away = dir_between(pos, click.target_pos);
     if world.get::<Health>(target).is_some() {
-        let away = dir_between(pos, click.target_pos);
         if !combat {
             if let Some(dir) = away {
                 push_step(world, target, dir);
@@ -1620,7 +1647,13 @@ fn mech_melee_attack(world: &mut World, click: MechClick, mech: Entity) -> bool 
                 pos,
                 Span::Warning,
                 format!("{mech_name} pushes {thing} out of the way."),
-                &[click.pilot],
+                &[click.pilot, target],
+            );
+            crate::tools::tell_mob(
+                world,
+                target,
+                Span::Warning,
+                format!("{mech_name} pushes you out of the way."),
             );
             tell(
                 world,
@@ -1630,53 +1663,188 @@ fn mech_melee_attack(world: &mut World, click: MechClick, mech: Entity) -> bool 
             );
             return false;
         }
-        if let Some(dir) = away {
+        if world
+            .get::<crate::medical::traumas::Pacifist>(click.pilot)
+            .is_some()
+        {
+            tell(
+                world,
+                click.client,
+                Span::Warning,
+                "You don't want to harm other living beings!",
+            );
+            return false;
+        }
+        if kind == DamageType::Brute
+            && let Some(dir) = away
+        {
             push_step(world, target, dir);
+        }
+        // shortcut: no `check_block(OVERWHELMING_ATTACK)` of the victim's shields and martial
+        // arts (moved to their groups); TOX punches (the Phazon's damtype switch) inject no
+        // cryptobiolin or toxin, with the Phazon's abilities.
+        if kind == DamageType::Brute {
+            let knocked = world
+                .get::<crate::status_effects::StatusEffects>(target)
+                .is_some_and(|e| e.knockdown > 0.0);
+            // `melee_attack_effect`: heavy mechs knock out, light ones knock down.
+            if force > 35.0 {
+                crate::status_effects::apply(
+                    world,
+                    target,
+                    crate::status_effects::Incap::Unconscious,
+                    2.0,
+                );
+            } else if force > 20.0 && !knocked {
+                crate::status_effects::knockdown(world, target, 4.0, 0.0);
+            }
+        }
+        if !attack_sound(world, click.target_pos, kind) {
+            return false;
         }
         let damage = {
             let mut rng = world.resource_mut::<CombatRng>();
-            let low = (MECH_FORCE * 0.5) as u32;
-            rng.range(low, MECH_FORCE as u32) as f32
+            rng.range((force * 0.5) as u32, force as u32) as f32
         };
-        hurt_mob(world, target, damage, DamageType::Brute);
+        punch_mob(world, target, damage, kind);
         visible(
             world,
             pos,
             Span::Danger,
-            format!("{mech_name} hits {thing}!"),
-            &[click.pilot],
+            format!("{mech_name} {ATTACK_VERB} {thing}!"),
+            &[click.pilot, target],
+        );
+        crate::tools::tell_mob(
+            world,
+            target,
+            Span::BoldWarning,
+            format!("{mech_name} {ATTACK_VERB_S} you!"),
         );
         tell(
             world,
             click.client,
             Span::Danger,
-            format!("You hit {thing}!"),
+            format!("You {ATTACK_VERB} {thing}!"),
         );
         return true;
     }
-    if !combat || world.get::<crate::obj_damage::Integrity>(target).is_none() {
+    if !combat {
         return false;
     }
+    let path = crate::construction::path_of(world, target).unwrap_or_default();
+    let target_mech = world.get::<Mech>(target).is_some();
+    let window = crate::obj_damage::is_under(&path, "/obj/structure/window");
+    let wall = crate::events::meteors::wall_hardness(&path);
+    let obj = crate::obj_damage::is_under(&path, "/obj/structure")
+        || crate::obj_damage::is_under(&path, "/obj/machinery")
+        || crate::obj_damage::is_under(&path, "/obj/vehicle");
+    if wall.is_none() && !obj && !target_mech {
+        return false;
+    }
+    if window && !crate::window_structures::can_be_reached(world, click.pilot, target) {
+        return false;
+    }
+    if !attack_sound(world, click.target_pos, kind) {
+        return false;
+    }
+    let (verb, verbs) = if window {
+        ("smash", "smashes")
+    } else {
+        (ATTACK_VERB, ATTACK_VERB_S)
+    };
     visible(
         world,
         pos,
         Span::Danger,
-        format!("{mech_name} hits {thing}!"),
+        format!("{mech_name} {verbs} {thing}!"),
         &[click.pilot],
     );
     tell(
         world,
         click.client,
         Span::Danger,
-        format!("You hit {thing}!"),
+        format!("You {verb} {thing}!"),
     );
-    crate::obj_damage::take_damage(world, target, MECH_FORCE * 3.0, DamageType::Brute);
-    true
+    if let Some(hardness) = wall {
+        let smash = force > 20.0
+            && world
+                .resource_mut::<CombatRng>()
+                .chance(hardness as f32 + force);
+        if smash {
+            crate::construction::devastate_wall(world, target, click.target_pos);
+            crate::sound::playsound(
+                world,
+                crate::sound::PlaySound::new(click.target_pos, DESTROY_WALL_SOUND, 100.0, true),
+            );
+        } else {
+            crate::wall_damage::add_dent(world, target, crate::wall_damage::Dent::Hit);
+        }
+        // tg: an arbitrary 100 "damage", the cooldown starts either way.
+        return true;
+    }
+    if target_mech {
+        return take_damage(
+            world,
+            target,
+            force,
+            kind,
+            "melee",
+            dir_between(click.target_pos, pos),
+        ) > 0.0;
+    }
+    let multiplier = if window {
+        // "Additionally destroy any grilles" on the window's tile.
+        let grilles: Vec<Entity> = world
+            .resource::<SpatialIndex>()
+            .on_tile(click.target_pos)
+            .iter()
+            .copied()
+            .filter(|&e| {
+                crate::construction::path_of(world, e)
+                    .is_some_and(|p| crate::obj_damage::is_under(&p, crate::obj_damage::GRILLE))
+            })
+            .collect();
+        for grille in grilles {
+            crate::obj_damage::take_damage(world, grille, force * 10.0, kind);
+        }
+        100.0
+    } else if crate::obj_damage::is_under(&path, "/obj/vehicle") {
+        1.0
+    } else {
+        // "multiplied by 3 so we can hit objs hard but not be overpowered against mobs".
+        3.0
+    };
+    crate::obj_damage::take_damage(world, target, force * multiplier, kind).damage > 0.0
 }
 
-/// `apply_damage` to a random bodypart (`get_random_valid_zone(even_weights = TRUE)`).
-// shortcut: the target's armor is not checked (`run_armor_check`); armor is not modelled for
-// melee yet.
+/// The punch's `apply_damage` to a random bodypart (`get_random_valid_zone(even_weights =
+/// TRUE)`) through its `run_armor_check(MELEE)`.
+fn punch_mob(world: &mut World, mob: Entity, amount: f32, kind: DamageType) {
+    let zone = {
+        let mut rng = world.resource_mut::<CombatRng>();
+        crate::zone::BodyZone::ALL[rng.range(0, 5) as usize]
+    };
+    let part = zone.ru().1;
+    let (armor, line) = crate::armor::run_armor_check(
+        crate::armor::getarmor(world, mob, zone, "melee"),
+        0.0,
+        false,
+        Some(format!("Ваша броня защищает вашу {part}.")),
+        Some(format!("Ваша броня смягчает удар в вашу {part}.")),
+    );
+    if let Some((span, text)) = line {
+        crate::tools::tell_mob(world, mob, span, text);
+    }
+    let amount = crate::armor::blocked_damage(amount, armor);
+    if let Ok(mut e) = world.get_entity_mut(mob)
+        && let Ok((mut health, mut stat)) = e.get_components_mut::<(&mut Health, &mut Stat)>()
+    {
+        crate::health::apply_damage_zone(&mut health, &mut stat, zone, kind, amount);
+    }
+}
+
+/// `apply_damage` to a random bodypart (`get_random_valid_zone(even_weights = TRUE)`), no armor
+/// (the clamp, the drill).
 pub(crate) fn hurt_mob(world: &mut World, mob: Entity, amount: f32, kind: DamageType) {
     let zone = {
         let mut rng = world.resource_mut::<CombatRng>();

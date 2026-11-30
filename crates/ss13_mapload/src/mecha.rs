@@ -93,6 +93,11 @@ pub struct MechDef {
     pub allow_diagonal: bool,
     /// Ripleys: `fast_pressure_step_in` and `slow_pressure_step_in` (`update_pressure`).
     pub pressure_step_in: Option<(f32, f32)>,
+    /// `force` and `damtype` of its punches (`mech_melee_attack`).
+    #[serde(default)]
+    pub force: f32,
+    #[serde(default)]
+    pub damtype: String,
     /// The type's own procs (overrides of `/obj/vehicle/sealed/mecha` behaviour).
     pub procs: Vec<String>,
 }
@@ -403,6 +408,8 @@ fn mech(types: &DmTypes, p: &str) -> MechDef {
         pivot_step: number(types.resolved(p, "pivot_step")) != 0.0,
         allow_diagonal: number(types.resolved(p, "allow_diagonal_movement")) != 0.0,
         pressure_step_in: pressure,
+        force: number(types.resolved(p, "force")) as f32,
+        damtype: text(types.resolved(p, "damtype")),
         procs: own_procs(types, p),
     }
 }
