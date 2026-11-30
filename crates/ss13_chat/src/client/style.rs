@@ -69,6 +69,14 @@ pub fn span_style(span: Span) -> SpanStyle {
         // `.adminooc`.
         Span::AdminOoc => (Color::hsl(226.6, 0.528, 0.502), true, false),
         Span::Hypnophrase => (Color::hsl(272.0, 0.863, 0.6), true, false),
+        // shortcut: tg also sets the font sizes (160%, 245%) and Comic Sans for `.clown`;
+        // chat text has one size here.
+        Span::GhostAlert => (Color::hsl(264.0, 1.0, 0.5), true, true),
+        Span::CommandHeadset => (CHAT_TEXT, true, false),
+        Span::Clown => (Color::hsl(326.0, 1.0, 0.72), true, false),
+        Span::ReallyBig => (CHAT_TEXT, false, false),
+        Span::Hierophant => (Color::hsl(279.9, 0.836, 0.594), true, true),
+        Span::NiceGreen => (Color::hsl(132.8, 0.934, 0.296), false, false),
         // `chat-dark.scss`.
         Span::Blue => (Color::hsl(224.1, 1.0, 0.565), false, false),
         Span::Red => (Color::hsl(0.0, 1.0, 0.5), false, false),

@@ -958,6 +958,8 @@ fn add_part(
             plane: None,
             only_dirs: 0,
             rotation: 0,
+            mask: None,
+            below: false,
         });
     }
     let pos = world.get::<TilePos>(chassis).copied();

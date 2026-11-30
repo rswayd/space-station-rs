@@ -2068,6 +2068,8 @@ mod tests {
                 .into_iter()
                 .collect(),
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         }
     }
 

@@ -983,9 +983,13 @@ pub fn gas_overlay_appearance(
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             })
             .collect(),
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     })
 }
 
@@ -1142,10 +1146,14 @@ pub fn hotspot_look(icons: &HotspotIcons, hotspot: &Hotspot) -> Option<(Appearan
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             })
             .into_iter()
             .collect(),
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     };
     let optics = Optics {
         opaque: false,

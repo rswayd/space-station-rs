@@ -112,6 +112,17 @@ impl Border {
     }
 }
 
+/// tg `movement_type & MOVETYPES_NOT_TOUCHING_GROUND` (flying, floating): the mover crosses
+/// [`FlyOver`] borders. The game keeps it in sync. Server-side only: the client predicts the
+/// step and is corrected.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Airborne;
+
+/// tg railings' `CanAllowThrough` and `on_exit`: a [`Border`] an [`Airborne`] mover crosses
+/// both ways.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct FlyOver;
+
 /// A [`Border`] that blocks without [`Density`]: tg stairs keep movers off their far side
 /// through `COMSIG_ATOM_EXIT` and `Cross`, yet are not dense (bullets, throws and crates pass).
 /// Insert it with the `Border` (the index files it when the `Border` comes).
@@ -280,7 +291,12 @@ fn step(world: &mut World, entity: Entity, dir: Dir, diagonal: bool) -> bool {
     set_facing(world, entity, dir);
     let index = world.resource::<SpatialIndex>();
     // Empty (no allocation) on a free step.
-    let mut blockers: Vec<Entity> = index.exit_blockers(from, dir, entity).collect();
+    let airborne = world.get::<Airborne>(entity).is_some();
+    let flown_over = |e: &Entity| airborne && world.get::<FlyOver>(*e).is_some();
+    let mut blockers: Vec<Entity> = index
+        .exit_blockers(from, dir, entity)
+        .filter(|e| !flown_over(e))
+        .collect();
     if blockers.is_empty() {
         let walkable = |e: &Entity| world.get::<ClimbWalkable>(*e).is_some();
         let on_climbable =
@@ -298,7 +314,8 @@ fn step(world: &mut World, entity: Entity, dir: Dir, diagonal: bool) -> bool {
                 .enter_blockers(to, dir, entity)
                 .filter(|e| !(on_climbable && walkable(e)))
                 .filter(|&e| !(passes && world.get::<WalkPassable>(e).is_some()))
-                .filter(|&e| !passed(e)),
+                .filter(|&e| !passed(e))
+                .filter(|e| !flown_over(e)),
         );
         blockers.extend(gate_refuses(world, entity, to));
     }

@@ -114,6 +114,8 @@ fn spawn_arrow(world: &mut World, at: TilePos, pixel_offset: [i16; 2], now: f64)
             mouse_opacity: MouseOpacity::Transparent,
             glide: 0,
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         },
         Networked,
         PointArrow {

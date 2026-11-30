@@ -379,6 +379,8 @@ pub(crate) fn spawn_ai_linked(
                 glide: 0,
                 overlays: vec![],
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             Invisibility(AI_EYE_INVISIBILITY),
             Networked,

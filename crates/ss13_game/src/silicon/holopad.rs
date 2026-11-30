@@ -212,6 +212,8 @@ pub fn activate_holo(world: &mut World, client: Entity, ai: Entity, pad: Entity)
                 glide: 0,
                 overlays: vec![],
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             Networked,
             Name::new(format!("{name} (Hologram)")),

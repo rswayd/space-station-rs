@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Dir, TilePos};
 
 /// Bumped on every incompatible change; checked during the handshake.
-pub const PROTOCOL_VERSION: u32 = 139;
+pub const PROTOCOL_VERSION: u32 = 140;
 
 /// Simulation tick (20 Hz, as BYOND tg). Server loop and network tick sync must agree on it.
 pub const TICK_DURATION: Duration = Duration::from_millis(50);
@@ -138,6 +138,9 @@ pub enum ClientIntent {
     /// click to the item in it, so `CtrlClickOn` -> `click_ctrl` / `item_ctrl_click` of that item
     /// (a pen's head rotates).
     CtrlClickSlot(InventorySlot),
+    /// Shift+middle click on a HUD inventory slot: tg `/mob/verb/pointed` at the item in it,
+    /// which a carbon points at with a thought bubble (`point_at` of an item in its hand).
+    PointSlot(InventorySlot),
 }
 
 /// A panel emote (BandaStation `TGUI_PANEL_EMOTE_TYPE_*`).

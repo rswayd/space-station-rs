@@ -529,6 +529,8 @@ fn eye_look(world: &World, state: &str, rise: i16) -> Option<Appearance> {
         mouse_opacity: MouseOpacity::Transparent,
         glide: 0,
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     })
 }
 

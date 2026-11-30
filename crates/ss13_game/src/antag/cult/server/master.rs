@@ -393,6 +393,8 @@ pub fn set_blood_target(world: &mut World, target: Entity, marker: Entity, durat
                     mouse_opacity: MouseOpacity::Transparent,
                     glide: 0,
                     scale: [1.0, 1.0],
+                    filters: Vec::new(),
+                    maptext: None,
                 },
                 Networked,
                 Invisibility(u8::MAX),

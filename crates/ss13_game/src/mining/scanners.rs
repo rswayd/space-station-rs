@@ -316,6 +316,8 @@ pub(super) fn spawn_fading(
                 overlays: vec![],
                 mouse_opacity: MouseOpacity::Transparent,
                 glide: 0,
+                filters: Vec::new(),
+                maptext: None,
             },
             ss13_net::server::Networked,
             TempVisual { until: t + secs },

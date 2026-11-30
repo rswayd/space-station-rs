@@ -130,6 +130,8 @@ impl Template {
             glide: 0,
             overlays: Vec::new(),
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         });
         let mut missing_look = Vec::new();
         if let (Some(look), Some(appearance)) = (proto.get::<DmLook>(), appearance.as_mut()) {

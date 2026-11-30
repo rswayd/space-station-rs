@@ -125,6 +125,8 @@ pub fn start(world: &mut World, mob: Entity, preset: Delusion, args: Args) -> bo
             glide: 0,
             overlays: Vec::new(),
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         };
         if !add_alt_appearance(world, target, key.clone(), Seers::mob(mob), look) {
             continue;
@@ -195,6 +197,8 @@ mod tests {
             glide: 0,
             overlays: Vec::new(),
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         }
     }
 

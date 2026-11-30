@@ -499,6 +499,8 @@ fn draw_component(
         plane: None,
         only_dirs: 0,
         rotation: 0,
+        mask: None,
+        below: false,
     };
     let (base, base_color, overlays) = match underlays.split_first() {
         Some((&(first, color), rest)) => {
@@ -529,6 +531,8 @@ fn draw_component(
         mouse_opacity: appearance.mouse_opacity,
         glide: 0,
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     };
     if *appearance != new {
         *appearance = new;
@@ -687,6 +691,8 @@ fn redraw_portables(world: &mut World, icons: &AtmosIcons) {
                 plane: emissive.then_some(ss13_shared::EMISSIVE_PLANE),
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             })
             .collect();
         if appearance.overlays != overlays {

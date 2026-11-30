@@ -281,6 +281,8 @@ pub fn sync_thermo_looks(world: &mut World) {
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             });
         }
         if m.on
@@ -295,6 +297,8 @@ pub fn sync_thermo_looks(world: &mut World) {
                 plane: Some(ss13_shared::EMISSIVE_PLANE),
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             });
         }
         if new != *appearance {

@@ -637,6 +637,7 @@ fn spawn_opening(world: &mut World, pos: TilePos) -> Option<Entity> {
         alpha: Some(alpha),
         time_ds,
         easing: Easing::LINEAR,
+        skew: [0.0, 0.0],
     };
     play_animation(
         world,
@@ -731,6 +732,7 @@ fn fade_opening(world: &mut World, opening: Entity) {
                     alpha: None,
                     time_ds: 0.0,
                     easing: Easing::LINEAR,
+                    skew: [0.0, 0.0],
                 },
                 AnimationStep {
                     offset: [0.0, 0.0],
@@ -739,6 +741,7 @@ fn fade_opening(world: &mut World, opening: Entity) {
                     alpha: Some(0),
                     time_ds: 10.0,
                     easing: Easing::LINEAR,
+                    skew: [0.0, 0.0],
                 },
             ],
             loops: 1,
@@ -848,6 +851,7 @@ fn conduit_pulse(world: &mut World, center: TilePos, state: &mut VoidConduit, t:
             alpha: Some(alpha),
             time_ds,
             easing: Easing::LINEAR,
+            skew: [0.0, 0.0],
         };
         play_animation(
             world,

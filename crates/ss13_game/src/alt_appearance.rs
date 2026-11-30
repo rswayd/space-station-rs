@@ -81,6 +81,8 @@ mod tests {
             glide: 0,
             overlays: Vec::new(),
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         }
     }
 

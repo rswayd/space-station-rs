@@ -102,6 +102,19 @@ pub enum Span {
     Blue,
     /// `.red`: a traitor's code responses in heard speech.
     Red,
+    /// `.ghostalert` (`span_ghostalert`: a ghost is called back to its body).
+    GhostAlert,
+    /// `.command_headset` (`SPAN_COMMAND`): a command headset's loud mode and the megaphone,
+    /// bold at 160%.
+    CommandHeadset,
+    /// `.clown` (`SPAN_CLOWN`): the clown's megaphone, pink, bold, 160%.
+    Clown,
+    /// `.reallybig` (`SPAN_REALLYBIG`): 245%, the syndicate megaphone (with `userdanger`).
+    ReallyBig,
+    /// `.hierophant` (`span_hierophant`: the hierophant club and its boss).
+    Hierophant,
+    /// `.nicegreen` (`span_nicegreen`: good moodlets, pleasant feedback).
+    NiceGreen,
     /// tg `emoji_parse`: the segment is one emoji, drawn as this icon state of `EMOJI_SET`; its
     /// text (`:name:`) is what a client without the icon shows and what logs keep.
     Emoji(crate::IconStateId),

@@ -12,9 +12,10 @@ pub use map_init::{
     MapInit, MapInitLate, MapInitPass, Mapped, begin_map_init, map_init_open, run_map_init,
 };
 pub use movement::{
-    Border, Bumped, ClimbWalkable, ClimbsUp, Density, EnterPolicy, FallsThrough, GatePolicy,
-    MoveRequest, Moved, Mover, NonDenseBorder, PassFlags, PassFlagsSelf, PassesWalkBarriers,
-    PrisonGate, Pushable, WalkPassable, gate_refuses, next_ready_at, resolve_move,
+    Airborne, Border, Bumped, ClimbWalkable, ClimbsUp, Density, EnterPolicy, FallsThrough, FlyOver,
+    GatePolicy, MoveRequest, Moved, Mover, NonDenseBorder, PassFlags, PassFlagsSelf,
+    PassesWalkBarriers, PrisonGate, Pushable, WalkPassable, gate_refuses, next_ready_at,
+    resolve_move,
 };
 
 /// A turf to a client's `sight` flags (BYOND `SEE_TURFS`, `ss13_net` replication).
@@ -210,6 +211,28 @@ mod tests {
         let index = app.world().resource::<SpatialIndex>();
         assert!(index.dense_on_tile(TilePos::new(5, 5, 1)).is_empty());
         assert_eq!(index.on_tile(TilePos::new(5, 5, 1)), [w]);
+    }
+
+    /// A railing stops a walker both ways; an airborne mover crosses it, a window still not.
+    #[test]
+    fn airborne_movers_cross_fly_over_borders_only() {
+        let mut app = app();
+        app.world_mut().spawn((
+            Border::facing(Dir::North, true),
+            Density,
+            FlyOver,
+            TilePos::new(5, 5, 1),
+        ));
+        window(&mut app, 8, 5, Dir::North);
+        let m = mover(&mut app, 5, 5, 0.0);
+        assert!(request(&mut app, m, Dir::North).is_empty());
+        app.world_mut().entity_mut(m).insert(Airborne);
+        assert_eq!(request(&mut app, m, Dir::North).len(), 1);
+        assert_eq!(request(&mut app, m, Dir::South).len(), 1);
+        assert_eq!(pos(&app, m), TilePos::new(5, 5, 1));
+        let n = mover(&mut app, 8, 5, 0.0);
+        app.world_mut().entity_mut(n).insert(Airborne);
+        assert!(request(&mut app, n, Dir::North).is_empty());
     }
 
     #[test]

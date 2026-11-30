@@ -91,6 +91,8 @@ pub fn spawn(world: &mut World, pos: TilePos, v: Visual) -> Option<Entity> {
                     mouse_opacity: MouseOpacity::Transparent,
                     glide: 0,
                     scale: [1.0, 1.0],
+                    filters: Vec::new(),
+                    maptext: None,
                 },
                 Networked,
                 TempVisual {

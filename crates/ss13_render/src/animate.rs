@@ -354,6 +354,7 @@ mod tests {
             time_ds,
             easing: Easing::LINEAR,
             alpha: None,
+            skew: [0.0, 0.0],
         }
     }
 

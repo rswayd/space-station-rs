@@ -532,6 +532,8 @@ fn refresh_look(world: &mut World, e: Entity) {
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             })
             .collect()
     };

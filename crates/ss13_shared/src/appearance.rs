@@ -40,6 +40,41 @@ pub struct Appearance {
     /// this rate (tg projectiles: `animate_movement = NO_STEPS`, `pixel_x`/`pixel_y` animated
     /// every tick).
     pub glide: u16,
+    /// BYOND `filters`, applied in list order to the base sprite and its overlays as one image.
+    pub filters: Vec<Filter>,
+    /// BYOND `maptext`, drawn over the sprite; `None` = none.
+    pub maptext: Option<Maptext>,
+}
+
+/// One BYOND filter of an [`Appearance`].
+#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Filter {
+    /// `type = "outline"`: a `size`-pixel border of `color` (RGBA) around the opaque pixels
+    /// (tg `outline_filter`: heretic blades, cursed mobs, rusted walls).
+    Outline { size: f32, color: [u8; 4] },
+    /// `type = "alpha"` with an icon: drawn only where `mask` (its first frame, facing south)
+    /// is opaque, the mask moved by `offset` pixels (+y up); `inverse` (`MASK_INVERSE`): only
+    /// where it is not (tg closet contents clipped to the closet while its door closes).
+    AlphaMask {
+        mask: IconStateId,
+        offset: [i16; 2],
+        inverse: bool,
+    },
+}
+
+/// BYOND `maptext`: plain text drawn with the atom (tg `MAPTEXT()`: the small pixel font),
+/// in a `width`-pixel box whose bottom-left corner is `offset` pixels from the atom's
+/// (`maptext_x`/`maptext_y`, +y up; `maptext_width`, BYOND's default 32). Lines wrap at the
+/// box's width.
+#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Maptext {
+    pub text: String,
+    /// RGBA of the text.
+    pub color: [u8; 4],
+    pub offset: [i16; 2],
+    pub width: u16,
+    /// `<div align='center'>`: lines centered in the box; else left-aligned.
+    pub centered: bool,
 }
 
 /// BYOND `mouse_opacity` (`MOUSE_OPACITY_TRANSPARENT` 0, `MOUSE_OPACITY_ICON` 1,
@@ -84,6 +119,13 @@ pub struct Overlay {
     /// Clockwise degrees around the tile's center on top of the parent's
     /// [`rotation`](Appearance::rotation) (tg turns a reflector's deflector overlay alone).
     pub rotation: u16,
+    /// BYOND `alpha` filter with an icon on the overlay: drawn only where this state (same
+    /// direction and frame as the overlay's, aligned at their bottom-left corners) is opaque
+    /// (tg MOD modules' `mask_worn_overlay`: a module drawn only over the worn part).
+    pub mask: Option<IconStateId>,
+    /// BYOND `underlays`: drawn under the parent's base sprite instead of over it, in list order
+    /// among the other underlays (tg shoji paper behind the window frame).
+    pub below: bool,
 }
 
 /// tg `LIGHTING_PLANE`: sprites below it are multiplied by the light, from it up they are not.
@@ -104,6 +146,8 @@ impl Overlay {
             plane: None,
             only_dirs: 0,
             rotation: 0,
+            mask: None,
+            below: false,
         }
     }
 

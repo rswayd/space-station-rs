@@ -1027,6 +1027,8 @@ pub fn spawn_meteor_at(
                 mouse_opacity: MouseOpacity::Icon,
                 glide: 0,
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             Density,
             Networked,

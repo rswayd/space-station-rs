@@ -778,6 +778,8 @@ pub fn show_image(
                 mouse_opacity: MouseOpacity::Transparent,
                 glide: 0,
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             Networked,
             Invisibility(IMAGE_INVISIBILITY),

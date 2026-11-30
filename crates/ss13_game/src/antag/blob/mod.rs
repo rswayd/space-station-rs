@@ -567,6 +567,8 @@ pub fn spawn_overmind(world: &mut World, pos: TilePos, points: f32) -> Entity {
                 glide: 0,
                 overlays: vec![],
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             Invisibility(crate::ghost::INVISIBILITY_OBSERVER),
             Networked,

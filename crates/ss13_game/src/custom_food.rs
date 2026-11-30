@@ -579,6 +579,8 @@ mod tests {
                     glide: 0,
                     overlays: Vec::new(),
                     scale: [1.0, 1.0],
+                    filters: Vec::new(),
+                    maptext: None,
                 },
             ))
             .id();
@@ -612,6 +614,8 @@ mod tests {
                 glide: 0,
                 overlays: Vec::new(),
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             })
             .id();
         on_processed(&mut world, holder, &[slice]);

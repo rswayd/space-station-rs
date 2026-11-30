@@ -521,6 +521,7 @@ fn start_swoop(world: &mut World, mob: Entity, target: Entity, arena: bool, now:
         time_ds,
         easing,
         alpha: None,
+        skew: [0.0, 0.0],
     };
     crate::animation::play(
         world,

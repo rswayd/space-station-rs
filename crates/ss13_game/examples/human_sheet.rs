@@ -44,6 +44,8 @@ fn main() -> AppExit {
         glide: 0,
         overlays: vec![],
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     };
     let mut humans = HumanAppearances::new(&manifest, mob);
     // Three looks: dark skin and bald, two random assistants.
@@ -115,6 +117,8 @@ fn floor_appearance(floor: ss13_shared::IconStateId) -> Appearance {
         glide: 0,
         overlays: vec![],
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     }
 }
 

@@ -86,6 +86,8 @@ fn appearance(rng: &mut Rng) -> Appearance {
         glide: 0,
         overlays,
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     }
 }
 

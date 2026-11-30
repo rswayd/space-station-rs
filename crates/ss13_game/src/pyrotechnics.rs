@@ -496,6 +496,8 @@ mod tests {
             overlays: Vec::new(),
             mouse_opacity: ss13_shared::MouseOpacity::Icon,
             glide: 0,
+            filters: Vec::new(),
+            maptext: None,
         };
         let mut skin = ss13_shared::Overlay::new(ss13_shared::IconStateId(1));
         skin.color = Some([200, 100, 50, 255]);

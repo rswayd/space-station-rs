@@ -425,6 +425,8 @@ fn tree_overlay(
         plane: None,
         only_dirs: 0,
         rotation: 0,
+        mask: None,
+        below: false,
     }];
     if let Some(full) = hearts
         && let Some(index) = world.get_resource::<ss13_mapload::IconIndex>()
@@ -445,6 +447,8 @@ fn tree_overlay(
                     plane: Some(ss13_shared::ABOVE_LIGHTING_PLANE),
                     only_dirs: 0,
                     rotation: 0,
+                    mask: None,
+                    below: false,
                 });
             }
         }

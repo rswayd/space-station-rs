@@ -579,6 +579,8 @@ pub fn sizzle(world: &mut World, item: Entity, grilled_time: f32) {
             plane: None,
             only_dirs: 0,
             rotation: 0,
+            mask: None,
+            below: false,
         });
     }
 }

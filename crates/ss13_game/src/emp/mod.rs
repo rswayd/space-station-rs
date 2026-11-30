@@ -493,6 +493,8 @@ fn spawn_visual(world: &mut World, pos: TilePos, state: &str, secs: f64) {
             mouse_opacity: MouseOpacity::Transparent,
             glide: 0,
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         },
         Networked,
         EmpVisual { until },

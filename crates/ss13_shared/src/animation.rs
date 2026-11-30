@@ -104,6 +104,10 @@ pub struct AnimationStep {
     pub turn: f32,
     /// Around the icon's center (BYOND `transform.Scale`); `[1, 1]` = rest.
     pub scale: [f32; 2],
+    /// Shear around the icon's center, applied before the scale: `x += skew[0] * y`,
+    /// `y += skew[1] * x` (BYOND matrix `b` and `d`; tg closet doors squish as they swing:
+    /// `skew[1] = -sin(angle) * door_anim_squish`). `[0, 0]` = rest.
+    pub skew: [f32; 2],
     /// BYOND `alpha` the step fades to, as a multiplier of the appearance's (255 = as drawn);
     /// `None` keeps the previous step's. Unlike the transform, the alpha a finished animation
     /// ends on stays, as `animate` leaves it, until [`Animation::StopTransforms`].
@@ -119,6 +123,7 @@ impl AnimationStep {
             offset: [0.0, 0.0],
             turn: 0.0,
             scale: [1.0, 1.0],
+            skew: [0.0, 0.0],
             alpha: None,
             time_ds,
             easing: Easing::LINEAR,

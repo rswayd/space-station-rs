@@ -426,6 +426,8 @@ pub(crate) fn set_look(world: &mut World, entity: Entity, dead: bool) {
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             })
             .chain(face)
             .collect();

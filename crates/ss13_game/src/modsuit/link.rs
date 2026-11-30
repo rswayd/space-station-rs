@@ -449,6 +449,8 @@ fn make_visual(world: &mut World, link: Entity, at: Entity) {
             glide: 0,
             overlays: Vec::new(),
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         });
     look.color = Some(HOLO_COLOR);
     look.mouse_opacity = MouseOpacity::Transparent;

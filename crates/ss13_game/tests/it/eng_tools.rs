@@ -67,6 +67,8 @@ fn hidden_cable(world: &mut World, pos: TilePos) -> Entity {
                 mouse_opacity: ss13_shared::MouseOpacity::default(),
                 glide: 0,
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             HiddenUnderTile,
         ))

@@ -652,6 +652,8 @@ pub(super) fn spawn_visual(world: &mut World, pos: TilePos, v: Visual) -> Option
                     mouse_opacity: MouseOpacity::Transparent,
                     glide: 0,
                     scale: [1.0, 1.0],
+                    filters: Vec::new(),
+                    maptext: None,
                 },
                 Networked,
                 TempVisual { until },

@@ -389,6 +389,8 @@ fn spawn_visual(
             mouse_opacity: MouseOpacity::Transparent,
             glide: 0,
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         });
     let mut e = world.spawn((Name::new(state.to_owned()), pos, marker));
     if let Some(look) = look {
@@ -1170,6 +1172,8 @@ fn telegraph(world: &mut World, demon: Entity, on: bool) {
                 plane: None,
                 only_dirs: 0,
                 rotation: 0,
+                mask: None,
+                below: false,
             };
             // Its `emissive_appearance` at alpha 150.
             let glow = ss13_shared::Overlay {

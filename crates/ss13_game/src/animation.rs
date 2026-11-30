@@ -147,6 +147,7 @@ pub fn attack_animation(dir: u8, flip: bool) -> TransformAnimation {
                 time_ds: 1.0,
                 easing: Easing::with(EaseCurve::Back, EaseMode::In),
                 alpha: None,
+                skew: [0.0, 0.0],
             },
             AnimationStep {
                 easing: Easing::of(EaseCurve::Sine),
@@ -239,6 +240,8 @@ fn do_item_attack_animation(
                 mouse_opacity: ss13_shared::MouseOpacity::Transparent,
                 glide: 0,
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             };
             (look, Dir::South, vec![effect_sweep()])
         }
@@ -353,6 +356,7 @@ pub fn item_sweep(sweep: AttackSweep, dir: u8, rolls: [f32; 3]) -> Vec<Transform
             time_ds,
             easing,
             alpha: None,
+            skew: [0.0, 0.0],
         };
     let circ = |mode| Easing::with(EaseCurve::Circular, mode);
     match sweep {

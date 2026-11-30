@@ -193,6 +193,8 @@ fn generate_visuals(world: &mut World, bee: Entity) {
         plane: None,
         only_dirs: 0,
         rotation: 0,
+        mask: None,
+        below: false,
     };
     if let Some(mut appearance) = world.get_mut::<ss13_shared::Appearance>(bee) {
         appearance.overlays = [

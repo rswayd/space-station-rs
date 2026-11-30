@@ -447,6 +447,8 @@ fn set_comb_reagent(world: &mut World, comb: Entity, path: &str) {
             plane: None,
             only_dirs: 0,
             rotation: 0,
+            mask: None,
+            below: false,
         });
     }
 }

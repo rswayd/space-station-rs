@@ -564,6 +564,8 @@ mod tests {
             mouse_opacity: MouseOpacity::Icon,
             glide: 0,
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         };
         let tint = Some([200, 200, 200, 255]);
         let out = statue_overlays(&model, tint);

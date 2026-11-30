@@ -173,6 +173,8 @@ fn appearance(state: IconStateId, dir: Dir, layer: f32) -> (Facing, Appearance) 
         glide: 0,
         overlays: vec![],
         scale: [1.0, 1.0],
+        filters: Vec::new(),
+        maptext: None,
     };
     (Facing(dir), a)
 }

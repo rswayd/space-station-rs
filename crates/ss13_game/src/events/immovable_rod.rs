@@ -113,6 +113,8 @@ pub fn spawn_rod(world: &mut World, start: TilePos, end: TilePos) -> Entity {
                 mouse_opacity: MouseOpacity::Icon,
                 glide: 0,
                 scale: [1.0, 1.0],
+                filters: Vec::new(),
+                maptext: None,
             },
             Density,
             Networked,

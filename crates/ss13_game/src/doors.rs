@@ -2599,6 +2599,8 @@ mod tests {
             glide: 0,
             overlays: vec![],
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         };
         door.apply_look(&mut look);
         let drawn: Vec<_> = look.overlays.iter().map(|o| o.icon_state).collect();
@@ -2687,6 +2689,8 @@ mod tests {
             glide: 0,
             overlays: vec![],
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         };
         let airlock = (test_airlock(&[]), look, pos, Unpowered);
         let airlock = world.spawn(airlock).id();
@@ -2758,6 +2762,8 @@ mod tests {
             glide: 0,
             overlays: vec![],
             scale: [1.0, 1.0],
+            filters: Vec::new(),
+            maptext: None,
         };
         let env = DoorEnv {
             powered: true,
