@@ -124,6 +124,8 @@ pub struct DmFood {
     pub grill_result: String,
     pub grill_time: [f32; 2],
     pub grill_good: bool,
+    /// `use_large_steam_sprite`: `steam_triple` over it while it grills, else `steam_single`.
+    pub grill_large_steam: bool,
     /// `/datum/element/dryable` (`make_dryable()`): what a drying rack makes of it (its own type:
     /// it is just marked dried); empty: not dryable.
     pub dry_result: String,
@@ -154,6 +156,8 @@ pub struct Cook {
     pub result: String,
     pub time: [f32; 2],
     pub good: bool,
+    /// The fourth argument (`use_large_steam_sprite` of `grillable`).
+    pub large_steam: bool,
 }
 
 fn texts(value: Option<&Value>) -> Vec<String> {
@@ -410,14 +414,13 @@ fn microwave(types: &DmTypes, path: &str) -> Option<(String, bool)> {
 
 /// `make_bakeable()`/`make_grillable()` of the nearest override: `AddComponent(component,
 /// result, rand(low, high), positive_result, ...)`.
-// shortcut: no `added_reagents` (donk pockets' omnizine), no multi-line calls (raw pancakes);
-// grilling by hot air (`on_turf_atmos_changed`) is not ported.
+// shortcut: no `added_reagents` (donk pockets' omnizine).
 fn cook(
     types: &DmTypes,
     path: &str,
     component: &str,
     proc: &str,
-    names: [&str; 3],
+    names: [&str; 4],
 ) -> Option<Cook> {
     let owner = proc_owner(types, path, proc)?;
     let line = calls(types, component, owner, proc).last()?;
@@ -434,6 +437,7 @@ fn cook(
         result,
         time,
         good: args[2].as_ref().is_some_and(Arg::truthy),
+        large_steam: args[3].as_ref().is_some_and(Arg::truthy),
     })
 }
 
@@ -506,7 +510,12 @@ pub fn food(types: &DmTypes, path: &str) -> Option<DmFood> {
         path,
         BAKEABLE,
         "make_bakeable",
-        ["bake_result", "required_bake_time", "positive_result"],
+        [
+            "bake_result",
+            "required_bake_time",
+            "positive_result",
+            "use_large_steam_sprit",
+        ],
     ) {
         (food.bake_result, food.bake_time, food.bake_good) = (c.result, c.time, c.good);
     }
@@ -515,9 +524,15 @@ pub fn food(types: &DmTypes, path: &str) -> Option<DmFood> {
         path,
         GRILLABLE,
         "make_grillable",
-        ["cook_result", "required_cook_time", "positive_result"],
+        [
+            "cook_result",
+            "required_cook_time",
+            "positive_result",
+            "use_large_steam_sprite",
+        ],
     ) {
         (food.grill_result, food.grill_time, food.grill_good) = (c.result, c.time, c.good);
+        food.grill_large_steam = c.large_steam;
     }
     if let Some(recipe) = processor_recipe(types, path) {
         let r = |var: &str| types.resolved(recipe, var);
@@ -893,6 +908,7 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
         ext(c, "grill_result", s(&f.grill_result)),
         ext(c, "grill_time", pair(f.grill_time)),
         ext(c, "grill_good", f.grill_good.to_string()),
+        ext(c, "grill_large_steam", f.grill_large_steam.to_string()),
         ext(c, "dry_result", s(&f.dry_result)),
         ext(c, "dunk_amount", format!("{:?}", f.dunk_amount)),
         ext(c, "foodtypes", f.foodtypes.to_string()),

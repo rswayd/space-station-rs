@@ -305,6 +305,8 @@ pub enum Job {
     Bot(crate::bots::BotUserJob),
     /// Stuffing a pulled mob into a gibber ([`crate::gibber`]).
     Gibber(crate::gibber::StuffJob),
+    /// Mending a broken microwave ([`crate::kitchen`]).
+    MicrowaveRepair(crate::kitchen::RepairJob),
     /// Planting a C-4 charge ([`crate::explosions::sources`]).
     Explosive(crate::explosions::sources::ExplosiveJob),
     /// An experi-scanner's scan ([`crate::science::experi_scanner`]).
@@ -1779,6 +1781,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter) {
         &Job::Vending(job) => crate::vending::complete(world, mob, action, job),
         &Job::Bot(job) => crate::bots::complete_job(world, mob, action, job),
         &Job::Gibber(job) => crate::gibber::complete(world, mob, action, job),
+        &Job::MicrowaveRepair(job) => crate::kitchen::repair_complete(world, mob, action, job),
         &Job::Explosive(job) => crate::explosions::sources::complete(world, mob, action, job),
         Job::Experiment => crate::science::experi_scanner::complete(world, mob, action),
         Job::SlimeCores => crate::science::xenobio::complete_core_removal(world, action),

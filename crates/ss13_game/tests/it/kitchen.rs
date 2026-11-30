@@ -51,6 +51,8 @@ const TYPES: &str = r##"{
     "/datum/reagent/consumable/nutriment/fat/oil": {
         "parent": "/datum/reagent/consumable/nutriment/fat", "declared_vars": {
         "name": "Cooking Oil", "color": "#EADD6B" } },
+    "/datum/reagent/consumable/pancakebatter": { "parent": "/datum/reagent/consumable",
+        "declared_vars": { "name": "Pancake Batter", "color": "#fccc98" } },
     "/datum/reagent/consumable/space_cola": { "parent": "/datum/reagent/consumable",
         "declared_vars": { "name": "Cola", "color": "#100800" } },
     "/datum/reagent/consumable/ice": { "parent": "/datum/reagent/consumable",
@@ -215,6 +217,11 @@ const TYPES: &str = r##"{
         "procs": ["make_grillable"] },
     "/obj/item/food/meat/steak": { "parent": "/obj/item/food/meat", "vars": { "name": "steak" },
         "declared_vars": { "name": "steak" } },
+    "/obj/item/food/pancakes": { "parent": "/obj/item/food", "vars": { "name": "pancake" },
+        "declared_vars": { "name": "pancake", "icon_state": "pancakes_1" } },
+    "/obj/item/food/pancakes/raw": { "parent": "/obj/item/food/pancakes",
+        "vars": { "name": "goopy pancake" }, "declared_vars": { "name": "goopy pancake",
+        "icon_state": "rawpancakes_1" }, "procs": ["make_grillable"] },
     "/obj/item/card": { "parent": "/obj/item", "declared_vars": { "inhand_icon_state": "card-id" } },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "icon_state": "card_grey", "slot_flags": 256,
@@ -253,7 +260,9 @@ const TYPES: &str = r##"{
       { "type": "/obj/item/food", "proc": "make_grillable", "call": "AddComponent",
         "line": "AddComponent(/datum/component/grillable, /obj/item/food/badrecipe, rand(20 SECONDS, 30 SECONDS), FALSE)" },
       { "type": "/obj/item/food/meat/slab", "proc": "make_grillable", "call": "AddComponent",
-        "line": "AddComponent(/datum/component/grillable, /obj/item/food/meat/steak, rand(30 SECONDS, 90 SECONDS), TRUE, TRUE)" }
+        "line": "AddComponent(/datum/component/grillable, /obj/item/food/meat/steak, rand(30 SECONDS, 90 SECONDS), TRUE, TRUE)" },
+      { "type": "/obj/item/food/pancakes/raw", "proc": "make_grillable", "call": "AddComponent",
+        "line": "AddComponent(/datum/component/grillable, cook_result = /obj/item/food/pancakes, required_cook_time = rand(30 SECONDS, 40 SECONDS), positive_result = TRUE, use_large_steam_sprite = TRUE)" }
     ]
   }
 }"##;
@@ -290,7 +299,7 @@ const FRIDGE: TilePos = TilePos::new(3, 2, 1);
 const BY_FRIDGE: TilePos = TilePos::new(2, 2, 1);
 
 /// Manifest order = `IconStateId`.
-const STATES: [(&str, &str); 28] = [
+const STATES: [(&str, &str); 32] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -319,6 +328,10 @@ const STATES: [(&str, &str); 28] = [
     ("sf.dmi", "smartfridge"),
     ("sf.dmi", "smartfridge-food-1"),
     ("sf.dmi", "smartfridge-glass"),
+    ("i.dmi", "pancakes_1"),
+    ("i.dmi", "rawpancakes_1"),
+    ("icons/effects/steam.dmi", "steam_single"),
+    ("icons/effects/steam.dmi", "steam_triple"),
 ];
 
 fn fixture_assets(test: &str) -> PathBuf {
@@ -339,6 +352,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/reagent_containers/cup/soda_cans/cola",
         "/obj/item/reagent_containers/cup/glass/shaker",
         "/obj/item/trash/can",
+        "/obj/item/food/pancakes",
+        "/obj/item/food/pancakes/raw",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -592,6 +607,77 @@ fn oven_griddle_and_fryer() {
     let soaked = s.amount(toy, "/datum/reagent/consumable/nutriment/fat/oil");
     assert!(soaked > 0.5, "{soaked}");
     assert!(s.amount(fryer, "/datum/reagent/consumable/nutriment/fat/oil") < oil);
+
+    // The fryer's oil is at `fry_temperature`; splashed on a toy it fries it only when hotter
+    // than that (`fat/expose_obj`).
+    s.run_until_for(5.0, "hot oil", |s| {
+        s.get::<Reagents>(fryer).0.chem_temp == ss13_game::cooking::FRY_TEMPERATURE
+    });
+    let world = s.server.world_mut();
+    let fresh = ss13_game::construction::spawn_obj(world, "/obj/item/toy", SPAWN).unwrap();
+    let mut hot = world.get::<Reagents>(fryer).unwrap().0.clone();
+    ss13_game::janitor::expose(world, fresh, &hot, 1.0);
+    assert!(world.get::<ss13_game::cooking::Fried>(fresh).is_none());
+    hot.chem_temp = 500.0;
+    ss13_game::janitor::expose(world, fresh, &hot, 1.0);
+    assert!(world.get::<ss13_game::cooking::Fried>(fresh).is_some());
+    assert!(
+        world.get::<DmName>(fresh).unwrap().name.ends_with("toy"),
+        "{}",
+        world.get::<DmName>(fresh).unwrap().name
+    );
+    assert!(world.get::<DmFood>(fresh).is_some(), "fried, it is edible");
+
+    // 12 units of pancake batter splashed on the (still on) griddle: two raw pancakes on it
+    // (`on_expose_reagent`), steaming, then grilled into pancakes (30-40 s).
+    let chem = world.resource::<Chem>().0.clone();
+    let batter_id = chem.id("/datum/reagent/consumable/pancakebatter").unwrap();
+    let mut batter = ss13_reagents::Holder::new(
+        50.0,
+        0,
+        ss13_reagents::Owner {
+            path: String::new(),
+            living: false,
+        },
+    );
+    batter.add_reagent(&chem, batter_id, 12.0, 300.0, None, None, false, false);
+    ss13_game::janitor::expose(world, griddle, &batter, 1.0);
+    let raw = s.get::<Griddle>(griddle).items.clone();
+    assert_eq!(raw.len(), 2, "one pancake per 5 units");
+    assert!(
+        raw.iter()
+            .all(|&p| s.path(p) == "/obj/item/food/pancakes/raw")
+    );
+    assert!(raw.iter().all(|&p| *s.get::<TilePos>(p) == GRIDDLE));
+    let large = s
+        .server
+        .world()
+        .resource::<IconIndex>()
+        .get("icons/effects/steam.dmi", "steam_triple")
+        .unwrap();
+    // The large steam over a raw pancake on a griddle that is on.
+    s.run_until_for(5.0, "steaming", |s| {
+        s.get::<Appearance>(raw[0])
+            .overlays
+            .iter()
+            .any(|o| o.icon_state == large)
+    });
+    s.run_until_for(60.0, "pancakes", |s| {
+        s.get::<Griddle>(griddle)
+            .items
+            .iter()
+            .filter(|&&p| s.path(p) == "/obj/item/food/pancakes")
+            .count()
+            == 2
+    });
+    // The griddle off: nothing steams.
+    s.click(griddle);
+    s.run_until("off", |s| !s.get::<Griddle>(griddle).on);
+    let done = s.get::<Griddle>(griddle).items.clone();
+    assert!(
+        done.iter()
+            .all(|&p| s.get::<Appearance>(p).overlays.is_empty())
+    );
 }
 
 #[test]

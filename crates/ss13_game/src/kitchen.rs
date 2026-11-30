@@ -3,8 +3,10 @@
 //! and `/obj/machinery/reagentgrinder` (`reagentgrinder.dm`, `/obj/item/proc/grind`).
 //!
 //! - Microwave: an item of normal size or smaller goes in on a click out of combat mode (10 at
-//!   most). A click with an empty hand opens the radial (`crate::radial`: eject, cook, charge),
-//!   a right click ejects at once.
+//!   most) while it is anchored. A click with an empty hand opens the radial (`crate::radial`:
+//!   eject, cook, charge), a right click starts a cycle at once. Wirecutters, then a welder
+//!   mend a broken one; a scrub (`crate::janitor::wash`) cleans a filthy one. Metal inside a
+//!   finished cook breaks it (sparks, `prob(max(iron / 2, 33))` explosion).
 //!   Cooking runs 10 cycles of 1 s, each using `active_power_usage`; then every food turns into
 //!   its `microwavable` result (a real recipe such as an egg into a boiled egg, anything else
 //!   into a burned mess) with the food's reagents, and everything is ejected. Each cooked item
@@ -17,11 +19,11 @@
 //!   beaker, anything with reagents goes in (up to `6 * matter bin tier` total weight); an
 //!   empty-hand click grinds for `6 s / servo tier` (every ingredient's reagents into the beaker, then it is gone), a right click
 //!   takes the beaker out, or ejects the contents without a beaker.
-// shortcut: the grinder's radial is fixed clicks (grind / right click beaker or eject), the
-// microwave's right click eject is the old fixed click; no juicing or mixing,
-// `grind_results()` only of grown items (`crate::botany::produce`), no wires, anchoring, cleaning
-// a filthy microwave, repairing a broken one, PDA charging, cells, shocks of mobs inside, the
-// processor's mob gibbing, sounds or the ingredients drawn inside the microwave.
+// shortcut: the grinder's radial is fixed clicks (grind / right click beaker or eject); no
+// juicing or mixing, `grind_results()` only of grown items (`crate::botany::produce`); the
+// microwave has no PDA charging or failure, cells (the wireless one), shocks of mobs inside,
+// cursed chefs, light or emissive while it runs, or the ingredients drawn inside it; no
+// processor mob gibbing.
 
 use bevy::prelude::*;
 use ss13_mapload::{DmAtom, DmFood, DmPower, DmWeight, IconIndex};
@@ -52,6 +54,17 @@ const SHORT_CYCLES: u32 = 4;
 /// `open(autoclose = 2 SECONDS)` after a cook, `0.6 SECONDS` after an insert.
 const OPEN_AFTER_COOK: f64 = 2.0;
 const OPEN_AFTER_INSERT: f64 = 0.6;
+/// `eject()`: `open(autoclose = 1.4 SECONDS)`.
+const OPEN_AFTER_EJECT: f64 = 1.4;
+const MICROWAVE_CLICK: &str = "sound/machines/click.ogg";
+const BUZZ_SIGH: &str = "sound/machines/buzz/buzz-sigh.ogg";
+const SPLAT: &str = "sound/effects/splat.ogg";
+const WIRECUTTER_SOUND: &str = "sound/items/tools/wirecutter.ogg";
+const WELDER_SOUND: &str = "sound/items/tools/welder.ogg";
+/// `use_tool(src, user, 2 SECONDS, volume = 50)` of both repairs.
+const REPAIR_DS: f32 = 20.0;
+/// `TIER_1_CELL_CHARGE_RATE`: `0.25 * STANDARD_CELL_CHARGE` (the display's power per laser tier).
+const TIER_1_CELL_CHARGE_RATE: f32 = 250_000.0;
 /// `WEIGHT_CLASS_NORMAL`, `WEIGHT_CLASS_BULKY` (the grinder's `maximum_weight` without parts).
 const WEIGHT_CLASS_NORMAL: u8 = 3;
 const WEIGHT_CLASS_BULKY: u8 = 5;
@@ -124,7 +137,8 @@ pub struct Cooking {
 pub struct Microwave {
     pub operating: Option<Cooking>,
     pub dirty: u32,
-    /// `broken`: 0 fine, 2 `REALLY_BROKEN`.
+    /// `broken`: 0 `NOT_BROKEN`, 1 `KINDA_BROKEN` (wires mended, the welder next), 2
+    /// `REALLY_BROKEN`.
     pub broken: u8,
     /// The door closes at this time (`open`).
     pub open_until: Option<f64>,
@@ -171,8 +185,21 @@ impl Plugin for KitchenServerPlugin {
                     microwave_answers
                         .in_set(UiSystems::Handle)
                         .after(PromptSystems::Answer),
+                    microwave_panels,
                 ),
             );
+    }
+}
+
+/// The `mw-o` sprite of a microwave whose panel opened or closed.
+// Cost: only microwaves whose panel changed.
+fn microwave_panels(
+    world: &mut World,
+    changed: &mut QueryState<Entity, (With<Microwave>, Changed<crate::construction::PanelOpen>)>,
+) {
+    let found: Vec<Entity> = changed.iter(world).collect();
+    for e in found {
+        refresh_microwave(world, e);
     }
 }
 
@@ -300,6 +327,9 @@ pub fn item_interaction(
 ) -> bool {
     let combat = world.get::<CombatMode>(mob).is_some_and(|c| c.0);
     if world.get::<Microwave>(target).is_some() {
+        if microwave_tool_act(world, client, mob, held, target) {
+            return true;
+        }
         if world.get::<crate::storage::Storage>(held).is_some() {
             handle_dumping(world, client, mob, held, target);
             return true;
@@ -455,10 +485,11 @@ fn eject(world: &mut World, machine: Entity, keep: Option<Entity>) {
 // --- Microwave ---------------------------------------------------------------------------
 
 /// tg `update_icon_state` (`base_icon_state` is empty).
-fn refresh_microwave(world: &mut World, e: Entity) {
+pub(crate) fn refresh_microwave(world: &mut World, e: Entity) {
     let Some(mw) = world.get::<Microwave>(e).cloned() else {
         return;
     };
+    let panel = crate::machine_frame::panel_open(world, e);
     let state = if mw.broken > 0 {
         "mwb"
     } else if mw.dirty >= MAX_MICROWAVE_DIRTINESS {
@@ -473,12 +504,18 @@ fn refresh_microwave(world: &mut World, e: Entity) {
         "back_on"
     } else if mw.open_until.is_some() {
         "back_open"
+    } else if panel {
+        "mw-o"
     } else {
         "back_off"
     };
     // `update_overlays`: the door, the frame and the handle while clean and working.
     let open = mw.open_until.is_some();
-    let overlays: Vec<&str> = if mw.broken > 0 || mw.dirty >= MAX_MICROWAVE_DIRTINESS {
+    let overlays: Vec<&str> = if panel
+        || mw.broken > 0
+        || mw.dirty >= MAX_MICROWAVE_DIRTINESS
+        || matches!(mw.operating, Some(c) if c.kind == CookKind::Muck)
+    {
         Vec::new()
     } else if open {
         vec!["door_open", "mwo"]
@@ -509,12 +546,35 @@ fn refresh_microwave(world: &mut World, e: Entity) {
     }
 }
 
+/// tg `open(autoclose)`: every call adds a `close()` timer, so an open door shuts at the
+/// earliest one pending.
 fn open_door(world: &mut World, e: Entity, secs: f64) {
     let until = now(world) + secs;
     if let Some(mut mw) = world.get_mut::<Microwave>(e) {
-        mw.open_until = Some(until);
+        mw.open_until = Some(mw.open_until.map_or(until, |u| u.min(until)));
+    }
+    if let Some(&pos) = world.get::<TilePos>(e) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, MICROWAVE_CLICK, 15.0, true).extrarange(-3.0),
+        );
     }
     refresh_microwave(world, e);
+}
+
+/// tg `/obj/machinery/microwave/eject()`: everything out, the door open for 1.4 s.
+fn microwave_eject(world: &mut World, e: Entity) {
+    eject(world, e, None);
+    open_door(world, e, OPEN_AFTER_EJECT);
+}
+
+fn play(world: &mut World, e: Entity, sound: &str, volume: f32, vary: bool) {
+    if let Some(&pos) = world.get::<TilePos>(e) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, sound, volume, vary),
+        );
+    }
 }
 
 fn microwave_insert(
@@ -539,6 +599,12 @@ fn microwave_insert(
     if mw.broken > 0 {
         if edible {
             tell(world, client, Span::Warning, "сломано!");
+        }
+        return edible;
+    }
+    if !crate::gibber::anchored(world, mw_entity) {
+        if edible {
+            tell(world, client, Span::Warning, "нужно прикрутить!");
         }
         return edible;
     }
@@ -582,18 +648,26 @@ const MICROWAVE_CHOICES: [(&str, &str); 3] = [
     ("Зарядить", "radial_charge"),
 ];
 
-/// tg `ui_interact`.
+/// tg `ui_interact`; a right click is `attack_hand_secondary` (a cycle at once).
 fn microwave_interact(world: &mut World, client: Entity, mob: Entity, e: Entity, right: bool) {
+    if right {
+        if contents(world, e).is_empty() {
+            tell(world, client, Span::Warning, "пусто!");
+            return;
+        }
+        start_cycle(world, client, e);
+        return;
+    }
+    if !crate::gibber::anchored(world, e) {
+        tell(world, client, Span::Warning, "нужно прикрутить!");
+        return;
+    }
     let mw = world.get::<Microwave>(e).cloned().expect("checked");
     if mw.operating.is_some() || crate::machine_frame::panel_open(world, e) {
         return;
     }
     if contents(world, e).is_empty() {
         tell(world, client, Span::Warning, "пусто!");
-        return;
-    }
-    if right {
-        eject(world, e, None);
         return;
     }
     let choices = MICROWAVE_CHOICES
@@ -641,15 +715,19 @@ fn microwave_answers(world: &mut World, mut cursor: Local<MessageCursor<PromptAn
         };
         if mw.operating.is_some()
             || crate::machine_frame::panel_open(world, e)
+            || !crate::gibber::anchored(world, e)
             || !crate::radial::can_still_use(world, mob, e)
         {
             continue;
         }
         match i {
-            0 => eject(world, e, None),
+            0 => microwave_eject(world, e),
             1 => start_cycle(world, client, e),
             // `charge()` without `vampire_charging_capable` (the upgrade is not ported).
-            2 => tell(world, client, Span::Warning, "нужны улучшения!"),
+            2 => {
+                tell(world, client, Span::Warning, "нужны улучшения!");
+                play(world, e, BUZZ_SIGH, 50.0, false);
+            }
             _ => {}
         }
     }
@@ -661,10 +739,9 @@ fn start_cycle(world: &mut World, client: Entity, e: Entity) {
         .get::<crate::wires::Wires>(e)
         .is_some_and(|w| w.is_cut(crate::device_wires::WIRE_MODE_SELECT));
     if swapped {
-        if let Some(pos) = world.get::<TilePos>(e).copied() {
-            crate::effects::particles::do_sparks(world, 3, true, pos);
-        }
+        spark(world, e);
         tell(world, client, Span::Warning, "нужны улучшения!");
+        play(world, e, BUZZ_SIGH, 50.0, false);
         return;
     }
     cook(world, e);
@@ -684,6 +761,7 @@ fn cook(world: &mut World, e: Entity) {
         || mw.operating.is_some()
         || mw.broken > 0
         || crate::machine_frame::panel_open(world, e)
+        || !crate::gibber::anchored(world, e)
         || mw.dirty >= MAX_MICROWAVE_DIRTINESS
     {
         return;
@@ -695,6 +773,7 @@ fn cook(world: &mut World, e: Entity) {
     {
         let name = name_of(world, e);
         crate::machine_wires::announce(world, e, &format!("{name} жужжит."));
+        play(world, e, BUZZ_SIGH, 50.0, false);
         return;
     }
     let non_food = contents(world, e)
@@ -707,6 +786,8 @@ fn cook(world: &mut World, e: Entity) {
     let muck = rng.chance((fail as f32).max(mw.dirty as f32 * 5.0));
     let risky = rng.chance((mw.dirty as f32 * 5.0).min(100.0));
     let (kind, cycles) = if muck {
+        // `muck()`.
+        play(world, e, SPLAT, 50.0, true);
         (CookKind::Muck, SHORT_CYCLES)
     } else if non_food && risky {
         (CookKind::Pre, SHORT_CYCLES)
@@ -736,18 +817,11 @@ fn start_loop(world: &mut World, e: Entity, kind: CookKind, cycles: u32) {
 fn microwave_cycle(world: &mut World, e: Entity, cooking: Cooking) {
     if world.get::<Unpowered>(e).is_some() {
         // tg `power_change()`: `pre_fail()` and `eject()`.
-        let name = name_of(world, e);
         if let Some(mut mw) = world.get_mut::<Microwave>(e) {
             mw.broken = 2;
             mw.operating = None;
         }
-        visible(
-            world,
-            e,
-            "",
-            &format!("Искры разлетаются вокруг {name}!"),
-            Span::Warning,
-        );
+        spark(world, e);
         after_finish_loop(world, e);
         return;
     }
@@ -791,7 +865,13 @@ fn loop_finish(world: &mut World, e: Entity) {
         return;
     };
     let mut cooked = 0;
+    let mut metal = 0.0;
     for item in contents(world, e) {
+        metal += iron_of(world, item);
+        // `isstack`: a stack dirties it by its amount.
+        let count = world
+            .get::<crate::tools::Stack>(item)
+            .map_or(1, |s| s.amount);
         let Some(result) = world
             .get::<DmFood>(item)
             .map(|f| f.microwaved.clone())
@@ -800,14 +880,61 @@ fn loop_finish(world: &mut World, e: Entity) {
             continue;
         };
         if microwave_act(world, item, &result, pos).is_some() {
-            cooked += 1;
+            cooked += count;
         }
     }
     if let Some(mut mw) = world.get_mut::<Microwave>(e) {
         mw.operating = None;
         mw.dirty += cooked;
     }
-    after_finish_loop(world, e);
+    // Metal inside breaks it and may blow it up.
+    if metal > 0.0 {
+        spark(world, e);
+        if let Some(mut mw) = world.get_mut::<Microwave>(e) {
+            mw.broken = 2;
+        }
+        let chance = (metal / 2.0).max(33.0);
+        if world.resource_mut::<CombatRng>().chance(chance) {
+            crate::explosions::explosion(world, pos, crate::explosions::Explosion::new(0, 1, 2));
+        }
+    }
+    if world.get::<Microwave>(e).is_some() {
+        after_finish_loop(world, e);
+    }
+}
+
+const IRON: &str = "/datum/material/iron";
+
+/// `custom_materials[iron]` of an item (a stack's `mats_per_unit` times its amount).
+fn iron_of(world: &World, item: Entity) -> f32 {
+    let Some(mats) = world.get::<ss13_mapload::DmMaterials>(item) else {
+        return 0.0;
+    };
+    let per = mats
+        .materials
+        .iter()
+        .zip(&mats.amounts)
+        .find(|(m, _)| m.as_str() == IRON)
+        .map_or(0.0, |(_, &a)| a);
+    let amount = world
+        .get::<crate::tools::Stack>(item)
+        .map_or(1, |s| s.amount);
+    per * amount as f32
+}
+
+/// tg `spark()`.
+fn spark(world: &mut World, e: Entity) {
+    let name = name_of(world, e);
+    visible(
+        world,
+        e,
+        "",
+        &format!("Искры разлетаются вокруг {name}!"),
+        Span::Warning,
+    );
+    if let Some(pos) = world.get::<TilePos>(e).copied() {
+        crate::effects::particles::do_sparks(world, 2, true, pos);
+    }
 }
 
 /// `/datum/element/microwavable/on_microwaved`: the result on the microwave's tile with the
@@ -838,8 +965,254 @@ pub fn microwave_act(
 
 /// tg `after_finish_loop()`: eject and open the door for 2 s.
 fn after_finish_loop(world: &mut World, e: Entity) {
-    eject(world, e, None);
+    microwave_eject(world, e);
     open_door(world, e, OPEN_AFTER_COOK);
+}
+
+/// Which `use_tool` repair of a broken microwave is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepairJob {
+    /// `wirecutter_act`: `REALLY_BROKEN` to `KINDA_BROKEN`.
+    Wires,
+    /// `welder_act`: `KINDA_BROKEN` to `NOT_BROKEN`.
+    Weld,
+}
+
+impl RepairJob {
+    /// The `broken` it mends and the tool's `usesound`.
+    fn mends(self) -> (u8, &'static str) {
+        match self {
+            Self::Wires => (2, WIRECUTTER_SOUND),
+            Self::Weld => (1, WELDER_SOUND),
+        }
+    }
+}
+
+/// tg `microwave/tool_act`: no tools while it runs or is filthy; wirecutters, then a welder
+/// mend a broken one (the panel's wire tools are `crate::machine_wires`'). True when the click
+/// was theirs.
+fn microwave_tool_act(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    e: Entity,
+) -> bool {
+    use crate::tools::ToolKind;
+    let Some((kind, _)) = crate::tools::tool_of(world, held) else {
+        return false;
+    };
+    let mw = world.get::<Microwave>(e).cloned().expect("checked");
+    if mw.operating.is_some() || mw.dirty >= MAX_MICROWAVE_DIRTINESS {
+        return false;
+    }
+    if kind == ToolKind::Wrench {
+        return wrench_unfasten(world, client, mob, held, e);
+    }
+    let (job, amount) = match kind {
+        ToolKind::Wirecutters if mw.broken == 2 => (RepairJob::Wires, 0),
+        ToolKind::Welder if mw.broken == 1 => (RepairJob::Weld, 1),
+        _ => return false,
+    };
+    let (user, name) = (
+        ss13_chat::capitalize(&name_of(world, mob)),
+        name_of(world, e),
+    );
+    visible(
+        world,
+        mob,
+        &format!("Вы начинаете ремонтировать {name}."),
+        &format!("{user} начинает ремонтировать {name}."),
+        Span::Notice,
+    );
+    let actor = crate::tools::Actor {
+        client,
+        mob,
+        item: Some(held),
+    };
+    if crate::tools::use_tool(
+        world,
+        actor,
+        e,
+        REPAIR_DS,
+        amount,
+        crate::construction::Job::MicrowaveRepair(job),
+    ) {
+        play(world, e, job.mends().1, 50.0, true);
+    }
+    true
+}
+
+const RATCHET: &str = "sound/items/tools/ratchet.ogg";
+/// `default_unfasten_wrench(time = 2 SECONDS)`.
+const UNFASTEN_DS: f32 = 20.0;
+
+/// `wrench_act` -> `default_unfasten_wrench` of the kitchen machines: a 2 s `use_tool`, then
+/// `crate::construction` (`Job::Unfasten`) toggles the anchoring. True: the click was the
+/// wrench's.
+pub(crate) fn wrench_unfasten(
+    world: &mut World,
+    client: Entity,
+    mob: Entity,
+    held: Entity,
+    e: Entity,
+) -> bool {
+    if !matches!(
+        crate::tools::tool_of(world, held),
+        Some((crate::tools::ToolKind::Wrench, _))
+    ) {
+        return false;
+    }
+    let anchored = crate::obj_damage::anchored(world, e);
+    let name = name_of(world, e);
+    let start = if anchored { "от" } else { "при" };
+    tell(
+        world,
+        client,
+        Span::Notice,
+        format!("Вы начинаете {start}креплять {name}..."),
+    );
+    play(world, e, RATCHET, 50.0, true);
+    let actor = crate::tools::Actor {
+        client,
+        mob,
+        item: Some(held),
+    };
+    crate::tools::use_tool(
+        world,
+        actor,
+        e,
+        UNFASTEN_DS,
+        0,
+        crate::construction::Job::Unfasten { anchored },
+    );
+    true
+}
+
+/// The end of a microwave repair's `use_tool`: still as broken as it was, it is mended a step.
+pub fn repair_complete(
+    world: &mut World,
+    mob: Entity,
+    action: &crate::tools::DoAfter,
+    job: RepairJob,
+) {
+    let e = action.target;
+    let (state, sound) = job.mends();
+    if world.get::<Microwave>(e).is_none_or(|m| m.broken != state) {
+        return;
+    }
+    play(world, e, sound, 50.0, true);
+    let (user, name) = (
+        ss13_chat::capitalize(&name_of(world, mob)),
+        name_of(world, e),
+    );
+    visible(
+        world,
+        mob,
+        &format!("Вы заканчиваете ремонтировать {name}."),
+        &format!("{user} заканчивает ремонтировать {name}."),
+        Span::Notice,
+    );
+    if let Some(mut mw) = world.get_mut::<Microwave>(e) {
+        mw.broken = state - 1;
+    }
+    refresh_microwave(world, e);
+}
+
+/// tg `microwave/wash`: a scrub cleans it unless it runs. True when it was cleaned.
+pub fn wash(world: &mut World, target: Entity, clean_types: u32) -> bool {
+    if clean_types & crate::janitor::CLEAN_SCRUB == 0
+        || world
+            .get::<Microwave>(target)
+            .is_none_or(|m| m.operating.is_some())
+    {
+        return false;
+    }
+    if let Some(mut mw) = world.get_mut::<Microwave>(target) {
+        mw.dirty = 0;
+    }
+    refresh_microwave(world, target);
+    true
+}
+
+/// tg `microwave/examine`.
+pub fn examine_lines(
+    world: &World,
+    examiner: Entity,
+    target: Entity,
+    lines: &mut Vec<(Span, String)>,
+) {
+    let Some(mw) = world.get::<Microwave>(target) else {
+        return;
+    };
+    let name = name_of(world, target);
+    let cap = ss13_chat::capitalize(&name);
+    if mw.operating.is_none() {
+        lines.push((Span::Notice, "ПКМ для начала цикла готовки.".to_owned()));
+    }
+    let silicon = world.get::<crate::silicon::Silicon>(examiner).is_some();
+    let near = match (world.get::<TilePos>(examiner), world.get::<TilePos>(target)) {
+        (Some(a), Some(b)) => a.chebyshev(*b).is_some_and(|d| d <= 1),
+        _ => false,
+    };
+    if !near && !silicon && world.get::<crate::ghost::Ghost>(examiner).is_none() {
+        lines.push((
+            Span::Warning,
+            format!("Вы слишком далеко, чтобы рассмотреть содержимое {name} и его дисплей!"),
+        ));
+        return;
+    }
+    if mw.operating.is_some() {
+        lines.push((Span::Notice, format!("{cap} работает.")));
+        return;
+    }
+    let items = contents(world, target);
+    if items.is_empty() {
+        lines.push((Span::Notice, format!("Внутри {name} пусто.")));
+    } else {
+        lines.push((
+            Span::Notice,
+            if silicon {
+                format!("На камере {name} видно:")
+            } else {
+                format!("{cap} содержит:")
+            },
+        ));
+        // `items_counts`: by name, stacks by their amount.
+        let mut counts: Vec<(String, u32)> = Vec::new();
+        for item in items {
+            let n = world
+                .get::<crate::tools::Stack>(item)
+                .map_or(1, |s| s.amount);
+            let item_name = name_of(world, item);
+            match counts.iter_mut().find(|(k, _)| *k == item_name) {
+                Some((_, c)) => *c += n,
+                None => counts.push((item_name, n)),
+            }
+        }
+        for (item, n) in counts {
+            lines.push((Span::Notice, format!("- {n}x {item}.")));
+        }
+    }
+    if world.get::<Unpowered>(target).is_none() {
+        lines.push((
+            Span::Notice,
+            "На дисплее состояния отображается:".to_owned(),
+        ));
+        lines.push((Span::Notice, "- Режим: Готовка.".to_owned()));
+        lines.push((
+            Span::Notice,
+            format!(
+                "- Вместимость: {} предметов.",
+                microwave_max_items(world, target)
+            ),
+        ));
+        let power = microwave_efficiency(world, target) as f32 * TIER_1_CELL_CHARGE_RATE;
+        lines.push((
+            Span::Notice,
+            format!("- Мощность: {}W.", crate::chem::dm_num(power)),
+        ));
+    }
 }
 
 // --- Food processor ----------------------------------------------------------------------
@@ -1210,5 +1583,57 @@ fn kitchen_tick(world: &mut World) {
         if g.ends_at.is_some_and(|end| t >= end) {
             g.ends_at = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// tg `microwave/wash`: a scrub cleans it, not while it runs.
+    #[test]
+    fn scrubbing_cleans_an_idle_microwave() {
+        let mut world = World::new();
+        let filthy = Microwave {
+            dirty: MAX_MICROWAVE_DIRTINESS,
+            ..default()
+        };
+        let e = world.spawn(filthy.clone()).id();
+        assert!(!wash(&mut world, e, 0));
+        assert!(wash(&mut world, e, crate::janitor::CLEAN_SCRUB));
+        assert_eq!(world.get::<Microwave>(e).unwrap().dirty, 0);
+        let running = world
+            .spawn(Microwave {
+                operating: Some(Cooking {
+                    kind: CookKind::Normal,
+                    cycles_left: 3,
+                    next_cycle: 0.0,
+                }),
+                ..filthy
+            })
+            .id();
+        assert!(!wash(&mut world, running, crate::janitor::CLEAN_SCRUB));
+        assert_eq!(
+            world.get::<Microwave>(running).unwrap().dirty,
+            MAX_MICROWAVE_DIRTINESS
+        );
+    }
+
+    /// `custom_materials[iron]`, a stack's per unit times its amount.
+    #[test]
+    fn iron_counts_stacks_by_amount() {
+        let mut world = World::new();
+        let mats = ss13_mapload::DmMaterials {
+            materials: vec!["/datum/material/glass".into(), IRON.into()],
+            amounts: vec![50.0, 100.0],
+        };
+        let rods = world
+            .spawn((mats.clone(), crate::tools::Stack { amount: 3 }))
+            .id();
+        let fork = world.spawn(mats).id();
+        let food = world.spawn_empty().id();
+        assert_eq!(iron_of(&world, rods), 300.0);
+        assert_eq!(iron_of(&world, fork), 100.0);
+        assert_eq!(iron_of(&world, food), 0.0);
     }
 }

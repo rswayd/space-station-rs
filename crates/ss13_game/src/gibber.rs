@@ -141,7 +141,7 @@ pub fn occupant(world: &mut World, gibber: Entity) -> Option<Entity> {
         .map(|(e, _)| e)
 }
 
-fn anchored(world: &World, e: Entity) -> bool {
+pub(crate) fn anchored(world: &World, e: Entity) -> bool {
     world
         .get::<crate::obj_damage::Anchored>(e)
         .map(|a| a.0)

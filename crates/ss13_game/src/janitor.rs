@@ -564,7 +564,10 @@ pub fn wash(world: &mut World, target: Entity, clean_types: u32) -> bool {
         | crate::stickers::clean_act(world, target)
         | crate::service::labels_clean_act(world, target)
         // `window/wash`: its own opacity back.
-        | crate::window_structures::wash(world, target, clean_types);
+        | crate::window_structures::wash(world, target, clean_types)
+        // `deepfryer/on_cleaned`, `microwave/wash`.
+        | crate::cooking::clean_act(world, target)
+        | crate::kitchen::wash(world, target, clean_types);
     match world.get::<Cleanable>(target) {
         Some(c)
             if c.clean_type & clean_types != 0
@@ -791,6 +794,26 @@ pub fn expose_by(
             {
                 crate::hazard_decals::spawn_glow(world, pos);
             }
+        } else if chem.is_type(r.id, crate::cooking::FAT) {
+            // `/datum/reagent/consumable/nutriment/fat/expose_mob`, `expose_obj`.
+            if turf.is_none() {
+                crate::cooking::hot_oil_expose(
+                    world,
+                    target,
+                    crate::cooking::HotOil {
+                        reagent: r.id,
+                        chem_temp: holder.chem_temp,
+                        held: r.volume,
+                        volume,
+                        methods,
+                        touch_protection,
+                        living,
+                    },
+                );
+            }
+        } else if chem.is_type(r.id, crate::cooking::PANCAKE_BATTER) {
+            // `griddle/on_expose_reagent` (`COMSIG_ATOM_EXPOSE_REAGENT`).
+            crate::cooking::batter_exposed(world, target, &chem.def(r.id).name, volume);
         } else if chem.is_type(r.id, CAPSAICIN) && living && methods & (VAPOR | TOUCH | INHALE) != 0
         {
             pepper_expose(world, target);

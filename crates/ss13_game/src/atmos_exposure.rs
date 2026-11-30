@@ -204,6 +204,8 @@ pub fn process_atoms(world: &mut World) {
         if let Some(turf) = crate::construction::turf_at(world, pos) {
             crate::mineral_floor::fire_act(world, turf, temperature);
         }
+        // `grillable/on_turf_atmos_changed`: food in hot air grills.
+        crate::cooking::hot_air_exposed(world, pos, temperature);
         let on_tile: Vec<Entity> = world.resource::<SpatialIndex>().on_tile(pos).to_vec();
         for e in on_tile {
             let Some(kind) = Sensitive::of(world, e) else {

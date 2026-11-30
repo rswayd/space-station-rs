@@ -224,6 +224,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::chem_machines::examine_lines(world, target, &mut lines);
     crate::teapot::examine_lines(world, target, &mut lines);
     crate::cooking::examine_lines(world, target, &mut lines);
+    crate::kitchen::examine_lines(world, examiner, target, &mut lines);
     crate::stove::examine_lines(world, examiner, target, &mut lines);
     crate::grill::examine_lines(world, target, &mut lines);
     crate::food_cart::examine_lines(world, target, &mut lines);

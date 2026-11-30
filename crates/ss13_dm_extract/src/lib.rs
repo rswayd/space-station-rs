@@ -822,13 +822,29 @@ fn element_calls(
                         owner: owner.clone(),
                         proc: proc.clone(),
                         call,
-                        line: line.trim().to_owned(),
+                        line: joined(&lines, i),
                     });
                 }
             }
         }
     }
     out
+}
+
+/// Line `i` with the lines it continues onto (a trailing `\`) joined by spaces, trimmed
+/// (raw pancakes' `AddComponent(/datum/component/grillable,\` spans five lines).
+fn joined(lines: &[String], i: usize) -> String {
+    let mut text = lines[i].trim().to_owned();
+    let mut next = i + 1;
+    while text.ends_with('\\') && next < lines.len() {
+        text.pop();
+        let more = lines[next]
+            .split_once("//")
+            .map_or(lines[next].as_str(), |(c, _)| c);
+        text = format!("{} {}", text.trim_end(), more.trim());
+        next += 1;
+    }
+    text
 }
 
 /// `Err` carries the `{ "expr": ... }` fallback for values that are not plain data.
@@ -1068,6 +1084,25 @@ mod tests {
             ]
         );
         assert_eq!(names(classic), ["/area/c", "/obj/a", "/turf/b"]);
+    }
+
+    /// The raw pancake's `make_grillable()`: one call over five lines.
+    #[test]
+    fn continued_calls_are_joined() {
+        let lines: Vec<String> = [
+            "\tAddComponent(/datum/component/grillable,\\",
+            "\t\t\t\tcook_result = /obj/item/food/pancakes,\\",
+            "\t\t\t\tuse_large_steam_sprite = TRUE) // steam",
+            "\treturn",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert_eq!(
+            joined(&lines, 0),
+            "AddComponent(/datum/component/grillable, cook_result = /obj/item/food/pancakes, \
+             use_large_steam_sprite = TRUE)"
+        );
+        assert_eq!(joined(&lines, 3), "return");
     }
 
     #[test]
