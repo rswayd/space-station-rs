@@ -303,6 +303,11 @@ fn walker_added(add: On<Add<BasicMob>>, mobs: Query<&BasicMob>, mut commands: Co
         ));
         crate::spells::learn(world, e, crate::spells::Spell::Telepathy);
         crate::spells::refresh(world, e);
+        if sunwalker {
+            // `sunwalker_rays`: `COLOR_BLUE_VERY_LIGHT`, the offset to 1 over 3 s, looping.
+            let rays = crate::filters::rays(32.0, [0xcc, 0xec, 0xff, 255], 10.0, 1.0, 30.0);
+            crate::filters::add_filter(world, e, "sunwalker_rays", 3.0, rays);
+        }
         if !sunwalker {
             let names = world
                 .get_resource::<VoidwalkerNames>()
@@ -462,6 +467,7 @@ fn walker_tick(world: &mut World) {
             }
         }
         // The regenerator: damage restarts the 6 s delay; it heals while in space and hurt.
+        let was_regenerating = w.regenerating;
         if let Some(health) = world.get::<Health>(mob).cloned() {
             let total = health.brute + health.burn + health.tox + health.oxy;
             if total > w.last_total + 0.01 {
@@ -488,8 +494,28 @@ fn walker_tick(world: &mut World) {
                 w.last_total = total;
             }
         }
+        if w.regenerating != was_regenerating {
+            regen_glow(world, mob, w.sunwalker, w.regenerating);
+        }
         world.entity_mut(mob).insert(w);
     }
+}
+
+/// The regenerator's `start_regenerating`/`stop_regenerating`: a blinking outline of
+/// `regenerate_colour` (`COLOR_GRAY`, the sunwalker's `COLOR_BLUE`).
+fn regen_glow(world: &mut World, mob: Entity, sunwalker: bool, on: bool) {
+    const REGENERATION_FILTER: &str = "healing_glow";
+    if !on {
+        crate::filters::remove_filter(world, mob, REGENERATION_FILTER);
+        return;
+    }
+    let color = if sunwalker {
+        [0x00, 0x00, 0xff, 255]
+    } else {
+        [0x80, 0x80, 0x80, 255]
+    };
+    let glow = crate::filters::pulsing_outline(1.0, color, [200, 0], [5.0, 5.0]);
+    crate::filters::add_filter(world, mob, REGENERATION_FILTER, 2.0, glow);
 }
 
 /// `COMSIG_ATOM_REVEAL` / an attack: out of the camouflage for 5 s.
@@ -649,9 +675,28 @@ fn nebula_on(world: &mut World, pos: TilePos) -> bool {
         .any(|(o, p)| *p == pos && is_under(&o.path, NEBULA_VOMIT))
 }
 
-/// `kidnap`: the victim paralyzed for the 6 s.
+/// `kidnap`'s `remove_filter` name.
+const KIDNAP_FILTER: &str = "wave_filter_kidnap";
+
+/// `kidnap`: the victim paralyzed for the 6 s, rippling (a wave whose phase runs 32
+/// wavelengths over them).
+// shortcut: an interrupted kidnap leaves the ripple until the 6 s are up (no interrupt hook
+// for these jobs); tg removes it when the `do_after` ends.
 fn start_kidnap(world: &mut World, actor: Actor, victim: Entity) {
     crate::status_effects::apply(world, victim, Incap::Paralyze, KIDNAP_DS / 10.0);
+    let wave = ss13_shared::Filter::Wave {
+        x: 2.0,
+        y: 0.0,
+        size: 4.0,
+        offset: ss13_shared::FilterCycle {
+            from: 0.0,
+            to: 32.0,
+            cycle_ds: KIDNAP_DS,
+        },
+        sideways: false,
+    };
+    crate::filters::add_filter(world, victim, KIDNAP_FILTER, 3.0, wave);
+    crate::filters::remove_filter_in(world, victim, KIDNAP_FILTER, f64::from(KIDNAP_DS / 10.0));
     do_after(
         world,
         actor,
@@ -666,6 +711,7 @@ fn start_kidnap(world: &mut World, actor: Actor, victim: Entity) {
 pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: VoidJob) {
     match job {
         VoidJob::Kidnap => {
+            crate::filters::remove_filter(world, action.target, KIDNAP_FILTER);
             // `extra_checks = check_incapacitated`.
             if world.get::<Walker>(mob).is_some() && out_or_crit(world, action.target) {
                 take_them(world, mob, action.target);

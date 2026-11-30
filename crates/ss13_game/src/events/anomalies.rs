@@ -33,7 +33,7 @@
 // The anomaly neutralizer (`/obj/item/anomaly_neutralizer`, its `effect_remover`) neutralizes
 // an anomaly on hit and burns out; the anomaly releaser (`/obj/item/anomaly_releaser`) turns a
 // core back into a stable (immortal) anomaly of its type after 3 s, once.
-// shortcut: no countdown, light, wibble filter or emissive overlay; no neutralization smoke;
+// shortcut: no countdown, light or emissive overlay; no neutralization smoke;
 // explosions do not destroy anomalies; the cores' own `signal()` effects are not ported; the
 // gravitational one does not throw mobs (knockdown only) or check magboots; the pyroclastic
 // slime does not pick its colour's sprite variant; the bluespace one has no sparkle flash; the
@@ -666,6 +666,17 @@ fn spawn_one(
         e.insert(Density);
     }
     let e = e.id();
+    // Their `Initialize`s (the vortex, bioscrambler and the exotic ones have none).
+    if matches!(
+        kind,
+        AnomalyKind::Flux
+            | AnomalyKind::Bluespace
+            | AnomalyKind::Grav
+            | AnomalyKind::Pyro
+            | AnomalyKind::Hallucination
+    ) {
+        crate::filters::apply_wibbly_filters(world, e);
+    }
     exotic::on_spawn(world, e, kind);
     e
 }

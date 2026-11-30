@@ -2657,6 +2657,12 @@ fn invoke_effect(world: &mut World, user: Entity, state: PerformingRite) -> bool
                 if let Some(mut dm) = world.get_mut::<DmName>(vendor) {
                     dm.desc = format!("A vending machine created by {deity}.");
                 }
+                // `COLOR_VERY_SOFT_YELLOW` outline, `COLOR_VIVID_YELLOW` rays (BYOND's outline
+                // size 1).
+                let outline = crate::filters::outline(1.0, [0xfa, 0xe4, 0x8e, 255]);
+                crate::filters::add_filter(world, vendor, "vending_outline", 9.0, outline);
+                let rays = crate::filters::rays(35.0, [0xfb, 0xff, 0x23, 255], 10.0, 0.0, 0.0);
+                crate::filters::add_filter(world, vendor, "vending_rays", 10.0, rays);
             }
             sound_at(world, altar, CASH_REGISTER, 60.0, true);
             true

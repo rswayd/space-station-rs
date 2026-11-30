@@ -402,7 +402,7 @@ fn spawn_portal(world: &mut World, pos: TilePos, expires_at: f64) -> Entity {
         .get_resource::<IconIndex>()
         .and_then(|i| i.get(ICON, ICON_STATE))
         .unwrap_or(IconStateId(u32::MAX));
-    world
+    let portal = world
         .spawn((
             Name::new("/obj/effect/portal"),
             DmName {
@@ -431,7 +431,10 @@ fn spawn_portal(world: &mut World, pos: TilePos, expires_at: f64) -> Entity {
                 expires_at,
             },
         ))
-        .id()
+        .id();
+    // `wibbles = TRUE`.
+    crate::filters::apply_wibbly_filters(world, portal);
+    portal
 }
 
 /// `try_move_adjacent(portal, dir)`: the facing tile, else the first free tile around.

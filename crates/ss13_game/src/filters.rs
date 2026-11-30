@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use ss13_mapload::DmItem;
 use ss13_mapload::fidelity::is_under;
 use ss13_net::server::NetServerSystems;
-use ss13_shared::{Appearance, Filter};
+use ss13_shared::{AlphaPulse, Appearance, Filter, FilterCycle};
 
 /// tg `filter_data`: (name, priority, filter).
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -35,6 +35,13 @@ pub fn add_filter(
     let Ok(mut e) = world.get_entity_mut(atom) else {
         return;
     };
+    // A process loop re-adding the same filter (the supermatter's rays) changes nothing.
+    if e.get::<AtomFilters>().is_some_and(|f| {
+        f.0.iter()
+            .any(|(n, p, f)| *n == name && *p == priority && *f == filter)
+    }) {
+        return;
+    }
     let mut filters = e.take::<AtomFilters>().unwrap_or_default();
     filters.0.retain(|(n, ..)| *n != name);
     let at = filters.0.partition_point(|(_, p, _)| *p <= priority);
@@ -62,6 +69,110 @@ pub fn outline(size: f32, color: [u8; 4]) -> Filter {
         color,
         pulse: None,
     }
+}
+
+/// tg `outline_filter(size, color)` whose alpha then loops `animate(filter, alpha = a0,
+/// time = t0, loop = -1)`, `animate(alpha = a1, time = t1)` (times in deciseconds).
+pub fn pulsing_outline(size: f32, color: [u8; 4], alpha: [u8; 2], time_ds: [f32; 2]) -> Filter {
+    Filter::Outline {
+        size,
+        color,
+        pulse: Some(AlphaPulse { alpha, time_ds }),
+    }
+}
+
+/// tg `rays_filter(size, color, density)` with BYOND's other defaults (`threshold` 0.5,
+/// `factor` 0, centered, drawn over the atom), its `offset` looping from 0 to `offset_to` over
+/// `cycle_ds` (0: still).
+pub fn rays(size: f32, color: [u8; 4], density: f32, offset_to: f32, cycle_ds: f32) -> Filter {
+    Filter::Rays {
+        size,
+        color,
+        density,
+        threshold: 0.5,
+        factor: 0.0,
+        center: [0.0, 0.0],
+        offset: FilterCycle {
+            from: 0.0,
+            to: offset_to,
+            cycle_ds,
+        },
+        underlay: false,
+    }
+}
+
+/// tg `apply_wibbly_filters`' filter names.
+const WIBBLY: [&str; 7] = [
+    "wibbly-1", "wibbly-2", "wibbly-3", "wibbly-4", "wibbly-5", "wibbly-6", "wibbly-7",
+];
+
+/// tg `apply_wibbly_filters(atom)`: seven wave filters (priority 5) along random directions
+/// 10 to 30 pixels long, each 0.5 to 3 pixels deep, their phases running a wavelength back
+/// every 1 to 3 seconds.
+pub fn apply_wibbly_filters(world: &mut World, atom: Entity) {
+    for name in WIBBLY {
+        let wave = {
+            let mut rng = world.get_resource_or_init::<crate::combat::CombatRng>();
+            // tg's rejection loop: a direction 10 to 30 pixels long.
+            let (x, y) = loop {
+                let x = 60.0 * rng.unit() - 30.0;
+                let y = 60.0 * rng.unit() - 30.0;
+                let rsq = x * x + y * y;
+                if (100.0..=900.0).contains(&rsq) {
+                    break (x, y);
+                }
+            };
+            let size = rng.unit() * 2.5 + 0.5;
+            let roll = rng.unit();
+            Filter::Wave {
+                x,
+                y,
+                size,
+                offset: FilterCycle {
+                    from: roll,
+                    to: roll - 1.0,
+                    cycle_ds: rng.unit() * 20.0 + 10.0,
+                },
+                sideways: false,
+            }
+        };
+        add_filter(world, atom, name, 5.0, wave);
+    }
+}
+
+/// tg `remove_wibbly_filters(atom, remove_duration)`.
+// shortcut: with a `remove_duration` the waves stay as they are until it ends; tg fades their
+// size and offset to 0 over it (no one-shot filter animation in `Filter`), and a wave re-added
+// in the meantime goes with them. Add a fade to `Filter` if it shows.
+pub fn remove_wibbly_filters(world: &mut World, atom: Entity, remove_secs: f64) {
+    for name in WIBBLY {
+        if remove_secs > 0.0 {
+            remove_filter_in(world, atom, name, remove_secs);
+        } else {
+            remove_filter(world, atom, name);
+        }
+    }
+}
+
+/// tg `/obj/proc/gender_reveal(outline_color, ray_color)` without the float and the layer
+/// (`do_float`, `do_layer` FALSE): a pulsing outline and turning rays for `anim_time`.
+pub fn gender_reveal(
+    world: &mut World,
+    atom: Entity,
+    outline_color: Option<[u8; 4]>,
+    ray_color: Option<[u8; 4]>,
+    anim_secs: f64,
+) {
+    if let Some(color) = outline_color {
+        let outline = pulsing_outline(0.5, color, [110, 40], [15.0, 25.0]);
+        add_filter(world, atom, "gender_reveal_outline", 3.0, outline);
+    }
+    if let Some(color) = ray_color {
+        let ray = rays(45.0, color, 6.0, 100.0, 300.0);
+        add_filter(world, atom, "gender_reveal_ray", 1.0, ray);
+    }
+    remove_filter_in(world, atom, "gender_reveal_outline", anim_secs);
+    remove_filter_in(world, atom, "gender_reveal_ray", anim_secs);
 }
 
 /// Items that outline themselves in `Initialize`: (type, filter name, priority, size, color).
@@ -219,6 +330,113 @@ mod tests {
         app.update();
         assert!(filters(&app).is_empty());
         assert!(app.world().get::<AtomFilters>(atom).is_none());
+    }
+
+    #[test]
+    fn wibbly_filters_are_seven_looping_waves_and_go_together() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let atom = world.spawn_empty().id();
+        apply_wibbly_filters(&mut world, atom);
+        let list = world.get::<AtomFilters>(atom).unwrap().list();
+        assert_eq!(list.len(), 7);
+        for f in &list {
+            let Filter::Wave {
+                x,
+                y,
+                size,
+                offset,
+                sideways,
+            } = *f
+            else {
+                panic!("{f:?}");
+            };
+            assert!((100.0..=900.0).contains(&(x * x + y * y)), "{f:?}");
+            assert!((0.5..3.0).contains(&size), "{f:?}");
+            assert_eq!(offset.to, offset.from - 1.0);
+            assert!((10.0..30.0).contains(&offset.cycle_ds), "{f:?}");
+            assert!(!sideways);
+        }
+        // Re-applying replaces them by name.
+        apply_wibbly_filters(&mut world, atom);
+        assert_eq!(world.get::<AtomFilters>(atom).unwrap().list().len(), 7);
+        remove_wibbly_filters(&mut world, atom, 0.0);
+        assert!(world.get::<AtomFilters>(atom).is_none());
+
+        apply_wibbly_filters(&mut world, atom);
+        remove_wibbly_filters(&mut world, atom, 0.25);
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(300));
+        expire_filters(&mut world);
+        assert!(world.get::<AtomFilters>(atom).is_none());
+    }
+
+    #[test]
+    fn gender_reveal_pulses_and_turns_for_its_time() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let atom = world.spawn_empty().id();
+        let green = [0xc1, 0xff, 0xc9, 255];
+        gender_reveal(&mut world, atom, Some(green), Some(green), 10.0);
+        let list = world.get::<AtomFilters>(atom).unwrap().list();
+        // Priority order: the rays (1) under the outline (3).
+        assert_eq!(
+            list,
+            vec![
+                Filter::Rays {
+                    size: 45.0,
+                    color: green,
+                    density: 6.0,
+                    threshold: 0.5,
+                    factor: 0.0,
+                    center: [0.0, 0.0],
+                    offset: FilterCycle {
+                        from: 0.0,
+                        to: 100.0,
+                        cycle_ds: 300.0
+                    },
+                    underlay: false,
+                },
+                Filter::Outline {
+                    size: 0.5,
+                    color: green,
+                    pulse: Some(AlphaPulse {
+                        alpha: [110, 40],
+                        time_ds: [15.0, 25.0]
+                    }),
+                },
+            ]
+        );
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(11));
+        expire_filters(&mut world);
+        assert!(world.get::<AtomFilters>(atom).is_none());
+    }
+
+    #[test]
+    fn re_adding_the_same_filter_changes_nothing() {
+        let mut app = App::new();
+        app.add_systems(PostUpdate, sync_filters);
+        let atom = app.world_mut().spawn(look()).id();
+        add_filter(app.world_mut(), atom, "a", 1.0, outline(1.0, [255; 4]));
+        app.update();
+        let tick = app
+            .world()
+            .entity(atom)
+            .get_ref::<AtomFilters>()
+            .unwrap()
+            .last_changed();
+        app.update();
+        add_filter(app.world_mut(), atom, "a", 1.0, outline(1.0, [255; 4]));
+        let again = app
+            .world()
+            .entity(atom)
+            .get_ref::<AtomFilters>()
+            .unwrap()
+            .last_changed();
+        assert_eq!(tick, again);
     }
 
     #[test]

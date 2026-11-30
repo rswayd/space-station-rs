@@ -843,6 +843,7 @@ fn conduit_pulse(world: &mut World, center: TilePos, state: &mut VoidConduit, t:
         if let Some(mut look) = world.get_mut::<ss13_shared::Appearance>(e) {
             look.scale = [0.1, 0.1];
         }
+        crate::filters::apply_wibbly_filters(world, e);
         // `transform` 0.1 -> 12 over the 12 s, the alpha up in 60% of it and down after.
         let step = |scale: f32, alpha: u8, time_ds: f32| AnimationStep {
             offset: [0.0, 0.0],

@@ -21,9 +21,8 @@
 //!   reeled in), farther away it sends a spike trail after the target (15, wide under 60%);
 //!   hurt with a hostile within 2 it stabs all around (15, every 4 s). Its heart beats faster
 //!   the more hurt it is while it has a target.
-// shortcut: no GPS signal, achievements, emissive overlay, regeneration outline or
-// `block_mining_mob_respawns` (the cave population does not respawn here), no reinforcement
-// call; add each with its mechanic.
+// shortcut: no GPS signal, achievements, emissive overlay or `block_mining_mob_respawns` (the
+// cave population does not respawn here), no reinforcement call; add each with its mechanic.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -313,6 +312,15 @@ fn regenerate(world: &mut World) {
             t.damaged_at = now;
         }
         let heal = now - t.damaged_at >= REGEN_DELAY && brute > 0.0;
+        // `start_regenerating`/`stop_regenerating`: `COLOR_CULT_RED` blinking (no-ops when
+        // unchanged).
+        if heal {
+            let glow =
+                crate::filters::pulsing_outline(1.0, [0x96, 0, 0, 255], [200, 0], [5.0, 5.0]);
+            crate::filters::add_filter(world, mob, "healing_glow", 2.0, glow);
+        } else {
+            crate::filters::remove_filter(world, mob, "healing_glow");
+        }
         let mut after = brute;
         if heal && let Some(mut h) = world.get_mut::<Health>(mob) {
             h.adjust(DamageType::Brute, -REGEN_PER_SECOND * dt);

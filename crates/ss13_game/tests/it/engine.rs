@@ -452,6 +452,27 @@ fn emitter_feeds_the_crystal_and_the_coil_charges_the_smes() {
     );
     assert!(sm.internal_energy > 100.0, "hits accumulate: {sm:?}");
     assert_eq!(sm.damage, 0.0, "room air keeps it cool");
+    // `sm_delam/filters`: rays sized by the energy, the calm colour, the undamaged shape.
+    let rays = s
+        .get::<ss13_shared::Appearance>(crystal)
+        .filters
+        .iter()
+        .find_map(|f| match *f {
+            ss13_shared::Filter::Rays {
+                size,
+                color,
+                density,
+                factor,
+                ..
+            } => Some((size, color, density, factor)),
+            _ => None,
+        })
+        .expect("the crystal's rays");
+    assert!(rays.0 > 1.0 && rays.0 <= 100.0, "{rays:?}");
+    assert_eq!(
+        (rays.1, rays.2, rays.3),
+        ([0xff, 0xd0, 0x4f, 255], 12.0, 1.0)
+    );
     assert!(rod_now.stored_energy > 0.0 || rod_now.processed_energy > 0.0);
     // The engine net carries far more than the RTG's 2 kJ per tick, and the SMES takes it.
     assert!(avail > 10_000.0, "engine net {avail} J/tick");

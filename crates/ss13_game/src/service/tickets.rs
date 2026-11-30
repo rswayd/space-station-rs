@@ -36,6 +36,8 @@ const SAMETILE_MESSAGE_RANGE: u32 = 1;
 const TICKET_MAPTEXT: [i16; 2] = [7, 10];
 const MACHINE_MAPTEXT_Y: i16 = 10;
 const MACHINE_MAPTEXT_WIDTH: u16 = 32;
+/// The machine's `maptext_height`.
+const MACHINE_MAPTEXT_HEIGHT: u16 = 26;
 
 /// `/obj/machinery/ticket_machine` state.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -363,13 +365,17 @@ pub(super) fn draw_numbers(
             10..=99 => 6,
             _ => 4,
         };
+        let maptext = crate::maptext::plain(
+            m.current_number.to_string(),
+            [x, MACHINE_MAPTEXT_Y],
+            MACHINE_MAPTEXT_WIDTH,
+        );
         crate::maptext::set_on(
             &mut appearance,
-            Some(crate::maptext::plain(
-                m.current_number.to_string(),
-                [x, MACHINE_MAPTEXT_Y],
-                MACHINE_MAPTEXT_WIDTH,
-            )),
+            Some(ss13_shared::Maptext {
+                height: MACHINE_MAPTEXT_HEIGHT,
+                ..maptext
+            }),
         );
     }
 }
