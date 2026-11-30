@@ -147,6 +147,73 @@ pub fn telegraph(world: &mut World, pos: TilePos, kind: Telegraph) -> Option<Ent
     spawn(world, pos, kind.visual())
 }
 
+/// `ABOVE_ALL_MOB_LAYER`: `Beam`'s default `beam_layer`.
+const BEAM_LAYER: f32 = 4.7;
+const BEAM_DMI: &str = "icons/effects/beam.dmi";
+
+/// tg `origin.Beam(target, icon_state, time)` between two still tiles: `/datum/beam/Draw`'s
+/// 32-pixel segments of `state` (`icons/effects/beam.dmi`) from the center of `from` to the
+/// center of `to`, each turned along the line, gone after `secs`.
+// shortcut: the last segment is squashed to the remaining length instead of cut (no
+// `DrawBox`, no soft fade at the tip), and the beam does not follow moving ends; add with the
+// first beam that tracks a mover.
+pub fn beam(world: &mut World, from: TilePos, to: TilePos, state: &'static str, secs: f64) {
+    let (dx, dy) = ((to.x - from.x) * 32, (to.y - from.y) * 32);
+    let length = f64::from(dx * dx + dy * dy).sqrt().round() as i32;
+    if length == 0 {
+        return;
+    }
+    // `get_angle_raw`: clockwise from north.
+    let angle = f64::from(dx)
+        .atan2(f64::from(dy))
+        .to_degrees()
+        .rem_euclid(360.0);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let mut n = 0;
+    while n < length {
+        // `round(sin(Angle) + 32 * sin(Angle) * (N + 16) / 32)`, carried over whole tiles.
+        let mut px = if dx == 0 {
+            0.0
+        } else {
+            (sin * f64::from(n + 17)).round()
+        };
+        let mut py = if dy == 0 {
+            0.0
+        } else {
+            (cos * f64::from(n + 17)).round()
+        };
+        let mut tile = from;
+        if px.abs() > 32.0 {
+            tile.x += (px / 32.0).trunc() as i32;
+            px %= 32.0;
+        }
+        if py.abs() > 32.0 {
+            tile.y += (py / 32.0).trunc() as i32;
+            py %= 32.0;
+        }
+        // The tip: its kept rows start at the segment's base, so the squashed sprite moves back.
+        let cut = (length - n).min(32);
+        let back = f64::from(32 - cut) / 2.0;
+        let offset = [
+            (px - sin * back).round() as i16,
+            (py - cos * back).round() as i16,
+        ];
+        let visual = Visual {
+            layer: BEAM_LAYER,
+            offset,
+            dir: Some(Dir::South),
+            ..Visual::new(BEAM_DMI, state, secs)
+        };
+        if let Some(segment) = spawn(world, tile, visual)
+            && let Some(mut look) = world.get_mut::<Appearance>(segment)
+        {
+            look.rotation = angle.round() as u16 % 360;
+            look.scale = [1.0, cut as f32 / 32.0];
+        }
+        n += 32;
+    }
+}
+
 /// `QDEL_IN(src, duration)`.
 pub(super) fn expire_visuals(
     time: Res<Time>,

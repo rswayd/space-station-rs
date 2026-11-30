@@ -6,7 +6,7 @@ TGUI `Secrets`: массовые действия (полный доступ, в
 
 - **Код:** [`/datum/secrets_menu`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/verbs/secrets.dm#L8); tgui: [`Secrets.tsx`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/Secrets.jsx)
 - **BandaStation:** [`admin_secrets.dm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/modular_bandastation/admin/code/admin_secrets.dm#L1) — свои секреты
-- **Статус в ss13-rs:** ❌ нет — админ-системы нет
+- **Статус в ss13-rs:** ❌ нет — админ-системы нет; перенесено из ../effects/meteors.md: секрет «meteormode» — `crate::events::meteors::start_meteor_mode(delay, rampup)` готов
 
 _«Запуск событий и погоды» описано в [../events/framework.md](../events/framework.md)._
 

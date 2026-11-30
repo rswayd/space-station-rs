@@ -25,6 +25,11 @@ const TYPES: &str = r##"{
     "/atom/movable": { "parent": "/atom", "declared_vars": { "layer": 3 } },
     "/obj": { "parent": "/atom/movable" },
     "/obj/effect": { "parent": "/obj" },
+    "/obj/effect/decal": { "parent": "/obj/effect" },
+    "/obj/effect/decal/cleanable": { "parent": "/obj/effect/decal" },
+    "/obj/effect/decal/cleanable/blood": { "parent": "/obj/effect/decal/cleanable",
+        "declared_vars": { "name": "pool of blood",
+        "icon": { "resource": "icons/effects/blood.dmi" }, "icon_state": "floor1" } },
     "/obj/effect/landmark": { "parent": "/obj/effect", "declared_vars": {
         "icon": { "resource": "l.dmi" }, "icon_state": "x2", "invisibility": 101 } },
     "/obj/effect/landmark/start": { "parent": "/obj/effect/landmark" },
@@ -50,16 +55,27 @@ const TYPES: &str = r##"{
     "/turf/open": { "parent": "/turf" },
     "/turf/open/space": { "parent": "/turf/open" },
     "/turf/open/space/basic": { "parent": "/turf/open/space" },
+    "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
     "/area": { "parent": "/atom", "declared_vars": { "area_flags": 0, "requires_power": 0 } },
     "/area/space": { "parent": "/area" }
   }
 }"##;
 
-const STATES: [(&str, &str); 3] = [
+const STATES: [(&str, &str); 11] = [
     ("t.dmi", "space"),
+    ("t.dmi", "floor"),
     ("l.dmi", "x2"),
     ("h.dmi", "human_basic"),
+    ("icons/effects/blood.dmi", "floor1"),
+    ("icons/effects/blood.dmi", "floor2"),
+    ("icons/effects/blood.dmi", "floor3"),
+    ("icons/effects/blood.dmi", "floor4"),
+    ("icons/effects/blood.dmi", "floor5"),
+    ("icons/effects/blood.dmi", "floor6"),
+    ("icons/effects/blood.dmi", "floor7"),
 ];
+/// The row of floor tiles across the level (the rest is space).
+const FLOOR_Y: i32 = 26;
 const SIZE: usize = 30;
 
 fn fixture(test: &str) -> App {
@@ -68,13 +84,17 @@ fn fixture(test: &str) -> App {
         .join(test);
     let used = [
         "/obj/effect/landmark/start/assistant",
+        "/obj/effect/decal/cleanable/blood",
         "/turf/open/space/basic",
+        "/turf/open/floor",
         "/area/space",
     ];
     let mut rows: Vec<String> = (0..SIZE).map(|_| "e".repeat(SIZE)).collect();
     rows[SIZE - 1].replace_range(0..1, "s");
+    rows[SIZE - FLOOR_Y as usize] = "f".repeat(SIZE);
     let map = format!(
         "\"e\" = (/turf/open/space/basic,/area/space)\n\
+         \"f\" = (/turf/open/floor,/area/space)\n\
          \"s\" = (/obj/effect/landmark/start/assistant,/turf/open/space/basic,/area/space)\n\n\
          (1,1,1) = {{\"\n{}\n\"}}\n",
         rows.join("\n")
@@ -147,13 +167,10 @@ fn a_pickaxe_breaks_a_meteor_and_a_bat_needs_fitness() {
             ..default()
         })
         .id();
-    assert!(meteors::attacked(
-        app.world_mut(),
-        client,
-        user,
-        bat,
-        meteor
-    ));
+    assert!(
+        !meteors::attacked(app.world_mut(), client, user, bat, meteor),
+        "too heavy: the swing goes on as a plain hit"
+    );
     assert_eq!(
         app.world().get::<Meteor>(meteor).unwrap().dest,
         t(12, 16),
@@ -319,4 +336,179 @@ fn a_changeling_meteor_carries_and_ejects_its_passenger() {
         pos.x >= at.x && pos.x <= at.x + 2 && pos.y == at.y,
         "{pos:?} from {at:?}"
     );
+}
+
+fn tank(moles: f64) -> ss13_game::internals::TankAir {
+    let mut air = ss13_atmos::GasMixture::vacuum();
+    air.add(ss13_atmos::GasId::O2, moles);
+    air.temperature = 293.15;
+    ss13_game::internals::TankAir {
+        air,
+        volume: 70.0,
+        distribute_pressure: 16.0,
+    }
+}
+
+/// A power-fist takes three strokes of gas (9 mol) to send a meteor away, whatever its piston
+/// setting; with less it only complains, and the gas is spent anyway.
+#[test]
+fn a_power_fist_sends_a_meteor_away_with_enough_gas() {
+    use ss13_game::weapons::special::{POWERFIST, PowerFist};
+    let mut app = fixture("powerfist");
+    let meteor = medium(&mut app, t(12, 15), t(12, 16));
+    let user = athlete(&mut app, t(10, 15), 1, true);
+    let client = app.world_mut().spawn_empty().id();
+    let gas = app.world_mut().spawn(tank(4.0)).id();
+    let fist = app
+        .world_mut()
+        .spawn((
+            DmItem {
+                path: POWERFIST.into(),
+                ..default()
+            },
+            PowerFist {
+                tank: Some(gas),
+                pressure: 1,
+            },
+        ))
+        .id();
+    assert!(!meteors::attacked(
+        app.world_mut(),
+        client,
+        user,
+        fist,
+        meteor
+    ));
+    assert_eq!(app.world().get::<Meteor>(meteor).unwrap().dest, t(12, 16));
+    let left = |app: &App| {
+        app.world()
+            .get::<ss13_game::internals::TankAir>(gas)
+            .unwrap()
+            .air
+            .total_moles()
+    };
+    assert!(left(&app) < 1e-3, "spent");
+    app.world_mut().entity_mut(gas).insert(tank(20.0));
+    assert!(meteors::attacked(
+        app.world_mut(),
+        client,
+        user,
+        fist,
+        meteor
+    ));
+    assert!((left(&app) - 11.0).abs() < 1e-3);
+    assert_eq!(
+        app.world().get::<Meteor>(meteor).unwrap().dest.x,
+        SIZE as i32 - 13,
+        "off east, away from the user"
+    );
+}
+
+/// A meaty ore bleeds on the floor it crosses, never on space; a meteor spins as it flies and
+/// tells a legendary athlete it does not look too tough.
+#[test]
+fn a_meaty_ore_bleeds_on_floors_and_meteors_spin() {
+    use ss13_mapload::DmCleanable;
+    let mut app = fixture("meaty");
+    let kind = kind_by_path("/obj/effect/meteor/meaty").unwrap();
+    let meteor = spawn_meteor_at(app.world_mut(), kind, t(10, FLOOR_Y + 2), t(10, 15)).unwrap();
+    let champ = athlete(&mut app, t(5, 5), LEVEL_LEGENDARY, false);
+    let weak = athlete(&mut app, t(5, 5), 1, false);
+    let world = app.world();
+    let mut lines = Vec::new();
+    meteors::examine_lines(world, weak, meteor, &mut lines);
+    assert!(lines.is_empty());
+    meteors::examine_lines(world, champ, meteor, &mut lines);
+    assert_eq!(lines.len(), 1);
+    for _ in 0..ss13_game::testing::steps(0.35) {
+        app.update();
+    }
+    if let Some(look) = app.world().get::<ss13_shared::Appearance>(meteor) {
+        assert!(
+            look.rotation > 0 && look.rotation % 36 == 0,
+            "{}",
+            look.rotation
+        );
+    }
+    let world = app.world_mut();
+    let blood: Vec<TilePos> = world
+        .query::<(&DmCleanable, &TilePos)>()
+        .iter(world)
+        .filter(|(c, _)| c.path == "/obj/effect/decal/cleanable/blood")
+        .map(|(_, p)| *p)
+        .collect();
+    assert_eq!(
+        blood,
+        vec![t(10, FLOOR_Y)],
+        "only the floor tile it crossed"
+    );
+}
+
+/// On Halloween the catastrophic wave is the pumpkings'.
+#[test]
+fn halloween_turns_the_catastrophic_wave_into_pumpkins() {
+    use ss13_game::events::holidays::{HALLOWEEN, HOLIDAYS, Holidays};
+    let mut app = fixture("halloween");
+    app.world_mut().insert_resource(Holidays::default());
+    assert!(std::ptr::eq(
+        meteors::catastrophic_wave(app.world()),
+        meteors::METEORS_CATASTROPHIC
+    ));
+    let halloween = HOLIDAYS.iter().find(|h| h.name == HALLOWEEN).unwrap();
+    app.world_mut().insert_resource(Holidays {
+        active: vec![halloween],
+        year: 2026,
+    });
+    assert!(std::ptr::eq(
+        meteors::catastrophic_wave(app.world()),
+        meteors::METEORS_SPOOKY
+    ));
+}
+
+/// Satellites are numbered in spawn order for the multitool; a meteor shield's examine tells
+/// whether it is on, and an emagged one hisses.
+#[test]
+fn satellites_read_out_and_examine() {
+    let mut app = fixture("satellite_readout");
+    let client = app.world_mut().spawn_empty().id();
+    let first = shield(&mut app, t(5, 5));
+    let second = shield(&mut app, t(7, 5));
+    app.update();
+    let id = |app: &App, e| app.world().get::<station_goals::SatelliteId>(e).unwrap().0;
+    assert_eq!(id(&app, second), id(&app, first) + 1);
+    let multitool = app
+        .world_mut()
+        .spawn(DmTool {
+            behaviour: "multitool".into(),
+            ..default()
+        })
+        .id();
+    assert!(station_goals::multitool_act(
+        app.world_mut(),
+        client,
+        multitool,
+        first
+    ));
+    assert!(!station_goals::multitool_act(
+        app.world_mut(),
+        client,
+        multitool,
+        client
+    ));
+    let lines = |app: &App| {
+        let mut lines = Vec::new();
+        station_goals::examine_lines(app.world(), first, &mut lines);
+        lines
+    };
+    assert_eq!(lines(&app).len(), 1, "off");
+    assert!(station_goals::toggle(app.world_mut(), first, None));
+    assert!(station_goals::emag_act(
+        app.world_mut(),
+        client,
+        client,
+        first
+    ));
+    let on = lines(&app);
+    assert_eq!(on.len(), 2);
+    assert!(on[1].1.contains("белого шума"), "{on:?}");
 }
