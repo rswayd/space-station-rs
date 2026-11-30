@@ -497,7 +497,14 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 548] = [
+    pub const GAME_CODE: [&str; 555] = [
+        "modular_bandastation/mobs/sound/frog_scream_2.ogg",
+        "modular_bandastation/mobs/sound/frog_scream_3.ogg",
+        "sound/items/handling/surgery/cautery1.ogg",
+        "sound/items/handling/surgery/cautery2.ogg",
+        "sound/items/handling/surgery/scalpel1.ogg",
+        "sound/items/handling/surgery/scalpel2.ogg",
+        "sound/mobs/non-humanoids/frog/huuu.ogg",
         "sound/ambience/misc/ambiatm1.ogg",
         "sound/effects/cloth_rip.ogg",
         "sound/items/tools/rcdscan.ogg",
