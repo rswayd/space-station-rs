@@ -494,6 +494,7 @@ fn melee(
                     item_hit_sound(world, item, pos);
                     crate::forensics::server::add_fingerprint(world, item, attacker, false);
                     crate::botany::unique::on_item_attack(world, attacker, target, item);
+                    crate::service::pen_stab(world, attacker, target, item);
                 });
                 None
             }

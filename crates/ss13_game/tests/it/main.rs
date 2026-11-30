@@ -116,6 +116,7 @@ mod multiz;
 mod nukeops;
 mod ordnance;
 mod paperwork;
+mod paperwork_items;
 mod paradox_clone;
 mod pda;
 mod photography;

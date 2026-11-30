@@ -497,8 +497,14 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 548] = [
+    pub const GAME_CODE: [&str; 552] = [
         "sound/ambience/misc/ambiatm1.ogg",
+        // Pens clicking, stamps, the hand labeler and its labels peeled off
+        // (`ss13_game::service::paper`).
+        "sound/items/pen_click.ogg",
+        "sound/items/handling/standard_stamp.ogg",
+        "sound/items/handling/component_pickup.ogg",
+        "sound/items/poster/poster_ripped.ogg",
         "sound/effects/cloth_rip.ogg",
         "sound/items/tools/rcdscan.ogg",
         "sound/machines/creak.ogg",

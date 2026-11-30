@@ -97,9 +97,14 @@ pub use maint_sect::{MaintAdapted, is_totem as is_ritual_totem, totem_refuses_pi
 #[cfg(feature = "server")]
 pub use office::fax_name;
 #[cfg(feature = "server")]
-pub use office::{Clipboard, Fax, Photocopier, Toner};
+pub use office::{Clipboard, Fax, Photocopier, Toner, plane_hit as paperplane_hit};
 #[cfg(feature = "server")]
-pub use paper::{Paper, PaperBin, write_printed};
+pub use paper::{
+    Labels, Paper, PaperBin, PaperworkJob, PenClicked, bin_drag_pickup,
+    complete as paperwork_complete, custom_fire_overlay, destroyed as paperwork_destroyed,
+    examine_lines as paperwork_examine_lines, examined as paper_examined,
+    fire_act as paperwork_fire_act, labels_clean_act, pen_stab, write_printed,
+};
 #[cfg(feature = "server")]
 pub use photo::{
     Camera, Photo, PhotoJob, Picture, PictureFrame, capture, complete as photo_complete,
@@ -115,6 +120,8 @@ pub use religion::{
 pub use sparring::{SparMatch, Sparring, Unbreakable};
 #[cfg(feature = "server")]
 pub use stationery::RapsheetCount;
+#[cfg(feature = "server")]
+pub use stationery::examine_more as paperwork_examine_more;
 #[cfg(feature = "server")]
 pub use stationery::{Biscuit, CabinetKind, CarbonPaper, FilingCabinet, PaperCutter, Paperwork};
 #[cfg(feature = "server")]

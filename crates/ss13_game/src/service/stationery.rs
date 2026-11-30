@@ -17,9 +17,11 @@
 //!   when first opened (the employment one also files whoever joined since).
 //! - Departmental paperwork is completed by its head's stamp (an overlay); a VOID stamp voids a
 //!   photocopy.
+//! - Paperwork's closer look tells its head the details, anyone else whose job it is; the
+//!   photocopier copies it (stamped originals give stamped copies).
 // shortcut: no clumsy paper cuts (no clumsy trait), no telekinesis, no examine hints, no
-// chameleon stamps; paperwork is not sold yet (its export overrides `get_base_cost` and needs
-// negative export values: cargo group) and has no job-only examine text.
+// chameleon stamps (uplink group); paperwork is not sold yet (its export overrides
+// `get_base_cost` and needs negative export values: cargo group).
 
 use bevy::prelude::*;
 use ss13_mapload::{DmAtom, DmItem, DmObj, DmWeight, IconIndex};
@@ -33,6 +35,7 @@ use super::server::{
     PendingAsk, TimerJob, after, client_of, item_path, set_icon_state, set_name, sound_at,
 };
 use crate::chem::{map_pos, name_of};
+use crate::examine::Line;
 use crate::inventory::Inventory;
 use crate::obj_damage::is_under;
 use crate::storage::{Stored, StoredIn, in_reach, put_in_hands, put_inside, take_out};
@@ -113,6 +116,10 @@ pub struct Paperwork {
     pub stamped: bool,
     pub photocopy: bool,
     pub voided: bool,
+    /// The head's kind (`stamp_job`, by index into the kinds), also of copies and ancient ones.
+    pub kind: Option<u8>,
+    /// `/obj/item/paperwork/ancient`: its own `detailed_desc`.
+    pub ancient: bool,
 }
 
 /// `GLOB.manifest.print_count` of printed rapsheets.
@@ -166,6 +173,168 @@ const PAPERWORK_KINDS: [(&str, &str, &str); 7] = [
     ),
 ];
 
+/// Per head-of-staff kind: `stamp_job`'s title and the `detailed_desc` lines of its
+/// `Initialize`.
+const PAPERWORK_DETAILS: [(&str, [&str; 4]); 7] = [
+    (
+        "Quartermaster",
+        [
+            "The papers are a mess of shipping order paperwork. There's no rhyme or reason to how these documents are sorted at all.",
+            "By the looks of it, there's nothing out of the ordinary here besides a high-priority request for a second engine.",
+            "The 'priority request reason' field is scribbled out, but a note in the margins reads 'we just want to try two engines, don't worry about it'.",
+            "Despite how disorganized the documents are, they're all appropriately filled in. You should probably stamp this.",
+        ],
+    ),
+    (
+        "Head of Security",
+        [
+            "The stack of documents is related to a civil case being processed by a neighboring installation.",
+            "The document requests that you review a conduct report submitted by the lawyer of the station.",
+            "The case file details accusations against the station's security department, including misconduct, harassment, an-",
+            "What a bunch of crap, the security team were clearly just doing what they had to. You should probably stamp this.",
+        ],
+    ),
+    (
+        "Head of Personnel",
+        [
+            "You begin scanning over the document. This is a standard Nanotrasen NT-435Z3 form used for requests to Central Command.",
+            "Looks like a nearby station has sent in a MAXIMUM priority request for coal, in seemingly ridiculous quantities.",
+            "The reason listed for the request seems to be hastily filled in -- 'Seeking alternative methods to power the station.'",
+            "A MAXIMUM priority request like this is nothing to balk at. You should probably stamp this.",
+        ],
+    ),
+    (
+        "Chief Medical Officer",
+        [
+            "The stack of documents appears to be a medical report from a nearby station, detailing the autopsy of an unknown xenofauna.",
+            "Skipping to the end of the report reveals that the specimen was the station bartender's pet monkey.",
+            "The specimen had been exposed to radiation during an 'unrelated incident with the engine', leading to its mutated form.",
+            "Regardless, the autopsy results look like they could be useful. You should probably stamp this.",
+        ],
+    ),
+    (
+        "Chief Engineer",
+        [
+            "These papers are a power output report from a neighboring station. It details the power output and other engineering data regarding the station during a typical shift.",
+            "Checking the logs, you notice the energy output and engine temperature spike dramatically, and shortly after, the surrounding department appears to be depressurized by an unknown force.",
+            "Clearly the station's engineering department was testing an experimental engine setup, and had to use the air in the nearby rooms to help cool the engine. Totally.",
+            "Damn, that's impressive stuff. You should probably stamp this.",
+        ],
+    ),
+    (
+        "Research Director",
+        [
+            "The documents detail the results of a standard ordnance test that occured on a nearby station.",
+            "As you read further, you realize something strange with the results -- The epicenter doesn't seem to be correct.",
+            "If your math is correct, this explosion didn't happen at the station's ordnance site, it occured in the station's engine room.",
+            "Regardless, they're still perfectly usable test results. You should probably stamp this.",
+        ],
+    ),
+    (
+        "Captain",
+        [
+            "The documents are an unsigned correspondence from the captain's desk of a nearby station.",
+            "It seems to be a standard check-in message, reporting that the station is functioning at optimal efficiency.",
+            "The message repeatedly asserts that the engine is functioning 'perfectly fine' and is generating 'buttloads' of power.",
+            "Everything checks out. You should probably stamp this.",
+        ],
+    ),
+];
+
+/// `paperwork/examine_more` (and the photocopy's): the head it is for reads the details,
+/// anyone else learns whose job it is, or that it is stamped.
+pub fn examine_more(world: &World, examiner: Entity, target: Entity, lines: &mut Vec<Line>) {
+    let Some(work) = world.get::<Paperwork>(target) else {
+        return;
+    };
+    let details = work.kind.and_then(|k| PAPERWORK_DETAILS.get(k as usize));
+    if world.get::<crate::human::HumanLook>(examiner).is_some() {
+        let job = super::server::job_title(world, examiner);
+        if let Some((title, desc)) = details
+            && job.as_deref() == Some(*title)
+        {
+            if work.photocopy {
+                lines.push((
+                    Span::Notice,
+                    "The print job on this paperwork has rendered it almost entirely unreadable."
+                        .to_owned(),
+                ));
+            } else if work.ancient {
+                lines.push((
+                    Span::Notice,
+                    "It's impossible to really tell how old these are or what they're for, but \
+                     Central Command might appreciate them anyway."
+                        .to_owned(),
+                ));
+            } else {
+                lines.push((
+                    Span::Notice,
+                    "As you sift through the papers, you slowly start to piece together what \
+                     you're reading."
+                        .to_owned(),
+                ));
+                lines.push((Span::Info, desc.join(" ")));
+            }
+        } else if work.stamped {
+            lines.push((
+                Span::Info,
+                "It looks like these documents have already been stamped. Now they can be \
+                 returned to Central Command."
+                    .to_owned(),
+            ));
+        } else {
+            // A paperwork without a head's kind has no `stamp_job` (tg runtimes on its title).
+            let title = details.map_or("", |(title, _)| *title);
+            lines.push((
+                Span::Info,
+                format!(
+                    "Trying to read through it makes your head spin. Judging by the few words \
+                     you can make out, this looks like a job for the {title}."
+                ),
+            ));
+        }
+    }
+    if work.photocopy {
+        let line = match (work.stamped, work.voided) {
+            (true, true) => {
+                "It looks like it's been marked as 'VOID' on the front. It's unlikely that \
+                 anyone will accept these now."
+            }
+            (true, false) => {
+                "The stamp on the front appears to be smudged and faded. Central Command will \
+                 probably still accept these, right?"
+            }
+            _ => "These appear to just be a photocopy of the original documents.",
+        };
+        lines.push((Span::Notice, line.to_owned()));
+    }
+}
+
+/// `make_paperwork_copy`: a photocopy with the original's head (`copy_stamp_info`), stamped
+/// `paper_stamp-pc` when the original was.
+pub(super) fn copy_paperwork(world: &mut World, original: Entity, pos: TilePos) -> Option<Entity> {
+    let source = world.get::<Paperwork>(original).cloned()?;
+    let copy = crate::construction::spawn_obj(world, PHOTOCOPY, pos)?;
+    let mut work = paperwork_for(world, PHOTOCOPY);
+    work.requested = source.requested;
+    work.stamp_icon = source.stamp_icon;
+    work.kind = source.kind;
+    if source.stamped {
+        work.stamp_icon = "paper_stamp-pc";
+        work.stamped = true;
+        let id = world
+            .get_resource::<IconIndex>()
+            .and_then(|i| i.get(BUREAUCRACY_DMI, "paper_stamp-pc"));
+        if let Some(id) = id
+            && let Some(mut look) = world.get_mut::<Appearance>(copy)
+        {
+            look.overlays.push(Overlay::new(id));
+        }
+    }
+    world.entity_mut(copy).insert(work);
+    Some(copy)
+}
+
 /// `Initialize` of these items.
 pub(super) fn add_parts(world: &mut World, e: Entity, path: &str) {
     if is_under(path, CARBON) {
@@ -189,7 +358,8 @@ pub(super) fn add_parts(world: &mut World, e: Entity, path: &str) {
             secured: true,
         });
         refresh_cutter(world, e);
-    } else if is_under(path, PAPERWORK) {
+    } else if is_under(path, PAPERWORK) && world.get::<Paperwork>(e).is_none() {
+        // A photocopier's copy got its `copy_stamp_info` before this deferred `Initialize`.
         let paperwork = paperwork_for(world, path);
         world.entity_mut(e).insert(paperwork);
     }
@@ -223,22 +393,26 @@ fn paperwork_for(world: &mut World, path: &str) -> Paperwork {
         stamped: false,
         photocopy: is_under(path, PHOTOCOPY),
         voided: false,
+        kind: None,
+        ancient: is_under(path, ANCIENT),
     };
-    let kind = if is_under(path, ANCIENT) {
-        let i = world
-            .get_resource_mut::<crate::combat::CombatRng>()
-            .map_or(0, |mut rng| {
-                rng.range(0, PAPERWORK_KINDS.len() as u32 - 1) as usize
-            });
-        PAPERWORK_KINDS.get(i)
+    let kind = if work.ancient {
+        Some(
+            world
+                .get_resource_mut::<crate::combat::CombatRng>()
+                .map_or(0, |mut rng| {
+                    rng.range(0, PAPERWORK_KINDS.len() as u32 - 1) as usize
+                }),
+        )
     } else {
         PAPERWORK_KINDS
             .iter()
-            .find(|(root, ..)| is_under(path, root))
+            .position(|(root, ..)| is_under(path, root))
     };
-    if let Some(&(_, requested, icon)) = kind {
+    if let Some(&(_, requested, icon)) = kind.and_then(|i| PAPERWORK_KINDS.get(i)) {
         work.requested = requested;
         work.stamp_icon = icon;
+        work.kind = kind.map(|i| i as u8);
     }
     if work.photocopy {
         work.stamp_icon = "paper_stamp-pc";

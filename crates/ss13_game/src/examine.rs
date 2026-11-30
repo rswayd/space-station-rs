@@ -235,6 +235,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::service::cards::examine_lines(world, examiner, target, &mut lines);
     crate::service::tickets::examine_lines(world, target, &mut lines);
     crate::service::id_stickers::examine_lines(world, target, &mut lines);
+    crate::service::paperwork_examine_lines(world, examiner, target, &mut lines);
     crate::fake_light::examine_lines(world, target, &mut lines);
     crate::service::art::examine_lines(world, examiner, target, &mut lines);
     crate::decay::examine_lines(world, target, &mut lines);
@@ -461,6 +462,7 @@ pub fn examine_more_lines(world: &World, examiner: Entity, target: Entity) -> Ve
     // `carbon/examine_more`.
     crate::medical::wounds::scars::examine_more_lines(world, examiner, target, &mut lines);
     crate::mobs::snakes::examine_more_lines(world, target, &mut lines);
+    crate::service::paperwork_examine_more(world, examiner, target, &mut lines);
     if world.get::<crate::human::HumanLook>(target).is_some() {
         human_more_lines(world, target, &mut lines);
     }
@@ -630,6 +632,7 @@ fn examine(world: &mut World, mut clicks: Local<MessageCursor<ExamineClick>>) {
         crate::quirks::examined(world, click.examiner, click.target);
         // `photo/examine` and `picture_frame/examine` show the picture.
         crate::service::photo_examined(world, click.client, click.examiner, click.target);
+        crate::service::paper_examined(world, click.client, click.examiner, click.target);
     }
 }
 

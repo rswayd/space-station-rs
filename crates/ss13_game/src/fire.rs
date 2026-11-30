@@ -330,6 +330,8 @@ pub fn fire_act(world: &mut World, thing: Entity, temperature: f64) {
         // Snap pops pop.
     } else if crate::grenades::fire_act(world, thing) {
         // Firecrackers go off.
+    } else if crate::service::paperwork_fire_act(world, thing, temperature) {
+        // Papers, folders and planes catch fire; a paper bin's sheets burn away.
     } else if world.get::<DmObj>(thing).is_some() {
         obj_fire_act(world, thing, temperature);
     }
@@ -867,11 +869,18 @@ pub fn set_burning(world: &mut World, thing: Entity) {
         return;
     }
     world.entity_mut(thing).insert(Burning);
-    let overlay = world
-        .get_resource::<IconIndex>()
-        .and_then(|i| i.get(BURNING_DMI, "fire"));
+    let overlay = fire_overlay(world, thing);
     if let (Some(id), Some(mut appearance)) = (overlay, world.get_mut::<Appearance>(thing)) {
         appearance.overlays.push(Overlay::new(id));
+    }
+}
+
+/// `custom_fire_overlay()` (papers and planes have their own), else tg's fire overlay.
+fn fire_overlay(world: &World, thing: Entity) -> Option<ss13_shared::IconStateId> {
+    let index = world.get_resource::<IconIndex>()?;
+    match crate::service::custom_fire_overlay(world, thing) {
+        Some((dmi, state)) => index.get(dmi, state),
+        None => index.get(BURNING_DMI, "fire"),
     }
 }
 
@@ -881,9 +890,7 @@ pub fn extinguish_obj(world: &mut World, thing: Entity) {
         return;
     }
     world.entity_mut(thing).remove::<Burning>();
-    let overlay = world
-        .get_resource::<IconIndex>()
-        .and_then(|i| i.get(BURNING_DMI, "fire"));
+    let overlay = fire_overlay(world, thing);
     if let (Some(id), Some(mut appearance)) = (overlay, world.get_mut::<Appearance>(thing)) {
         appearance.overlays.retain(|o| o.icon_state != id);
     }
@@ -914,7 +921,18 @@ pub fn fire_damage(world: &mut World, thing: Entity, amount: f32) {
                 .get::<ss13_mapload::DmArmor>(thing)
                 .map_or(0.0, |a| a.fire);
             let amount = amount * (1.0 - armor / 100.0).clamp(0.0, 1.0);
+            let at = crate::chem::map_pos(world, thing);
+            let name = crate::chem::name_of(world, thing);
+            let huge = world
+                .get::<ss13_mapload::contents::DmWeight>(thing)
+                .is_some_and(|w| w.w_class >= 5);
             crate::explosions::ex_act::damage_item(world, thing, amount);
+            // `/obj/item/burn()`: burnt to ash.
+            if world.get_entity(thing).is_err()
+                && let Some(at) = at
+            {
+                item_ash(world, at, &name, huge);
+            }
         }
         return;
     };
@@ -932,6 +950,22 @@ pub fn fire_damage(world: &mut World, thing: Entity, amount: f32) {
     world.entity_mut(thing).insert(integrity);
     if integrity.current <= 0.0 {
         deconstruct(world, thing, false);
+    }
+}
+
+/// `/obj/item/burn()`: ash (large for a huge or gigantic item) that remembers the item.
+fn item_ash(world: &mut World, at: TilePos, name: &str, huge: bool) {
+    let path = if huge {
+        "/obj/effect/decal/cleanable/ash/large"
+    } else {
+        "/obj/effect/decal/cleanable/ash"
+    };
+    if let Some(ash) = crate::construction::spawn_obj(world, path, at)
+        && let Some(mut dm) = world.get_mut::<ss13_mapload::DmName>(ash)
+    {
+        dm.desc.push_str(&format!(
+            "\nLooks like this used to be a {name} some time ago."
+        ));
     }
 }
 

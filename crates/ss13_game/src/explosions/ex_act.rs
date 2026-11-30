@@ -271,6 +271,11 @@ pub fn destroy_item(world: &mut World, item: Entity) {
     super::sources::item_destruction(world, item);
     // `/obj/item/grenade/atom_deconstruct(disassembled = FALSE)`: it goes off.
     crate::grenades::on_destroyed(world, item);
+    // `folder/Destroy` (objective documents drop out), a natural paper bundle's
+    // `atom_deconstruct` (it falls apart).
+    if world.get_entity(item).is_ok() {
+        crate::service::paperwork_destroyed(world, item);
+    }
     if world.get_entity(item).is_ok() {
         world.despawn(item);
     }

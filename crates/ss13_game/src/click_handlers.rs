@@ -197,7 +197,7 @@
 //! | 700 | `assemblies::server::item_interaction` |
 //! | 760 | `wiremod::server::item_interaction` |
 //! | 800 | `grenades::item_interaction` |
-//! | 900 | `service::server::item_interaction` |
+//! | 900 | `service::paper::labeler_click`, `service::server::item_interaction` |
 //! | 901 | `service::cards::item_interaction`, `attack_hand` (empty active hand: draw from the deck) |
 //! | 909 | `service::photo::frame_take_photo` (empty active hand: the photo out of a held picture frame) |
 //! | 1000 | `antag::uplink::item_interaction` |
@@ -334,6 +334,7 @@
 //! | 3179 | `secure_safes::interact` (the `LockedSafe` keypad, the unlocked storage) |
 //! | 3170 | `botany::unique::pickup_backfire` (never handles) |
 //! | 3175 | `events::space_vines::attack_hand` (frees the mob tangled in kudzu) |
+//! | 3196 | `service::office::folder_right_click` (right click: the first thing out of a folder) |
 //! | 3200 | `service::server::interact` |
 //! | 3201 | `service::stationery::cutter_right_click` (right click) |
 //! | 3211 | `service::cards::attack_hand` (draw from a deck; right click: face up, flip a card) |
@@ -509,6 +510,7 @@
 //! | 1680 | `service::barber::item_interaction` (razor, lipstick, paper on lips, dye spray, mirror frames) |
 //! | 1690 | `service::stationery::cabinet_wrench` (right click) |
 //! | 1691 | `service::cards::item_interaction` (cards, hands and decks on each other, pens marking) |
+//! | 1696 | `service::paper::labeler_click` (the hand labeler, the labels on what it clicks) |
 //! | 1700 | `service::server::item_interaction` |
 //! | 1741 | `medical::bodyparts::hand_attach` (a limb into the empty socket of a skeleton, android, zombie or hooked body; makeshift limbs into anyone's) |
 //! | 1750 | `medical::bodyparts::item_interaction` |
