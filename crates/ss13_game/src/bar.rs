@@ -310,7 +310,7 @@ pub fn shaker_click_alt(world: &mut World, client: Entity, mob: Entity, shaker: 
             enabled: false,
             ..custom
         });
-        crate::balloon::balloon_alert(world, mob, shaker, "custom drinks disabled");
+        crate::balloon::balloon_alert(world, mob, shaker, "свои напитки выключены");
         return true;
     }
     ask(world, client, mob, shaker, None, &custom.name);
@@ -326,9 +326,9 @@ fn ask(
     default: &str,
 ) {
     let (title, message, max_length, multiline) = if name.is_none() {
-        ("Set drink name", "Drink name", 45, false)
+        ("Название напитка", "Название напитка", 45, false)
     } else {
-        ("Set drink description", "Drink description", 64, true)
+        ("Описание напитка", "Описание напитка", 64, true)
     };
     let prompt = ss13_tgui::prompt::ask_world(
         world,
@@ -373,9 +373,9 @@ fn shaker_answers(
         let max = if name.is_none() { 64 } else { 128 };
         let Some(text) = crate::comms_server::reject_bad_text(&text, max) else {
             let alert = if name.is_none() {
-                "invalid drink name!"
+                "неверное название напитка!"
             } else {
-                "invalid drink description!"
+                "неверное описание напитка!"
             };
             crate::balloon::balloon_alert(world, mob, shaker, alert);
             world.entity_mut(shaker).insert(CustomDrinks {
@@ -398,7 +398,7 @@ fn shaker_answers(
                     name,
                     desc: text,
                 });
-                crate::balloon::balloon_alert(world, mob, shaker, "now pouring custom drinks");
+                crate::balloon::balloon_alert(world, mob, shaker, "теперь наливаются свои напитки");
             }
         }
     }
