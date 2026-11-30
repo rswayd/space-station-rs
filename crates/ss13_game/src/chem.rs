@@ -79,6 +79,7 @@ const IGNORE_CLOTHING: [&str; 3] = [
     "/obj/item/reagent_containers/hypospray/cmo",
 ];
 const DROPPER_ROOT: &str = "/obj/item/reagent_containers/dropper";
+const SALGLU: &str = "/datum/reagent/medicine/salglu_solution";
 /// Deciseconds: a patch's `application_delay` and `self_delay`.
 const PATCH_DELAY: f32 = 15.0;
 /// `/datum/embedding/med_patch::transfer_per_second`.
@@ -1259,6 +1260,12 @@ fn dropper(world: &mut World, actor: Actor, target: Entity) -> bool {
                 && h.total_volume > 0.0
             {
                 let fraction = (amount / h.total_volume).min(1.0);
+                // `COMSIG_MOB_REAGENTS_DROPPED_INTO_EYES`: Fluoride Stare's blink.
+                let saline = world
+                    .get_resource::<Chem>()
+                    .and_then(|c| c.0.id(SALGLU))
+                    .map_or(0.0, |id| h.amount(id));
+                crate::quirks::dropped_into_eyes(world, target, saline * fraction);
                 crate::janitor::expose(world, target, &h, fraction);
             }
             transfer_to_mob_by(world, held, target, amount, 0)

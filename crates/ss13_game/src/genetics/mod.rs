@@ -642,7 +642,7 @@ pub fn unique_identity(look: &HumanLook, rng: &mut Rng) -> String {
     format!(
         "{gender}{skin}{}{}{}",
         hex(look.eye_color),
-        hex(look.eye_color),
+        hex(look.eye_color_right.unwrap_or(look.eye_color)),
         hex(look.hair_color)
     )
 }

@@ -718,7 +718,14 @@ fn expose_to_reagents(
         let sign = if water_hater { 1.0 } else { -1.0 };
         crate::status_effects::adjust_stamina(world, target, sign * 4.0 * PLUMBING_WAIT);
     }
-    crate::mood::add_event(world, target, "shower", &shower_mood(kind, water_hater));
+    let mut event = shower_mood(kind, water_hater);
+    // `TRAIT_EVIL` enjoys a bloody shower.
+    if kind == ShowerReagent::Blood && crate::quirks::is_evil(world, target) {
+        event.description = "Ощущение прекрасного кровавого душа было великолепным.";
+        event.mood_change = 6.0;
+        event.timeout = 300.0;
+    }
+    crate::mood::add_event(world, target, "shower", &event);
 }
 
 /// `shower/process(seconds_per_tick)` of every shower, each `SSplumbing` tick.

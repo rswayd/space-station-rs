@@ -545,7 +545,7 @@ fn examine(world: &mut World, mut clicks: Local<MessageCursor<ExamineClick>>) {
         let in_view = from.z == to.z
             && (to.x - from.x).abs() <= VIEW_HALF.0
             && (to.y - from.y).abs() <= VIEW_HALF.1;
-        if !in_view {
+        if !in_view || crate::quirks::touchy_blocks(world, click.examiner, click.target) {
             continue;
         }
         if world.get::<Stat>(click.examiner).is_some()

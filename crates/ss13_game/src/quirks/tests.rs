@@ -265,7 +265,9 @@ fn quirk_options_follow_the_menu_rules() {
     for option in &OPTIONS {
         assert!(QUIRKS.iter().any(|d| d.quirk == option.quirk));
         assert!(
-            option.choices.is_empty() || option.choices.contains(&option.default),
+            option.choices.is_empty()
+                || option.default.is_empty()
+                || option.choices.contains(&option.default),
             "{}",
             option.key
         );
@@ -335,4 +337,303 @@ fn csl_falls_back_below_75_sanity() {
             .bonus,
         70
     );
+}
+
+#[test]
+fn shifty_eyes_make_examiners_imagine_eye_contact() {
+    use ss13_net::chat::server::SendChat;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    world.init_resource::<Messages<SendChat>>();
+    world.insert_resource(CombatRng(3));
+    let client = world.spawn_empty().id();
+    let examiner = world
+        .spawn((PlayerMob { client }, TilePos::new(1, 1, 0)))
+        .id();
+    let target = world.spawn((Stat::Conscious, TilePos::new(2, 1, 0))).id();
+    let contacts = move |world: &mut World| {
+        for _ in 0..500 {
+            eye_contact(world, examiner, target, 0.0);
+        }
+        let n = world
+            .resource::<Messages<SendChat>>()
+            .iter_current_update_messages()
+            .filter(|c| c.message.plain_text().contains("смотрите в глаза"))
+            .count();
+        world.resource_mut::<Messages<SendChat>>().clear();
+        n
+    };
+    // Nobody looked back: no contact.
+    assert_eq!(contacts(&mut world), 0);
+    // `prob(10 - get_dist)`: 9% a tile away, about 45 of 500.
+    world
+        .entity_mut(target)
+        .insert(Quirks(vec![Quirk::ShiftyEyes]));
+    let n = contacts(&mut world);
+    assert!((15..100).contains(&n), "{n}");
+    // Past `EYE_CONTACT_RANGE`, never.
+    world.entity_mut(target).insert(TilePos::new(8, 1, 0));
+    assert_eq!(contacts(&mut world), 0);
+}
+
+#[test]
+fn trauma_quirks_give_absolute_traumas_and_take_them_back() {
+    use crate::medical::organs::{OrganHost, OrganOf, spawn_organ};
+    use crate::medical::phobia_data::PHOBIAS;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world
+        .spawn((
+            crate::health::Health::default(),
+            Stat::Conscious,
+            OrganHost,
+            crate::medical::wounds::Limbs::default(),
+            Inventory::default(),
+            TilePos::new(1, 1, 1),
+        ))
+        .id();
+    let brain = spawn_organ(&mut world, Slot::Brain.spec().path).unwrap();
+    world.entity_mut(brain).insert(OrganOf(mob));
+    // The phobia of the client's option.
+    let mut prefs = QuirkPrefs::default();
+    assert!(change_prefs(&mut prefs, "Phobia", true));
+    assert!(
+        PHOBIAS
+            .iter()
+            .any(|p| Some(p.key) == prefs.option("phobia").as_deref())
+    );
+    assert!(set_option(&mut prefs, "phobia", "spiders"));
+    let client = world.spawn(prefs).id();
+    world.entity_mut(mob).insert(PlayerMob { client });
+    let spiders = PHOBIAS.iter().position(|p| p.key == "spiders").unwrap();
+    for quirk in [Quirk::Phobia, Quirk::Monophobia, Quirk::Narcolepsy] {
+        assert!(add_quirk(&mut world, mob, quirk, false, true));
+    }
+    let held = traumas::of_mob(&world, mob);
+    for kind in [
+        Kind::Phobia(spiders),
+        Kind::Monophobia,
+        Kind::Narcolepsy { permanent: true },
+    ] {
+        let trauma = held.iter().find(|t| t.kind == kind).unwrap();
+        assert_eq!(trauma.resilience, Resilience::Absolute);
+    }
+    for quirk in [Quirk::Phobia, Quirk::Monophobia, Quirk::Narcolepsy] {
+        assert!(remove_quirk(&mut world, mob, quirk));
+    }
+    assert!(traumas::of_mob(&world, mob).is_empty());
+}
+
+#[test]
+fn gamer_withdraws_after_15_minutes_and_likes_only_junk_food() {
+    use std::time::Duration;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world.spawn((Stat::Conscious, Mood::default())).id();
+    assert!(add_quirk(&mut world, mob, Quirk::Gamer, false, true));
+    let (liked, _, _) = food_tastes(&world, mob, (crate::food::LIKED_FOODTYPES, 0, 0));
+    assert_eq!(liked, crate::food::foodtype::JUNKFOOD);
+    let withdrawn = |w: &World| {
+        w.get::<Mood>(mob)
+            .unwrap()
+            .get("gamer_withdrawal")
+            .is_some()
+    };
+    world
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs(14 * 60));
+    process(&mut world, mob, Quirk::Gamer, 1.0);
+    assert!(!withdrawn(&world));
+    world
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs(61));
+    process(&mut world, mob, Quirk::Gamer, 1.0);
+    assert!(withdrawn(&world));
+    // A game ends it and starts the 15 minutes again; winning cheers, losing hurts.
+    played_game(&mut world, mob);
+    assert!(!withdrawn(&world));
+    won_game(&mut world, mob);
+    lost_game(&mut world, mob);
+    let mood = world.get::<Mood>(mob).unwrap();
+    assert!(mood.get("gaming").is_some() && mood.get("gamer_won").is_some());
+    assert!(mood.get("gamer_lost").is_some());
+    assert!(remove_quirk(&mut world, mob, Quirk::Gamer));
+    assert!(world.get::<GamerWithdrawal>(mob).is_none());
+    assert!(filter_invalid(&names(&["Gamer", "Ageusia"])) == names(&["Gamer"]));
+}
+
+#[test]
+fn thanatorenasia_waits_on_a_dnr_body() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let body = world.spawn(Stat::Dead).id();
+    crate::quirks::on_dnr(&mut world, body);
+    assert!(world.get::<GhostroleOnRevive>(body).is_none());
+    world.entity_mut(body).insert(Name::new("Джон Доу"));
+    assert!(add_quirk(&mut world, body, Quirk::DnrPoll, false, true));
+    crate::quirks::on_dnr(&mut world, body);
+    assert_eq!(
+        world.get::<GhostroleOnRevive>(body),
+        Some(&GhostroleOnRevive {
+            title: "Джон Доу".to_owned(),
+            dead: true,
+        })
+    );
+    // Revived with no ghosts to ask (no polls here): it follows the stat, no poll.
+    world.entity_mut(body).insert(Stat::Conscious);
+    revive_polls(&mut world);
+    assert!(!world.get::<GhostroleOnRevive>(body).unwrap().dead);
+}
+
+#[test]
+fn heterochromatic_colours_the_right_eye_until_the_eyes_go() {
+    use crate::human::{HumanLook, parts};
+    use crate::medical::organs::OrganHost;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mut prefs = QuirkPrefs::default();
+    assert!(change_prefs(&mut prefs, "Heterochromatic", true));
+    assert!(set_option(&mut prefs, "heterochromatic", "#00ff00"));
+    let client = world.spawn(prefs).id();
+    let mob = world
+        .spawn((
+            Stat::Conscious,
+            PlayerMob { client },
+            HumanLook::random_assistant(3),
+            OrganHost,
+        ))
+        .id();
+    assert!(add_quirk(
+        &mut world,
+        mob,
+        Quirk::Heterochromatic,
+        false,
+        true
+    ));
+    let look = world.get::<HumanLook>(mob).unwrap().clone();
+    assert_eq!(look.eye_color_right, Some([0, 255, 0]));
+    let drawn = parts(&look).unwrap();
+    let eye = |side: &str| {
+        drawn
+            .iter()
+            .find(|p| p.state.ends_with(side) && p.dmi.contains("eyes"))
+            .and_then(|p| p.color)
+    };
+    assert_eq!(eye("_r"), Some([0, 255, 0]));
+    assert_eq!(eye("_l"), Some(look.eye_color));
+    // No eyes organ: the heterochromia is gone.
+    process(&mut world, mob, Quirk::Heterochromatic, 1.0);
+    assert_eq!(world.get::<HumanLook>(mob).unwrap().eye_color_right, None);
+}
+
+#[test]
+fn smooth_headed_is_confident_in_a_wig() {
+    use ss13_mapload::DmItem;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world
+        .spawn((
+            Stat::Conscious,
+            Mood::default(),
+            Inventory::default(),
+            crate::human::HumanLook::random_assistant(1),
+        ))
+        .id();
+    assert!(add_quirk(&mut world, mob, Quirk::Bald, false, false));
+    let mood = |w: &World| {
+        w.get::<Mood>(mob)
+            .unwrap()
+            .get("bad_hair_day")
+            .map(|e| e.id)
+    };
+    let wear = |world: &mut World, path: Option<&str>| {
+        let item = path.map(|p| {
+            world
+                .spawn(DmItem {
+                    path: p.to_owned(),
+                    ..default()
+                })
+                .id()
+        });
+        world.get_mut::<Inventory>(mob).unwrap().head = item;
+        process(world, mob, Quirk::Bald, 1.0);
+    };
+    wear(&mut world, Some(NATURAL_WIG));
+    assert_eq!(mood(&world), Some("confident_mane"));
+    wear(&mut world, Some("/obj/item/clothing/head/beanie"));
+    assert_eq!(mood(&world), None);
+    wear(&mut world, None);
+    assert_eq!(mood(&world), Some("bald"));
+}
+
+#[test]
+fn trait_quirks_answer_their_checks() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world.spawn(Stat::Conscious).id();
+    assert!(!is_evil(&world, mob) && !anosmic(&world, mob));
+    assert!(add_quirk(&mut world, mob, Quirk::Evil, false, true));
+    assert!(add_quirk(&mut world, mob, Quirk::Anosmia, false, true));
+    assert!(is_evil(&world, mob) && anosmic(&world, mob));
+    assert!(crate::breath::BodyLife::of(&world, mob).anosmia);
+}
+
+#[test]
+fn fluoride_stare_withers_unblinked_eyes_until_saline() {
+    use crate::medical::organs::{OrganHost, OrganOf, spawn_organ};
+    use std::time::Duration;
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    let mob = world.spawn((Stat::Conscious, OrganHost)).id();
+    let eyes = spawn_organ(&mut world, Slot::Eyes.spec().path).unwrap();
+    world.entity_mut(eyes).insert(OrganOf(mob));
+    assert!(add_quirk(
+        &mut world,
+        mob,
+        Quirk::FluorideStare,
+        false,
+        true
+    ));
+    let damage = |w: &World| organs::state(w, mob, Slot::Eyes).unwrap().damage;
+    let wait = |world: &mut World, secs: u64| {
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(secs));
+        process(world, mob, Quirk::FluorideStare, 1.0);
+    };
+    // 3 minutes: the warning; 30 s more: half a point a second.
+    wait(&mut world, 181);
+    assert!(world.get::<ManualBlinking>(mob).unwrap().warn_grace);
+    assert_eq!(damage(&world), 0.0);
+    wait(&mut world, 30);
+    wait(&mut world, 1);
+    assert!((damage(&world) - 1.0).abs() < 1e-4, "{}", damage(&world));
+    // A unit of saline in the eyes is a blink; less is not.
+    dropped_into_eyes(&mut world, mob, 0.5);
+    wait(&mut world, 1);
+    assert!((damage(&world) - 1.5).abs() < 1e-4);
+    dropped_into_eyes(&mut world, mob, 1.0);
+    wait(&mut world, 1);
+    assert!((damage(&world) - 1.5).abs() < 1e-4);
+    assert!(!world.get::<ManualBlinking>(mob).unwrap().warn_dying);
+    assert!(filter_invalid(&names(&["Blind", "Fluoride Stare"])) == names(&["Blind"]));
+    assert!(remove_quirk(&mut world, mob, Quirk::FluorideStare));
+    assert!(world.get::<ManualBlinking>(mob).is_none());
+}
+
+#[test]
+fn touchy_examines_only_what_it_can_touch() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    world.init_resource::<ss13_world::SpatialIndex>();
+    let mob = world.spawn((Stat::Conscious, TilePos::new(1, 1, 0))).id();
+    let far = world.spawn(TilePos::new(4, 1, 0)).id();
+    let near = world.spawn(TilePos::new(1, 1, 0)).id();
+    let held = world.spawn(CarriedBy(mob)).id();
+    assert!(!touchy_blocks(&world, mob, far));
+    assert!(add_quirk(&mut world, mob, Quirk::Touchy, false, true));
+    assert!(touchy_blocks(&world, mob, far));
+    assert!(!touchy_blocks(&world, mob, near));
+    assert!(!touchy_blocks(&world, mob, held));
+    assert!(!touchy_blocks(&world, mob, mob));
 }

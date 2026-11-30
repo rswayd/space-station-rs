@@ -264,6 +264,9 @@ pub struct HumanLook {
     pub lip_style: Option<String>,
     pub lip_color: [u8; 3],
     pub eye_color: [u8; 3],
+    /// tg `eye_color_right` of a heterochromatic body (the Heterochromatic quirk); `None`: the
+    /// right eye has `eye_color` too.
+    pub eye_color_right: Option<[u8; 3]>,
     /// `features["mcolor"]`: the limbs' color for `LimbColor::Mutant` species.
     pub mutant_color: [u8; 3],
     /// Item types, see [`WORN`].
@@ -367,6 +370,7 @@ impl AppearancePrefs {
             lip_style: None,
             lip_color: [0, 0, 0],
             eye_color: hex_rgb(EYE_COLORS[self.eye_color]),
+            eye_color_right: None,
             mutant_color: hex_rgb(MUTANT_COLORS[self.mutant_color]),
             uniform: None,
             shoes: None,
@@ -566,12 +570,13 @@ pub fn parts(look: &HumanLook) -> Result<Vec<Part>, LookError> {
         && has(BodyZone::Head)
         && let Some(eyes) = limbs.eyes
     {
-        for side in ["l", "r"] {
+        let right = look.eye_color_right.unwrap_or(look.eye_color);
+        for (side, color) in [("l", look.eye_color), ("r", right)] {
             parts.push(Part {
                 layer: EYES_LAYER,
                 dmi: EYES_DMI,
                 state: format!("{eyes}_{side}"),
-                color: Some(look.eye_color),
+                color: Some(color),
                 only_dirs: 0,
             });
         }

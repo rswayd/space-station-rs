@@ -168,6 +168,7 @@ fn human_states() -> Vec<(String, String)> {
                 lip_style: None,
                 lip_color: [0, 0, 0],
                 eye_color: [0, 0, 0],
+                eye_color_right: None,
                 uniform: Some(ASSISTANT_UNIFORM.into()),
                 shoes: Some(ASSISTANT_SHOES.into()),
                 husk: false,

@@ -24,7 +24,7 @@ const fn q(
 
 /// Every ported quirk in tg's menu order (`cmp_quirk_asc`: positive, negative, neutral, then by
 /// name). BandaStation texts.
-pub const QUIRKS: [QuirkDef; 55] = [
+pub const QUIRKS: [QuirkDef; 67] = [
     q(
         Quirk::AlcoholTolerance,
         "/datum/quirk/alcohol_tolerance",
@@ -617,6 +617,72 @@ pub const QUIRKS: [QuirkDef; 55] = [
         Some((Span::Notice, "Ваш разум наконец-то успокоился.")),
     ),
     q(
+        Quirk::Anosmia,
+        "/datum/quirk/item_quirk/anosmia",
+        "Anosmia",
+        "По какой-то причине вы не чувствуете запахи.",
+        "head-side-cough-slash",
+        -2,
+        Some((
+            Span::Notice,
+            "Вы обнаруживаете, что перестали чувствовать запахи!",
+        )),
+        Some((Span::Danger, "Внезапно вы снова можете чувствовать запахи!")),
+    ),
+    q(
+        Quirk::FluorideStare,
+        "/datum/quirk/item_quirk/fluoride_stare",
+        "Fluoride Stare",
+        "В результате ужасного несчастного случая вы потеряли веки, или говорите так другим. Вам \
+         приходится периодически вручную увлажнять глаза солевым раствором!",
+        "eye-dropper",
+        -6,
+        Some((Span::Danger, "Ваши глаза ощущают зуд и сухость...")),
+        Some((
+            Span::Notice,
+            "Вы осознаёте, что внезапная тьма, окутавшая вас, была вызвана лишь возвращением \
+             ваших век.",
+        )),
+    ),
+    q(
+        Quirk::Touchy,
+        "/datum/quirk/touchy",
+        "Touchy",
+        "Вы очень тактильно чувствительны и должны прикоснуться к чему-то, чтобы изучить это.",
+        "hand",
+        -2,
+        Some((
+            Span::Danger,
+            "Вам кажется, что вы не можете изучать вещи на расстоянии.",
+        )),
+        Some((
+            Span::Notice,
+            "Вам кажется, что вы снова можете изучать вещи на расстоянии",
+        )),
+    ),
+    q(
+        Quirk::Monophobia,
+        "/datum/quirk/monophobia",
+        "Monophobia",
+        "Вы до ужаса боитесь одиночества и всегда стараетесь держаться в больших группах.",
+        "people-group",
+        -3,
+        None,
+        None,
+    ),
+    q(
+        Quirk::Narcolepsy,
+        "/datum/quirk/item_quirk/narcolepsy",
+        "Narcolepsy",
+        "Вас часто одолевает сонливость, и вы можете уснуть в любую минуту. Чтобы продержаться \
+         смену, можно поддерживать себя кофеином, прогулками или даже подавлять симптомы \
+         стимуляторами, прописанными врачом, или иными средствами...",
+        "bed",
+        -8,
+        None,
+        None,
+    ),
+    q(
         Quirk::Ageusia,
         "/datum/quirk/no_taste",
         "Ageusia",
@@ -723,17 +789,111 @@ pub const QUIRKS: [QuirkDef; 55] = [
             "Вам кажется, что есть мясо не так уж и плохо.",
         )),
     ),
+    q(
+        Quirk::Evil,
+        "/datum/quirk/evil",
+        "Fundamentally Evil",
+        "Там, где должна быть душа, зияет черная пустота. Хотя вы стремитесь сохранить свое \
+         положение в обществе, всякий, кто заглянет в ваши холодные равнодушные глаза, поймет \
+         правду. Вы действительно зло. С вами абсолютно все в порядке. Вы сознательно выбрали \
+         путь зла и преданы этому выбору. Ваши амбиции стоят превыше всего.",
+        "hand-middle-finger",
+        0,
+        Some((
+            Span::Notice,
+            "Вы теряете то немногое, что осталось от вашей человечности. У вас есть работа, \
+             которую нужно сделать.",
+        )),
+        Some((
+            Span::Notice,
+            "Вы вдруг стали больше заботиться о других и их потребностях.",
+        )),
+    ),
+    q(
+        Quirk::Gamer,
+        "/datum/quirk/gamer",
+        "Gamer",
+        "Вы хардкорный геймер, и у вас есть потребность играть. Вы любите выигрывать и \
+         ненавидите проигрывать. Вы любите только геймерскую еду.",
+        "gamepad",
+        0,
+        Some((Span::Notice, "Вы чувствуете внезапное желание поиграть.")),
+        Some((Span::Notice, "Вы утратили всякий интерес к играм.")),
+    ),
+    q(
+        Quirk::Phobia,
+        "/datum/quirk/phobia",
+        "Phobia",
+        "Вы постоянно чего-то боитесь.",
+        "spider",
+        0,
+        None,
+        None,
+    ),
+    q(
+        Quirk::Photographer,
+        "/datum/quirk/item_quirk/photographer",
+        "Photographer",
+        "Вы повсюду носите с собой фотоаппарат и личный фотоальбом, а о ваших альбомах ходят \
+         легенды среди коллег.",
+        "camera",
+        0,
+        Some((Span::Notice, "Вы знаете все о съемке и фотографиях.")),
+        Some((
+            Span::Danger,
+            "Вы внезапно забыли, как работать с фотоаппаратами.",
+        )),
+    ),
+    q(
+        Quirk::Heterochromatic,
+        "/datum/quirk/heterochromatic",
+        "Heterochromatic",
+        "Один ваш глаз отличается по цвету от второго!",
+        "eye-low-vision",
+        0,
+        None,
+        None,
+    ),
+    q(
+        Quirk::ShiftyEyes,
+        "/datum/quirk/shifty_eyes",
+        "Shifty Eyes",
+        "Ваши глаза склонны блуждать по сторонам, независимо от того, хотите вы этого или нет, \
+         из-за чего люди иногда думают, что вы смотрите прямо на них, хотя это не так.",
+        "eye",
+        0,
+        None,
+        None,
+    ),
+    q(
+        Quirk::DnrPoll,
+        "/datum/quirk/death_dnr_poll",
+        "Thanatorenasia",
+        "Если вы умираете и выбираете опцию \"Не реанимировать\", при возрождении ваше тело \
+         может быть занято другим призраком - у него будет новая личность и новые воспоминания.",
+        "zap",
+        0,
+        None,
+        None,
+    ),
 ];
 
 /// `GLOB.quirk_blacklist`, the lists with at least two ported quirks: quirks of one list
 /// exclude each other.
-pub const BLACKLIST: [&[Quirk]; 9] = [
+pub const BLACKLIST: [&[Quirk]; 11] = [
     &[Quirk::ClownEnjoyer, Quirk::MimeFan],
     &[Quirk::SocialAnxiety, Quirk::Mute],
     &[Quirk::Blind, Quirk::Nearsighted],
+    &[Quirk::Blind, Quirk::FluorideStare],
+    &[Quirk::Blind, Quirk::Touchy],
     &[Quirk::Jolly, Quirk::Depression, Quirk::Hypersensitive],
-    &[Quirk::Ageusia, Quirk::Vegetarian, Quirk::DeviantTastes],
-    &[Quirk::PineappleLiker, Quirk::PineappleHater],
+    &[
+        Quirk::Ageusia,
+        Quirk::Vegetarian,
+        Quirk::DeviantTastes,
+        Quirk::Gamer,
+    ],
+    &[Quirk::PineappleLiker, Quirk::PineappleHater, Quirk::Gamer],
     &[Quirk::AlcoholTolerance, Quirk::LightDrinker],
     &[Quirk::Mute, Quirk::SoftSpoken],
     &[Quirk::Bilingual, Quirk::Foreigner, Quirk::Csl],
@@ -742,7 +902,7 @@ pub const BLACKLIST: [&[Quirk]; 9] = [
 /// tg `customization_options` of the ported quirks (`/datum/quirk_constant_data`): the
 /// preference's savefile key, its menu name (BandaStation `features/*.tsx`), its choices (empty
 /// for a `/datum/preference/color`) and `create_default_value` ("" for a random colour).
-pub const OPTIONS: [QuirkOption; 10] = [
+pub const OPTIONS: [QuirkOption; 12] = [
     QuirkOption {
         quirk: Quirk::Csl,
         key: "csl_strength",
@@ -887,6 +1047,20 @@ pub const OPTIONS: [QuirkOption; 10] = [
         name: "Цвет повязки на глаза",
         choices: &[],
         default: "#ffffff",
+    },
+    QuirkOption {
+        quirk: Quirk::Phobia,
+        key: "phobia",
+        name: "Фобия",
+        choices: &crate::medical::phobia_data::RANDOM,
+        default: "",
+    },
+    QuirkOption {
+        quirk: Quirk::Heterochromatic,
+        key: "heterochromatic",
+        name: "Глаза - цвет гетерохромии (правый глаз)",
+        choices: &[],
+        default: "",
     },
     QuirkOption {
         quirk: Quirk::Tagger,
