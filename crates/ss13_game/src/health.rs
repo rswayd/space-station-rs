@@ -243,6 +243,12 @@ impl Health {
     /// go over the whole body (tg `take_overall_damage`/`heal_overall_damage`).
     // shortcut: stamina damage is dropped (no stamina, stamcrit or exhaustion yet).
     pub fn adjust(&mut self, kind: DamageType, amount: f32) {
+        self.adjust_parts(kind, amount, ALL_PARTS);
+    }
+
+    /// [`Health::adjust`] with tg `required_bodytype`: brute and burn go over (or heal) only the
+    /// bodyparts in `parts` (bits by [`BodyZone::index`], [`bodytype_parts`]).
+    pub fn adjust_parts(&mut self, kind: DamageType, amount: f32, parts: u8) {
         if let Some(physiology) = self.basic {
             let i = match kind {
                 DamageType::Brute => 0,
@@ -262,9 +268,9 @@ impl Health {
             DamageType::Brute | DamageType::Burn => {
                 let burn = kind == DamageType::Burn;
                 if amount > 0.0 {
-                    self.take_overall(amount, burn);
+                    self.take_overall(amount, burn, parts);
                 } else {
-                    self.heal_overall(-amount, burn);
+                    self.heal_overall(-amount, burn, parts);
                 }
                 return;
             }
@@ -356,11 +362,15 @@ impl Health {
     /// tg `take_overall_damage`: an even share for every part that can still take damage.
     // shortcut: tg picks the parts in random order, which decides only where a capped part's
     // excess and the rounding remainder go; here they go in `BodyZone::ALL` order.
-    fn take_overall(&mut self, amount: f32, burn: bool) {
+    fn take_overall(&mut self, amount: f32, burn: bool, mask: u8) {
         let mut left = amount;
         let mut parts: Vec<BodyZone> = BodyZone::ALL
             .into_iter()
-            .filter(|z| self.has_part(*z) && self.part(*z).damage() < z.max_damage())
+            .filter(|z| {
+                mask & (1 << z.index()) != 0
+                    && self.has_part(*z)
+                    && self.part(*z).damage() < z.max_damage()
+            })
             .collect();
         while let Some(zone) = parts.first().copied()
             && left > 0.0
@@ -381,11 +391,14 @@ impl Health {
     /// tg `heal_overall_damage`: heals the damaged parts one after another until `amount` is
     /// used up.
     // shortcut: tg picks the next part at random; here in `BodyZone::ALL` order.
-    fn heal_overall(&mut self, amount: f32, burn: bool) {
+    fn heal_overall(&mut self, amount: f32, burn: bool, mask: u8) {
         let mut left = amount;
         for zone in BodyZone::ALL {
             if left <= 0.0 {
                 break;
+            }
+            if mask & (1 << zone.index()) == 0 {
+                continue;
             }
             left = precise(if burn {
                 left - self.heal_zone(zone, 0.0, left)
@@ -451,6 +464,20 @@ impl Health {
         }
         RUN_DELAY_SECS + slowdown / 10.0
     }
+}
+
+/// Every bodypart (tg `required_bodytype = ALL`).
+pub const ALL_PARTS: u8 = 0b11_1111;
+
+/// tg `required_bodytype` of a carbon: the bodyparts of `mob` that are robotic
+/// (`BODYTYPE_ROBOTIC`, `robotic`) or organic (`BODYTYPE_ORGANIC`), bits by [`BodyZone::index`];
+/// a mob without limbs is all organic.
+pub fn bodytype_parts(world: &World, mob: Entity, robotic: bool) -> u8 {
+    let limbs = world.get::<crate::medical::wounds::Limbs>(mob);
+    BodyZone::ALL
+        .into_iter()
+        .filter(|&z| limbs.is_some_and(|l| l.limb(z).robotic) == robotic)
+        .fold(0, |bits, z| bits | (1 << z.index()))
 }
 
 /// `amount` of `kind` to a living mob, then tg `update_stat` (death is permanent). Returns the old
@@ -1418,6 +1445,22 @@ mod tests {
         assert_eq!(hurt(100.0).1, Stat::SoftCrit);
         assert_eq!(hurt(130.0).1, Stat::HardCrit);
         assert_eq!(hurt(200.0).1, Stat::Dead);
+    }
+
+    #[test]
+    fn required_bodytype_spares_the_other_parts() {
+        let mut health = Health::default();
+        let organic = ALL_PARTS & !(1 << BodyZone::LArm.index());
+        health.adjust_parts(DamageType::Burn, 50.0, organic);
+        assert_eq!(health.part(BodyZone::LArm).burn, 0.0);
+        assert!((health.burn - 50.0).abs() < 1e-3, "{}", health.burn);
+        health.damage_zone(BodyZone::LArm, DamageType::Brute, 10.0);
+        health.adjust_parts(DamageType::Brute, -100.0, organic);
+        assert_eq!(
+            health.part(BodyZone::LArm).brute,
+            10.0,
+            "a prosthetic is not healed"
+        );
     }
 
     #[test]
