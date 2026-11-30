@@ -215,13 +215,14 @@ pub(super) fn holy_water_tick(world: &mut World, mob: Entity, secs: f32) {
             .is_some_and(|mut r| r.chance(10.0));
         if seizure {
             let name = name_of(world, mob);
-            crate::chem::visible(
+            crate::medical::visible(
                 world,
                 mob,
-                "You have a seizure!",
+                "",
                 &format!("{name} starts having a seizure!"),
                 Span::Danger,
             );
+            crate::tools::tell_mob(world, mob, Span::UserDanger, "You have a seizure!");
             crate::status_effects::apply(world, mob, Incap::Unconscious, 12.0);
             chat_to(world, mob, Span::CultLarge, "Do not forget your place.");
         }

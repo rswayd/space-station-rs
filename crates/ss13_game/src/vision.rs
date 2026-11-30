@@ -718,13 +718,7 @@ fn tick_vision(world: &mut World) {
             world.entity_mut(mob).remove::<Vision>();
         }
         if healed_covered {
-            tell_mob(
-                world,
-                mob,
-                // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-                Span::NiceGreen,
-                "Your eyes start to feel better!",
-            );
+            tell_mob(world, mob, Span::Green, "Your eyes start to feel better!");
         }
     }
 }

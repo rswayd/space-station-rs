@@ -1463,7 +1463,7 @@ fn slams(world: &mut World, mob: Entity, others: String, own: String) {
     let Some(&pos) = world.get::<TilePos>(mob) else {
         return;
     };
-    let personal = [(mob, Span::BoldWarning, own)];
+    let personal = [(mob, Span::UserDanger, own)];
     for message in crate::pull::visible_message(
         world,
         pos,

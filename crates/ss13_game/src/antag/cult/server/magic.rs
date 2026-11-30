@@ -554,9 +554,15 @@ pub(super) fn cast_shackles(
     visible(
         world,
         target,
-        &format!("{user} begins shaping dark magic shackles around your wrists!"),
+        "",
         &format!("{user} begins restraining {victim} with dark magic!"),
         Span::Danger,
+    );
+    crate::tools::tell_mob(
+        world,
+        target,
+        Span::UserDanger,
+        format!("{user} begins shaping dark magic shackles around your wrists!"),
     );
     do_after(
         world,

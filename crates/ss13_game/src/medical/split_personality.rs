@@ -183,13 +183,13 @@ pub fn switch(world: &mut World, mob: Entity, reset_to_owner: bool) -> bool {
     tell(
         world,
         mob,
-        Span::Danger,
+        Span::UserDanger,
         "You feel your control being taken away... your other personality is in charge now!",
     );
     tell(
         world,
         current_backseat,
-        Span::Danger,
+        Span::UserDanger,
         "You manage to take control of your body!",
     );
     // Body to backseat.

@@ -92,7 +92,7 @@ pub fn reflect_projectile(
         crate::health::DEFAULT_MESSAGE_RANGE,
         ChatChannel::Combat,
         (Span::Danger, line.clone()),
-        &[(mob, Span::BoldWarning, line)],
+        &[(mob, Span::UserDanger, line)],
     );
     // `reflect`: a new course back by 120-240 degrees, from the wearer's tile.
     let turn = world.resource_mut::<CombatRng>().range(120, 240) as f32;

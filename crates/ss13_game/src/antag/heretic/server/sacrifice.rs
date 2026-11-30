@@ -279,19 +279,27 @@ pub(super) fn return_sacrifice(world: &mut World, victim: Entity, chain: Sacrifi
         .unwrap_or_default();
     if world.get_entity(chain.heretic).is_ok() {
         let state = if dead {
-            "мертвой. "
+            ChatSegment::new(Span::Red, "мертвой. ")
         } else {
-            "живой, но с разбитым сознанием. "
+            ChatSegment::new(Span::Green, "живой, но с разбитым сознанием. ")
         };
-        chat_to(
-            world,
-            chain.heretic,
-            Span::Notice,
-            format!(
-                "Ваша жертва, {name}, была возвращена на станцию - {state}Вы слышите шепот... \
-                 {area}"
-            ),
-        );
+        if let Some(client) = world.get::<PlayerMob>(chain.heretic).map(|p| p.client) {
+            world.write_message(SendChat {
+                clients: vec![client],
+                message: ChatMessage {
+                    channel: ChatChannel::Info,
+                    segments: vec![
+                        ChatSegment::new(
+                            Span::Notice,
+                            format!("Ваша жертва, {name}, была возвращена на станцию - "),
+                        ),
+                        state,
+                        ChatSegment::new(Span::Notice, "Вы слышите шепот... "),
+                        ChatSegment::new(Span::Mansus, area),
+                    ],
+                },
+            });
+        }
     }
 }
 
@@ -304,9 +312,15 @@ pub(super) fn disembowel(world: &mut World, victim: Entity) {
     visible(
         world,
         victim,
-        "Ваши органы жестоко вытаскиваются из груди теневыми руками!",
+        "",
         &format!("Органы {name} вытаскиваются из их груди теневыми руами!"),
         Span::Danger,
+    );
+    crate::tools::tell_mob(
+        world,
+        victim,
+        Span::UserDanger,
+        "Ваши органы жестоко вытаскиваются из груди теневыми руками!",
     );
 }
 

@@ -172,7 +172,7 @@ fn freeze_mob(world: &mut World, caster: Entity, target: Entity) {
     }
     hurt(world, target, DamageType::Brute, FREEZE_BRUTE);
     hurt(world, target, DamageType::Burn, FREEZE_BURN);
-    chat_to(world, target, Span::Danger, "You feel a bitter cold!");
+    chat_to(world, target, Span::UserDanger, "You feel a bitter cold!");
 }
 
 /// [`Spell::TeslaBlast`]'s button: `before_cast` of a charged spell.
@@ -231,9 +231,16 @@ pub(super) fn tesla_blast(world: &mut World, mob: Entity, pos: TilePos) -> bool 
             crate::medical::visible(
                 world,
                 target,
-                "You absorb the spell, remaining unharmed!",
+                "",
                 &format!("{name} absorbs the spell, remaining unharmed!"),
                 Span::Warning,
+            );
+            crate::medical::visible(
+                world,
+                target,
+                "You absorb the spell, remaining unharmed!",
+                "",
+                Span::UserDanger,
             );
         } else {
             crate::wires::electrocute_act(world, target, energy, mob, 1.0);

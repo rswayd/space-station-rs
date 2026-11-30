@@ -473,7 +473,7 @@ fn on_z_impact(world: &mut World, e: Entity, at: TilePos, levels: u32) {
             ),
             &[(
                 e,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!(
                     "Вы жестко падаете на {turf} и инстиктивно приземляетесь на ноги - болезненно!"
                 ),
@@ -485,7 +485,7 @@ fn on_z_impact(world: &mut World, e: Entity, at: TilePos, levels: u32) {
             at,
             ChatChannel::Info,
             (Span::Danger, format!("{name} врезается в {turf}!")),
-            &[(e, Span::BoldWarning, format!("Вы врезаетесь в {turf}!"))],
+            &[(e, Span::UserDanger, format!("Вы врезаетесь в {turf}!"))],
         )
     };
     send(world, lines);

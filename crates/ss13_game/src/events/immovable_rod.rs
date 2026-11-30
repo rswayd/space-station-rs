@@ -237,7 +237,7 @@ fn penetrate(world: &mut World, rod: Entity, mob: Entity, pos: TilePos) {
             Span::Danger,
             format!("{name} is penetrated by an immovable rod!"),
         ),
-        &[(mob, Span::Danger, "The rod penetrates you!".to_owned())],
+        &[(mob, Span::UserDanger, "The rod penetrates you!".to_owned())],
     );
     if world.get::<Stat>(mob).is_some_and(|s| *s != Stat::Dead)
         && let Some(mut r) = world.get_mut::<ImmovableRod>(rod)

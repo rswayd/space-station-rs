@@ -35,7 +35,7 @@ use ss13_net::server::Networked;
 use ss13_shared::TilePos;
 use ss13_shared::chat::Span;
 
-use super::{name_of, visible};
+use super::name_of;
 use crate::health::{DamageType, Health, Stat};
 use crate::obj_damage::is_under;
 use crate::server::PlayerMob;
@@ -1192,7 +1192,7 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
                 tell_owner(
                     world,
                     mob,
-                    Span::Danger,
+                    Span::UserDanger,
                     "The last spark of life in your brain fizzles out...",
                 );
                 kill(world, mob);
@@ -1214,7 +1214,7 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
                 } else {
                     format!("{name} clutches at their chest as if their heart is stopping!")
                 };
-                visible(world, mob, own, &others, Span::Danger);
+                super::visible_userdanger(world, mob, own, &others, Span::Danger);
             }
         }
         Slot::Lungs => {
@@ -1241,7 +1241,7 @@ fn on_life(world: &mut World, mob: Entity, organ: Entity, slot: Slot, satiety: f
                         .is_some_and(|(h, &s)| h.knocked_out(s));
                 if state.failing && awake {
                     let name = name_of(world, mob);
-                    visible(
+                    super::visible_userdanger(
                         world,
                         mob,
                         "You suddenly feel like you can't breathe!",
@@ -1316,7 +1316,7 @@ fn organ_failure(world: &mut World, mob: Entity, slot: Slot, failure_time: f32, 
     };
     if let Some(text) = text {
         if let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
-            tell(world, client, Span::Danger, text);
+            tell(world, client, Span::UserDanger, text);
         }
         // The stage's vomiting (`VOMIT_CATEGORY_DEFAULT`, then `VOMIT_CATEGORY_BLOOD`).
         let mut rng = super::fork_rng(world);

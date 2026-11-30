@@ -923,7 +923,7 @@ fn bodyslam(world: &mut World, mob: Entity, victim: Entity, from: TilePos, to: T
     tell_mob(
         world,
         victim,
-        Span::Danger,
+        Span::UserDanger,
         format!(
             "{user} slams into you with monstrous strength, sending you flying like a ragdoll!"
         ),

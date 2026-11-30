@@ -1282,7 +1282,7 @@ fn fire_beam(world: &mut World, demon: Entity, dir: Dir, now: f64) {
             tell(
                 world,
                 victim,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("Вас поражает адский луч {demon_name}!"),
             );
         }
@@ -1700,7 +1700,7 @@ fn globs(world: &mut World) {
             tell(
                 world,
                 victim,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "В вас попадает едкая желчь!".to_owned(),
             );
             hit = true;

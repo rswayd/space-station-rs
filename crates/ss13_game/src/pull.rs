@@ -648,7 +648,7 @@ fn ctrl_clicks(world: &mut World, mut clicks: Local<MessageCursor<CtrlClick>>) {
                 &[
                     (
                         target,
-                        Span::BoldWarning,
+                        Span::UserDanger,
                         format!("{user} агрессивно хватает вас!"),
                     ),
                     (
@@ -773,7 +773,7 @@ fn start_upgrade(
         &[
             (
                 target,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("{user} начинает усиливать захват на вас!"),
             ),
             (
@@ -840,10 +840,7 @@ pub fn complete_upgrade(
         at,
         ChatChannel::Combat,
         (Span::Danger, others),
-        &[
-            (target, Span::BoldWarning, theirs),
-            (mob, Span::Danger, own),
-        ],
+        &[(target, Span::UserDanger, theirs), (mob, Span::Danger, own)],
     );
     for message in chat {
         world.write_message(message);

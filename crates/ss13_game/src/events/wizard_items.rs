@@ -373,8 +373,7 @@ impl RoundEvent for GreentextEvent {
         tell(
             world,
             client,
-            // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-            Span::NiceGreen,
+            Span::Green,
             "The mythical greentext appear at your feet! Pick it up if you dare...",
         );
     }
@@ -450,8 +449,7 @@ fn watch_greentexts(world: &mut World) {
                 tell_mob(
                     world,
                     new,
-                    // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-                    Span::NiceGreen,
+                    Span::Green,
                     "So long as you leave this place with greentext in hand you know will be \
                      happy...",
                 );
@@ -491,8 +489,7 @@ fn release(world: &mut World, victims: &[Entity], quiet: bool, others: &[Greente
             tell_mob(
                 world,
                 mob,
-                // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-                Span::NiceGreen,
+                Span::Green,
                 "You're finally able to forgive yourself...",
             );
         }
@@ -536,8 +533,7 @@ pub fn roundend_report(world: &mut World) -> Vec<ChatMessage> {
         tell_mob(
             world,
             holder,
-            // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-            Span::NiceGreen,
+            Span::Green,
             "At last it feels like victory is assured!",
         );
         info!("{holder} won with greentext!!!");

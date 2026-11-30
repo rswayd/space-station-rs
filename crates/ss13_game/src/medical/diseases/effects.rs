@@ -198,7 +198,7 @@ pub fn vomit_full(
     {
         if flags & MESSAGE != 0 {
             let name = ss13_chat::capitalize(&super::super::name_of(world, mob));
-            super::super::visible(
+            super::super::visible_userdanger(
                 world,
                 mob,
                 "Вы пытаетесь блевать, но в желудке ничего нет!",
@@ -239,7 +239,7 @@ pub fn vomit_full(
         .map_or(f32::MAX, |h| h.nutrition);
     if !force && !blood && nutrition < 100.0 {
         if message {
-            super::super::visible(
+            super::super::visible_userdanger(
                 world,
                 mob,
                 "Вы пытаетесь блевать, но в желудке ничего нет!",
@@ -259,7 +259,7 @@ pub fn vomit_full(
     let mut distance = distance;
     if crate::clothing::cover::mouth_covered(world, mob).is_some() {
         if message {
-            super::super::visible(
+            super::super::visible_userdanger(
                 world,
                 mob,
                 "Вы блюете на себя!",
@@ -270,7 +270,7 @@ pub fn vomit_full(
         }
         distance = 0;
     } else if message {
-        super::super::visible(
+        super::super::visible_userdanger(
             world,
             mob,
             "Вы блюете!",
@@ -575,7 +575,7 @@ pub(super) fn kind_act(
                 say_to(
                     world,
                     mob,
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "Your body feels as if it's trying to rip itself apart!",
                 );
                 if p(30.0) {
@@ -742,7 +742,7 @@ pub(super) fn brainrot(world: &mut World, mob: Entity, stage: u8, secs: f32, rng
             if stage == 4 && spt_prob(rng, 1.5, secs) {
                 say_to(world, mob, Span::Danger, "You lose consciousness...");
                 let name = super::super::name_of(world, mob);
-                super::super::visible(
+                super::super::visible_userdanger(
                     world,
                     mob,
                     "You suddenly collapse!",
@@ -782,7 +782,7 @@ pub(super) fn tuberculosis(
         }
         4 => {
             if spt_prob(rng, 1.0, secs) {
-                say_to(world, mob, Span::BoldWarning, "You see four of everything!");
+                say_to(world, mob, Span::UserDanger, "You see four of everything!");
                 set_timed(world, mob, Timed::Dizziness, 10.0, true);
             }
             if spt_prob(rng, 1.0, secs) {
@@ -821,7 +821,7 @@ pub(super) fn tuberculosis(
             if spt_prob(rng, 5.0, secs) {
                 crate::status_effects::adjust_stamina(world, mob, 100.0);
                 let name = super::super::name_of(world, mob);
-                super::super::visible(
+                super::super::visible_userdanger(
                     world,
                     mob,
                     "You surrender yourself and feel at peace...",
@@ -834,7 +834,7 @@ pub(super) fn tuberculosis(
                 say_to(
                     world,
                     mob,
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "You feel your mind relax and your thoughts drift!",
                 );
                 confusion_up_to(world, mob, 8.0, 100.0);
@@ -909,7 +909,7 @@ pub(super) fn anxiety(world: &mut World, mob: Entity, stage: u8, secs: f32, rng:
             }
             let name = super::super::name_of(world, mob);
             if spt_prob(rng, 2.5, secs) {
-                super::super::visible(
+                super::super::visible_userdanger(
                     world,
                     mob,
                     "You have a panic attack!",
@@ -922,7 +922,7 @@ pub(super) fn anxiety(world: &mut World, mob: Entity, stage: u8, secs: f32, rng:
                 adjust_timed(world, mob, Timed::Jitter, jitter, None);
             }
             if spt_prob(rng, 1.0, secs) {
-                super::super::visible(
+                super::super::visible_userdanger(
                     world,
                     mob,
                     "You cough up butterflies!",

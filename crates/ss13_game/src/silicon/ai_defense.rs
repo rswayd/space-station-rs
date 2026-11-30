@@ -426,7 +426,7 @@ pub fn complete(world: &mut World, user: Entity, action: &DoAfter, job: CoreJob)
                 tell(
                     world,
                     action.client,
-                    Span::Danger,
+                    Span::UserDanger,
                     "The voltage inside the wires rises dramatically!",
                 );
                 let siemens = crate::electric_chair::gloves_siemens(world, user);

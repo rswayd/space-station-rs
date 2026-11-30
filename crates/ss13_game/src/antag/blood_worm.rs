@@ -1047,12 +1047,18 @@ fn channels(world: &mut World) {
         if let Some(mut w) = world.get_mut::<BloodWorm>(worm) {
             w.revive_ready_at = t + REVIVE_COOLDOWN;
         }
-        visible(
+        crate::medical::visible(
             world,
             host,
-            &format!("Вы успешно оживили {victim}!"),
+            "",
             &format!("{victim} восстает из мёртвых!"),
             Span::Danger,
+        );
+        tell_mob(
+            world,
+            host,
+            Span::Green,
+            format!("Вы успешно оживили {victim}!"),
         );
         refresh_buttons(world, worm);
     }

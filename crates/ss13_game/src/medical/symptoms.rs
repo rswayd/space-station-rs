@@ -1428,7 +1428,7 @@ fn activate(
                     rng,
                     &["You have a coughing fit!", "You can't stop coughing!"],
                 );
-                tell(world, Span::BoldWarning, line);
+                tell(world, Span::UserDanger, line);
                 crate::status_effects::apply(world, mob, Incap::Immobilize, 2.0);
                 // shortcut: tg spaces these by 0.6 s timers.
                 for _ in 0..3 {
@@ -1476,7 +1476,7 @@ fn activate(
                         "A wave of pain fills your head!",
                     ],
                 );
-                tell(world, Span::BoldWarning, line);
+                tell(world, Span::UserDanger, line);
                 crate::status_effects::apply(world, mob, Incap::Stun, 3.5);
             }
         }
@@ -1521,7 +1521,7 @@ fn activate(
                 ),
             };
             let span = if unsafe_ && stage >= 4 {
-                Span::BoldWarning
+                Span::UserDanger
             } else {
                 Span::Warning
             };
@@ -1558,7 +1558,7 @@ fn activate(
                 }
                 return;
             }
-            tell(world, Span::BoldWarning, "You can't think straight!");
+            tell(world, Span::UserDanger, "You can't think straight!");
             diseases::confusion_up_to(world, mob, 16.0 * s.power, 30.0);
             if s.flag {
                 organs::adjust_organ_loss_up_to(world, mob, Slot::Brain, 3.0 * s.power, 80.0);
@@ -1574,7 +1574,7 @@ fn activate(
             }
             tell(
                 world,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "A wave of dizziness washes over you!",
             );
             crate::status_effects::adjust_timed(
@@ -1695,7 +1695,7 @@ fn activate(
             }
             _ => {
                 let line = pick(rng, &["You're choking!", "You can't breathe!"]);
-                tell(world, Span::BoldWarning, line);
+                tell(world, Span::UserDanger, line);
                 damage(world, mob, DamageType::Oxy, rng.range(10, 18) as f32);
                 emote(world, mob, "gasp");
             }
@@ -1717,7 +1717,7 @@ fn activate(
             }
             5 => {
                 let line = pick(rng, &["Your lungs hurt!", "It hurts to breathe!"]);
-                tell(world, Span::BoldWarning, line);
+                tell(world, Span::UserDanger, line);
                 damage(
                     world,
                     mob,
@@ -1768,7 +1768,7 @@ fn activate(
                         "IT HURTS.",
                     ],
                 );
-                tell(world, Span::BoldWarning, line);
+                tell(world, Span::UserDanger, line);
                 let hurt = rng.range(15, 25) as f32 * s.power;
                 damage(world, mob, DamageType::Brute, hurt);
                 if s.flag2 {
@@ -1800,7 +1800,7 @@ fn activate(
                             "You feel sandy.",
                         ],
                     );
-                    tell(world, Span::BoldWarning, line);
+                    tell(world, Span::UserDanger, line);
                 }
                 damage(world, mob, DamageType::Brute, rng.range(6, 10) as f32);
             }
@@ -1984,7 +1984,7 @@ fn fire(
                     &format!("{name} catches fire!"),
                     Span::Warning,
                 );
-                say_to(world, mob, Span::BoldWarning, own);
+                say_to(world, mob, Span::UserDanger, own);
                 emote(world, mob, "scream");
             } else if !s.suppress {
                 warn(world, rng);

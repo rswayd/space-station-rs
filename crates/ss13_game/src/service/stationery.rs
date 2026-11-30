@@ -744,7 +744,7 @@ pub(super) fn cutter_right_click(
     tell(
         world,
         client,
-        Span::Danger,
+        Span::UserDanger,
         format!("You neatly cut {what}."),
     );
     world.despawn(paper);

@@ -580,7 +580,7 @@ fn heart_problems(
             say_to(
                 world,
                 mob,
-                Span::Danger,
+                Span::UserDanger,
                 "You feel your heart lurching in your chest...",
             );
         }
@@ -649,7 +649,7 @@ fn panic(
     }
     if !fear.panic_active {
         fear.panic_active = true;
-        say_to(world, mob, Span::Danger, "You feel your heart racing!");
+        say_to(world, mob, Span::UserDanger, "You feel your heart racing!");
     }
     if spt_prob(rng, 5.0, secs) {
         crate::vision::set_eye_blur_if_lower(world, mob, 10.0);

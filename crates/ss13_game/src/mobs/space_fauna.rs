@@ -890,7 +890,7 @@ fn check_and_implant(world: &mut World, slug: Entity, victim: Entity) {
     tell_mob(
         world,
         slug,
-        Span::Danger,
+        Span::UserDanger,
         "После того как мы отложили яйцо, наша смерть стремительно приближается...",
     );
 }

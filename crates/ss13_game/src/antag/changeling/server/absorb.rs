@@ -107,7 +107,7 @@ pub(super) fn absorb_stage(
             chat_to(
                 world,
                 target,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "Вы чувствуете острую колющую боль!",
             );
             // `take_overall_damage(40)`.

@@ -494,7 +494,7 @@ fn pick_refused(world: &mut World, client: Entity, borg: Entity) -> bool {
         notice(
             world,
             client,
-            Span::BoldWarning,
+            Span::UserDanger,
             "ERROR: Model installer reply timeout. Please check internal connections.",
         );
         return true;
@@ -506,7 +506,7 @@ fn pick_refused(world: &mut World, client: Entity, borg: Entity) -> bool {
         notice(
             world,
             client,
-            Span::BoldWarning,
+            Span::UserDanger,
             "ERROR: Lockdown is engaged. Please disengage lockdown to pick module.",
         );
         return true;
@@ -1447,7 +1447,7 @@ pub fn break_slot(world: &mut World, borg: Entity, slot: u8) -> bool {
         &format!("{name} sounds an alarm! \"{alarm}\""),
         Span::Warning,
     );
-    super::chassis::tell_mob(world, borg, Span::Danger, alarm);
+    super::chassis::tell_mob(world, borg, Span::UserDanger, alarm);
     true
 }
 

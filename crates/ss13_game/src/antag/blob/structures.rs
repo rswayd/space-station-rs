@@ -888,7 +888,7 @@ fn mob_blob_act(world: &mut World, mob: Entity) {
         return;
     }
     let amount = if world.get::<crate::inventory::Inventory>(mob).is_some() {
-        crate::tools::tell_mob(world, mob, Span::Danger, "Блоб атакует вас!");
+        crate::tools::tell_mob(world, mob, Span::UserDanger, "Блоб атакует вас!");
         5.0
     } else if world.get::<crate::mobs::BasicMob>(mob).is_some() {
         20.0

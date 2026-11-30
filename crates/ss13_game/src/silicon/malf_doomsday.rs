@@ -187,7 +187,7 @@ fn run_step(world: &mut World, ai: Entity, step: u8, pass: &str) -> Option<f64> 
             ai_hears(world, ai, "sound/announcer/alarm/bloblarm.ogg");
             say(
                 world,
-                Span::Danger,
+                Span::UserDanger,
                 "!!! НЕСАНКЦИОНИРОВАННЫЙ ДОСТУП К СИСТЕМЕ САМОУНИЧТОЖЕНИЯ !!!",
             );
             say(
@@ -427,7 +427,7 @@ fn trigger_doomsday(world: &mut World) {
         crate::tools::tell_mob(
             world,
             victim,
-            Span::Danger,
+            Span::UserDanger,
             "Взрывная волна от устройства судного дня разрывает тебя на атомы!",
         );
         crate::health::dust(world, victim);

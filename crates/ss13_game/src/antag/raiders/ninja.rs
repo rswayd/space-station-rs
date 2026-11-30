@@ -670,7 +670,7 @@ fn ai_notify_hack(world: &mut World, machine: Entity) {
     let mut ais = world.query_filtered::<Entity, With<crate::silicon::ai::AiCore>>();
     let ais: Vec<Entity> = ais.iter(world).collect();
     for ai in ais {
-        tell_mob(world, ai, Span::Danger, text.clone());
+        tell_mob(world, ai, Span::UserDanger, text.clone());
     }
 }
 

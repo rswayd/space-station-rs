@@ -786,7 +786,7 @@ fn beepsky(world: &mut World, mob: Entity, trauma: &mut Trauma, rng: &mut Combat
     if phantom_distance(world, mob, trauma).is_some_and(|d| d <= 1) {
         play_local(world, mob, None, EGLOVES, 50.0);
         let name = super::name_of(world, mob);
-        super::visible(
+        super::visible_userdanger(
             world,
             mob,
             "Вы чувствуете силу ЗАКОНА.",
@@ -933,7 +933,7 @@ fn stalker(
             crate::sound::PlaySound::new(pos, DEMON_ATTACK, 50.0, true),
         );
         let name = super::name_of(world, mob);
-        super::visible(
+        super::visible_userdanger(
             world,
             mob,
             "Призрачные когти разрывают ваше тело на части!",

@@ -718,7 +718,7 @@ fn queen_death(world: &mut World, dead_queen: Entity) {
         tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Ваша Королева была повержена!",
         );
         tell_mob(

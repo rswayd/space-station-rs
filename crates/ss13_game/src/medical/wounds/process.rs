@@ -96,7 +96,7 @@ pub fn adjust_slash(
         None => {
             heal_wound(limb, i);
             effects.push(TickEffect::Tell(
-                Span::Notice,
+                Span::Green,
                 format!(
                     "Порез на вашей {} перестал кровоточить!",
                     zone_prepositional(zone)

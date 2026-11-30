@@ -223,7 +223,7 @@ pub(super) fn check_sun(world: &mut World, mob: Entity, pos: TilePos) {
         chat_to(
             world,
             mob,
-            Span::Danger,
+            Span::UserDanger,
             "Свет звёзд высасывает ваши силы — покиньте его!",
         );
         subtract_usable(world, mob, 10.0);
@@ -232,7 +232,7 @@ pub(super) fn check_sun(world: &mut World, mob: Entity, pos: TilePos) {
         chat_to(
             world,
             mob,
-            Span::Danger,
+            Span::UserDanger,
             "Ваше тело превращается в пепел — НЕМЕДЛЕННО уйдите от света звёзд!",
         );
         vamp_burn(world, mob, 85.0);
@@ -357,9 +357,15 @@ pub(super) fn holy_water(world: &mut World, mob: Entity, full: bool) {
             visible(
                 world,
                 mob,
-                "Вас внезапно охватывает священное пламя!",
+                "",
                 &format!("{name} внезапно вспыхивает!"),
                 Span::Danger,
+            );
+            crate::tools::tell_mob(
+                world,
+                mob,
+                Span::UserDanger,
+                "Вас внезапно охватывает священное пламя!",
             );
             let stacks = world
                 .get::<crate::fire::FireStacks>(mob)

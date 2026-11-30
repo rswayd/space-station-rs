@@ -130,7 +130,7 @@ pub fn after_eat(world: &mut World, eater: Entity) {
         );
     }
     let name = ss13_chat::capitalize(&super::name_of(world, eater));
-    super::visible(
+    super::visible_userdanger(
         world,
         eater,
         "You throw up on the floor!",
@@ -513,7 +513,7 @@ fn contents_life(world: &mut World, mob: Entity, stomach: Entity, secs: f32) {
                 );
             }
             let name = super::name_of(world, mob);
-            super::visible(
+            super::visible_userdanger(
                 world,
                 mob,
                 "Contents of your intestines spill out from a huge cut in your chest!",

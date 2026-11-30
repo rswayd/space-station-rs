@@ -122,7 +122,7 @@ pub fn run_armor_check(
         let armor = penetrate(armor, armour_penetration).max(0.0);
         return (
             armor,
-            Some((Span::BoldWarning, "Ваша броня была пробита!".to_owned())),
+            Some((Span::UserDanger, "Ваша броня была пробита!".to_owned())),
         );
     }
     let line = if armor >= 100.0 {

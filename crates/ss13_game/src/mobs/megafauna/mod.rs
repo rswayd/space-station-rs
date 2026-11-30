@@ -676,7 +676,7 @@ pub(super) fn tell(world: &mut World, mob: Entity, text: String) {
     if let Some(client) = world.get::<PlayerMob>(mob).map(|p| p.client) {
         world.write_message(SendChat {
             clients: vec![client],
-            message: ChatMessage::simple(ChatChannel::Combat, Span::BoldWarning, text),
+            message: ChatMessage::simple(ChatChannel::Combat, Span::UserDanger, text),
         });
     }
 }

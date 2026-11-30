@@ -1137,7 +1137,7 @@ pub fn activate_revelation(world: &mut World, pc: Entity) {
             .get::<crate::server::PlayerMob>(owner)
             .map(|p| p.client)
         {
-            tell(world, client, Span::Danger, "SYSTEM PURGE DETECTED/");
+            tell(world, client, Span::UserDanger, "SYSTEM PURGE DETECTED/");
         }
         if world.get::<SystemPurge>(owner).is_none() {
             let at = now(world) + REVELATION_PURGE_SECS;

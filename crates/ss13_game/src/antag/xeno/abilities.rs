@@ -1386,7 +1386,7 @@ fn complete_devour(world: &mut World, mob: Entity, target: Entity) {
     tell_mob(
         world,
         target,
-        Span::BoldWarning,
+        Span::UserDanger,
         format!("{user} поглощает вас!"),
     );
 }

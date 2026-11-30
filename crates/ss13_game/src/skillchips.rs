@@ -142,8 +142,8 @@ pub const CHIPS: [ChipDef; 30] = [
         "Your divine grasp of Spinesthesics disappears entirely.",
     ),
     ChipDef {
-        activate: (Span::BoldWarning, "This was a mistake."),
-        deactivate: (Span::BoldWarning, "The mistake is over."),
+        activate: (Span::UserDanger, "This was a mistake."),
+        deactivate: (Span::UserDanger, "The mistake is over."),
         ..chip(
             "/obj/item/skillchip/acrobatics/kiss",
             "ERROERERROROROEROEORROER",
@@ -1191,8 +1191,15 @@ fn connector_remove_brain(world: &mut World, mob: Entity, severity: f32) -> Opti
     crate::medical::visible(
         world,
         mob,
-        "You feel like you're missing something.",
+        "",
         &format!("{who}'s brain falls off the back of their head!!!"),
+        Span::UserDanger,
+    );
+    crate::medical::visible(
+        world,
+        mob,
+        "You feel like you're missing something.",
+        "",
         Span::BoldWarning,
     );
     Some(brain)

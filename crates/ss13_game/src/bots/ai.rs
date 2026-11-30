@@ -886,7 +886,7 @@ fn tend(ctx: &mut AiCtx) -> Perform {
             ),
             &[(
                 patient,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("{name} is trying to tend your wounds!"),
             )],
         );
@@ -942,12 +942,7 @@ fn medicate(world: &mut World, medbot: Entity, patient: Entity) {
                 Span::Notice,
                 format!("{name} tends the wounds of {patient_name}!"),
             ),
-            &[(
-                patient,
-                // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-                Span::NiceGreen,
-                format!("{name} tends your wounds!"),
-            )],
+            &[(patient, Span::Green, format!("{name} tends your wounds!"))],
         );
     }
 }
@@ -1230,7 +1225,7 @@ pub fn stun(world: &mut World, secbot: Entity, target: Entity, now: f64) {
         DEFAULT_MESSAGE_RANGE,
         ChatChannel::Combat,
         (Span::Danger, format!("{name} stuns {victim}!")),
-        &[(target, Span::BoldWarning, format!("{name} stuns you!"))],
+        &[(target, Span::UserDanger, format!("{name} stuns you!"))],
     );
     if let Some(mut b) = world.get_mut::<Bot>(secbot) {
         b.stun_ready_at = now + STUN_COOLDOWN;

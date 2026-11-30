@@ -516,7 +516,7 @@ fn mob_impact(world: &mut World, mob: Entity, hit: Option<Entity>) {
         at,
         ChatChannel::Combat,
         (Span::Danger, others),
-        &[(mob, Span::BoldWarning, own)],
+        &[(mob, Span::UserDanger, own)],
     );
     for message in chat {
         world.write_message(message);
@@ -848,7 +848,7 @@ fn hit_living(world: &mut World, item: Entity, thrown: &Thrown, mob: Entity) {
             (Span::Warning, format!("{victim} ловит {thing}!")),
             &[(
                 mob,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("Вы ловите {thing} в воздухе!"),
             )],
         );
@@ -910,7 +910,7 @@ fn hit_living(world: &mut World, item: Entity, thrown: &Thrown, mob: Entity) {
         at,
         ChatChannel::Combat,
         (Span::Danger, format!("{thing} врезается в {victim}!")),
-        &[(mob, Span::BoldWarning, format!("В вас врезается {thing}!"))],
+        &[(mob, Span::UserDanger, format!("В вас врезается {thing}!"))],
     );
     for message in chat {
         world.write_message(message);

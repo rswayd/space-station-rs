@@ -340,7 +340,7 @@ pub(crate) fn electrocute_act_with(
             ),
             &[(
                 mob,
-                Span::Danger,
+                Span::UserDanger,
                 "Вы чувствуете мощный разряд, проходящий через всё ваше тело!".to_owned(),
             )],
         );

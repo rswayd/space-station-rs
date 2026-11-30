@@ -696,7 +696,7 @@ fn stun_attack(
                     "{user} пытается {verb} {victim} с помощью {item}, и предсказуемо терпит неудачу!"
                 ),
                 format!("{user} пытается... {short} вас с помощью {item}?"),
-                Span::BoldWarning,
+                Span::UserDanger,
             )
         } else {
             let verb = if dm.uses_cell {
@@ -707,7 +707,7 @@ fn stun_attack(
             (
                 format!("{user} {verb} {victim} с помощью {item}!"),
                 format!("{user} {verb} вас с помощью {item}!"),
-                Span::BoldWarning,
+                Span::UserDanger,
             )
         };
         show(
@@ -794,13 +794,23 @@ fn clumsy_baton(
     item: &str,
 ) {
     let mob = actor.mob;
-    crate::chem::visible(
-        world,
-        mob,
-        &format!("Вы случайно бьёте себя по голове {item}!"),
-        &format!("{user} случайно бьёт себя по голове {item}! Что за придурок!"),
-        Span::Danger,
-    );
+    if let Some(&at) = world.get::<TilePos>(mob) {
+        show(
+            world,
+            at,
+            DEFAULT_MESSAGE_RANGE,
+            ChatChannel::Combat,
+            (
+                Span::Danger,
+                format!("{user} случайно бьёт себя по голове {item}! Что за придурок!"),
+            ),
+            &[(
+                mob,
+                Span::UserDanger,
+                format!("Вы случайно бьёте себя по голове {item}!"),
+            )],
+        );
+    }
     finalize_baton_attack(world, baton, dm, Some(mob), mob, now, true);
     let force = world.get::<DmItem>(baton).map_or(0.0, |i| i.force);
     damage(
@@ -2596,7 +2606,7 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
                 &[
                     (
                         target,
-                        Span::BoldWarning,
+                        Span::UserDanger,
                         format!("Вы врезаетесь в {name_other} из-за толчка {name_user}!"),
                     ),
                     (
@@ -2622,7 +2632,7 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
                 &[
                     (
                         target,
-                        Span::BoldWarning,
+                        Span::UserDanger,
                         format!("Вы сбиты с ног от толчка {name_user}!"),
                     ),
                     (
@@ -2661,7 +2671,7 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
                 &[
                     (
                         target,
-                        Span::BoldWarning,
+                        Span::UserDanger,
                         format!("{name_user} пинает вас в ваш бок!"),
                     ),
                     (
@@ -2684,7 +2694,7 @@ pub(crate) fn shove(world: &mut World, user: Entity, target: Entity) {
         &[
             (
                 target,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("{name_user} толкает вас!"),
             ),
             (user, Span::Danger, format!("Вы толкаете {name_target}!")),

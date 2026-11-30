@@ -392,16 +392,18 @@ fn bible_attack(world: &mut World, client: Entity, user: Entity, bible: Entity, 
         }
     }
     let bible_name = name_of(world, bible);
-    say_around(
-        world,
-        target,
-        Span::Danger,
-        format!("{user_name} beats {name} over the head with {bible_name}!"),
-        &[(
-            target,
-            format!("{user_name} beats {name} over the head with {bible_name}!"),
-        )],
-    );
+    if let Some(at) = crate::chem::map_pos(world, target) {
+        let text = format!("{user_name} beats {name} over the head with {bible_name}!");
+        for line in crate::pull::visible_message(
+            world,
+            at,
+            ss13_shared::chat::ChatChannel::Local,
+            (Span::Danger, text.clone()),
+            &[(target, Span::UserDanger, text)],
+        ) {
+            world.write_message(line);
+        }
+    }
     sound_at(world, target, PUNCH, 25.0, true);
 }
 

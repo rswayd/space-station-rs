@@ -934,8 +934,9 @@ pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::exami
         .get::<RadioactiveEmitter>(target)
         .and_then(|e| e.examine_text.clone())
     {
-        // shortcut: `span_green` italics shown as a notice (no green span class).
-        lines.push((Span::Notice, text));
+        // shortcut: `span_green` without its `<i>` (a line is one span class), upgrade when a
+        // segment can carry two.
+        lines.push((Span::Green, text));
     }
     if rad_protected_type(world, target) {
         lines.push((

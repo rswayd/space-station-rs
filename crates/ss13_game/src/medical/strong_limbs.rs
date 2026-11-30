@@ -103,7 +103,7 @@ fn seen(world: &mut World, target: Entity, others: String, victim: String) {
             COMBAT_MESSAGE_RANGE,
             ChatChannel::Combat,
             (Span::Danger, others),
-            &[(target, Span::BoldWarning, victim)],
+            &[(target, Span::UserDanger, victim)],
         );
     }
 }

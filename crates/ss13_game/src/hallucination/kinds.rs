@@ -1978,7 +1978,7 @@ fn shock(world: &mut World, mob: Entity) -> bool {
     tell(
         world,
         mob,
-        Span::BoldWarning,
+        Span::UserDanger,
         "You feel a powerful shock course through your body!",
     );
     if let Some(at) = pos_of(world, mob) {
@@ -2129,12 +2129,7 @@ pub fn ice(world: &mut World, mob: Entity, secs: f64, play_sound: bool) -> bool 
     );
     // shortcut: `TRAIT_IMMOBILIZED` for the duration as an immobilization (no traits by source).
     crate::status_effects::apply(world, mob, Incap::Immobilize, secs as f32);
-    tell(
-        world,
-        mob,
-        Span::BoldWarning,
-        "You become frozen in a cube!",
-    );
+    tell(world, mob, Span::UserDanger, "You become frozen in a cube!");
     fake_alert(world, mob, FakeAlert::Cold, secs + 6.0);
     {
         use crate::status_effects::{Timed, set_timed};
@@ -2189,7 +2184,7 @@ fn fire(world: &mut World, mob: Entity) -> bool {
     let stacks = rng.range(5, 15) as f32;
     let big = stacks > BIG_FIRE_STACKS;
     let image = show_on(world, mob, mob, fire_look(big));
-    tell(world, mob, Span::BoldWarning, "You're set on fire!");
+    tell(world, mob, Span::UserDanger, "You're set on fire!");
     crate::mood::add_event(world, mob, "on_fire", &crate::mood::events::ON_FIRE);
     throw_fake_alert(world, mob, alert::FIRE, "fire", 0);
     let state = FakeFire {

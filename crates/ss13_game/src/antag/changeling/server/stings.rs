@@ -380,9 +380,15 @@ fn false_armblade_sting(world: &mut World, client: Entity, mob: Entity, target: 
     visible(
         world,
         target,
-        "Ваша рука скручивается и мутирует, превращаясь в ужасающее чудовище!",
+        "",
         &format!("Страшный клинок образуется вокруг руки {victim}!"),
         Span::Warning,
+    );
+    crate::tools::tell_mob(
+        world,
+        target,
+        Span::UserDanger,
+        "Ваша рука скручивается и мутирует, превращаясь в ужасающее чудовище!",
     );
     crate::sound::playsound(
         world,

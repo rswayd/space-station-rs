@@ -816,7 +816,12 @@ fn referee(world: &mut World) {
             if area_at(world, mob).as_deref() == Some(state.arena.as_str()) {
                 continue;
             }
-            tell_mob(world, mob, Span::Danger, "Violation! No leaving the arena!");
+            tell_mob(
+                world,
+                mob,
+                Span::UserDanger,
+                "Violation! No leaving the arena!",
+            );
             state.violations[i] = state.violations[i].saturating_sub(1);
             if state.violations[i] == 0 {
                 end_match(world, chaplain, &state, 1 - i, true);
@@ -923,7 +928,7 @@ fn end_match(
             tell_mob(
                 world,
                 loser,
-                Span::Danger,
+                Span::UserDanger,
                 format!("You've lost all your money to {winner_name}!"),
             );
             transfer_all_money(world, loser, winner);
@@ -938,7 +943,7 @@ fn end_match(
             tell_mob(
                 world,
                 loser,
-                Span::Danger,
+                Span::UserDanger,
                 format!("You've lost ownership over your soul to {winner_name}!"),
             );
         }
@@ -964,7 +969,7 @@ fn lose_holy_match(world: &mut World, chaplain: Entity, deity: &str) {
         tell_mob(
             world,
             chaplain,
-            Span::Danger,
+            Span::UserDanger,
             format!("{deity} is angry you lost in their name!"),
         );
         return;
@@ -972,7 +977,7 @@ fn lose_holy_match(world: &mut World, chaplain: Entity, deity: &str) {
     tell_mob(
         world,
         chaplain,
-        Span::Danger,
+        Span::UserDanger,
         format!("{deity} is enraged by your lackluster sparring record!"),
     );
     lightningbolt(world, chaplain);
@@ -984,7 +989,7 @@ fn lose_holy_match(world: &mut World, chaplain: Entity, deity: &str) {
     tell_mob(
         world,
         chaplain,
-        Span::Danger,
+        Span::UserDanger,
         "You have been excommunicated! You are no longer holy!",
     );
 }

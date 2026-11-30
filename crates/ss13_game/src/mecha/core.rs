@@ -1928,7 +1928,7 @@ pub fn take_damage(
     };
     let warn = damage >= 5.0 || world.resource_mut::<CombatRng>().chance(33.0);
     if warn {
-        tell_occupant(world, mech, Span::Danger, "Taking damage!");
+        tell_occupant(world, mech, Span::UserDanger, "Taking damage!");
     }
     if left <= 0.0 {
         atom_destruction(world, mech);

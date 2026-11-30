@@ -1978,7 +1978,7 @@ fn burn_turf(world: &mut World, dragon: Entity, pos: TilePos, hit: &mut Vec<Enti
         tell_mob(
             world,
             victim,
-            Span::Danger,
+            Span::UserDanger,
             format!("Вас подожгло огненное дыхание {source}!"),
         );
         crate::fire::fire_act(world, victim, BREATH_TEMP);
@@ -2091,7 +2091,7 @@ fn ground_pound(world: &mut World, dragon: Entity) {
         tell_mob(
             world,
             victim,
-            Span::Danger,
+            Span::UserDanger,
             "You're knocked back by the gust!",
         );
         let (dx, dy) = ((at.x - pos.x).signum(), (at.y - pos.y).signum());

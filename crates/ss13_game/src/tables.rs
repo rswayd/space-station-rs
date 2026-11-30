@@ -331,8 +331,17 @@ fn say(world: &mut World, at: TilePos, span: Span, others: String, personal: &[(
         .iter()
         .map(|(e, text)| (*e, span, text.clone()))
         .collect();
-    let chat: Vec<SendChat> =
-        visible_message(world, at, ChatChannel::Info, (span, others), &personal);
+    say_spans(world, at, (span, others), &personal);
+}
+
+/// [`say`] with a span per personal line (`span_userdanger` for the victim).
+fn say_spans(
+    world: &mut World,
+    at: TilePos,
+    others: (Span, String),
+    personal: &[(Entity, Span, String)],
+) {
+    let chat: Vec<SendChat> = visible_message(world, at, ChatChannel::Info, others, personal);
     for message in chat {
         world.write_message(message);
     }
@@ -877,13 +886,16 @@ fn smash(world: &mut World, actor: Actor, pulled: Entity, table: Entity) {
             0,
             Job::Table(TableJob::Place { table }),
         ) {
-            say(
+            say_spans(
                 world,
                 at,
-                Span::Notice,
-                format!("{user} начинает укладывать {victim} на {what}..."),
+                (
+                    Span::Notice,
+                    format!("{user} начинает укладывать {victim} на {what}..."),
+                ),
                 &[(
                     pulled,
+                    Span::UserDanger,
                     format!("{user} начинает укладывать вас на {what}..."),
                 )],
             );
@@ -952,12 +964,15 @@ fn slam(world: &mut World, mob: Entity, pulled: Entity, table: Entity) {
         name_of(world, pulled),
         name_of(world, table),
     );
-    say(
+    say_spans(
         world,
         to,
-        Span::Danger,
-        format!("{user} швыряет {victim} на {what}!"),
-        &[(pulled, format!("{user} швыряет вас на {what}!"))],
+        (Span::Danger, format!("{user} швыряет {victim} на {what}!")),
+        &[(
+            pulled,
+            Span::UserDanger,
+            format!("{user} швыряет вас на {what}!"),
+        )],
     );
     knockdown(world, pulled, SLAM_KNOCKDOWN, 0.0);
     adjust_stamina(world, pulled, SLAM_STAMINA);
@@ -993,14 +1008,21 @@ pub fn shoved_into(world: &mut World, shover: Entity, target: Entity, to: TilePo
         name_of(world, table),
     );
     let at = world.get::<TilePos>(target).copied().unwrap_or(to);
-    say(
+    say_spans(
         world,
         at,
-        Span::Danger,
-        format!("{user} толкает {victim} на {what}!"),
+        (Span::Danger, format!("{user} толкает {victim} на {what}!")),
         &[
-            (target, format!("{user} толкает вас на {what}!")),
-            (shover, format!("Вы толкаете {victim} на {what}!")),
+            (
+                target,
+                Span::UserDanger,
+                format!("{user} толкает вас на {what}!"),
+            ),
+            (
+                shover,
+                Span::Danger,
+                format!("Вы толкаете {victim} на {what}!"),
+            ),
         ],
     );
     // `throw_at(src, 1, 1)`: a one-tile throw lands on the table (`LETPASSTHROW`).

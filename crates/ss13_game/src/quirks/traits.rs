@@ -296,7 +296,7 @@ pub(super) fn manual_blinking(world: &mut World, mob: Entity, secs: f32) {
             if !blinking.warn_dying {
                 blinking.warn_dying = true;
                 line = Some((
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "Your eyes begin to wither, you need to blink!",
                 ));
             }

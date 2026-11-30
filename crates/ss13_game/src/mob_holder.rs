@@ -178,7 +178,7 @@ fn try_pickup(world: &mut World, actor: Actor, target: Entity) {
         tell(
             world,
             client,
-            Span::Danger,
+            Span::UserDanger,
             format!("{user} начинает подбирать вас!"),
         );
     }

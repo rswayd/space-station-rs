@@ -771,7 +771,7 @@ pub fn wipe(world: &mut World, client: Entity, pai: Entity) {
             "You feel yourself slipping away from reality.",
         ),
         (Span::Danger, "Byte by byte you lose your sense of self."),
-        (Span::Danger, "Your mental faculties leave you."),
+        (Span::UserDanger, "Your mental faculties leave you."),
         (Span::Plain, "oblivion... "),
     ] {
         tell_mob(world, pai, span, text);
@@ -1154,7 +1154,7 @@ pub fn take_holo_damage(world: &mut World, pai: Entity, amount: f32) {
         tell_mob(
             world,
             pai,
-            Span::Danger,
+            Span::UserDanger,
             "The impact degrades your holochassis!",
         );
     }

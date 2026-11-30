@@ -330,7 +330,7 @@ pub(super) fn lose(world: &mut World, brain: Entity, index: usize) {
                 world,
                 brain,
                 (
-                    Span::Danger,
+                    Span::UserDanger,
                     format!(
                         "Вы внезапно выходите из состояния гипноза. Фраза '{}' больше не кажется вам важной.",
                         trauma.phrase

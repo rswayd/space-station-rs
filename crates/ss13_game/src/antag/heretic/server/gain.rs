@@ -579,7 +579,7 @@ pub(super) fn influence_examines(
         tell(
             world,
             click.client,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Ваш разум горит, когда вы смотрите на разрыв!",
         );
         crate::medical::organs::adjust_organ_loss_up_to(

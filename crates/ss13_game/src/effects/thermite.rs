@@ -217,7 +217,7 @@ fn attack_hand(world: &mut World, mob: Entity, target: Entity) -> bool {
     crate::chem::tell_mob(
         world,
         mob,
-        Span::Danger,
+        Span::UserDanger,
         &format!("The ignited thermite on the {what} burns your hand!"),
     );
     crate::speech::run_emote(world, mob, "scream");

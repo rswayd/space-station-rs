@@ -257,7 +257,7 @@ fn tick(world: &mut World, mob: Entity, attack: &mut HeartAttack, rng: &mut Comb
             say_to(
                 world,
                 mob,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "It feels like you're shutting down...",
             );
             status_effects::adjust_timed(world, mob, Timed::Dizziness, 4.0, Some(10.0));
@@ -270,7 +270,7 @@ fn tick(world: &mut World, mob: Entity, attack: &mut HeartAttack, rng: &mut Comb
                 say_to(
                     world,
                     mob,
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "You cough. Everything goes dark. You're going to die soon.",
                 );
                 crate::vision::adjust_temp_blindness(world, mob, 10.0);
@@ -278,7 +278,7 @@ fn tick(world: &mut World, mob: Entity, attack: &mut HeartAttack, rng: &mut Comb
                 say_to(
                     world,
                     mob,
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "As you cough, your chest surges in pain and darkness closes in around your \
                      sight.",
                 );
@@ -302,7 +302,7 @@ fn tick(world: &mut World, mob: Entity, attack: &mut HeartAttack, rng: &mut Comb
             say_to(
                 world,
                 mob,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "You feel a terrible pain in your chest, as if your heart has stopped!",
             );
         }

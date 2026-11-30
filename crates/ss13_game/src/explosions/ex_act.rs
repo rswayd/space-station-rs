@@ -700,7 +700,7 @@ pub fn soundbang_act(
     let deafened =
         state.damage >= 15.0 && world.resource_mut::<CombatRng>().chance(state.damage - 5.0);
     if deafened {
-        tell(world, Span::Danger, "Вы ничего не слышите!");
+        tell(world, Span::UserDanger, "Вы ничего не слышите!");
         organs::set_organ_damage(world, mob, Slot::Ears, state.spec().max_health);
     } else if state.damage >= 5.0 {
         let text = if state.damage >= 15.0 {

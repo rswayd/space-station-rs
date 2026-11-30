@@ -541,12 +541,18 @@ pub fn attack_self(world: &mut World, client: Entity, mob: Entity, plant: Entity
                 world,
                 crate::sound::PlaySound::new(pos, FUSE_SOUND, seed.potency, false),
             );
-            visible(
+            crate::medical::visible(
                 world,
                 mob,
-                &format!("You pluck the stem from {name}, which begins to hiss loudly!"),
+                "",
                 &format!("{user} plucks the stem from {name}!"),
                 Span::Warning,
+            );
+            crate::tools::tell_mob(
+                world,
+                mob,
+                Span::UserDanger,
+                format!("You pluck the stem from {name}, which begins to hiss loudly!"),
             );
             detonate_reagents(world, plant);
         }

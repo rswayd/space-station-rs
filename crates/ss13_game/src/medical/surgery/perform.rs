@@ -425,7 +425,7 @@ pub(super) fn pain(world: &mut World, mob: Entity, text: &str) {
             "Вы испытываете притупленное покалывание, пока ваше тело оперируют.",
         );
     } else {
-        tell(world, client, Span::BoldWarning, text);
+        tell(world, client, Span::UserDanger, text);
     }
 }
 

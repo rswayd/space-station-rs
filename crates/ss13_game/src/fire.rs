@@ -582,7 +582,7 @@ pub fn ignite_mob(world: &mut World, mob: Entity) -> bool {
         if let Some(client) = self_client {
             world.write_message(SendChat {
                 clients: vec![client],
-                message: line(Span::BoldWarning, "Вы загорелись!"),
+                message: line(Span::UserDanger, "Вы загорелись!"),
             });
         }
     }

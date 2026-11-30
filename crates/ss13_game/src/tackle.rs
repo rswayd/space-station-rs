@@ -175,13 +175,13 @@ pub fn try_tackle(
         } else {
             ("прыгает", "прыгаете")
         };
-    message(
+    crate::martial::message_as(
         world,
         mob,
         mob,
         COMBAT,
         (Span::Warning, format!("{mn} {leaps} на {tn}!")),
-        format!("Вы {leap_verb} на {tn}!"),
+        (Span::Danger, format!("Вы {leap_verb} на {tn}!")),
         None,
     );
     // `min_distance`: a closer target is a point that far along the same line.
@@ -339,7 +339,7 @@ fn say(world: &mut World, a: Entity, d: Entity, others: String, own: String, vic
         COMBAT,
         (Span::Warning, others),
         victim,
-        Some((Span::BoldWarning, own)),
+        Some((Span::UserDanger, own)),
     );
 }
 

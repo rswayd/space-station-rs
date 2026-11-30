@@ -331,7 +331,7 @@ fn pulse(world: &mut World, vendor: Entity, pos: TilePos) {
         chat_to(
             world,
             mob,
-            Span::Danger,
+            Span::UserDanger,
             "The field repels you with tremendous force!",
         );
         crate::sound::playsound(

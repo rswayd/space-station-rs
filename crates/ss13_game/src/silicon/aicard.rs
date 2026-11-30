@@ -632,7 +632,7 @@ fn start_wipe(world: &mut World, card: Entity) {
     tell_ai(
         world,
         ai,
-        Span::Danger,
+        Span::UserDanger,
         "YOUR SYSTEM FILES ARE BEING WIPED!",
     );
 }

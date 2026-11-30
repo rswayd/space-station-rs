@@ -430,12 +430,12 @@ fn burn_turf(
         hit.push(victim);
         if ash {
             let text = format!("Вас подожгло огненное дыхание {source}!");
-            tell(world, victim, Span::Danger, text);
+            tell(world, victim, Span::UserDanger, text);
             crate::fire::fire_act(world, victim, FIRE_TEMP);
         } else {
             crate::status_effects::apply(world, victim, Incap::Immobilize, ICE_BLOCK);
             let text = format!("Вы заморожены ледяным дыханием {source}!");
-            tell(world, victim, Span::Danger, text);
+            tell(world, victim, Span::UserDanger, text);
         }
         super::hurt(world, victim, DamageType::Burn, damage, None);
     }

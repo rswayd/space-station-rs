@@ -247,6 +247,22 @@ fn play(world: &mut World, pos: TilePos, sound: &str, vol: f32) {
 }
 
 /// tg `visible_message(others, self)` around `mob`.
+/// [`visible`] with the mob's own line in a span of its own.
+fn visible_own(world: &mut World, mob: Entity, others: (Span, String), own: (Span, String)) {
+    let Some(pos) = crate::explosions::turf_of(world, mob) else {
+        return;
+    };
+    for m in crate::pull::visible_message(
+        world,
+        pos,
+        ChatChannel::Warning,
+        others,
+        &[(mob, own.0, own.1)],
+    ) {
+        world.write_message(m);
+    }
+}
+
 fn visible(world: &mut World, mob: Entity, span: Span, others: String, own: Option<String>) {
     let Some(pos) = crate::explosions::turf_of(world, mob) else {
         return;
@@ -956,22 +972,32 @@ fn critical_hit(world: &mut World, user: Entity, blade: Entity, target: Entity) 
             )),
         );
     } else if carbon || silicon {
-        visible(
+        visible_own(
             world,
             user,
-            Span::BoldWarning,
-            format!("{u} gores {v} with {b}, bringing them to a halt!"),
-            Some(format!("You gore {v} with {b}, bringing them to a halt!")),
+            (
+                Span::BoldWarning,
+                format!("{u} gores {v} with {b}, bringing them to a halt!"),
+            ),
+            (
+                Span::UserDanger,
+                format!("You gore {v} with {b}, bringing them to a halt!"),
+            ),
         );
         let secs = if silicon { 2.0 } else { 1.0 };
         crate::status_effects::apply(world, target, crate::status_effects::Incap::Paralyze, secs);
     } else {
-        visible(
+        visible_own(
             world,
             user,
-            Span::BoldWarning,
-            format!("{u} gores {v} with {b}, ripping into them!"),
-            Some(format!("You gore {v} with {b}, ripping into them!")),
+            (
+                Span::BoldWarning,
+                format!("{u} gores {v} with {b}, ripping into them!"),
+            ),
+            (
+                Span::UserDanger,
+                format!("You gore {v} with {b}, ripping into them!"),
+            ),
         );
         let force = world
             .get::<ss13_mapload::DmItem>(blade)

@@ -33,7 +33,7 @@ use crate::combat::CombatRng;
 use crate::health::{DEFAULT_MESSAGE_RANGE, Stat};
 use crate::inventory::Inventory;
 use crate::server::PlayerMob;
-use crate::tools::{Stack, stack_amount, tell};
+use crate::tools::{Stack, stack_amount};
 
 pub const ROOT: &str = "/mob/living/basic/trader";
 pub const MR_BONES: &str = "/mob/living/basic/trader/mrbones";
@@ -651,7 +651,7 @@ fn trader_sells_what(world: &mut World, client: Entity, trader: Entity) {
         say(world, trader, t.data.phrases.not_selling);
         return;
     }
-    let mut lines = vec!["I'm currently selling the following:".to_owned()];
+    let mut lines = Vec::new();
     for (i, (path, pc)) in t.data.products.iter().enumerate() {
         let name = type_name(world, path);
         let left = match t.stock[i] {
@@ -668,7 +668,12 @@ fn trader_sells_what(world: &mut World, client: Entity, trader: Entity) {
             price(*pc)
         ));
     }
-    tell(world, client, Span::Notice, lines.join("\n"));
+    boxed_list(
+        world,
+        client,
+        "I'm currently selling the following:",
+        &lines,
+    );
 }
 
 fn trader_buys_what(world: &mut World, client: Entity, trader: Entity) {
@@ -679,7 +684,7 @@ fn trader_buys_what(world: &mut World, client: Entity, trader: Entity) {
         say(world, trader, t.data.phrases.not_buying);
         return;
     }
-    let mut lines = vec!["I'm willing to buy the following:".to_owned()];
+    let mut lines = Vec::new();
     for (i, (path, pc, desc)) in t.data.wanteds.iter().enumerate() {
         let name = type_name(world, path);
         let more = match t.demand[i] {
@@ -696,7 +701,23 @@ fn trader_buys_what(world: &mut World, client: Entity, trader: Entity) {
             price(*pc)
         ));
     }
-    tell(world, client, Span::Notice, lines.join("\n"));
+    boxed_list(world, client, "I'm willing to buy the following:", &lines);
+}
+
+/// The `span_green` header and the `span_notice` lines of a trader's list.
+fn boxed_list(world: &mut World, client: Entity, header: &str, lines: &[String]) {
+    use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment};
+    let mut segments = vec![ChatSegment::new(Span::Green, header)];
+    for line in lines {
+        segments.push(ChatSegment::new(Span::Notice, format!("\n{line}")));
+    }
+    world.write_message(SendChat {
+        clients: vec![client],
+        message: ChatMessage {
+            channel: ChatChannel::Info,
+            segments,
+        },
+    });
 }
 
 /// `ai_swap_combat_mode`: the battle lines as a target comes and goes.

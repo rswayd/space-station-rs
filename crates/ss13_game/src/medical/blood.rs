@@ -514,7 +514,7 @@ fn blood_loss_effects(world: &mut World, mob: Entity, volume: f32, secs: f32) {
                 tell_mob(
                     world,
                     mob,
-                    Span::Danger,
+                    Span::UserDanger,
                     "Кровь начинает разрывать вашу кожу. Вы сейчас лопнете!",
                 );
                 crate::health::inflate_gib_default(world, mob);
@@ -573,7 +573,8 @@ fn blood_loss_effects(world: &mut World, mob: Entity, volume: f32, secs: f32) {
                     } else {
                         format!("Вы сильно чувствуете {word}. Становится сложнее дышать!")
                     };
-                    tell_mob(world, mob, Span::Danger, text);
+                    let span = if bad { Span::UserDanger } else { Span::Danger };
+                    tell_mob(world, mob, span, text);
                     lose_breath(world, mob, if bad { 1.5 } else { 1.0 });
                 } else if stamina < if bad { 80.0 } else { 40.0 } {
                     let text = if bad {
@@ -585,7 +586,8 @@ fn blood_loss_effects(world: &mut World, mob: Entity, volume: f32, secs: f32) {
                             "Вы сильно чувствуете {word}. Становится сложнее оставаться в сознании!"
                         )
                     };
-                    tell_mob(world, mob, Span::Danger, text);
+                    let span = if bad { Span::UserDanger } else { Span::Danger };
+                    tell_mob(world, mob, span, text);
                     crate::status_effects::adjust_stamina(world, mob, if bad { 10.0 } else { 7.5 });
                 }
             }
@@ -599,12 +601,7 @@ fn blood_loss_effects(world: &mut World, mob: Entity, volume: f32, secs: f32) {
                     crate::status_effects::Incap::Unconscious,
                     secs,
                 );
-                tell_mob(
-                    world,
-                    mob,
-                    Span::BoldWarning,
-                    "Вы на мгновение вырубаетесь!",
-                );
+                tell_mob(world, mob, Span::UserDanger, "Вы на мгновение вырубаетесь!");
             }
         }
         BloodBand::Dead => {

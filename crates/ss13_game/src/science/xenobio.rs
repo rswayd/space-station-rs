@@ -978,7 +978,7 @@ fn feed(world: &mut World, e: Entity, meal: Entity, now: f64) {
         let i = world
             .resource_mut::<CombatRng>()
             .range(0, PAIN.len() as u32 - 1) as usize;
-        crate::chem::tell_mob(world, meal, Span::BoldWarning, PAIN[i]);
+        crate::chem::tell_mob(world, meal, Span::UserDanger, PAIN[i]);
     }
     if let Some(mut s) = world.get_mut::<Slime>(e) {
         s.adjust_nutrition(1.8 * taken);

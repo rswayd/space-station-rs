@@ -809,7 +809,7 @@ fn hit_living(world: &mut World, p: &Projectile, name: &str, target: Entity) {
             ),
             &[(
                 target,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("{} попадает по вам в {zone_text}!", capitalize(name)),
             )],
         );

@@ -480,9 +480,15 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, unit: Entity, 
                     visible(
                         world,
                         target,
-                        "You feel a horrible agony in your chest!",
+                        "",
                         &format!("{victim} thrashes wildly, clutching at their chest!"),
                         Span::Warning,
+                    );
+                    crate::tools::tell_mob(
+                        world,
+                        target,
+                        Span::UserDanger,
+                        "You feel a horrible agony in your chest!",
                     );
                 }
                 organs::set_heartattack(world, target, true);

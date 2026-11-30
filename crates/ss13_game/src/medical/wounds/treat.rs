@@ -228,7 +228,7 @@ pub fn finish_treatment(
                 actor.mob,
                 &format!("Вы прижигаете часть кровотечений у {target}."),
                 &format!("{user} прижигает часть кровотечений у {target}."),
-                Span::Notice,
+                Span::Green,
             );
             if left {
                 try_treating(world, actor, patient);
@@ -341,7 +341,7 @@ fn glass_jaw(world: &mut World, victim: Entity, zone: BodyZone, hit: &Hit) {
     }
     if world.get::<Stat>(victim) == Some(&Stat::Conscious) {
         let name = crate::security::name_of(world, victim);
-        crate::chem::visible(
+        crate::medical::visible_userdanger(
             world,
             victim,
             "Вы отправлены в нокаут!",

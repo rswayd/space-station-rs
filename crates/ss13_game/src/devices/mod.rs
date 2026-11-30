@@ -26,7 +26,8 @@
 //!   table clocks
 //!   ([`table_clock`]) and hand gestures ([`hand_items`]).
 // shortcut: an emagged megaphone's words are `.reallybig` without tg's `userdanger` (red, bold):
-// a voice is one span; no TTS filter (no TTS), no sign language check; only local speech is
+// a chat segment carries one span class (`ss13_shared::chat::ChatSegment`), upgrade when it
+// can carry two; no TTS filter (no TTS), no sign language check; only local speech is
 // loud, not what goes to a radio.
 // shortcut: the handheld monitor has no drag-to-activate; its window is the console's (List and Map tabs, `crate::nanomap`).
 // Cost: one pass over the megaphones (a handful per map) per tick, one lookup per spoken line;

@@ -685,6 +685,18 @@ pub(crate) fn visible(world: &mut World, actor: Entity, own: &str, others: &str,
     visible_range(world, actor, own, others, span, DEFAULT_MESSAGE_RANGE);
 }
 
+/// [`visible`] whose `own` line is `span_userdanger`.
+pub(crate) fn visible_userdanger(
+    world: &mut World,
+    actor: Entity,
+    own: &str,
+    others: &str,
+    span: Span,
+) {
+    visible(world, actor, "", others, span);
+    crate::tools::tell_mob(world, actor, Span::UserDanger, own);
+}
+
 /// [`visible`] with a `vision_distance`.
 pub(crate) fn visible_range(
     world: &mut World,
@@ -1183,7 +1195,7 @@ fn complete_wrap(world: &mut World, actor: Actor, patient: Entity, zone: BodyZon
         actor.mob,
         &own,
         &format!("{user} applies {item_name} to {target}'s {zone_name}."),
-        Span::Notice,
+        if any_wound { Span::Green } else { Span::Notice },
     );
 }
 

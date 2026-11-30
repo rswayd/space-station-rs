@@ -327,7 +327,7 @@ pub fn item_interaction(
         tell(
             world,
             victim,
-            Span::Danger,
+            Span::UserDanger,
             "You are being extracted! Stand still to proceed.",
         );
     }

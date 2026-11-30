@@ -1200,7 +1200,7 @@ fn read_tome(world: &mut World, client: Entity, mob: Entity, tome: Entity) -> bo
     tell(
         world,
         client,
-        Span::BoldWarning,
+        Span::UserDanger,
         "You try to open the book AND IT BITES YOU!",
     );
     sound_at(world, tome, SNAP, 50.0, true);

@@ -426,7 +426,7 @@ pub fn burst(world: &mut World, field: Entity) {
             tell(
                 world,
                 client,
-                Span::Danger,
+                Span::UserDanger,
                 format!("The {name} ruptured with you in it!"),
             );
         }

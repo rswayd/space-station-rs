@@ -904,10 +904,8 @@ pub fn print_mood(
         segments.push(ChatSegment::new(Span::Plain, "\n"));
     }
     let mut out = Vec::new();
-    // tg `span_nicegreen`/`span_boldnicegreen`; `span_grey` is plain text.
-    // shortcut: `span_boldnicegreen` is drawn as `nicegreen` (no bold class in the chat
-    // protocol), add `Span::BoldNiceGreen` with it.
-    let green = Span::NiceGreen;
+    // `span_grey` is plain text.
+    let (green, bold_green) = (Span::NiceGreen, Span::BoldNiceGreen);
     line(
         &mut out,
         &[(Span::Info, "Мое текущее ментальное состояние:")],
@@ -954,7 +952,7 @@ pub fn print_mood(
     }
     let s = mood.sanity;
     let (span, text) = if s >= SANITY_GREAT {
-        (green, "Мой разум словно храм!")
+        (bold_green, "Мой разум словно храм!")
     } else if s >= SANITY_NEUTRAL {
         (green, "Я чувствую себя прекрасно!")
     } else if s >= SANITY_DISTURBED {
@@ -980,9 +978,9 @@ pub fn print_mood(
         4 => (Span::Warning, "Я немного грущу."),
         5 => (Span::Plain, "Я в порядке."),
         6 => (green, "Я чувствую себя вполне нормально."),
-        7 => (green, "Я чувствую себя довольно хорошо."),
-        8 => (green, "Я чувствую себя потрясающе!"),
-        _ => (green, "Я обожаю жизнь!"),
+        7 => (bold_green, "Я чувствую себя довольно хорошо."),
+        8 => (bold_green, "Я чувствую себя потрясающе!"),
+        _ => (bold_green, "Я обожаю жизнь!"),
     };
     line(
         &mut out,
@@ -1007,8 +1005,10 @@ pub fn print_mood(
             Span::Plain
         } else if event.mood_change <= MOOD_HAPPY1 {
             Span::Info
-        } else {
+        } else if event.mood_change <= MOOD_HAPPY2 {
             green
+        } else {
+            bold_green
         };
         line(
             &mut out,

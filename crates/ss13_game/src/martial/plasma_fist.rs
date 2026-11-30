@@ -231,7 +231,7 @@ fn apotheosis(world: &mut World, user: Entity) -> bool {
     tell_mob(
         world,
         user,
-        Span::BoldWarning,
+        Span::UserDanger,
         "Взрыв выбивает душу из вашего тела!",
     );
     if let Some(client) = world

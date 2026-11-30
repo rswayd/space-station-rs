@@ -68,10 +68,11 @@ fn send_seen(world: &mut World, actor: Entity, target: Entity, pos: TilePos, see
     if let Some(p) = world.get::<PlayerMob>(target)
         && target != actor
     {
+        // tg `span_userdanger` for the victim of an attack.
         let span = if seen.span == Span::Notice {
             Span::Notice
         } else {
-            Span::BoldWarning
+            Span::UserDanger
         };
         world.write_message(SendChat {
             clients: vec![p.client],

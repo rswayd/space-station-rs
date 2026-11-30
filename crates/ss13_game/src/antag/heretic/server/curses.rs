@@ -448,7 +448,7 @@ pub fn curse(
             say(world, Span::Danger, "Вы чувствуете себя очень плохо...");
             say(
                 world,
-                Span::Danger,
+                Span::UserDanger,
                 "Ваше тело начинает распадаться на части!",
             );
             world.entity_mut(mob).insert(CorrosionCurse {
@@ -530,7 +530,7 @@ pub(super) fn tick_heretic_curses(world: &mut World) {
     for (mob, mut curse) in corroding {
         if t >= curse.until {
             world.entity_mut(mob).remove::<CorrosionCurse>();
-            crate::tools::tell_mob(world, mob, Span::Notice, "Вам начинает становиться лучше.");
+            crate::tools::tell_mob(world, mob, Span::Green, "Вам начинает становиться лучше.");
             continue;
         }
         while curse.next_tick <= t {

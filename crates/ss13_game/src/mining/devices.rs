@@ -185,7 +185,7 @@ pub fn lazarus_revive(world: &mut World, mob: Entity, reviver: Entity, malfuncti
         crate::tools::tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             format!(
                 "{} - ваш хозяин. Помогайте хозяину во всем любой ценой.",
                 ss13_shared::capitalize(&master)

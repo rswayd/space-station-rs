@@ -484,7 +484,7 @@ fn use_slot(world: &mut World, client: Entity, user: Entity, owner: Entity, entr
                 &[
                     (
                         owner,
-                        Span::BoldWarning,
+                        Span::UserDanger,
                         format!("{who} пытается снять ваш {what}."),
                     ),
                     (

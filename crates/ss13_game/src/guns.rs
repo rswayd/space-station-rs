@@ -647,7 +647,7 @@ fn handle_suicide(
             ),
             &[(
                 mob,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("Вы вставляете {item} себе в рот, готовясь спустить курок..."),
             )],
         );
@@ -664,7 +664,7 @@ fn handle_suicide(
             ),
             &[(
                 target,
-                Span::BoldWarning,
+                Span::UserDanger,
                 format!("{user} направляет {item} на вашу голову, готовясь спустить курок..."),
             )],
         );
@@ -1018,7 +1018,7 @@ fn check_botched(world: &mut World, client: Entity, mob: Entity, gun: Entity, dm
     tell(
         world,
         client,
-        Span::BoldWarning,
+        Span::UserDanger,
         format!("Вы стреляете себе в ногу из {name}!"),
     );
     world.entity_mut(gun).insert(BotchZone(zone));
@@ -1167,7 +1167,12 @@ fn misfires(
     }
     if let Some(client) = world.get::<crate::server::PlayerMob>(mob).map(|p| p.client) {
         let name = ss13_shared::capitalize(&name_of(world, gun_entity));
-        tell(world, client, Span::Danger, format!("{name} даёт осечку!"));
+        tell(
+            world,
+            client,
+            Span::UserDanger,
+            format!("{name} даёт осечку!"),
+        );
     }
     true
 }
@@ -1732,7 +1737,7 @@ fn shot_message(
                 ),
                 (
                     target,
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     format!("{user} стреляет из {item} в упор по вам!"),
                 ),
             ],
@@ -1744,7 +1749,7 @@ fn shot_message(
             COMBAT_MESSAGE_RANGE,
             ChatChannel::Combat,
             (Span::Danger, format!("{user} стреляет из {item}!")),
-            &[(mob, Span::BoldWarning, format!("Вы стреляете из {item}!"))],
+            &[(mob, Span::UserDanger, format!("Вы стреляете из {item}!"))],
         );
     }
 }

@@ -369,7 +369,7 @@ pub fn goat_pre_melee(world: &mut World, goat: Entity, target: Entity) -> bool {
     };
     let name = capitalize(&super::defense::name_of(world, goat));
     let victim = super::defense::name_of(world, target);
-    crate::chem::visible(
+    crate::medical::visible_userdanger(
         world,
         target,
         &format!("{name} takes a big chomp out of your {part}!"),

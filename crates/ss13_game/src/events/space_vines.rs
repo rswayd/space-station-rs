@@ -745,7 +745,7 @@ pub fn entangle(world: &mut World, e: Entity, mob: Entity) {
         crate::chem::tell_mob(
             world,
             mob,
-            Span::Danger,
+            Span::UserDanger,
             &format!("The vines {verb} around you!"),
         );
         world
@@ -847,7 +847,7 @@ fn aggrospread_act(world: &mut World, vine: &Vine, e: Entity, mob: Entity) {
         crate::chem::tell_mob(
             world,
             mob,
-            Span::Danger,
+            Span::UserDanger,
             "You are brutally threshed by space vine!",
         );
         return;
@@ -870,7 +870,7 @@ fn aggrospread_act(world: &mut World, vine: &Vine, e: Entity, mob: Entity) {
         world,
         PlaySound::new(pos, sound, 50.0, true).extrarange(-1.0),
     );
-    crate::chem::tell_mob(world, mob, Span::Danger, text);
+    crate::chem::tell_mob(world, mob, Span::UserDanger, text);
 }
 
 /// Whether the mob's thick clothing covers all of `parts`.

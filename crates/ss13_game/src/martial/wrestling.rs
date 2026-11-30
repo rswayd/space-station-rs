@@ -83,13 +83,14 @@ pub(super) fn trigger(world: &mut World, mob: Entity, id: &str) {
         _ => ("готовится к ПАДЕНИЮ!", "Ваша следующая атака - ПАДЕНИЕ."),
     };
     let mn = name(world, mob);
-    message(
+    // tg: `<b><i>`, no span class.
+    super::message_as(
         world,
         mob,
         mob,
         NEAR,
         (Span::Danger, format!("{} {others}", capitalize(&mn))),
-        own.to_owned(),
+        (Span::Bold, own.to_owned()),
         None,
     );
     with_art(world, mob, |art| {

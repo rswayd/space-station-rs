@@ -480,7 +480,7 @@ fn ram(world: &mut World, transport: &Transport, e: Entity, pos: TilePos, dir: (
     if world.get::<crate::ghost::Ghost>(e).is_some() {
         return;
     }
-    crate::tools::tell_mob(world, e, Span::Danger, "В вас врезается трамвай!");
+    crate::tools::tell_mob(world, e, Span::UserDanger, "В вас врезается трамвай!");
     crate::sound::playsound(
         world,
         crate::sound::PlaySound::new(pos, "sound/effects/splat.ogg", 50.0, true),

@@ -131,13 +131,14 @@ fn execute_followup(world: &mut World, source: Entity, f: Followup) {
     };
     let (sn, tn) = (name(world, source), name(world, f.target));
     let seen = format!("{sn} добавляет {strike} по {tn}!");
-    message(
+    // tg: the target sees the others' `span_warning` line.
+    super::message_as(
         world,
         source,
         f.target,
         NEAR,
         (Span::Warning, seen.clone()),
-        seen,
+        (Span::Warning, seen),
         Some((Span::Notice, format!("Вы наносите {strike} по {tn}!"))),
     );
     play(world, source, "sound/effects/hit_punch.ogg", 50.0);
@@ -195,7 +196,16 @@ pub(super) fn trigger(world: &mut World, mob: Entity, id: &str) {
             alert,
         )
     };
-    message(world, mob, mob, NEAR, (Span::Danger, others), own, None);
+    // tg: `<b><i>`, no span class.
+    super::message_as(
+        world,
+        mob,
+        mob,
+        NEAR,
+        (Span::Danger, others),
+        (Span::Bold, own),
+        None,
+    );
     crate::balloon::balloon_alert(world, mob, mob, alert);
     with_art(world, mob, |art| {
         art.streak = if ready {
@@ -363,7 +373,7 @@ pub(super) fn greet(world: &mut World, mob: Entity, active: bool) {
         tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Вы знаете искусство Каза Рук!",
         );
         tell_mob(
@@ -376,7 +386,7 @@ pub(super) fn greet(world: &mut World, mob: Entity, active: bool) {
         tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Вы внезапно забываете искусство Каза Рук...",
         );
     }

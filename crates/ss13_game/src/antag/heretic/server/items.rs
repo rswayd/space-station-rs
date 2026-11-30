@@ -888,7 +888,7 @@ fn bite_the_hand(world: &mut World, client: Entity, mob: Entity, crucible: Entit
     tell(
         world,
         client,
-        Span::Danger,
+        Span::UserDanger,
         format!("{name} хватает вашу {}!", zone.ru().1),
     );
     if let Some(Some(arm)) = crate::medical::bodyparts::dismember_limb(world, mob, zone, false) {

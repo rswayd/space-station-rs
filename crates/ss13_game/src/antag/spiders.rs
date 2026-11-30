@@ -1209,7 +1209,7 @@ fn wrap_clicks(world: &mut World, mut clicks: Local<MessageCursor<InterceptedCli
         tell_mob(
             world,
             target,
-            Span::Danger,
+            Span::UserDanger,
             format!("{who} begins to secrete a sticky substance around you."),
         );
         crate::chem::visible(

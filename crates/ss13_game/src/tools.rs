@@ -242,7 +242,8 @@ pub fn tell(world: &mut World, client: Entity, span: Span, text: impl Into<Strin
     world.write_message(SendChat {
         clients: vec![client],
         message: ChatMessage {
-            channel: if matches!(span, Span::Warning | Span::Danger) {
+            // tgui-panel files `.userdanger` under warnings.
+            channel: if matches!(span, Span::Warning | Span::Danger | Span::UserDanger) {
                 ChatChannel::Warning
             } else {
                 ChatChannel::Info

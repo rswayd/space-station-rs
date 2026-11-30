@@ -1389,9 +1389,9 @@ fn remove(world: &mut World, client: Entity, user: Entity, rack: Entity, index: 
         for mob in mobs {
             let text = "Core module removed. Recalculating directives...";
             if world.get::<AiCore>(mob).is_some() {
-                tell_ai(world, mob, Span::Danger, text);
+                tell_ai(world, mob, Span::UserDanger, text);
             } else {
-                tell_mob(world, mob, Span::Danger, text);
+                tell_mob(world, mob, Span::UserDanger, text);
             }
         }
     }
@@ -1635,9 +1635,9 @@ fn rack_removed(remove: On<Remove<LawRack>>, racks: Query<&LawRack>, mut command
             world.entity_mut(mob).remove::<LinkedRack>();
             let text = "Rack connection lost. Recalculating directives...";
             if world.get::<AiCore>(mob).is_some() {
-                tell_ai(world, mob, Span::Danger, text);
+                tell_ai(world, mob, Span::UserDanger, text);
             } else {
-                tell_mob(world, mob, Span::Danger, text);
+                tell_mob(world, mob, Span::UserDanger, text);
             }
             if let Some(mut laws) = world.get::<Laws>(mob).cloned() {
                 laws.clear();

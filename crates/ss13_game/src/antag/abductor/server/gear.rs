@@ -738,9 +738,15 @@ pub fn baton_attack(world: &mut World, actor: Actor, baton: Entity, target: Enti
             crate::medical::visible(
                 world,
                 target,
-                &format!("{user} оглушает вас с помощью {item}!"),
+                "",
                 &format!("{user} оглушает {victim} с помощью {item}!"),
                 Span::Danger,
+            );
+            crate::tools::tell_mob(
+                world,
+                target,
+                Span::UserDanger,
+                format!("{user} оглушает вас с помощью {item}!"),
             );
             crate::status_effects::set_timed(world, target, Timed::Jitter, 40.0, true);
             crate::status_effects::set_timed(world, target, Timed::Confusion, 10.0, true);

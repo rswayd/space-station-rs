@@ -168,7 +168,7 @@ fn wracked(world: &mut World, user: Entity) {
     chat_to(
         world,
         user,
-        Span::Danger,
+        Span::UserDanger,
         "Your body is wracked with debilitating pain!",
     );
 }
@@ -179,7 +179,7 @@ fn hot_potato(world: &mut World, user: Entity, stone: Entity) {
     chat_to(
         world,
         user,
-        Span::Danger,
+        Span::UserDanger,
         format!("Holy magics residing in {name} burn your hand!"),
     );
     let zone = active_arm(world, user);
@@ -390,7 +390,7 @@ pub fn capture_soul(
             world.get::<Stat>(victim) == Some(&Stat::Dead)
         };
         if !ready {
-            chat_to(world, user, Span::Danger, "Capture failed!");
+            chat_to(world, user, Span::UserDanger, "Capture failed!");
             chat_to(world, user, Span::Danger, "Kill or maim the victim first!");
             return false;
         }
@@ -418,7 +418,7 @@ pub fn capture_soul(
         return true;
     }
     if let Some(user) = user {
-        chat_to(world, user, Span::Danger, "Capture failed!");
+        chat_to(world, user, Span::UserDanger, "Capture failed!");
         chat_to(
             world,
             user,
@@ -626,7 +626,7 @@ fn capture_shade(
     if state(world, stone).shade.is_some() {
         if let Some(user) = user {
             let name = name_of(world, stone);
-            chat_to(world, user, Span::Danger, "Capture failed!");
+            chat_to(world, user, Span::UserDanger, "Capture failed!");
             chat_to(
                 world,
                 user,
@@ -788,12 +788,25 @@ fn shell_interaction(
     // `transfer_to_construct`.
     if state(world, stone).shade.is_none() {
         let name = name_of(world, stone);
-        chat_to(
-            world,
-            user,
-            Span::Danger,
-            format!("Creation failed!: {name} is empty! Go kill someone!"),
-        );
+        if let Some(client) = world
+            .get::<crate::server::PlayerMob>(user)
+            .map(|p| p.client)
+        {
+            use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment};
+            world.write_message(ss13_net::chat::server::SendChat {
+                clients: vec![client],
+                message: ChatMessage {
+                    channel: ChatChannel::Info,
+                    segments: vec![
+                        ChatSegment::new(Span::UserDanger, "Creation failed!"),
+                        ChatSegment::new(
+                            Span::Plain,
+                            format!(": {name} is empty! Go kill someone!"),
+                        ),
+                    ],
+                },
+            });
+        }
         return;
     }
     let Some(client) = world.get::<PlayerMob>(user).map(|p| p.client) else {
@@ -905,7 +918,7 @@ pub fn make_construct(
         return;
     }
     if let Some(creator) = creator {
-        chat_to(world, creator, Span::Danger, "Shell imbuement failed!");
+        chat_to(world, creator, Span::UserDanger, "Shell imbuement failed!");
         chat_to(
             world,
             creator,

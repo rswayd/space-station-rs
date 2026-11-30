@@ -178,7 +178,7 @@ impl WeatherKind {
             telegraph_duration: 40.0,
             telegraph_sound: None,
             weather_message: Some((
-                Span::BoldWarning,
+                Span::UserDanger,
                 "Вы чувствуете, как вас окутывают волны тепла! Найдите убежище!",
             )),
             duration: (60, 150),
@@ -201,7 +201,7 @@ impl WeatherKind {
             telegraph_duration: 30.0,
             telegraph_sound: None,
             weather_message: Some((
-                Span::Danger,
+                Span::UserDanger,
                 "Вокруг вас сгущаются облака жгучего пепла! Немедленно прячьтесь внутрь!",
             )),
             duration: (60, 120),
@@ -235,7 +235,7 @@ impl WeatherKind {
                 )),
                 telegraph_duration: 15.0,
                 telegraph_sound: None,
-                weather_message: Some((Span::BoldWarning, "Пол это лава! Взбирайтесь повыше!")),
+                weather_message: Some((Span::UserDanger, "Пол это лава! Взбирайтесь повыше!")),
                 duration: (30, 60),
                 weather_sound: None,
                 end_message: Some((
@@ -281,7 +281,7 @@ impl WeatherKind {
                 )),
                 telegraph_duration: 30.0,
                 telegraph_sound: None,
-                weather_message: Some((Span::BoldWarning, "На вас выпадает дождь!")),
+                weather_message: Some((Span::UserDanger, "На вас выпадает дождь!")),
                 duration: (180, 300),
                 weather_sound: None,
                 end_message: Some((Span::Danger, "Стук дождя постепенно затихает.")),
@@ -301,7 +301,7 @@ impl WeatherKind {
                 )),
                 telegraph_duration: 15.0,
                 telegraph_sound: None,
-                weather_message: Some((Span::BoldWarning, "На вас выпадает дождь!")),
+                weather_message: Some((Span::UserDanger, "На вас выпадает дождь!")),
                 duration: (30, 60),
                 weather_sound: None,
                 end_message: Some((Span::Danger, "Стук дождя постепенно затихает.")),
@@ -321,7 +321,7 @@ impl WeatherKind {
                 telegraph_duration: 30.0,
                 telegraph_sound: Some("sound/ambience/weather/snowstorm/snow_start.ogg"),
                 weather_message: Some((
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "Сильная метель начинает разносить падающий с неба снег! Немедленно \
                      прячьтесь внутрь!",
                 )),
@@ -348,7 +348,7 @@ impl WeatherKind {
                 telegraph_duration: 30.0,
                 telegraph_sound: Some("sound/effects/siren.ogg"),
                 weather_message: Some((
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     "Ветер ударяет в вас горячим песком. Немедленно прячьтесь внутрь!",
                 )),
                 duration: (60, 120),
@@ -869,7 +869,7 @@ pub fn thunder_act_turf(world: &mut World, pos: TilePos) {
             crate::tools::tell(
                 world,
                 client,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "You've been struck by lightning!",
             );
         }

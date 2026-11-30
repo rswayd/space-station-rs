@@ -618,7 +618,7 @@ fn land(world: &mut World, tendril: Entity, at: TilePos, strike: Strike) {
                     crate::tools::tell(
                         world,
                         client,
-                        ss13_shared::chat::Span::Danger,
+                        ss13_shared::chat::Span::UserDanger,
                         "Щупальца некрополисного тендрила хватают вас!",
                     );
                 }

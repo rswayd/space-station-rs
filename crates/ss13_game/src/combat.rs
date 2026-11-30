@@ -804,11 +804,11 @@ fn melee(
         if attacker != target
             && let Some(client) = client(target)
         {
-            // tg `span_userdanger` for the victim of an attack.
-            let span = if seen.span == Span::Notice {
-                Span::Notice
-            } else {
-                Span::BoldWarning
+            // tg `span_userdanger` for the victim of a hit, `span_danger` of a miss.
+            let span = match seen.span {
+                Span::Notice => Span::Notice,
+                Span::Warning => Span::Danger,
+                _ => Span::UserDanger,
             };
             chat.write(SendChat {
                 clients: vec![client],

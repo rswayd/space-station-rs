@@ -350,7 +350,7 @@ pub(crate) fn try_to_eat(world: &mut World, actor: Actor, eater: Entity) {
         tell_mob(
             world,
             eater,
-            Span::Danger,
+            Span::UserDanger,
             &format!("{feeder} пытается накормить вас с помощью {src}."),
         );
     } else {
@@ -420,7 +420,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: FoodJob) 
             tell_mob(
                 world,
                 eater,
-                Span::Danger,
+                Span::UserDanger,
                 &format!("{feeder} заставляет вас съесть {src}!"),
             );
             take_bite(world, eater, mob, food);
@@ -964,8 +964,7 @@ pub fn examine_lines(world: &World, food: Entity, viewer: Entity, lines: &mut Ve
     let quality = perceived_quality(dm, handmade, palate_of(world, viewer));
     lines.push(if quality > 0 {
         let label = QUALITY_LABELS[(quality.min(QUALITY_TOP) - 1) as usize];
-        // shortcut: tg `span_green` (lighter, no chat class) drawn as `nicegreen`.
-        (Span::NiceGreen, format!("Это выглядит, как {label} пища."))
+        (Span::Green, format!("Это выглядит, как {label} пища."))
     } else if quality == 0 {
         (Span::Notice, "Это пища выглядит съедобно.".to_owned())
     } else if quality <= TOXIC_QUALITY {

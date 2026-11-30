@@ -173,7 +173,12 @@ pub fn after_auth(
     if selfdestructs(&pin) {
         tell(world, client, Span::Danger, "САМОУНИЧТОЖЕНИЕ...");
         let name = ss13_chat::capitalize(&name_of(world, gun));
-        tell(world, client, Span::Danger, format!("{name} взрывается!"));
+        tell(
+            world,
+            client,
+            Span::UserDanger,
+            format!("{name} взрывается!"),
+        );
         if let Some(at) = at {
             crate::explosions::explosion(
                 world,

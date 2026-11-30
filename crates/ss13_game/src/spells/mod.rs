@@ -1404,9 +1404,16 @@ pub fn block_effects(world: &mut World, mob: Entity) {
     crate::medical::visible(
         world,
         mob,
-        "Сильная магическая аура пульсирует вокруг вас, когда она рассеивается в воздухе!",
+        "",
         &format!("{name} пульсирует красным, поглощая магическую энергию!"),
         Span::Warning,
+    );
+    crate::medical::visible(
+        world,
+        mob,
+        "Сильная магическая аура пульсирует вокруг вас, когда она рассеивается в воздухе!",
+        "",
+        Span::UserDanger,
     );
     if let Some(&pos) = world.get::<TilePos>(mob) {
         crate::sound::playsound(

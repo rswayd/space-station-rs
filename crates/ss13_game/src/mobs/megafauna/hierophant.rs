@@ -978,7 +978,7 @@ fn do_damage(world: &mut World, pos: TilePos, blast: Blast) {
         crate::tools::tell_mob(
             world,
             victim,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Вас поражает вихревой взрыв!",
         );
         crate::mobs::defense::hurt(world, victim, DamageType::Burn, blast.damage, None);

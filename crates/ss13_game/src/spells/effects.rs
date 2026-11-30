@@ -781,7 +781,7 @@ pub(crate) fn repulse(world: &mut World, mob: Entity, center: TilePos, radius: u
                 chat_to(
                     world,
                     victim,
-                    Span::Danger,
+                    Span::UserDanger,
                     format!("You're slammed into the floor by {caster}!"),
                 );
             }
@@ -797,7 +797,7 @@ pub(crate) fn repulse(world: &mut World, mob: Entity, center: TilePos, radius: u
             chat_to(
                 world,
                 victim,
-                Span::Danger,
+                Span::UserDanger,
                 format!("You're thrown back by {caster}!"),
             );
         }
@@ -973,7 +973,7 @@ fn swap(world: &mut World, mob: Entity, target: Entity) {
         );
         return;
     }
-    chat_to(world, target, Span::Danger, "You feel space bending.");
+    chat_to(world, target, Span::UserDanger, "You feel space bending.");
     let (Some(&here), Some(&there)) = (world.get::<TilePos>(mob), world.get::<TilePos>(target))
     else {
         return;
@@ -989,7 +989,7 @@ fn swap(world: &mut World, mob: Entity, target: Entity) {
     const SWAP: &str = "sound/effects/magic/swap.ogg";
     match second.and_then(|s| Some((s, *world.get::<TilePos>(s)?))) {
         Some((second, second_pos)) => {
-            chat_to(world, second, Span::Danger, "You feel space bending.");
+            chat_to(world, second, Span::UserDanger, "You feel space bending.");
             world.entity_mut(second).insert(here);
             world.entity_mut(target).insert(second_pos);
             world.entity_mut(mob).insert(there);
@@ -1372,12 +1372,13 @@ fn hand_hit(world: &mut World, mob: Entity, hand: Entity, spell: Spell, victim: 
         } else {
             "The feedback releases a bright flash of light!".to_owned()
         };
+        crate::medical::visible(world, mob, "", &others, Span::Warning);
         crate::medical::visible(
             world,
             mob,
             &format!("The spell bounces from {target}'s skin back into your arm!"),
-            &others,
-            Span::Warning,
+            "",
+            Span::UserDanger,
         );
         crate::vision::flash_act(world, mob, 1, false, false, 2.5);
         sparks(world, mob);

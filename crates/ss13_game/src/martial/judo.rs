@@ -87,13 +87,14 @@ pub(super) fn trigger(world: &mut World, mob: Entity) {
             "Ваш следующий приём - «сбить с толку».",
         )
     };
-    message(
+    // tg `span_bolditalic`.
+    super::message_as(
         world,
         mob,
         mob,
         NEAR,
         (Span::Danger, others),
-        own.to_owned(),
+        (Span::Bold, own.to_owned()),
         None,
     );
     with_art(world, mob, |art| {

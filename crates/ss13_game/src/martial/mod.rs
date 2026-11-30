@@ -472,7 +472,7 @@ pub fn unlearn(world: &mut World, mob: Entity, origin: Origin) -> bool {
 fn activate(world: &mut World, mob: Entity, style: Style) {
     match style {
         Style::Wrestling => {
-            tell_mob(world, mob, Span::BoldWarning, "SNAP INTO A THIN TIM!");
+            tell_mob(world, mob, Span::UserDanger, "SNAP INTO A THIN TIM!");
             tell_mob(
                 world,
                 mob,
@@ -484,7 +484,7 @@ fn activate(world: &mut World, mob: Entity, style: Style) {
             tell_mob(
                 world,
                 mob,
-                Span::BoldWarning,
+                Span::UserDanger,
                 "Наниты, содержащиеся в поясе, наделяют вас мастерством обладателя черного пояса по корпоративному дзюдо!",
             );
             judo::drop_batons(world, mob);
@@ -508,13 +508,13 @@ fn deactivate(world: &mut World, mob: Entity, style: Style) {
         Style::Wrestling => tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Вы больше не чувствуете, что башня силы слишком сладка, чтобы быть кислой...",
         ),
         Style::Judo => tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Вы забываете мастерство корпоративного дзюдо...",
         ),
         Style::KazaRuk => kaza_ruk::greet(world, mob, false),
@@ -1227,8 +1227,8 @@ pub(crate) fn play(world: &mut World, at: Entity, file: &str, volume: f32) {
     }
 }
 
-/// tg `defender.visible_message(others, to_defender, ..., range, attacker)` and
-/// `to_chat(attacker, to_attacker)`.
+/// tg `defender.visible_message(others, span_userdanger(to_defender), ..., range, attacker)`
+/// and `to_chat(attacker, to_attacker)`.
 pub(crate) fn message(
     world: &mut World,
     attacker: Entity,
@@ -1236,6 +1236,27 @@ pub(crate) fn message(
     range: u32,
     others: (Span, String),
     to_defender: String,
+    to_attacker: Option<(Span, String)>,
+) {
+    message_as(
+        world,
+        attacker,
+        defender,
+        range,
+        others,
+        (Span::UserDanger, to_defender),
+        to_attacker,
+    );
+}
+
+/// [`message`] whose defender line is not `span_userdanger`.
+pub(crate) fn message_as(
+    world: &mut World,
+    attacker: Entity,
+    defender: Entity,
+    range: u32,
+    others: (Span, String),
+    to_defender: (Span, String),
     to_attacker: Option<(Span, String)>,
 ) {
     let Some(&at) = world.get::<TilePos>(defender) else {
@@ -1254,7 +1275,7 @@ pub(crate) fn message(
     if let Some(c) = client(world, defender) {
         out.push(SendChat {
             clients: vec![c],
-            message: line(Span::BoldWarning, &to_defender),
+            message: line(to_defender.0, &to_defender.1),
         });
     }
     // The attacker is in tg's `ignored_mobs`: only its own `to_chat`, if any.
@@ -1459,7 +1480,7 @@ pub(crate) fn fling(world: &mut World, mob: Entity, dir: Dir, range: u32, speed:
                 ),
                 &[(
                     mob,
-                    Span::BoldWarning,
+                    Span::UserDanger,
                     format!("Вы врезаетесь в {what}{fast}!"),
                 )],
             );

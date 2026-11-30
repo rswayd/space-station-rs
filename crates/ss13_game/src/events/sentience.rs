@@ -202,7 +202,7 @@ fn spawn_role(world: &mut World, mut candidates: Vec<Candidate>, animals: usize)
         }
         world.despawn(chosen.mob);
         make_sentient(world, mob);
-        tell(world, chosen.client, Span::BoldWarning, "Hello world!");
+        tell(world, chosen.client, Span::UserDanger, "Hello world!");
         tell(
             world,
             chosen.client,

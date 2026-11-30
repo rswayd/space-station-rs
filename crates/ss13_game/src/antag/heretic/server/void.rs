@@ -1066,9 +1066,15 @@ pub fn deflect_projectile(
     crate::medical::visible(
         world,
         mob,
-        &format!("Буря Пустоты защитила вас от {bullet}!"),
+        "",
         &format!("Буря Пустоты, окружающая {user} отклоняет {bullet}!"),
         Span::Danger,
+    );
+    crate::tools::tell_mob(
+        world,
+        mob,
+        Span::UserDanger,
+        format!("Буря Пустоты защитила вас от {bullet}!"),
     );
     if let Some(&pos) = world.get::<TilePos>(mob) {
         crate::sound::playsound(world, PlaySound::new(pos, "void_deflect", 75.0, true));

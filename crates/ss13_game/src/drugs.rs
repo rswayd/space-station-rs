@@ -361,17 +361,17 @@ fn overdose_start(world: &mut World, chem: &Chemistry, mob: Entity, path: &str) 
         tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "Ваше сердце бьется слишком быстро, это причиняет вам боль!",
         );
         return;
     }
     match path {
-        SPACE_DRUGS => tell_mob(world, mob, Span::BoldWarning, "You start tripping hard!"),
+        SPACE_DRUGS => tell_mob(world, mob, Span::UserDanger, "You start tripping hard!"),
         PUMPUP => tell_mob(
             world,
             mob,
-            Span::BoldWarning,
+            Span::UserDanger,
             "You can't stop shaking, your heart beats faster and faster...",
         ),
         _ => {}
@@ -644,7 +644,7 @@ fn life(world: &mut World, mob: Entity, path: &str, m: &Metabolized, secs: f32) 
             {
                 return;
             }
-            tell_mob(world, mob, Span::BoldWarning, "Your skin falls off easily!");
+            tell_mob(world, mob, Span::UserDanger, "Your skin falls off easily!");
             if let Some(mut look) = world.get_mut::<crate::human::HumanLook>(mob) {
                 look.facial_hair_style = None;
                 look.hair_style = None;
@@ -772,7 +772,7 @@ fn life(world: &mut World, mob: Entity, path: &str, m: &Metabolized, secs: f32) 
                     tell_mob(
                         world,
                         mob,
-                        Span::BoldWarning,
+                        Span::UserDanger,
                         "You feel like your heart is about to explode!",
                     );
                 }

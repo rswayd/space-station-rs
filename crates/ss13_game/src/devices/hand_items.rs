@@ -1895,11 +1895,7 @@ pub fn harmless_kiss(world: &mut World, e: Entity, p: &Projectile, target: Entit
             COMBAT_MESSAGE_RANGE,
             ChatChannel::Combat,
             (Span::Danger, format!("{name} попадает по {them}.")),
-            &[(
-                target,
-                Span::BoldWarning,
-                format!("{name} попадает по вам!"),
-            )],
+            &[(target, Span::UserDanger, format!("{name} попадает по вам!"))],
         );
     }
     kiss_mood(world, target, p.firer, kiss.direct);

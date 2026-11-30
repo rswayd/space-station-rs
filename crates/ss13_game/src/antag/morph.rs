@@ -553,16 +553,22 @@ fn on_death(world: &mut World) {
             .is_some_and(|m| m.disguise.is_some());
         if disguised {
             let user = name_of(world, mob);
-            visible(
-                world,
-                mob,
-                Span::Warning,
-                format!("{user} twists and dissolves into a pile of green flesh!"),
-                Some(
-                    "Your skin ruptures! Your flesh breaks apart! No disguise can ward off de--"
-                        .to_owned(),
-                ),
-            );
+            if let Some(pos) = crate::explosions::turf_of(world, mob) {
+                let own =
+                    "Your skin ruptures! Your flesh breaks apart! No disguise can ward off de--";
+                for m in crate::pull::visible_message(
+                    world,
+                    pos,
+                    ChatChannel::Warning,
+                    (
+                        Span::Warning,
+                        format!("{user} twists and dissolves into a pile of green flesh!"),
+                    ),
+                    &[(mob, Span::UserDanger, own.to_owned())],
+                ) {
+                    world.write_message(m);
+                }
+            }
             reset_form(world, mob);
         }
         if world.get::<Morph>(mob).is_some_and(|m| m.aiming) {

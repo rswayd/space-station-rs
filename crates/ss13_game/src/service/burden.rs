@@ -395,7 +395,7 @@ fn slow_psykerize(world: &mut World, mob: Entity) {
     {
         return;
     }
-    tell_mob(world, mob, Span::Danger, "You feel unwell...");
+    tell_mob(world, mob, Span::UserDanger, "You feel unwell...");
     let now = world.resource::<Time>().elapsed_secs_f64();
     world.entity_mut(mob).insert(Psykerizing {
         step: 0,
@@ -417,7 +417,12 @@ fn psykerize_steps(world: &mut World) {
             continue;
         }
         if state.step == 0 {
-            tell_mob(world, mob, Span::Danger, "You feel your skin ripping off!");
+            tell_mob(
+                world,
+                mob,
+                Span::UserDanger,
+                "You feel your skin ripping off!",
+            );
             crate::medical::diseases::emote(world, mob, "scream");
             hurt_zone(world, mob, BodyZone::Head, 30.0, 0.0);
             world.entity_mut(mob).insert(Psykerizing {
@@ -435,7 +440,7 @@ fn psykerize_steps(world: &mut World) {
         tell_mob(
             world,
             mob,
-            Span::Danger,
+            Span::UserDanger,
             "Your head splits open! Your brain mutates!",
         );
         crate::medical::diseases::emote(world, mob, "scream");
