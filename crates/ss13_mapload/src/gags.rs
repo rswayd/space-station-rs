@@ -41,6 +41,7 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             "worn_icon" if item => out.push(ext("dm_item", "worn_icon", ron_str(&key))),
             "lefthand_file" if item => out.push(ext("dm_item", "lefthand_file", ron_str(&key))),
             "righthand_file" if item => out.push(ext("dm_item", "righthand_file", ron_str(&key))),
+            "belt_icon" if item => out.push(ext("dm_item", "belt_icon", ron_str(&key))),
             _ => {}
         }
     }

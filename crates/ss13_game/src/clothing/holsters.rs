@@ -11,16 +11,24 @@
 //! puts the held item in ([`crate::storage::storage_of`]). A jumpsuit takes one such accessory
 //! (`can_attach_accessory`: "isn't compatible!"). BandaStation's `update_accessory_weight`: the
 //! jumpsuit weighs as much as its heaviest accessory of normal weight or more.
-// shortcut: no quick-draw keybind (`quick_accessory_draw`: the port has no keybindings), no
-// gun spinning of `TRAIT_GUNFLIP` ([`gunflip`] only lets thermal pistols crank), holster sounds or "tries to rip the holster off" message; the detective
-// holster refuses a second gun instead of handing it back with "В кобуре уже есть оружие!".
+//!
+//! BandaStation's holster behaviour: a gun going in or out clicks (`holsterin`/`holsterout`);
+//! the detective holster takes one gun, a second one goes back into the hands of whoever holds
+//! or wears it ("В кобуре уже есть оружие!"); the quick-draw key ([`quick_draw`],
+//! `quick_accessory_draw`) holsters the held gun or draws one, the tacticool holster two guns,
+//! and a holster under a suit that hides the jumpsuit (`check_covering`) cannot be reached so.
+// BandaStation's `holster/attack_hand` ("tries to rip the holster off") is not ported: an
+// attached holster cannot be clicked, so it only stops taking a holster out of a worn bag.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::{DmItem, DmWeight};
 
+use ss13_shared::chat::Span;
+
 use super::accessories::{AccessoryOf, attached};
-use crate::storage::{Storage, Stored};
+use crate::inventory::{CarriedBy, Inventory};
+use crate::storage::{Storage, Stored, StoredIn};
 
 const TINY: u8 = 1;
 const NORMAL: u8 = 3;
@@ -174,7 +182,18 @@ const POCKET_PROTECTOR: &[&str] = &[
 
 pub const HOLSTER_ROOT: &str = "/obj/item/clothing/accessory/holster";
 const DETECTIVE_ROOT: &str = "/obj/item/clothing/accessory/holster/detective";
+const ENERGY_ROOT: &str = "/obj/item/clothing/accessory/holster/energy";
+const TACTICOOL_ROOT: &str = "/obj/item/clothing/accessory/holster/tacticool";
+/// The holsters with `check_covering = FALSE`.
+const UNCOVERED: [&str; 3] = [
+    "/obj/item/clothing/accessory/holster/psyker",
+    "/obj/item/clothing/accessory/holster/chameleon",
+    TACTICOOL_ROOT,
+];
 const GUN_ROOT: &str = "/obj/item/gun";
+const ENERGY_GUN_ROOT: &str = "/obj/item/gun/energy";
+const HOLSTER_IN: &str = "modular_bandastation/weapon/sound/ranged/holsterin.ogg";
+const HOLSTER_OUT: &str = "modular_bandastation/weapon/sound/ranged/holsterout.ogg";
 
 /// Every storage accessory, most specific root first.
 pub static SPECS: [Spec; 9] = [
@@ -267,20 +286,203 @@ pub fn refuses(world: &World, storage: Entity, item: Entity) -> bool {
     let Some(path) = world.get::<DmItem>(item).map(|i| i.path.as_str()) else {
         return true;
     };
-    if !spec.holdable.iter().any(|root| is_under(path, root)) {
+    !spec.holdable.iter().any(|root| is_under(path, root))
+}
+
+fn path_under(world: &World, e: Entity, root: &str) -> bool {
+    world
+        .get::<DmItem>(e)
+        .is_some_and(|i| is_under(&i.path, root))
+}
+
+/// `playsound(src, sound, 25, TRUE)` at the holster.
+fn click(world: &mut World, holster: Entity, sound: &str) {
+    if let Some(at) = crate::explosions::turf_of(world, holster) {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(at, sound.to_owned(), 25.0, true),
+        );
+    }
+}
+
+/// Who holds the holster, or the jumpsuit or bag it is in (`src.loc`, `src.loc.loc`).
+fn holder(world: &World, holster: Entity) -> Option<Entity> {
+    let outer = jumpsuit_of(world, holster).or_else(|| world.get::<StoredIn>(holster).map(|s| s.0));
+    world
+        .get::<CarriedBy>(holster)
+        .or_else(|| world.get::<CarriedBy>(outer?))
+        .map(|c| c.0)
+}
+
+/// `holster/Entered`: a gun clicks in; BandaStation's detective holster keeps one gun and hands a
+/// second one back.
+pub fn gun_entered(
+    insert: On<Insert<StoredIn>>,
+    stored: Query<&StoredIn>,
+    items: Query<&DmItem>,
+    mut commands: Commands,
+) {
+    let gun = insert.entity;
+    let Ok(&StoredIn(holster)) = stored.get(gun) else {
+        return;
+    };
+    // Every insertion in the world passes here: only a gun in a holster goes on.
+    let under = |e: Entity, root: &str| items.get(e).is_ok_and(|i| is_under(&i.path, root));
+    if !under(holster, HOLSTER_ROOT) || !under(gun, GUN_ROOT) {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(gun).is_err()
+            || world.get::<StoredIn>(gun).map(|s| s.0) != Some(holster)
+            || !path_under(world, holster, HOLSTER_ROOT)
+            || !path_under(world, gun, GUN_ROOT)
+        {
+            return;
+        }
+        click(world, holster, HOLSTER_IN);
+        if !path_under(world, holster, DETECTIVE_ROOT) {
+            return;
+        }
+        let other = world.get::<Stored>(holster).is_some_and(|s| {
+            s.items()
+                .iter()
+                .any(|&e| e != gun && path_under(world, e, GUN_ROOT))
+        });
+        if !other {
+            return;
+        }
+        let user = holder(world, holster);
+        match user.and_then(|u| Some((u, world.get::<Inventory>(u)?.clone()))) {
+            Some((user, inventory)) => {
+                crate::storage::put_in_hands(world, user, &inventory, gun);
+                crate::tools::tell_mob(world, user, Span::Warning, "В кобуре уже есть оружие!");
+            }
+            None => {
+                if let Some(at) = crate::explosions::turf_of(world, holster) {
+                    crate::storage::take_out(world, gun, at);
+                }
+            }
+        }
+    });
+}
+
+/// `holster/Exited`: a gun drawn clicks out.
+pub fn gun_exited(
+    discard: On<Discard<StoredIn>>,
+    stored: Query<&StoredIn>,
+    items: Query<&DmItem>,
+    mut commands: Commands,
+) {
+    let gun = discard.entity;
+    let Ok(&StoredIn(holster)) = stored.get(gun) else {
+        return;
+    };
+    // Every insertion in the world passes here: only a gun in a holster goes on.
+    let under = |e: Entity, root: &str| items.get(e).is_ok_and(|i| is_under(&i.path, root));
+    if !under(holster, HOLSTER_ROOT) || !under(gun, GUN_ROOT) {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(holster).is_err()
+            || world.get::<StoredIn>(gun).map(|s| s.0) == Some(holster)
+            || !path_under(world, holster, HOLSTER_ROOT)
+            || !path_under(world, gun, GUN_ROOT)
+        {
+            return;
+        }
+        click(world, holster, HOLSTER_OUT);
+    });
+}
+
+/// `get_held_item_of_type`: the active hand's item of `root`, else the other hand's.
+fn held_of_type(world: &World, inventory: &Inventory, root: &str) -> Option<Entity> {
+    [inventory.active, 1 - inventory.active]
+        .into_iter()
+        .filter_map(|h| inventory.hands[h])
+        .find(|&e| path_under(world, e, root))
+}
+
+fn guns_in(world: &World, storage: Entity, root: &str) -> Vec<Entity> {
+    world.get::<Stored>(storage).map_or_else(Vec::new, |s| {
+        s.items()
+            .iter()
+            .copied()
+            .filter(|&e| path_under(world, e, root))
+            .collect()
+    })
+}
+
+/// BandaStation `quick_accessory_draw` with a holster pinned to the jumpsuit (the key's other
+/// accessories are the caller's). True when `accessory` is a holster.
+pub fn quick_draw(world: &mut World, client: Entity, mob: Entity, accessory: Entity) -> bool {
+    if !path_under(world, accessory, HOLSTER_ROOT) {
+        return false;
+    }
+    let Some(inventory) = world.get::<Inventory>(mob).cloned() else {
+        return true;
+    };
+    let say = |world: &mut World, span: Span, text: String| {
+        crate::tools::tell(world, client, span, text);
+    };
+    let name = |world: &World, e: Entity| crate::security::name_of(world, e);
+    let draw = |world: &mut World, gun: Entity| {
+        crate::storage::put_in_hands(world, mob, &inventory, gun);
+        let text = format!("Вы быстро достаёте {}.", name(world, gun));
+        crate::tools::tell(world, client, Span::Notice, text);
+    };
+    let holster = |world: &mut World, gun: Entity| {
+        if !crate::storage::insert_from_hand(world, gun, accessory) {
+            let text = format!(
+                "{} не помещается в кобуру!",
+                ss13_shared::capitalize(&name(world, gun))
+            );
+            crate::tools::tell(world, client, Span::Warning, text);
+        }
+    };
+    if path_under(world, accessory, TACTICOOL_ROOT) {
+        let guns = guns_in(world, accessory, GUN_ROOT);
+        if let Some(held) = held_of_type(world, &inventory, GUN_ROOT) {
+            if guns.len() >= 2 {
+                say(world, Span::Warning, "Тактическая кобура заполнена!".into());
+            } else {
+                holster(world, held);
+            }
+            return true;
+        }
+        match guns.first() {
+            Some(&gun) => draw(world, gun),
+            None => say(world, Span::Warning, "В кобуре нет оружия!".into()),
+        }
         return true;
     }
-    // BandaStation's detective holster holds one gun (`Entered`).
-    is_under(spec.root, DETECTIVE_ROOT)
-        && is_under(path, GUN_ROOT)
-        && world.get::<Stored>(storage).is_some_and(|s| {
-            s.items().iter().any(|&e| {
-                e != item
-                    && world
-                        .get::<DmItem>(e)
-                        .is_some_and(|i| is_under(&i.path, GUN_ROOT))
-            })
-        })
+    // `can_access_holster`.
+    let covering = !UNCOVERED.iter().any(|r| path_under(world, accessory, r));
+    let covered = inventory
+        .suit
+        .and_then(|s| world.get::<ss13_mapload::DmClothing>(s))
+        .is_some_and(|c| c.flags_inv & super::cover::HIDEJUMPSUIT != 0);
+    if covering && covered {
+        say(
+            world,
+            Span::Warning,
+            "Кобура скрыта под плотной одеждой!".into(),
+        );
+        return true;
+    }
+    // `toggle_holster` with the holster's gun type.
+    let (root, empty) = if path_under(world, accessory, ENERGY_ROOT) {
+        (ENERGY_GUN_ROOT, "Кобура пуста!")
+    } else {
+        (GUN_ROOT, "В кобуре нет оружия!")
+    };
+    if let Some(held) = held_of_type(world, &inventory, root) {
+        holster(world, held);
+    } else if let Some(&gun) = guns_in(world, accessory, root).first() {
+        draw(world, gun);
+    } else {
+        say(world, Span::Warning, empty.into());
+    }
+    true
 }
 
 /// The storage accessory pinned to `uniform` (tg: the jumpsuit's cloned `atom_storage`).
@@ -398,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn holsters_hold_guns_only_and_detectives_one_gun() {
+    fn holsters_hold_guns_only() {
         let mut world = World::new();
         let holster = item(&mut world, HOLSTER_ROOT, BULKY);
         let pistol = item(
@@ -420,11 +622,39 @@ mod tests {
             2,
         );
         let loader = item(&mut world, "/obj/item/ammo_box/speedloader/c38", 1);
-        world
-            .entity_mut(revolver)
-            .insert(crate::storage::StoredIn(detective));
-        assert!(refuses(&world, detective, pistol));
+        assert!(!refuses(&world, detective, revolver));
         assert!(!refuses(&world, detective, loader));
+    }
+
+    #[test]
+    fn a_detective_holster_hands_a_second_gun_back() {
+        let mut app = App::new();
+        app.add_observer(gun_entered)
+            .add_observer(gun_exited)
+            .add_message::<crate::sound::PlaySound>();
+        let world = app.world_mut();
+        let mob = world.spawn(Inventory::default()).id();
+        let detective = item(
+            world,
+            "/obj/item/clothing/accessory/holster/detective",
+            BULKY,
+        );
+        world.entity_mut(detective).insert(CarriedBy(mob));
+        let revolver = item(world, "/obj/item/gun/ballistic/revolver/c38/detective", 2);
+        let pistol = item(world, "/obj/item/gun/ballistic/automatic/pistol", 2);
+        world.entity_mut(revolver).insert(StoredIn(detective));
+        world.flush();
+        assert_eq!(world.get::<StoredIn>(revolver), Some(&StoredIn(detective)));
+        world.entity_mut(pistol).insert(StoredIn(detective));
+        world.flush();
+        assert!(world.get::<StoredIn>(pistol).is_none());
+        assert!(
+            world
+                .get::<Inventory>(mob)
+                .unwrap()
+                .hands
+                .contains(&Some(pistol))
+        );
     }
 
     #[test]

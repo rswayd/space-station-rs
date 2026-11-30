@@ -133,6 +133,8 @@ mod server {
 
     impl Plugin for ClothingPlugin {
         fn build(&self, app: &mut App) {
+            app.add_observer(super::holsters::gun_entered)
+                .add_observer(super::holsters::gun_exited);
             // Click chain hooks (`crate::click_handlers`).
             app.add_click_handler(ClickPhase::AttackSelf, 3155, |w, c| {
                 toggles::attack_self(w, c.client, c.mob, c.target)

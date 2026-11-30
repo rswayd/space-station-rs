@@ -755,6 +755,10 @@ fn apply(world: &mut World, client: Entity, action: Action) {
             {
                 // A duffel bag zips up.
             } else if let Some(item) = inventory.slot(slot)
+                && crate::fancy::attack_hand_secondary(world, mob, item)
+            {
+                // A cigarette pack gives a cigarette.
+            } else if let Some(item) = inventory.slot(slot)
                 && world.get::<crate::storage::Storage>(item).is_some()
             {
                 // `/datum/storage` `COMSIG_ATOM_ATTACK_HAND_SECONDARY`: `open_storage`.
@@ -829,6 +833,10 @@ fn apply(world: &mut World, client: Entity, action: Action) {
                 && crate::devices::broadcast_camera::click_alt(world, mob, item)
             {
                 // A broadcast camera's microphone.
+            } else if let Some(item) = inventory.slot(slot)
+                && crate::fancy::click_alt(world, mob, item)
+            {
+                // A cigarette pack gives its lighter or a cigarette.
             } else if let Some(item) = inventory.slot(slot) {
                 // A PDA gives back its ID.
                 crate::modpc::pda::alt_click(world, mob, item);
@@ -1289,6 +1297,9 @@ fn quick_accessory_draw(world: &mut World, client: Entity, mob: Entity, inventor
         );
         return;
     };
+    if crate::clothing::holsters::quick_draw(world, client, mob, accessory) {
+        return;
+    }
     let Some(storage) = crate::storage::storage_of(world, accessory) else {
         return;
     };

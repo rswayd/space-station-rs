@@ -392,6 +392,7 @@
 //! | 3592 | `cocaine::start_snort` (right click: a cocaine dose within reach is snorted) |
 //! | 3595 | `furniture::fold_emergency_bed` (right click: an empty emergency bed folds into the hands) |
 //! | 3605 | `genetics::dna_vault` (the DNA vault's window) |
+//! | 3603 | `fancy::attack_hand_secondary` (right click: a cigarette pack gives a cigarette) |
 //! | 3613 | `minigames::basketball::empty_hand` (a ball its scorer may not pick up yet, a grabbed mob dunked into a hoop) |
 //! | 3623 | `storage_quick::open_secondary` (right click: a storage within reach opens) |
 //! | 3635 | `reflectors::interact` (a finished reflector's `Reflector` window) |
@@ -667,6 +668,7 @@
 //! | 4650 | `lockbox::item_interaction` (`closets` plugin) |
 //! | 4700 | core: a storage takes the held item |
 //! | 4713 | `storage_quick::gather` (a held bag with `allow_quick_gather` picks up an item or its tile) |
+//! | 4723 | `fancy::interact_with_self` (a cigarette pack used on oneself: a cigarette into the mouth) |
 //! | 4745 | `extinguisher::spray_click` (far clicks: `RangedClick`) |
 //! | 4753 | `devices::laser_pointer::laser_act` (shining at what is clicked; far clicks: `RangedClick`) |
 //! | 4755 | `devices::forcefield::interact` (a field projected, or its own removed; far clicks: `RangedClick`) |
