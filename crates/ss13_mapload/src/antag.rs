@@ -415,6 +415,75 @@ pub const SPELL_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/antag_spawner/slaughter_demon/laughter",
 ];
 
+/// `GLOB.summoned_magic`: Summon Magic's gifts (`ss13_game::antag::survivalist`).
+pub const SUMMONED_MAGIC: &[&str] = &[
+    "/obj/item/book/granter/action/spell/fireball",
+    "/obj/item/book/granter/action/spell/smoke",
+    "/obj/item/book/granter/action/spell/blind",
+    "/obj/item/book/granter/action/spell/mindswap",
+    "/obj/item/book/granter/action/spell/forcewall",
+    "/obj/item/book/granter/action/spell/knock",
+    "/obj/item/book/granter/action/spell/barnyard",
+    "/obj/item/book/granter/action/spell/charge",
+    "/obj/item/book/granter/action/spell/summonitem",
+    "/obj/item/book/granter/action/spell/lightningbolt",
+    "/obj/item/gun/magic/staff/babel",
+    "/obj/item/gun/magic/staff/door",
+    "/obj/item/gun/magic/staff/healing",
+    "/obj/item/gun/magic/wand/animate",
+    "/obj/item/gun/magic/wand/babel",
+    "/obj/item/gun/magic/wand/bald",
+    "/obj/item/gun/magic/wand/death",
+    "/obj/item/gun/magic/wand/door",
+    "/obj/item/gun/magic/wand/fireball",
+    "/obj/item/gun/magic/wand/freeze",
+    "/obj/item/gun/magic/wand/hallucination",
+    "/obj/item/gun/magic/wand/levitate",
+    "/obj/item/gun/magic/wand/nothing",
+    "/obj/item/gun/magic/wand/pax",
+    "/obj/item/gun/magic/wand/pizza",
+    "/obj/item/gun/magic/wand/plague",
+    "/obj/item/gun/magic/wand/polymorph",
+    "/obj/item/gun/magic/wand/prank",
+    "/obj/item/gun/magic/wand/rebel",
+    "/obj/item/gun/magic/wand/repulse",
+    "/obj/item/gun/magic/wand/resurrection",
+    "/obj/item/gun/magic/wand/swap",
+    "/obj/item/gun/magic/wand/teleport",
+    "/obj/item/gun/magic/wand/tentacles",
+    "/obj/item/gun/magic/wand/zap",
+    "/obj/item/immortality_talisman",
+    "/obj/item/melee/ghost_sword",
+    "/obj/item/scrying",
+    "/obj/item/warp_whistle",
+];
+
+/// `GLOB.summoned_special_magic` (`SPECIALIST_MAGIC_PROB`: 2%).
+pub const SUMMONED_SPECIAL_MAGIC: &[&str] = &[
+    "/obj/item/gun/magic/staff/change",
+    "/obj/item/gun/magic/staff/animate",
+    "/obj/item/storage/belt/wands/full",
+    "/obj/item/storage/belt/wands/full/discount",
+    "/obj/item/antag_spawner/contract",
+    "/obj/item/gun/magic/staff/chaos",
+    "/obj/item/necromantic_stone",
+];
+
+/// `GLOB.summoned_magic_objectives`: what the amateur magician's theft counts (subtypes too;
+/// unused spell granters are counted apart).
+pub const SUMMONED_MAGIC_OBJECTIVES: &[&str] = &[
+    "/obj/item/antag_spawner/contract",
+    "/obj/item/gun/magic",
+    "/obj/item/immortality_talisman",
+    "/obj/item/melee/ghost_sword",
+    "/obj/item/necromantic_stone",
+    "/obj/item/scrying",
+    "/obj/item/spellbook",
+    "/obj/item/storage/belt/wands/full",
+    "/obj/item/storage/belt/wands/full/discount",
+    "/obj/item/warp_whistle",
+];
+
 pub const WIZARD_RUNTIME_TYPES: [&str; 40] = [
     "/obj/item/spellbook",
     "/obj/item/teleportation_scroll",

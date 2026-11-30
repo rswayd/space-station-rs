@@ -2,16 +2,19 @@
 //! ([`super::EventControl::holiday`]); a negative weight triggers them at the first random
 //! pick of the round.
 //!
-//! - 2 SPOOKY! (`halloween.dm`): a trick-o-treat bag of six treats in every human's backpack.
-//! - Easter Eggselence (`easter.dm`): the Easter announcement.
-//! - Release the Rabbits! (`easter.dm`): Easter rabbits on 15% of the maintenance landmarks and
-//!   space rabbits on 15% of the carp spawns.
+//! - 2 SPOOKY! (`halloween.dm`): a trick-o-treat bag of six treats in every human's backpack;
+//!   Poly gives way to the Ghost of Poly.
+//! - Easter Eggselence (`easter.dm`): the Easter announcement (the eggs in maintenance loot are
+//!   the holiday's `celebrate()`, `super::holidays`).
+//! - Release the Rabbits! (`easter.dm`): Easter rabbits on 35% of the event spawns and 15% of the
+//!   maintenance landmarks, space rabbits on 15% of the carp spawns.
 //! - Valentines! (`vday.dm`): the announcement, then everyone is put on a date
 //!   (`crate::antag::valentine`).
-// shortcut: Halloween's Ian in a bedsheet and ghost Poly, Easter's surprise eggs in maintenance
-// loot and the 35% rabbits on `/obj/effect/landmark/event_spawn`
-// (`crate::server::SpawnPoints::event_spawn`) are not ported (Visit by Santa: `crate::antag::santa`); the valentine
-// card's message and the candy heart's text (`strings/valentines.json`) are not picked.
+//!
+//! Visit by Santa is `crate::antag::santa`.
+// shortcut: Ian's bedsheet hat (`place_on_head`) waits for corgi hats (`dog_fashion`,
+// docs/parity/mobs/basic-mobs-farm-pets.md); the valentine card's message and the candy heart's
+// text (`strings/valentines.json`) are not picked.
 
 use bevy::prelude::*;
 use ss13_mapload::DmItem;
@@ -39,6 +42,8 @@ const TREATS: [&str; 7] = [
     "/obj/item/organ/brain",
 ];
 const RABBIT: &str = "/mob/living/basic/rabbit/easter";
+const POLY: &str = "/mob/living/basic/parrot/poly";
+const POLY_GHOST: &str = "/mob/living/basic/parrot/poly/ghost";
 const SPACE_RABBIT: &str = "/mob/living/basic/rabbit/easter/space";
 
 pub fn make_spooky(_: &mut World) -> Box<dyn RoundEvent> {
@@ -106,6 +111,20 @@ impl RoundEvent for Spooky {
         for pack in packs {
             give_treat_bag(world, pack);
         }
+        // `GLOB.mob_living_list` Polys: the ghost where the bird was.
+        let mut birds: Vec<Entity> = world
+            .query::<(Entity, &crate::mobs::BasicMob)>()
+            .iter(world)
+            .filter(|(_, m)| is_under(&m.def.path, POLY) && !is_under(&m.def.path, POLY_GHOST))
+            .map(|(e, _)| e)
+            .collect();
+        birds.sort();
+        for bird in birds {
+            if let Some(pos) = crate::explosions::turf_of(world, bird) {
+                crate::mobs::spawn::spawn_mob(world, POLY_GHOST, pos);
+            }
+            world.despawn(bird);
+        }
     }
 }
 
@@ -161,10 +180,18 @@ impl RoundEvent for Rabbits {
 
     fn start(&mut self, world: &mut World, _: &mut EventState) {
         let spawns = world.resource::<crate::server::SpawnPoints>();
-        let (maint, carp) = (spawns.maintenance.clone(), spawns.carp.clone());
-        for (tiles, path) in [(maint, RABBIT), (carp, SPACE_RABBIT)] {
+        let (public, maint, carp) = (
+            spawns.event_spawn.clone(),
+            spawns.maintenance.clone(),
+            spawns.carp.clone(),
+        );
+        for (tiles, chance, path) in [
+            (public, 35.0, RABBIT),
+            (maint, 15.0, RABBIT),
+            (carp, 15.0, SPACE_RABBIT),
+        ] {
             for pos in tiles {
-                if world.resource_mut::<EventRng>().0.prob(15.0) {
+                if world.resource_mut::<EventRng>().0.prob(chance) {
                     crate::mobs::spawn::spawn_mob(world, path, pos);
                 }
             }

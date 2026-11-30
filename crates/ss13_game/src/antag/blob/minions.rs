@@ -139,6 +139,14 @@ pub fn spawn_free_spore(world: &mut World, overmind: Entity, pos: TilePos) {
     }
 }
 
+/// A `/spore/minion` of no blob and no factory on `pos` (the wizard's Zombie Outbreak,
+/// `crate::events::wizard_extra`): it raises corpses like any spore.
+pub fn spawn_wild_spore(world: &mut World, pos: TilePos) -> Option<Entity> {
+    let spore = crate::mobs::spawn::spawn_mob(world, SPORE_MINION, pos)?;
+    make_minion(world, spore, MinionKind::Spore, None, None);
+    Some(spore)
+}
+
 /// Spores and zombies alive of `factory` (`spores_and_zombies`).
 pub fn spores_of(world: &mut World, factory: Entity) -> usize {
     world

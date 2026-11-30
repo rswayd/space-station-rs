@@ -2,6 +2,8 @@
 //! `/obj/effect/landmark/carpspawn` (one in twenty a megacarp), each level's school sent along
 //! the same path: a safe station tile, then the level's edge beyond it (tg
 //! `pick_carp_migration_points`, `migrate_to`).
+//! - Magicarp (`events/wizard/magicarp.dm`, a wizard event): the same with magicarps and chaos
+//!   magicarps from "Unknown magical entities".
 
 use bevy::prelude::*;
 use ss13_shared::{Dir, TilePos};
@@ -10,14 +12,35 @@ use super::controller::{EventRng, EventState, RoundEvent};
 use crate::mobs::ai::{AiController, Key, RUN_WHILE_UNWATCHED, Value};
 
 pub const NAME: &str = "Carp Migration";
+pub const MAGICARP: &str = "Magicarp";
 const CARP: &str = "/mob/living/basic/carp";
 const MEGACARP: &str = "/mob/living/basic/carp/mega";
+const MAGIC_CARP: &str = "/mob/living/basic/carp/magic";
+const CHAOS_CARP: &str = "/mob/living/basic/carp/magic/chaos";
 
 pub fn make(_: &mut World) -> Box<dyn RoundEvent> {
-    Box::new(CarpMigration)
+    Box::new(CarpMigration {
+        carp: CARP,
+        boss: MEGACARP,
+        fluff: "Неизвестные биологические объекты",
+    })
 }
 
-struct CarpMigration;
+/// `/datum/round_event/carp_migration/wizard`.
+pub fn make_magicarp(_: &mut World) -> Box<dyn RoundEvent> {
+    Box::new(CarpMigration {
+        carp: MAGIC_CARP,
+        boss: CHAOS_CARP,
+        fluff: "Unknown magical entities",
+    })
+}
+
+/// `carp_type`, `boss_type`, `fluff_signal`.
+struct CarpMigration {
+    carp: &'static str,
+    boss: &'static str,
+    fluff: &'static str,
+}
 
 impl RoundEvent for CarpMigration {
     fn setup(&mut self, world: &mut World, ev: &mut EventState) {
@@ -27,26 +50,31 @@ impl RoundEvent for CarpMigration {
 
     fn announce(&mut self, world: &mut World, _: &mut EventState, _: bool) {
         let text = format!(
-            "Неизвестные биологические объекты были обнаружены вблизи {}, будьте наготове.",
+            "{} были обнаружены вблизи {}, будьте наготове.",
+            self.fluff,
             super::station_name(world)
         );
         super::priority_announce(world, "Неопознанные формы жизни", &text);
     }
 
     fn start(&mut self, world: &mut World, _: &mut EventState) {
-        spawn_school(world);
+        spawn_school_of(world, self.carp, self.boss);
     }
 }
 
 /// tg `/datum/round_event/carp_migration/start`. Returns the carp.
 pub fn spawn_school(world: &mut World) -> Vec<Entity> {
+    spawn_school_of(world, CARP, MEGACARP)
+}
+
+/// [`spawn_school`] of `kind` (one in twenty `boss`).
+pub fn spawn_school_of(world: &mut World, kind: &str, boss: &str) -> Vec<Entity> {
     let spawns = world.resource::<crate::server::SpawnPoints>().carp.clone();
     let mut paths: Vec<(u16, Vec<TilePos>)> = Vec::new();
     let mut fish = Vec::new();
     for pos in spawns {
         let mega = !world.resource_mut::<EventRng>().0.prob(95.0);
-        let Some(carp) =
-            crate::mobs::spawn::spawn_mob(world, if mega { MEGACARP } else { CARP }, pos)
+        let Some(carp) = crate::mobs::spawn::spawn_mob(world, if mega { boss } else { kind }, pos)
         else {
             continue;
         };
