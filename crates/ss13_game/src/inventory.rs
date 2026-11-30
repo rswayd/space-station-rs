@@ -736,6 +736,11 @@ fn apply(world: &mut World, client: Entity, action: Action) {
                 // A radio jammer turns on or off.
             } else if slot == active
                 && let Some(item) = inventory.slot(slot)
+                && crate::bar::shake_soda(world, mob, item)
+            {
+                // A closed soda can is shaken up.
+            } else if slot == active
+                && let Some(item) = inventory.slot(slot)
                 && crate::service::art::palette_menu(world, client, mob, item)
             {
                 // A paint palette's or spray can's colours (`/datum/component/palette`).
@@ -782,6 +787,10 @@ fn apply(world: &mut World, client: Entity, action: Action) {
                 && crate::forensics::server::clear_logs(world, client, item)
             {
                 // The forensic scanner's log is cleared.
+            } else if let Some(item) = inventory.slot(slot)
+                && crate::bar::shaker_click_alt(world, client, mob, item)
+            {
+                // A shaker's custom drinks.
             } else if let Some(item) = inventory.slot(slot)
                 && crate::radiation::geiger_alt_click(world, client, item)
             {
