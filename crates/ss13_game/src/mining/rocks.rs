@@ -33,11 +33,14 @@
 //! - Ore: a lit welder on a stack smelts it into its `refined_type` (`welder_act`; not plasma
 //!   ore); a devastating blast destroys it, lighter ones leave it be. Sand, fire, chunk
 //!   overlays and thrown ore: [`super::ores`].
-//! - The satchel takes only ore (`can_hold`) and scoops the ore under its carrier after every
-//!   step (`handle_move`): into an ore box the carrier pulls, else merged into its stacks or
-//!   inserted.
-//! - The ore box takes ore by hand or a satchel's ore; its `OreBox` window lists and empties it;
-//!   a crowbar (5 s) pries it apart into 4 planks and its contents.
+//! - The satchel takes only ore (`can_hold`; a boulder is refused with a hint) and scoops the
+//!   ore under its carrier after every step (`handle_move`): into an ore box the carrier pulls,
+//!   else merged into its stacks or inserted, with a rustle, a balloon and a line to the others
+//!   (at most every 2 s) and "bag full!" once when it is full. Ore that comes onto the carrier's
+//!   tile (`on_obj_entered`) is picked up too, unless it came from the hands or the satchel.
+//! - The ore box takes ore and boulders by hand or a satchel's ore; its `OreBox` window (opened
+//!   by examining it in reach, or by hand) lists ore by name and boulders as "Boulders" and
+//!   empties it; a crowbar (5 s) pries it apart into 4 planks and its contents.
 //! - Self-recharging guns (the PKA): empty unless carried by a mob (the ebow, cyborg and
 //!   minebot guns hold their charge); a carried one refills its cell `recharge_time` (1.6 s,
 //!   changed by cooldown modkits, `super::modkits`) after it runs low; a kinetic blast that
@@ -92,6 +95,11 @@ const EQUIPMENT_PRESSURE: f64 = 50.0;
 /// The gibtonite chain reaction's pulse.
 const PULSE_SECS: f64 = 0.5;
 const BREAK_STONE: &str = "sound/effects/break_stone.ogg";
+/// `DEFAULT_MESSAGE_RANGE`.
+const VIEW_RANGE: u32 = 7;
+/// `ORE_BAG_BALOON_COOLDOWN`.
+const SATCHEL_BALLOON_SECS: f64 = 2.0;
+const BOULDER: &str = "/obj/item/boulder";
 const METEOR_IMPACT: &str = "sound/effects/meteorimpact.ogg";
 const STRONG_ROCK: &str = "/turf/closed/mineral/strong";
 const MYTHRIL: &str = "/obj/item/stack/sheet/mineral/mythril";
@@ -173,13 +181,16 @@ pub(super) struct RocksPlugin;
 impl Plugin for RocksPlugin {
     fn build(&self, app: &mut App) {
         app.register_ui::<OreBoxUi>()
+            .init_resource::<OreLeftStorage>()
+            .add_observer(ore_left_storage)
             .add_systems(ss13_world::MapInit, super::veins::roll_random_ores)
             .add_systems(
                 Update,
                 (
-                    (dig_on_bump, scoop_ore, recharge_guns)
+                    (dig_on_bump, scoop_ore, ore_arrivals, recharge_guns)
                         .chain()
                         .after(WorldSystems::Movement),
+                    ore_box_examined,
                     gibtonite_pulses.run_if(any_with_component::<Gibtonite>),
                     primed_ores.run_if(any_with_component::<GibPrimed>),
                     ore_box_acts.in_set(UiSystems::Handle),
@@ -235,6 +246,25 @@ pub fn item_interaction(
         return false;
     }
     let target_path = obj_path(world, target).unwrap_or_default();
+    // `/obj/item/storage/bag/ore/item_interaction`.
+    if is_under(&target_path, ORE_BAG)
+        && item_path(world, held).is_some_and(|p| is_under(p, BOULDER))
+    {
+        let (boulder, bag) = (
+            crate::examine::name_of(world, held),
+            crate::examine::name_of(world, target),
+        );
+        tell(
+            world,
+            client,
+            Span::Warning,
+            format!(
+                "{} не помещается в {bag}. Может, сначала разбить его или найти рудный ящик.",
+                ss13_shared::capitalize(&boulder)
+            ),
+        );
+        return true;
+    }
     if is_under(&target_path, ORE_BOX) {
         return ore_box_interaction(world, actor, held, target);
     }
@@ -443,12 +473,20 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: MiningJob
             if !is_box {
                 return;
             }
-            tell(
-                world,
-                action.client,
-                Span::Notice,
-                "You pry apart the ore box.",
+            let (user, name) = (
+                crate::examine::name_of(world, mob),
+                crate::examine::name_of(world, target),
             );
+            let chat = crate::pull::visible_message(
+                world,
+                action.target_pos,
+                ChatChannel::Local,
+                (Span::Notice, format!("{user} разламывает {name}.")),
+                &[(mob, Span::Notice, format!("Вы разламываете {name}."))],
+            );
+            for message in chat {
+                world.write_message(message);
+            }
             deconstruct_ore_box(world, target);
         }
         MiningJob::PickUpBeacon | MiningJob::CollectBeacon => {
@@ -1024,8 +1062,12 @@ pub fn item_ex_act(world: &mut World, item: Entity, severity: Severity) -> bool 
     true
 }
 
-/// `/obj/item/gibtonite/examine`.
+/// `/obj/item/gibtonite/examine`, `ore_box/examine`.
 pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    if obj_path(world, target).is_some_and(|p| is_under(&p, ORE_BOX)) {
+        lines.push((Span::Notice, "Можно разломать ломом.".into()));
+        return;
+    }
     if !is_gibtonite_ore(world, target) {
         return;
     }
@@ -1085,6 +1127,34 @@ fn carried_satchel(world: &World, mob: Entity) -> Option<Entity> {
         .find(|&i| item_path(world, i).is_some_and(|p| is_under(p, ORE_BAG)))
 }
 
+/// A satchel's `spam_protection` and `ore_bag_balloon_cooldown`.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct SatchelAlerts {
+    spam_protection: bool,
+    balloon_ready_at: f64,
+}
+
+/// Ore that left a storage this tick, and which one (`old_loc` of `on_obj_entered`).
+#[derive(Resource, Default)]
+struct OreLeftStorage(Vec<(Entity, Entity)>);
+
+fn ore_left_storage(
+    remove: On<Remove<StoredIn>>,
+    ores: Query<&StoredIn, With<DmOre>>,
+    mut left: ResMut<OreLeftStorage>,
+) {
+    if let Ok(container) = ores.get(remove.entity) {
+        left.0.push((remove.entity, container.0));
+    }
+}
+
+fn pulled_ore_box(world: &World, mob: Entity) -> Option<Entity> {
+    world
+        .get::<crate::pull::Pulling>(mob)
+        .map(|p| p.0)
+        .filter(|&b| obj_path(world, b).is_some_and(|p| is_under(&p, ORE_BOX)))
+}
+
 /// tg `/obj/item/storage/bag/ore/handle_move` after each step of its carrier.
 // Cost: one inventory scan per step of a mob with an inventory, one tile lookup for those
 // carrying a satchel.
@@ -1110,22 +1180,121 @@ fn scoop_ore(world: &mut World, mut cursor: Local<MessageCursor<Moved>>) {
         if ores.is_empty() {
             continue;
         }
-        let pulled_box = world
-            .get::<crate::pull::Pulling>(m.entity)
-            .map(|p| p.0)
-            .filter(|&b| obj_path(world, b).is_some_and(|p| is_under(&p, ORE_BOX)));
+        let pulled_box = pulled_ore_box(world, m.entity);
         let mut picked = false;
         for ore in ores {
-            picked |= pickup_ore(world, bag, ore, pulled_box);
+            picked |= pickup_ore(world, m.entity, bag, ore, pulled_box);
         }
-        if picked {
-            playsound(world, PlaySound::new(m.to, "rustle", 50.0, true));
+        let mut alerts = world.get::<SatchelAlerts>(bag).copied().unwrap_or_default();
+        if !picked {
+            alerts.spam_protection = false;
+            world.entity_mut(bag).insert(alerts);
+            continue;
         }
+        playsound(world, PlaySound::new(m.to, "rustle", 50.0, true));
+        let t = crate::tools::now(world);
+        if t < alerts.balloon_ready_at {
+            continue;
+        }
+        alerts.spam_protection = false;
+        alerts.balloon_ready_at = t + SATCHEL_BALLOON_SECS;
+        world.entity_mut(bag).insert(alerts);
+        let user = crate::examine::name_of(world, m.entity);
+        let (balloon, others) = match pulled_box {
+            Some(ore_box) => {
+                let name = crate::examine::name_of(world, ore_box);
+                (
+                    "ссыпает руду в ящик",
+                    format!("{user} выгружает руду из-под себя в {name}."),
+                )
+            }
+            None => (
+                "собирает руду в сумку",
+                format!("{user} собирает руду у себя под ногами."),
+            ),
+        };
+        crate::balloon::balloon_alert(world, m.entity, bag, balloon);
+        // `visible_message(ignored_mobs = user)`.
+        let clients = crate::obj_damage::clients_in_range(world, m.to, VIEW_RANGE, &[m.entity]);
+        world.write_message(ss13_net::chat::server::SendChat {
+            clients,
+            message: ss13_shared::chat::ChatMessage::simple(
+                ChatChannel::Local,
+                Span::Notice,
+                others,
+            ),
+        });
     }
 }
 
-/// tg `pickup_ore`: into the pulled ore box, else merged into the satchel's stacks, else in.
-fn pickup_ore(world: &mut World, bag: Entity, ore: Entity, ore_box: Option<Entity>) -> bool {
+/// tg `on_obj_entered` and `on_atom_initialized_on`: ore that comes onto the tile of a mob with
+/// a satchel (spawned, stepped, landed or put out of another container; not from the hands or
+/// out of that satchel) is picked up. Cost: per ore arrival, one tile lookup.
+fn ore_arrivals(
+    new: Query<(Entity, &TilePos), Added<DmOre>>,
+    mut relocated: MessageReader<ss13_world::Relocated>,
+    mut moved: MessageReader<Moved>,
+    ores: Query<(), With<DmOre>>,
+    mut left: ResMut<OreLeftStorage>,
+    mut commands: Commands,
+) {
+    let taken = std::mem::take(&mut left.0);
+    let mut arrived: Vec<(Entity, TilePos, Option<Entity>)> =
+        new.iter().map(|(e, p)| (e, *p, None)).collect();
+    for r in relocated.read().filter(|r| ores.contains(r.entity)) {
+        let container = taken.iter().find(|(o, _)| *o == r.entity).map(|(_, c)| *c);
+        // Out of a hand: `old_loc` is the carrier, the satchel's `loc`.
+        if r.from.is_none() && container.is_none() {
+            continue;
+        }
+        arrived.push((r.entity, r.to, container));
+    }
+    arrived.extend(
+        moved
+            .read()
+            .filter(|m| ores.contains(m.entity))
+            .map(|m| (m.entity, m.to, None)),
+    );
+    if arrived.is_empty() {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        for (ore, pos, from) in arrived {
+            catch_ore(world, ore, pos, from);
+        }
+    });
+}
+
+fn catch_ore(world: &mut World, ore: Entity, pos: TilePos, from: Option<Entity>) {
+    if world.get::<TilePos>(ore) != Some(&pos) {
+        return;
+    }
+    let mobs: Vec<Entity> = world
+        .resource::<SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .copied()
+        .filter(|&e| world.get::<Inventory>(e).is_some())
+        .collect();
+    for mob in mobs {
+        let Some(bag) = carried_satchel(world, mob).filter(|&b| Some(b) != from) else {
+            continue;
+        };
+        let pulled_box = pulled_ore_box(world, mob);
+        pickup_ore(world, mob, bag, ore, pulled_box);
+        return;
+    }
+}
+
+/// tg `pickup_ore`: into the pulled ore box, else merged into the satchel's stacks, else in;
+/// a full satchel says so once ("bag full!") until something is picked up again.
+fn pickup_ore(
+    world: &mut World,
+    user: Entity,
+    bag: Entity,
+    ore: Entity,
+    ore_box: Option<Entity>,
+) -> bool {
     if let Some(ore_box) = ore_box {
         put_inside(world, ore, ore_box);
         return true;
@@ -1149,12 +1318,20 @@ fn pickup_ore(world: &mut World, bag: Entity, ore: Entity, ore_box: Option<Entit
         put_inside(world, ore, bag);
         return true;
     }
+    let mut alerts = world.get::<SatchelAlerts>(bag).copied().unwrap_or_default();
+    if !alerts.spam_protection {
+        crate::balloon::balloon_alert(world, user, bag, "сумка полна!");
+        alerts.spam_protection = true;
+        world.entity_mut(bag).insert(alerts);
+    }
     false
 }
 
 /// tg `/obj/structure/ore_box/item_interaction` and `crowbar_act`.
 fn ore_box_interaction(world: &mut World, actor: Actor, held: Entity, ore_box: Entity) -> bool {
-    if world.get::<DmOre>(held).is_some() {
+    if world.get::<DmOre>(held).is_some()
+        || item_path(world, held).is_some_and(|p| is_under(p, BOULDER))
+    {
         put_inside(world, held, ore_box);
         return true;
     }
@@ -1169,11 +1346,15 @@ fn ore_box_interaction(world: &mut World, actor: Actor, held: Entity, ore_box: E
         for ore in ores {
             put_inside(world, ore, ore_box);
         }
+        let (bag, name) = (
+            crate::examine::name_of(world, held),
+            crate::examine::name_of(world, ore_box),
+        );
         tell(
             world,
             actor.client,
             Span::Notice,
-            "You empty the ore into the ore box.",
+            format!("Вы высыпаете руду из {bag} в {name}."),
         );
         return true;
     }
@@ -1219,8 +1400,43 @@ pub fn dump_box(world: &mut World, ore_box: Entity) {
     }
 }
 
-/// An empty hand on an ore box opens its window (tg opens it on `examine`); on a weak wall,
-/// digs it. True when handled.
+/// `ore_box/examine`: "Can be pried apart." (`examine_lines`), and the window opens for an
+/// examiner in reach or a ghost.
+fn ore_box_examined(
+    world: &mut World,
+    mut cursor: Local<MessageCursor<crate::click::ExamineClick>>,
+) {
+    let clicks: Vec<crate::click::ExamineClick> = cursor
+        .read(world.resource::<Messages<crate::click::ExamineClick>>())
+        .copied()
+        .collect();
+    for click in clicks {
+        if !obj_path(world, click.target).is_some_and(|p| is_under(&p, ORE_BOX)) {
+            continue;
+        }
+        let near = match (
+            world.get::<TilePos>(click.examiner),
+            world.get::<TilePos>(click.target),
+        ) {
+            (Some(a), Some(b)) => a.chebyshev(*b).is_some_and(|d| d <= 1),
+            _ => false,
+        };
+        if near || world.get::<crate::ghost::Ghost>(click.examiner).is_some() {
+            open_ore_box(world, click.client, click.examiner, click.target);
+        }
+    }
+}
+
+fn open_ore_box(world: &mut World, client: Entity, mob: Entity, ore_box: Entity) {
+    let name = world
+        .get::<DmName>(ore_box)
+        .map(|n| crate::vending::plain_name(&n.name).to_owned())
+        .unwrap_or_default();
+    world.write_message(OpenUi::new::<OreBoxUi>(client, mob, ore_box, name));
+}
+
+/// An empty hand on an ore box opens its window too (tg opens it on `examine` only); on a weak
+/// wall, digs it. True when handled.
 pub fn interact(world: &mut World, client: Entity, mob: Entity, target: Entity) -> bool {
     if attack_hand(world, client, mob, target) {
         return true;
@@ -1228,11 +1444,7 @@ pub fn interact(world: &mut World, client: Entity, mob: Entity, target: Entity) 
     if !obj_path(world, target).is_some_and(|p| is_under(&p, ORE_BOX)) {
         return false;
     }
-    let name = world
-        .get::<DmName>(target)
-        .map(|n| crate::vending::plain_name(&n.name).to_owned())
-        .unwrap_or_default();
-    world.write_message(OpenUi::new::<OreBoxUi>(client, mob, target, name));
+    open_ore_box(world, client, mob, target);
     true
 }
 
@@ -1260,8 +1472,14 @@ impl ServerUi for OreBoxUi {
     ) -> OreBoxData {
         let mut materials: Vec<OreBoxEntry> = Vec::new();
         for &item in stored.map(Stored::items).unwrap_or_default() {
-            let name = names.get(item).map(|n| n.name.clone()).unwrap_or_default();
-            let amount = stacks.get(item).map_or(1, |s| s.amount);
+            // Anything but ore is listed as "Boulders", one each.
+            let (name, amount) = match stacks.get(item) {
+                Ok(stack) => (
+                    names.get(item).map(|n| n.name.clone()).unwrap_or_default(),
+                    stack.amount,
+                ),
+                Err(_) => ("Boulders".to_owned(), 1),
+            };
             match materials.iter_mut().find(|m| m.name == name) {
                 Some(m) => m.amount += amount,
                 None => materials.push(OreBoxEntry { name, amount }),
