@@ -38,6 +38,7 @@ pub mod bodyparts;
 pub mod brain;
 mod brain_strings;
 pub mod brainmob;
+pub mod c2;
 pub mod cryo;
 pub mod cyberimps;
 pub mod defib;
@@ -308,6 +309,7 @@ impl Plugin for MedicalServerPlugin {
         limbgrower::build(app);
         iv_drip::build(app);
         strange_reagent::build(app);
+        c2::build(app);
         tourniquet::build(app);
     }
 }

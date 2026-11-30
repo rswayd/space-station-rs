@@ -539,7 +539,8 @@ pub fn expose_cooled(world: &mut World, target: Entity, holder: &Holder, modifie
 
 /// `reagents.expose(target, methods, volume_modifier)` for the reagents whose `expose_*` is
 /// ported here (water, firefighting foam, space cleaner, welding fuel, uranium, capsaicin,
-/// romerol, acids swallowed or injected, the pyrotechnics in `crate::pyrotechnics`), and
+/// romerol, acids swallowed or injected, the pyrotechnics in `crate::pyrotechnics`, the c2
+/// medicines in `crate::medical::c2`), and
 /// `penetrates_skin` into the blood of a mob.
 // shortcut: no `acid_act` (acid on skin, objects and turfs melts nothing).
 pub fn expose_by(
@@ -681,6 +682,16 @@ pub fn expose_by(
                     world,
                     target,
                     &chem.def(r.id).path,
+                    volume,
+                    methods,
+                    touch_protection,
+                );
+                crate::medical::c2::expose(
+                    world,
+                    &chem,
+                    target,
+                    r.id,
+                    r.creation_purity,
                     volume,
                     methods,
                     touch_protection,

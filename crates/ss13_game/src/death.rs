@@ -16,9 +16,8 @@
 //!   crit is cut by the health left and makes the mob succumb itself (`ss13_chat`'s
 //!   [`LastWords`], tg `succumbed` in `/mob/living/say`).
 // shortcut: no `TRAIT_NODEATH`/`TRAIT_SUCCUMB_OVERRIDE` sources are ported (memento mori,
-// penthrite, voidwalker), so every crit mob may succumb; synthflesh and rezadone do not unhusk
-// (reagent `expose_mob` is not ported, `crate::chem`); no `persistent_client` time of death (no
-// respawn timer).
+// penthrite, voidwalker), so every crit mob may succumb; rezadone does not unhusk (synthflesh
+// does, `crate::medical::c2`); no `persistent_client` time of death (no respawn timer).
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;

@@ -194,6 +194,8 @@ pub enum AlertCategory {
     VoidPrison,
     /// `ALERT_DISGUST` (`crate::medical::stomach`): `gross`, `verygross`, `disgusted`.
     Disgust,
+    /// `/atom/movable/screen/alert/penthrite` (`crate::medical::c2`), the base `template` state.
+    Penthrite,
 }
 
 /// One thrown alert: its type's base `icon_state` and `severity` (0: none).
@@ -256,6 +258,10 @@ impl Alert {
                 );
             }
             // `/atom/movable/screen/alert/shoes/*` (the base `template` state).
+            // tg has it only in English.
+            AlertCategory::Penthrite => {
+                return ("Strong Heartbeat", "Your heart beats with great force!");
+            }
             AlertCategory::ShoesUntied => {
                 return (
                     "Развязаны шнурки",

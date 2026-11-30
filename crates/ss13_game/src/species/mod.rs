@@ -1527,6 +1527,7 @@ pub fn has_trait(world: &World, mob: Entity, t: Trait) -> bool {
         || crate::antag::heretic::paths::grants(world, mob, t)
         || (matches!(t, Trait::ResistCold | Trait::ResistLowPressure)
             && crate::antag::changeling::server::void_adapted(world, mob))
+        || (t == Trait::NoCritDamage && crate::medical::c2::crit_traits(world, mob))
     {
         return true;
     }
