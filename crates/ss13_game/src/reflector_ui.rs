@@ -25,11 +25,20 @@ pub const ROTATE: &str = "rotate";
 /// `calculate`: `rotation_angle` is added to the current angle.
 pub const CALCULATE: &str = "calculate";
 pub const ANGLE: &str = "rotation_angle";
-/// The preset buttons: their text and angle, in the window's three columns.
-pub const PRESETS: [[(&str, u16); 3]; 3] = [
-    [("↖", 315), ("←", 270), ("↙", 225)],
-    [("↑", 0), ("", 0), ("↓", 180)],
-    [("↗", 45), ("→", 90), ("↘", 135)],
+/// The preset buttons in the window's three columns: icon, its `iconRotation` and the angle sent.
+/// The empty middle one is the current-angle indicator.
+pub const PRESETS: [[(&str, f32, u16); 3]; 3] = [
+    [
+        ("arrow-left", 45.0, 315),
+        ("arrow-left", 0.0, 270),
+        ("arrow-left", -45.0, 225),
+    ],
+    [("arrow-up", 0.0, 0), ("", 0.0, 0), ("arrow-down", 0.0, 180)],
+    [
+        ("arrow-right", -45.0, 45),
+        ("arrow-right", 0.0, 90),
+        ("arrow-right", 45.0, 135),
+    ],
 ];
-/// The `calculate` buttons.
+/// The `calculate` buttons: the left column, then the right one.
 pub const STEPS: [i16; 6] = [-5, -10, -15, 5, 10, 15];

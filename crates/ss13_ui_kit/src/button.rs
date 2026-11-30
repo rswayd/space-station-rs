@@ -40,6 +40,10 @@ pub struct ButtonProps {
     pub content: String,
     /// Font Awesome icon name, as [`crate::Icon`] takes it.
     pub icon: String,
+    /// `iconRotation` in degrees, clockwise.
+    pub icon_rotation: f32,
+    /// `iconPosition="right"`: the icon after the content.
+    pub icon_right: bool,
     pub compact: bool,
     /// `fluid`: full width.
     pub fluid: bool,
@@ -100,6 +104,7 @@ fn button(props: ButtonProps) -> impl Scene {
     // `.Button--hasIcon` drops the left padding; the icon carries its own margin.
     let padding = match (has_icon, has_content) {
         (true, false) => UiRect::ZERO,
+        (true, true) if props.icon_right => UiRect::left(px(pad_x)),
         (true, true) => UiRect::right(px(pad_x)),
         _ => UiRect::horizontal(px(pad_x)),
     };
@@ -122,6 +127,24 @@ fn button(props: ButtonProps) -> impl Scene {
     let icon = props.icon;
     let tooltip = props.tooltip;
     let tooltip_position = props.tooltip_position;
+    let icon_rotation = props.icon_rotation;
+    let icon_child = has_icon.then(|| {
+        bsn! {
+            Children [
+                Node {
+                    min_width: px(16),
+                    margin: UiRect::horizontal(px(icon_margin)),
+                    justify_content: JustifyContent::Center,
+                }
+                Children [ @Icon { @name: icon, @rotation: icon_rotation } ]
+            ]
+        }
+    });
+    let (icon_left, icon_right) = if props.icon_right {
+        (None, icon_child)
+    } else {
+        (icon_child, None)
+    };
     (
         bsn! {
             Node {
@@ -139,18 +162,7 @@ fn button(props: ButtonProps) -> impl Scene {
             BackgroundColor(Color::NONE)
             Propagate::<TextColor>(TextColor(theme::COLOR_TEXT))
         },
-        has_icon.then(|| {
-            bsn! {
-                Children [
-                    Node {
-                        min_width: px(16),
-                        margin: UiRect::horizontal(px(icon_margin)),
-                        justify_content: JustifyContent::Center,
-                    }
-                    Children [ @Icon { @name: icon } ]
-                ]
-            }
-        }),
+        icon_left,
         (has_content && !props.ellipsis).then(|| {
             let content = content.clone();
             bsn! { Children [ Text(content) ] }
@@ -176,6 +188,7 @@ fn button(props: ButtonProps) -> impl Scene {
         (!tooltip.is_empty()).then(|| {
             bsn! { Tooltip { content: tooltip, position: tooltip_position } }
         }),
+        icon_right,
     )
 }
 
