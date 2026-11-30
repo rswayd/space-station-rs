@@ -88,7 +88,7 @@
 Не дышат, иммунны к вспышкам, ночное зрение, свой боевой стиль «грибной удар», шляпка.
 
 - **Код:** [`/datum/species/mush`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/mob/living/carbon/human/species_types/mushpeople.dm#L3)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/species/mod.rs`: без дыхания, запрет слотов (`no_equip_flags`, `inventory.rs`), burn ×1.25; нет грибного удара (`/datum/martial_art/mushpunch`). Шляпка — species-core.md «Видовые особенности внешности»; ночное зрение глаз — medical/organs.md «Глаза»
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/species/mod.rs`: без дыхания, запрет слотов (`no_equip_flags`, `inventory.rs`), burn ×1.25. Грибной удар (`/datum/martial_art/mushpunch`) и его выдача виду (`on_species_gain`: `teach` с `locked_to_use`) — combat/martial-arts.md «Прочие стили»; шляпка — species-core.md «Видовые особенности внешности»; ночное зрение глаз — medical/organs.md «Глаза»
 
 ### Улиткообразные
 Не скользят, раковина-рюкзак, оставляют слизь, `siemens_coeff` 2, медленные.
