@@ -99,6 +99,37 @@ static SNAIL: Eating = Eating {
     cooldown: EAT_FOOD_COOLDOWN,
 };
 
+/// The goose's `basic_eating` (`food_types = /obj/item`, `COMSIG_MOB_PRE_EAT` lets only food
+/// and plastic through: [`super::goose::goose_edible`]) and `BB_EAT_FOOD_COOLDOWN`.
+static GOOSE: Eating = Eating {
+    foods: &["/obj/item"],
+    heal: 0.0,
+    cooldown: 10.0,
+};
+/// Birdboat's calm controller: `BB_EAT_FOOD_COOLDOWN = 0.5 SECONDS`.
+static BIRDBOAT: Eating = Eating {
+    foods: &["/obj/item"],
+    heal: 0.0,
+    cooldown: 0.5,
+};
+
+/// `cultist_pet/become_cultist`'s `cult_appetite` (dogs and cats eat nothing else here).
+static CULT_PET: Eating = Eating {
+    foods: &["/obj/item/organ", "/obj/effect/decal/cleanable/blood"],
+    heal: 15.0,
+    cooldown: EAT_FOOD_COOLDOWN,
+};
+
+/// Whether `eating` is a goose's.
+pub fn is_goose(eating: &Eating) -> bool {
+    std::ptr::eq(eating, &GOOSE) || std::ptr::eq(eating, &BIRDBOAT)
+}
+
+/// How far the AI looks for food: `forage_for_goose_food` searches `oview(4)`.
+pub fn vision(eating: &Eating, default: u32) -> u32 {
+    if is_goose(eating) { 4 } else { default }
+}
+
 /// `/mob/living/basic/gorilla` `gorilla_food`.
 static GORILLA: Eating = Eating {
     foods: &[
@@ -122,7 +153,9 @@ pub fn eating_of(path: &str) -> Option<&'static Eating> {
     if under(super::farm::WISDOM_COW) {
         return None;
     }
-    let table: [(&str, &'static Eating); 11] = [
+    let table: [(&str, &'static Eating); 13] = [
+        ("/mob/living/basic/goose/vomit", &BIRDBOAT),
+        ("/mob/living/basic/goose", &GOOSE),
         ("/mob/living/basic/gorilla", &GORILLA),
         ("/mob/living/basic/lizard/big", &BIG_LIZARD),
         ("/mob/living/basic/lizard", &LIZARD),
@@ -143,6 +176,9 @@ pub fn eating_of(path: &str) -> Option<&'static Eating> {
 
 /// The mob's [`Eating`].
 pub fn eating(world: &World, mob: Entity) -> Option<&'static Eating> {
+    if world.get::<super::cult_pets::CultPet>(mob).is_some() {
+        return Some(&CULT_PET);
+    }
     eating_of(&world.get::<BasicMob>(mob)?.def.path)
 }
 
@@ -169,7 +205,8 @@ pub fn is_food(world: &World, thing: Entity, eating: &Eating) -> bool {
             .is_some();
     // The turtle's `pre_eat_food`: only seeds of plants that bear food.
     vine || (listed
-        && (!std::ptr::eq(eating, &TURTLE) || super::critters::turtle_accepts(world, thing)))
+        && (!std::ptr::eq(eating, &TURTLE) || super::critters::turtle_accepts(world, thing))
+        && (!is_goose(eating) || super::goose::goose_edible(world, thing)))
 }
 
 /// tg `pickup_item` on a food target: on a turf (not carried), and never a player's mob (tg
@@ -186,6 +223,16 @@ pub fn edible_now(world: &World, eater: Entity, thing: Entity, eating: &Eating) 
 /// gone. Returns the game time of the eater's next meal (tg `on_mob_eat` -> `BB_NEXT_FOOD_EAT`)
 /// when it ate; the caller puts it on the blackboard (the planner holds it while planning).
 pub fn eat(world: &mut World, eater: Entity, food: Entity) -> Option<f64> {
+    eat_fed(world, eater, food, None)
+}
+
+/// [`eat`] of what `feeder` holds out (tg `try_eating`'s `feeder`).
+pub fn eat_fed(
+    world: &mut World,
+    eater: Entity,
+    food: Entity,
+    feeder: Option<Entity>,
+) -> Option<f64> {
     let eating = eating(world, eater)?;
     if !is_food(world, food, eating) {
         return None;
@@ -198,6 +245,9 @@ pub fn eat(world: &mut World, eater: Entity, food: Entity) -> Option<f64> {
     if std::ptr::eq(eating, &GOAT) {
         return super::farm::goat_eat(world, eater, food).then_some(now + eating.cooldown);
     }
+    if is_goose(eating) {
+        return super::goose::eat(world, eater, food, feeder).then_some(now + eating.cooldown);
+    }
     if !bite(world, eater, food, eating.heal) {
         return None;
     }
@@ -206,6 +256,19 @@ pub fn eat(world: &mut World, eater: Entity, food: Entity) -> Option<f64> {
 
 /// `finish_eating`: the bite message and sound, the heal, the food gone (one of a stack).
 pub fn bite(world: &mut World, eater: Entity, food: Entity, heal: f32) -> bool {
+    if !bite_message(world, eater, food, heal) {
+        return false;
+    }
+    if world.get::<crate::tools::Stack>(food).is_some() {
+        crate::tools::consume(world, food, 1);
+    } else {
+        world.despawn(food);
+    }
+    true
+}
+
+/// `try_eating`'s message, the heal and `finish_eating`'s sound, the food left alone.
+pub fn bite_message(world: &mut World, eater: Entity, food: Entity, heal: f32) -> bool {
     let Some(&pos) = world.get::<TilePos>(eater) else {
         return false;
     };
@@ -255,11 +318,6 @@ pub fn bite(world: &mut World, eater: Entity, food: Entity, heal: f32) -> bool {
         world,
         crate::sound::PlaySound::new(pos, "sound/items/eatfood.ogg", 30.0, true),
     );
-    if world.get::<crate::tools::Stack>(food).is_some() {
-        crate::tools::consume(world, food, 1);
-    } else {
-        world.despawn(food);
-    }
     true
 }
 
@@ -281,7 +339,7 @@ pub fn try_feed(world: &mut World, mob: Entity, food: Entity, feeder: Entity) ->
         .unwrap_or_default();
     let eats = eating(world, mob).is_some_and(|e| is_food(world, food, e));
     if eats {
-        let Some(next) = eat(world, mob, food) else {
+        let Some(next) = eat_fed(world, mob, food, Some(feeder)) else {
             return false;
         };
         if let Some(mut controller) = world.get_mut::<AiController>(mob) {

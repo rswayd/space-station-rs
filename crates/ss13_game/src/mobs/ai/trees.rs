@@ -297,23 +297,23 @@ fn generic(path: &str) -> Option<Built> {
             1.0,
         )
     } else if is("goose/calm") {
-        // `farm_animals/goose/goose_calm.bt.json` (Birdboat): only fights back; left out: the
-        // goose's own food finder (`goose_edible`: anything it can swallow).
+        // `farm_animals/goose/goose_calm.bt.json` (Birdboat): only fights back. The goose's
+        // food finder (`forage_for_goose_food`) is `find_food` with the goose's
+        // `crate::mobs::eating` (`goose_edible`, `oview(4)`).
         retaliates = true;
         par(
             vec![
-                subplan(forage_and_retaliate(false, false), true, true, 0.0),
+                subplan(forage_and_retaliate(true, false), true, true, 0.0),
                 speech_loop_of(None),
             ],
             1.0,
         )
     } else if is("goose") {
-        // `farm_animals/goose/goose.bt.json`; left out: escape captivity and the goose's own
-        // food finder.
+        // `farm_animals/goose/goose.bt.json`; left out: escape captivity (`mob-ai.md`).
         retaliates = true;
         selector(vec![par(
             vec![
-                subplan(forage_and_retaliate(false, true), true, true, 0.0),
+                subplan(forage_and_retaliate(true, true), true, true, 0.0),
                 speech_loop_of(None),
             ],
             1.0,

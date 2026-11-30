@@ -775,7 +775,7 @@ fn acquire_food(ctx: &mut AiCtx) -> Perform {
     // Cheapest checks first: the type, then the line of sight of the closest.
     let mut found: Vec<(u32, Entity)> = world
         .resource::<SpatialIndex>()
-        .in_radius(from, FOOD_VISION)
+        .in_radius(from, crate::mobs::eating::vision(eating, FOOD_VISION))
         .filter(|&e| crate::mobs::eating::is_food(world, e, eating))
         .filter_map(|e| Some((from.chebyshev(*world.get::<TilePos>(e)?)?, e)))
         .collect();
@@ -805,9 +805,14 @@ fn food_in_view(
     eating: &crate::mobs::eating::Eating,
 ) -> bool {
     crate::mobs::eating::edible_now(world, eater, food, eating)
-        && world
-            .get::<TilePos>(food)
-            .is_some_and(|&p| can_see(world, from, p, FOOD_VISION))
+        && world.get::<TilePos>(food).is_some_and(|&p| {
+            can_see(
+                world,
+                from,
+                p,
+                crate::mobs::eating::vision(eating, FOOD_VISION),
+            )
+        })
 }
 
 /// tg `ai_interact` on the food next to the mob -> `basic_eating/on_unarm_attack`.
