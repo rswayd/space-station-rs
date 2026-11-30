@@ -369,13 +369,18 @@ pub(super) fn tick_wires(world: &mut World) {
     }
 
     let mut seconds = world.query::<(Entity, &SecondaryShock)>();
-    let due: Vec<(Entity, f32)> = seconds
+    let due: Vec<(Entity, f32, bool)> = seconds
         .iter(world)
         .filter(|(_, s)| s.at <= now)
-        .map(|(e, s)| (e, s.secs))
+        .map(|(e, s)| (e, s.secs, s.knockdown))
         .collect();
-    for (mob, secs) in due {
+    for (mob, secs, knockdown) in due {
         world.entity_mut(mob).remove::<SecondaryShock>();
-        crate::status_effects::apply(world, mob, Incap::Paralyze, secs);
+        let kind = if knockdown {
+            Incap::Knockdown
+        } else {
+            Incap::Paralyze
+        };
+        crate::status_effects::apply(world, mob, kind, secs);
     }
 }

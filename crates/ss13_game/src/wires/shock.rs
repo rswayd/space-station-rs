@@ -254,11 +254,20 @@ pub(super) fn electrocute_mob(
     drained > 0.0
 }
 
-/// tg `/mob/living/carbon/human/electrocute_act` (the gloves are already in `siemens`): burn
-/// over the body, stun (paralysis when already incapacitated), paralysis 2 s later. Returns the
-/// damage dealt (0: blocked or too weak).
-// shortcut: no `force_say`, heart restarts, shocks passed on through pulls or the human's
-// skeleton flash (`electrocution_animation`).
+/// tg `electrocute_act` flags (`code/__DEFINES/mobs.dm`); `SHOCK_NOGLOVES` is the callers' (the
+/// gloves are already in their `siemens`).
+pub mod flags {
+    pub const SHOCK_TESLA: u32 = 1 << 1;
+    pub const SHOCK_ILLUSION: u32 = 1 << 2;
+    pub const SHOCK_NOSTUN: u32 = 1 << 3;
+    pub const SHOCK_SUPPRESS_MESSAGE: u32 = 1 << 4;
+    pub const SHOCK_NO_HUMAN_ANIM: u32 = 1 << 5;
+    pub const SHOCK_IGNORE_IMMUNITY: u32 = 1 << 6;
+    pub const SHOCK_DELAY_STUN: u32 = 1 << 7;
+    pub const SHOCK_KNOCKDOWN: u32 = 1 << 8;
+}
+
+/// [`electrocute_act_with`] without flags.
 pub(crate) fn electrocute_act(
     world: &mut World,
     mob: Entity,
@@ -266,11 +275,33 @@ pub(crate) fn electrocute_act(
     source: Entity,
     siemens: f32,
 ) -> f32 {
+    electrocute_act_with(world, mob, damage, source, siemens, 0)
+}
+
+/// tg `electrocute_act` of living, carbon and human mobs (the gloves are already in
+/// `siemens`): burn (stamina for `SHOCK_ILLUSION`), the shock passed on at 3/4 to the carbons
+/// pulled, pulling, buckled to or carried, a heart attack stopped, the stun (paralysis when
+/// already incapacitated; a knockdown with `SHOCK_KNOCKDOWN`), jitter and stutter, the second
+/// stun 2 s later, a human's cut-off speech and its black flash with the skeleton. Returns the
+/// damage dealt (0: blocked or too weak).
+// shortcut: no burning smoke particles past 100 burn (`add_shared_particles`) and no line for
+// those who only hear it.
+pub(crate) fn electrocute_act_with(
+    world: &mut World,
+    mob: Entity,
+    damage: f32,
+    source: Entity,
+    siemens: f32,
+    flags: u32,
+) -> f32 {
+    use flags::*;
     // `TRAIT_SHOCKIMMUNE` (grounded nerves).
-    if crate::medical::bioware::shock_immune(world, mob) {
+    if flags & SHOCK_IGNORE_IMMUNITY == 0 && crate::medical::bioware::shock_immune(world, mob) {
         return 0.0;
     }
-    // `physiology.siemens_coeff` of a human: its species' `siemens_coeff`.
+    // `physiology.siemens_coeff` of a human: its species' `siemens_coeff` (the carbon's stun
+    // check below sees the coefficient it was called with).
+    let given = siemens;
     let damage = damage * siemens * crate::species::def_of(world, mob).siemens_coeff;
     if damage < 1.0 {
         return 0.0;
@@ -278,37 +309,23 @@ pub(crate) fn electrocute_act(
     let Some(mut stat) = world.get::<Stat>(mob).copied() else {
         return 0.0;
     };
-    if let Some(mut health) = world.get_mut::<Health>(mob) {
+    let illusion = flags & SHOCK_ILLUSION != 0;
+    if illusion {
+        crate::status_effects::adjust_stamina(world, mob, damage);
+    } else if let Some(mut health) = world.get_mut::<Health>(mob) {
         health.adjust(DamageType::Burn, damage);
         let health = health.clone();
         if update_stat(&health, &mut stat).is_some() {
             *world.get_mut::<Stat>(mob).expect("checked above") = stat;
         }
     }
-    let now = world.resource::<Time>().elapsed_secs_f64();
-    let incapacitated = world
-        .get::<crate::status_effects::StatusEffects>(mob)
-        .is_some_and(|e| e.incapacitated());
-    let kind = if incapacitated {
-        Incap::Paralyze
-    } else {
-        Incap::Stun
-    };
-    crate::status_effects::apply(world, mob, kind, SHOCK_STUN_SECS);
-    // `do_jitter_animation(300)`, `adjust_jitter(jitter_time)`, `adjust_stutter(stutter_time)`
-    // (20 s, 4 s by default).
-    crate::animation::do_jitter_animation(world, mob, 300.0);
+    if flags & SHOCK_SUPPRESS_MESSAGE == 0
+        && let Some(&pos) = world.get::<TilePos>(mob)
     {
-        use crate::status_effects::{Timed, adjust_timed};
-        adjust_timed(world, mob, Timed::Jitter, 20.0, None);
-        adjust_timed(world, mob, Timed::Stutter, 4.0, None);
-    }
-    world.entity_mut(mob).insert(SecondaryShock {
-        at: now + SECONDARY_SHOCK_DELAY,
-        secs: SHOCK_STUN_SECS * SECONDARY_SHOCK_FACTOR,
-    });
-    if let Some(&pos) = world.get::<TilePos>(mob) {
-        let (source_name, mob_name) = (name_of(world, source), name_of(world, mob));
+        let (source_name, mob_name) = (
+            ss13_shared::capitalize(&name_of(world, source)),
+            ss13_shared::capitalize(&name_of(world, mob)),
+        );
         crate::security::show(
             world,
             pos,
@@ -325,7 +342,144 @@ pub(crate) fn electrocute_act(
             )],
         );
     }
+    let carbon = world.get::<Inventory>(mob).is_some();
+    if !carbon {
+        return damage;
+    }
+    if !illusion {
+        // carbon: `undergoing_cardiac_arrest()` -> `set_heartattack(FALSE)`.
+        if crate::medical::organs::cardiac_arrest(world, mob) {
+            crate::medical::organs::set_heartattack(world, mob, false);
+        }
+        for victim in shock_queue(world, mob, source) {
+            electrocute_act_with(world, victim, damage * 0.75, mob, 1.0, flags);
+        }
+    }
+    let should_stun = (flags & SHOCK_TESLA == 0 || given > 0.5) && flags & SHOCK_NOSTUN == 0;
+    let stun = flags & SHOCK_KNOCKDOWN == 0;
+    if should_stun && flags & SHOCK_DELAY_STUN == 0 {
+        let kind = if !stun {
+            Incap::Knockdown
+        } else if world
+            .get::<crate::status_effects::StatusEffects>(mob)
+            .is_some_and(|e| e.incapacitated())
+        {
+            Incap::Paralyze
+        } else {
+            Incap::Stun
+        };
+        crate::status_effects::apply(world, mob, kind, SHOCK_STUN_SECS);
+    }
+    // `do_jitter_animation(300)`, `adjust_jitter(jitter_time)`, `adjust_stutter(stutter_time)`
+    // (20 s, 4 s by default).
+    crate::animation::do_jitter_animation(world, mob, 300.0);
+    {
+        use crate::status_effects::{Timed, adjust_timed};
+        adjust_timed(world, mob, Timed::Jitter, 20.0, None);
+        adjust_timed(world, mob, Timed::Stutter, 4.0, None);
+    }
+    if should_stun {
+        let now = world.resource::<Time>().elapsed_secs_f64();
+        world.entity_mut(mob).insert(SecondaryShock {
+            at: now + SECONDARY_SHOCK_DELAY,
+            secs: SHOCK_STUN_SECS * SECONDARY_SHOCK_FACTOR,
+            knockdown: !stun,
+        });
+    }
+    let human = world.get::<crate::human::HumanLook>(mob).is_some();
+    if human && !illusion && damage >= 5.0 {
+        crate::typing::force_say(world, mob, None, false);
+    }
+    if human && flags & SHOCK_NO_HUMAN_ANIM == 0 {
+        let now = world.resource::<Time>().elapsed_secs_f64();
+        let before = world
+            .get::<Electrocuted>(mob)
+            .map(|e| e.before)
+            .or_else(|| world.get::<Appearance>(mob).map(|a| a.color));
+        world.entity_mut(mob).insert(Electrocuted {
+            until: now + ELECTROCUTION_ANIM_SECS,
+            before: before.flatten(),
+        });
+    }
     damage
+}
+
+/// carbon `electrocute_act`'s `shocking_queue`: the carbons `mob` pulls, is pulled by, is buckled
+/// to and carries, not the shock's `source`.
+fn shock_queue(world: &mut World, mob: Entity, source: Entity) -> Vec<Entity> {
+    let mut queue: Vec<Entity> = [
+        world.get::<crate::pull::Pulling>(mob).map(|p| p.0),
+        world.get::<crate::pull::PulledBy>(mob).map(|p| p.puller()),
+        world
+            .get::<crate::medical::surgery::Buckled>(mob)
+            .map(|b| b.0),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut carried = world.query::<(Entity, &crate::pull::carry::Carried)>();
+    queue.extend(
+        carried
+            .iter(world)
+            .filter(|(_, c)| c.by == mob)
+            .map(|(e, _)| e),
+    );
+    queue.retain(|&e| e != source && e != mob && world.get::<Inventory>(e).is_some());
+    queue.dedup();
+    queue
+}
+
+/// tg `electrocution_animation(4 SECONDS)` duration.
+const ELECTROCUTION_ANIM_SECS: f64 = 4.0;
+/// The human's icon and its skeleton state (`electrocuted_base`).
+const ELECTROCUTED_ICON: (&str, &str) = ("icons/mob/human/human.dmi", "electrocuted_base");
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+/// A human in its electrocution flash: black (`add_atom_colour(COLOR_BLACK)`) with the skeleton
+/// over it (`RESET_COLOR`) until `until`; `before` is the colour it goes back to.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Electrocuted {
+    pub until: f64,
+    pub before: Option<[u8; 4]>,
+}
+
+/// The flash on top of whatever built the appearance (idempotent, like the fire overlay), and
+/// its end.
+// Cost: one pass over the mobs in a flash (a few, for 4 s each).
+pub(super) fn electrocution_looks(
+    mut mobs: Query<(Entity, Ref<Electrocuted>, &mut Appearance)>,
+    icons: Option<Res<ss13_mapload::IconIndex>>,
+    time: Res<Time>,
+    mut commands: Commands,
+) {
+    let skeleton = icons.and_then(|i| i.get(ELECTROCUTED_ICON.0, ELECTROCUTED_ICON.1));
+    let now = time.elapsed_secs_f64();
+    for (mob, flash, mut appearance) in &mut mobs {
+        if now >= flash.until {
+            appearance
+                .overlays
+                .retain(|o| Some(o.icon_state) != skeleton);
+            if appearance.color == Some(BLACK) {
+                appearance.color = flash.before;
+            }
+            commands.entity(mob).try_remove::<Electrocuted>();
+            continue;
+        }
+        if !appearance.is_changed() && !flash.is_changed() {
+            continue;
+        }
+        if appearance.color != Some(BLACK) {
+            appearance.color = Some(BLACK);
+        }
+        if let Some(id) = skeleton
+            && !appearance.overlays.iter().any(|o| o.icon_state == id)
+        {
+            appearance.overlays.push(ss13_shared::Overlay {
+                color: Some([255; 4]),
+                ..ss13_shared::Overlay::new(id)
+            });
+        }
+    }
 }
 
 /// Bare-hand clicks and bumps on wire holders: an open panel opens the wires

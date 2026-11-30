@@ -7,9 +7,8 @@
 //! rigs it: coin payouts are iron and thrown at someone near. The window is tgui `SlotMachine`
 //! ([`crate::slot_machine`]).
 // shortcut: no house bank account linking by ID, no EMP, no mood or memory events, no
-// energy use (an unpowered machine refuses), no ray filter; the engineering trap's illusory
-// shock (`electrocute_act`) is only its line; the jackpot's coin shower is five coins of a fixed
-// list, dropped on the machine's tile (no `random_step`).
+// energy use (an unpowered machine refuses), no ray filter; the jackpot's coin shower is five
+// coins of a fixed list, dropped on the machine's tile (no `random_step`).
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -989,8 +988,15 @@ fn activate_trap(world: &mut World, machine: Entity, trap: &str, user: Option<En
         }
         "/obj/singularity" => {
             // `electrocute_act(80, SHOCK_ILLUSION)`: an illusory shock.
-            if let Some(client) = user.and_then(|u| client_of(world, u)) {
-                tell(world, client, Span::Danger, "Вас бьёт током!");
+            if let Some(user) = user {
+                crate::wires::electrocute_act_with(
+                    world,
+                    user,
+                    80.0,
+                    machine,
+                    1.0,
+                    crate::wires::shock_flags::SHOCK_ILLUSION,
+                );
             }
         }
         _ => {

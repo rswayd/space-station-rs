@@ -79,8 +79,10 @@ pub use sets::{
     colors_for, vending_set,
 };
 use shock::*;
+pub use shock::{Electrocuted, flags as shock_flags};
 pub(crate) use shock::{
-    electrocute_act, electrocute_from_area, electrocute_from_cable, electrocute_from_node,
+    electrocute_act, electrocute_act_with, electrocute_from_area, electrocute_from_cable,
+    electrocute_from_node,
 };
 pub use shock::{interactable, shock};
 
@@ -305,6 +307,8 @@ pub struct ShootsInventory;
 pub struct SecondaryShock {
     pub at: f64,
     pub secs: f32,
+    /// `SHOCK_KNOCKDOWN`: a knockdown instead of the paralysis.
+    pub knockdown: bool,
 }
 
 /// The server side of the `Wires` interface.
@@ -401,6 +405,10 @@ impl Plugin for WiresServerPlugin {
                     wire_acts.in_set(UiSystems::Handle),
                     tick_wires.after(WorldSystems::Movement),
                 ),
+            )
+            .add_systems(
+                PostUpdate,
+                electrocution_looks.before(ss13_net::server::NetServerSystems::Send),
             );
         crate::machine_wires::build(app);
     }

@@ -21,8 +21,7 @@
 //!   mini-ball per 200 MJ; at 100 MJ it disperses. Its zaps make power.
 // shortcut: no orbiting mini-ball sprites (a count), no bolt beams, no bikes, ridden vehicles or
 // blobs as targets, no silicon EMP or longer silicon bounce, no buckled-mob shocks, no
-// telekinesis touch, no ghost alerts; a tesla shock always stuns (`electrocute_act` has no
-// `SHOCK_NOSTUN`).
+// telekinesis touch, no ghost alerts.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -776,7 +775,14 @@ fn shock(world: &mut World, mob: Entity, damage: f32, source: Entity) {
         _ => {}
     }
     siemens = siemens.max(0.0) * gloves.unwrap_or(1.0);
-    crate::wires::electrocute_act(world, mob, damage, source, siemens);
+    crate::wires::electrocute_act_with(
+        world,
+        mob,
+        damage,
+        source,
+        siemens,
+        crate::wires::shock_flags::SHOCK_TESLA,
+    );
 }
 
 /// `zap_act` of a coil, rod, machine or structure: what the bolt keeps.
