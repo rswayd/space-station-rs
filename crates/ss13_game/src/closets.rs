@@ -706,7 +706,7 @@ fn insertable(world: &World, closet: &Closet, mob: Entity) -> bool {
     }
     // Tiny mobs are treated as items.
     let size = crate::mobs::pets::mob_size(world, mob);
-    size <= MOB_SIZE_TINY
+    size == MOB_SIZE_TINY
         || (!(closet.horizontal && entity.contains::<Density>()) && size <= closet.max_mob_size)
 }
 
@@ -1196,7 +1196,9 @@ pub(crate) fn takes_registration(state: &Closet) -> bool {
 }
 
 /// The card reader's "Personal" with `card` (personal closets have only that choice). False
-/// when the closet takes no registration.
+/// when the closet takes no registration. Clicks go through the access choice list; the tests
+/// register directly.
+#[cfg(test)]
 fn register_owner(world: &mut World, user: Entity, closet: Entity, card: Entity) -> bool {
     if !world.get::<Closet>(closet).is_some_and(takes_registration) {
         return false;
