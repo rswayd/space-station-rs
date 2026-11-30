@@ -162,7 +162,10 @@ fn long_cyrillic_message_wraps_into_styled_rows() {
         .flat_map(|l| l.pieces.iter().map(|(_, _, t)| t.as_str()))
         .collect();
     assert_eq!(joined, format!("Капитан говорит, \"{text}\""));
-    assert_eq!(shown[0].pieces[0], (Span::Name, None, "Капитан".to_string()));
+    assert_eq!(
+        shown[0].pieces[0],
+        (Span::Name, None, "Капитан".to_string())
+    );
     assert!(
         shown[1..]
             .iter()

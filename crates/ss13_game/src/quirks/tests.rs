@@ -719,7 +719,8 @@ fn body_and_illness_quirks_answer_their_checks() {
     assert!(immunodeficient(&world, mob) && throwing_arm(&world, mob));
     assert!(keen_nose(&world, mob));
     assert_eq!(
-        filter_invalid(&names(&["Keen Nose", "Anosmia"])),
-        names(&["Keen Nose"])
+        // The later of the two goes; a lone positive one would be over the points.
+        filter_invalid(&names(&["Anosmia", "Keen Nose"])),
+        names(&["Anosmia"])
     );
 }
