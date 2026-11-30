@@ -23,7 +23,7 @@
 TGUI `Uplink`: категории, поиск, компактный режим, цены и остатки, баланс ТК, блокировка.
 
 - **Код:** [`/datum/component/uplink/proc/interact()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/datums/components/uplink.dm#L138); tgui: [`Uplink.tsx`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/tgui/packages/tgui/interfaces/Uplink/index.tsx)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/antag/client.rs`: категории, цены, остатки, баланс (клик — вывод сырых ТК), блокировка, «Заменить задачи»; товары чужих ролей и видов скрыты (`board_for_role` в `crates/ss13_game/src/antag/uplink.rs`), у отладочного аплинка — без затемнения «РЫНОК ЗАБЛОКИРОВАН»; нет поиска и компактного режима. Тема `syndicate` — у [tgui.md](../ui/tgui.md) (тем окон нет)
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/antag/client.rs`: категории, цены, остатки, баланс (клик — вывод сырых ТК), блокировка, «Заменить задачи»; поиск по имени во всех категориях (`shown_items`, `search_changed`; вкладка категории его сбрасывает, `clear_search`) с результатами в компактном виде, переключатель «Компактный/Подробный» (`item_row`: 32 px иконка, описание во всплывающей подсказке); замок и подсказка о нехватке населения, предупреждение `lock_other_purchases`; товары чужих ролей и видов скрыты (`board_for_role` в `crates/ss13_game/src/antag/uplink.rs`), у отладочного аплинка — без затемнения «РЫНОК ЗАБЛОКИРОВАН». Тема `syndicate` — у [tgui.md](../ui/tgui.md) (тем окон нет)
 
 ### Ограниченный запас и эксклюзивные покупки
 У части товаров лимит штук (`limited_stock`); некоторые покупки блокируют весь остальной магазин (`lock_other_purchases`).

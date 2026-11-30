@@ -4,13 +4,16 @@
 //! `/datum/action/antag_info`, `round_end` on the HUD's `template` background) and the antag HUD
 //! icon drawn over the own mob and the team mates the server lists (tg `antag_hud` and the team's
 //! `has_antagonist` HUD: images only the antagonist's client gets).
-// shortcut: no window themes (`syndicate`, `ntos`), no search field or compact mode in the
-// uplink, and the telecrystal button (`buy_raw_tc`) does nothing (no telecrystal items yet).
+//!
+//! The uplink's search field (`useState('')` of `GenericUplink`) lists the items of every category
+//! whose name holds the text, in compact rows; a category tab clears it.
+// shortcut: no window themes (`syndicate`, `ntos`), until tgui themes land (ui/tgui.md).
 
 use bevy::app::Propagate;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::scene::EntityScene;
+use bevy::ui_widgets::Activate;
 use ss13_net::client::{NetEntityMap, SendIntent};
 use ss13_net::ui::client::UiMessageReceived;
 use ss13_render::atlas::frame_rect;
@@ -18,7 +21,9 @@ use ss13_render::{IconAtlas, MapInsets, RenderSystems};
 use ss13_shared::protocol::ClientIntent;
 use ss13_shared::ui::UiServerMessage;
 use ss13_shared::{ABOVE_LIGHTING_PLANE, Appearance, Dir, IconStateId, Overlay};
-use ss13_tgui::client::{AppTguiClientExt, ClientUi, SetLocal, UiLocalState, UiSprite};
+use ss13_tgui::client::{
+    AppTguiClientExt, ClientUi, ClientWindow, SetLocal, UiLocalState, UiSprite, memo,
+};
 use ss13_tgui::{UiInterface, decode};
 use ss13_ui_kit::prelude::*;
 use ss13_ui_kit::theme::{Bold, FontPx, Italic};
@@ -38,6 +43,13 @@ const BUTTON_ICON: (&str, &str) = ("icons/hud/actions.dmi", "round_end");
 /// `useState` keys of the uplink: the tab (`"0"` objectives, `"2"` market) and the category.
 const TAB: &str = "tab";
 const CATEGORY: &str = "category";
+/// `useState` keys of the market: the search text, compact mode (`"1"` when on).
+const SEARCH: &str = "search";
+const COMPACT: &str = "compact";
+/// Bumped when a category tab clears the search, so the search field is built anew.
+const SEARCH_GEN: &str = "search_gen";
+/// [`memo`] key of the search field (xor [`SEARCH_GEN`]): typing keeps the focused field.
+const MEMO_SEARCH: u64 = 0x0a71_5ea2_0000_0000;
 
 pub struct AntagClientPlugin;
 
@@ -51,6 +63,8 @@ impl Plugin for AntagClientPlugin {
             .register_ui_view::<SpyUplinkUi>()
             .register_ui_headless::<AntagHudUi>()
             .init_resource::<AntagHud>()
+            .add_observer(search_changed)
+            .add_observer(clear_search)
             .add_systems(Startup, spawn_button)
             .add_systems(
                 Update,
@@ -126,6 +140,86 @@ fn spawn_button(mut commands: Commands) {
         Pickable::IGNORE,
         ChildOf(button),
     ));
+}
+
+/// On the market's search field.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct UplinkSearch;
+
+/// On a category tab: activating it clears the search (`setSearchText('')`).
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct ClearsUplinkSearch;
+
+/// `Input.onChange={setSearchText}`: the list re-renders on every edit.
+fn search_changed(
+    changed: On<InputChanged>,
+    fields: Query<(), With<UplinkSearch>>,
+    parents: Query<&ChildOf>,
+    mut windows: Query<(&mut ClientWindow, &mut UiLocalState)>,
+) {
+    if !fields.contains(changed.entity) {
+        return;
+    }
+    let Some(root) = parents
+        .iter_ancestors(changed.entity)
+        .find(|&e| windows.contains(e))
+    else {
+        return;
+    };
+    let Ok((mut window, mut local)) = windows.get_mut(root) else {
+        return;
+    };
+    if local.get(SEARCH) != changed.value {
+        local.set(SEARCH, &changed.value);
+        window.mark_dirty();
+    }
+}
+
+fn clear_search(
+    activate: On<Activate>,
+    tabs: Query<(), With<ClearsUplinkSearch>>,
+    parents: Query<&ChildOf>,
+    mut windows: Query<(&mut ClientWindow, &mut UiLocalState)>,
+) {
+    if !tabs.contains(activate.entity) {
+        return;
+    }
+    let Some(root) = parents
+        .iter_ancestors(activate.entity)
+        .find(|&e| windows.contains(e))
+    else {
+        return;
+    };
+    let Ok((mut window, mut local)) = windows.get_mut(root) else {
+        return;
+    };
+    if local.get(SEARCH).is_empty() {
+        return;
+    }
+    let generation = local.get(SEARCH_GEN).parse::<u64>().unwrap_or(0) + 1;
+    local.set(SEARCH, "");
+    local.set(SEARCH_GEN, &generation.to_string());
+    window.mark_dirty();
+}
+
+/// `GenericUplink` `items`: the selected category's, or, while searching, every item whose name
+/// holds the text (any case).
+fn shown_items<'a>(
+    st: &'a UplinkStatic,
+    category: &str,
+    search: &str,
+) -> Vec<&'a UplinkItemRecord> {
+    let search = search.to_lowercase();
+    st.items
+        .iter()
+        .filter(|i| {
+            if search.is_empty() {
+                i.category == category
+            } else {
+                i.name.to_lowercase().contains(&search)
+            }
+        })
+        .collect()
 }
 
 fn click_button(
@@ -404,13 +498,36 @@ fn objectives_view(data: &UplinkData) -> impl Scene + use<> {
     }
 }
 
-/// `GenericUplink`: the currency, the category tabs and the selected category's items.
+/// `GenericUplink`: the currency and compact toggle, the search field, the category tabs and the
+/// shown items.
 fn market_view(st: &UplinkStatic, data: &UplinkData, local: &UiLocalState) -> impl Scene + use<> {
     let selected = match local.get(CATEGORY) {
         "" => st.categories.first().cloned().unwrap_or_default(),
         s => s.to_owned(),
     };
+    let search = local.get(SEARCH).to_owned();
+    let compact_on = local.get(COMPACT) == "1";
+    let (compact_icon, compact_tip) = if compact_on {
+        ("maximize", "Подробный")
+    } else {
+        ("minimize", "Компактный")
+    };
+    let compact_value = if compact_on { "" } else { "1" }.to_owned();
     let currency = format!("{} TC", data.telecrystals);
+    let generation = local.get(SEARCH_GEN).parse::<u64>().unwrap_or(0);
+    let search_value = search.clone();
+    let search_bar = memo(MEMO_SEARCH ^ generation, move || {
+        bsn! {
+            Input {
+                value: {search_value.clone()},
+                placeholder: {"Search...".to_owned()},
+                auto_focus: true,
+                fluid: true,
+            }
+            UplinkSearch
+            Name("uplink: search")
+        }
+    });
     let categories: Vec<_> = st
         .categories
         .iter()
@@ -421,18 +538,23 @@ fn market_view(st: &UplinkStatic, data: &UplinkData, local: &UiLocalState) -> im
                 @TabsTab { @content: {category.clone()} }
                 TabsTab { selected: is_selected }
                 SetLocal { key: {CATEGORY.to_owned()}, value: category, rerender: true }
+                ClearsUplinkSearch
             }
         })
         .collect();
-    let items: Vec<_> = st
-        .items
-        .iter()
-        .filter(|i| i.category == selected)
-        .map(|i| item_row(i, data))
+    let compact = !search.is_empty() || compact_on;
+    let items: Vec<_> = shown_items(st, &selected, &search)
+        .into_iter()
+        .map(|i| item_row(i, data, compact))
         .collect();
+    let empty_text = if search.is_empty() {
+        "В этой категории пусто."
+    } else {
+        "Нет результатов поиска."
+    };
     let empty = items
         .is_empty()
-        .then(|| EntityScene(bsn! { @NoticeBox Children [ Text("В этой категории пусто.") ] }));
+        .then(|| EntityScene(bsn! { @NoticeBox Children [ Text(empty_text) ] }));
     bsn! {
         @Stack { @fill: true }
         Children [
@@ -443,11 +565,27 @@ fn market_view(st: &UplinkStatic, data: &UplinkData, local: &UiLocalState) -> im
                 Children [
                     @StackItem
                     Children [
-                        @ss13_ui_kit::Button { @content: currency, @fluid: true }
-                        Propagate::<Bold>(Bold(true))
-                        Name("uplink: telecrystals")
-                        Act({BUY_RAW_TC.to_owned()})
+                        @Stack
+                        Children [
+                            @StackItem { @grow: 1.0 }
+                            Children [
+                                @ss13_ui_kit::Button { @content: currency, @fluid: true }
+                                Propagate::<Bold>(Bold(true))
+                                Name("uplink: telecrystals")
+                                Act({BUY_RAW_TC.to_owned()})
+                            ]
+                            --
+                            @StackItem
+                            Children [
+                                @ss13_ui_kit::Button { @icon: compact_icon, @tooltip: compact_tip }
+                                Name("uplink: compact")
+                                SetLocal { key: {COMPACT.to_owned()}, value: compact_value, rerender: true }
+                            ]
+                        ]
                     ]
+                    --
+                    @StackItem
+                    Children [ {search_bar} ]
                     --
                     @StackItem { @grow: 1.0 }
                     Children [
@@ -467,45 +605,122 @@ fn market_view(st: &UplinkStatic, data: &UplinkData, local: &UiLocalState) -> im
     }
 }
 
-/// `ItemList` entry, full mode: a 64 px icon, the name as the section title with the cost button,
-/// the description.
-fn item_row(item: &UplinkItemRecord, data: &UplinkData) -> impl Scene + use<> {
+/// `lock_other_purchases` notice of the item description (`Uplink/index.tsx`).
+const LOCK_WARNING: &str = "Покупка этого предмета навсегда заблокирует возможность дальнейших покупок. К тому же, если вы купили любой другой предмет, то вы не сможете купить этот.";
+
+/// `ItemList` entry: full mode — a 64 px icon, the name as the section title with the cost
+/// button, the population lock and the description; compact mode — a 32 px icon, the name, the
+/// description as an info tooltip and the cost button in one fitted row.
+fn item_row(item: &UplinkItemRecord, data: &UplinkData, compact: bool) -> impl Scene + use<> {
     let disabled = !data.can_buy(item);
+    let insufficient_population =
+        data.joined_population != 0 && data.joined_population < item.population_minimum;
+    let population_tooltip = format!(
+        "This item is not cleared for operations performed against stations crewed by fewer than {} people.",
+        item.population_minimum
+    );
     let cost = format!("{} TC", item.cost);
     let name = item.name.clone();
-    let desc = item.desc.clone();
+    let mut desc = item.desc.clone();
+    let lock_notice = item.lock_other_purchases.then(|| {
+        EntityScene(bsn! {
+            @NoticeBox
+            Children [ Text(LOCK_WARNING) ]
+        })
+    });
     let params = ActParams(vec![("path".to_owned(), item.id.clone())]);
     let button_name = Name::new(format!("buy: {}", item.name));
-    let icon = item.icon.map(|i| {
+    let size = if compact { 32.0 } else { 64.0 };
+    let icon = item.icon.map(move |i| {
         EntityScene(bsn! {
-            Node { width: px(64), height: px(64) }
+            Node { width: px(size), height: px(size) }
             UiSprite { icon_state: {Some(i.icon_state)}, color: {i.color} }
         })
     });
-    bsn! {
-        Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(8)) }
-        Children [
-            Node { width: px(64), height: px(64), margin: UiRect::right(px(6)), flex_shrink: 0.0 }
-            Children [ {icon} ]
-            --
-            Node { flex_grow: 1.0, min_width: px(0) }
+    let buy: Box<dyn SceneList> = Box::new(EntityScene(bsn! {
+        @ss13_ui_kit::Button { @content: cost }
+        ss13_ui_kit::Button { disabled: disabled }
+        Act({BUY.to_owned()})
+        params
+        button_name
+    }));
+    let body: Box<dyn SceneList> = if compact {
+        if item.lock_other_purchases {
+            desc.push_str("\n\n");
+            desc.push_str(LOCK_WARNING);
+        }
+        let name_tooltip = insufficient_population
+            .then(|| population_tooltip.clone())
+            .unwrap_or_default();
+        let lock = insufficient_population.then(|| {
+            EntityScene(
+                bsn! { Node { margin: UiRect::right(px(8)) } Children [ @Icon { @name: "lock" } ] },
+            )
+        });
+        let opacity = if insufficient_population { 0.5 } else { 1.0 };
+        Box::new(EntityScene(bsn! {
+            Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center }
             Children [
-                @Section {
-                    @title: {name.clone()},
-                    @buttons: bsn! {
-                        @ss13_ui_kit::Button { @content: cost }
-                        ss13_ui_kit::Button { disabled: disabled }
-                        Act({BUY.to_owned()})
-                        params
-                        button_name
-                    },
-                }
+                Node { flex_grow: 1.0, min_width: px(0), overflow: Overflow::clip(), align_items: AlignItems::Center }
+                Propagate::<Bold>(Bold(true))
+                Propagate::<TextColor>(TextColor(Color::srgba(1.0, 1.0, 1.0, opacity)))
+                Tooltip { content: name_tooltip }
+                Children [ {lock} -- Node Children [ Text(name) ] ]
+                --
+                Node { margin: UiRect::horizontal(px(4)) }
+                Tooltip { content: desc }
+                Children [ @Icon { @name: "info-circle" } ]
+                --
+                Node { margin: UiRect::all(px(8)) }
+                Children [ {buy} ]
+            ]
+        }))
+    } else {
+        let population = insufficient_population.then(|| {
+            EntityScene(bsn! {
+                Node { flex_direction: FlexDirection::Row }
+                Propagate::<TextColor>(TextColor(Color::srgba(1.0, 1.0, 1.0, 0.5)))
                 Children [
+                    Node { margin: UiRect::right(px(6)) }
+                    Children [ @Icon { @name: "lock" } ]
+                    --
+                    Node Children [ Text(population_tooltip) ]
+                ]
+            })
+        });
+        Box::new(EntityScene(bsn! {
+            @Section { @title: {name.clone()}, @buttons: buy }
+            Children [
+                Node { flex_direction: FlexDirection::Column }
+                Children [
+                    Node Children [ {population} ]
+                    --
                     Node
                     Propagate::<TextColor>(TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75)))
                     Children [ Text(desc) ]
+                    --
+                    Node { margin: UiRect::top(px(6)) }
+                    Children [ {lock_notice} ]
                 ]
             ]
+        }))
+    };
+    let row = bsn! {
+        Node { flex_direction: FlexDirection::Row }
+        Children [
+            Node { width: px(size), height: px(size), margin: UiRect::right(px(6)), flex_shrink: 0.0 }
+            Children [ {icon} ]
+            --
+            Node { flex_grow: 1.0, min_width: px(0) }
+            Children [ {body} ]
+        ]
+    };
+    let gap = if compact { 4.0 } else { 8.0 };
+    bsn! {
+        Node { margin: UiRect::bottom(px(gap)) }
+        Children [
+            @Section { @fitted: compact }
+            Children [ {row} ]
         ]
     }
 }
@@ -883,5 +1098,38 @@ fn bounty_view(bounty: &SpyBountyRecord) -> impl Scene + use<> {
             --
             Node Propagate::<Italic>(Italic(true)) Children [ Text(reward) ]
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_lists_matching_names_of_every_category() {
+        let item = |name: &str, category: &str| UplinkItemRecord {
+            id: name.into(),
+            name: name.into(),
+            desc: "pistol".into(),
+            category: category.into(),
+            limited_stock: -1,
+            ..Default::default()
+        };
+        let st = UplinkStatic {
+            categories: vec!["A".into(), "B".into()],
+            items: vec![
+                item("Emag", "A"),
+                item("C-4", "B"),
+                item("Energy Sword", "B"),
+            ],
+            lockable: true,
+        };
+        let names = |found: Vec<&UplinkItemRecord>| -> Vec<String> {
+            found.into_iter().map(|i| i.name.clone()).collect()
+        };
+        assert_eq!(names(shown_items(&st, "B", "")), ["C-4", "Energy Sword"]);
+        // Any category, by name only, any case.
+        assert_eq!(names(shown_items(&st, "B", "e")), ["Emag", "Energy Sword"]);
+        assert!(shown_items(&st, "A", "pistol").is_empty());
     }
 }
