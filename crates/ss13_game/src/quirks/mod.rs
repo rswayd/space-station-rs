@@ -27,8 +27,8 @@
 //! Connector and Chipped (`crate::skillchips`), Shifty Eyes (imagined eye contact), Phobia,
 //! Monophobia and Narcolepsy (absolute brain traumas), Fundamentally Evil ([`is_evil`]), Gamer
 //! ([`won_game`], [`lost_game`], [`played_game`]), Photographer, Anosmia (`crate::breath`) and
-//! Thanatorenasia ([`GhostroleOnRevive`]), Heterochromatic and Fluoride Stare
-//! ([`ManualBlinking`]).
+//! Thanatorenasia ([`GhostroleOnRevive`]), Heterochromatic, Fluoride Stare
+//! ([`ManualBlinking`]) and Touchy ([`touchy_blocks`]).
 // shortcut: the other tg quirks wait for their mechanics (phobias, hallucinations, wheelchairs...); no medical record lines, no
 // Bilingual or Paraplegic options, no hardcore quirks, no mail goodies, no quirk transfer between
 // bodies; the point settings are tg's config defaults, not read from `config/game_options.txt`.
@@ -80,7 +80,8 @@ pub use lifecycle::{
 };
 use traits::*;
 pub use traits::{
-    ManualBlinking, anosmic, dropped_into_eyes, is_evil, lost_game, on_dnr, played_game, won_game,
+    ManualBlinking, anosmic, dropped_into_eyes, is_evil, lost_game, on_dnr, played_game,
+    touchy_blocks, won_game,
 };
 
 /// `default_quirk_points` (config default).
@@ -523,6 +524,8 @@ pub enum Quirk {
     Heterochromatic,
     /// `TRAIT_NO_EYELIDS` and manual blinking ([`ManualBlinking`]).
     FluorideStare,
+    /// Examines only what it can touch ([`touchy_blocks`]).
+    Touchy,
 }
 
 /// The static part of a quirk (tg vars).

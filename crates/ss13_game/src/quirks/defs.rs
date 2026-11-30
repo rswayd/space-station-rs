@@ -24,7 +24,7 @@ const fn q(
 
 /// Every ported quirk in tg's menu order (`cmp_quirk_asc`: positive, negative, neutral, then by
 /// name). BandaStation texts.
-pub const QUIRKS: [QuirkDef; 66] = [
+pub const QUIRKS: [QuirkDef; 67] = [
     q(
         Quirk::AlcoholTolerance,
         "/datum/quirk/alcohol_tolerance",
@@ -645,6 +645,22 @@ pub const QUIRKS: [QuirkDef; 66] = [
         )),
     ),
     q(
+        Quirk::Touchy,
+        "/datum/quirk/touchy",
+        "Touchy",
+        "Вы очень тактильно чувствительны и должны прикоснуться к чему-то, чтобы изучить это.",
+        "hand",
+        -2,
+        Some((
+            Span::Danger,
+            "Вам кажется, что вы не можете изучать вещи на расстоянии.",
+        )),
+        Some((
+            Span::Notice,
+            "Вам кажется, что вы снова можете изучать вещи на расстоянии",
+        )),
+    ),
+    q(
         Quirk::Monophobia,
         "/datum/quirk/monophobia",
         "Monophobia",
@@ -864,11 +880,12 @@ pub const QUIRKS: [QuirkDef; 66] = [
 
 /// `GLOB.quirk_blacklist`, the lists with at least two ported quirks: quirks of one list
 /// exclude each other.
-pub const BLACKLIST: [&[Quirk]; 10] = [
+pub const BLACKLIST: [&[Quirk]; 11] = [
     &[Quirk::ClownEnjoyer, Quirk::MimeFan],
     &[Quirk::SocialAnxiety, Quirk::Mute],
     &[Quirk::Blind, Quirk::Nearsighted],
     &[Quirk::Blind, Quirk::FluorideStare],
+    &[Quirk::Blind, Quirk::Touchy],
     &[Quirk::Jolly, Quirk::Depression, Quirk::Hypersensitive],
     &[
         Quirk::Ageusia,

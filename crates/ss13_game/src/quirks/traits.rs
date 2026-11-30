@@ -86,6 +86,16 @@ pub(super) fn set_right_eye(world: &mut World, mob: Entity, color: Option<[u8; 3
     }
 }
 
+/// Touchy's `examinate_check` (`COMSIG_CLICK_SHIFT`): a holder examines only what is
+/// `Adjacent`: next to it or on it.
+// shortcut: every examine click is checked (tg: shift-click only, not the examine verb).
+pub fn touchy_blocks(world: &World, examiner: Entity, target: Entity) -> bool {
+    has(world, examiner, Quirk::Touchy)
+        && target != examiner
+        && crate::cargo::economy::holder_of(world, target) != Some(examiner)
+        && !crate::storage::in_reach(world, examiner, target)
+}
+
 /// `brain_trauma` of a trauma quirk with `TRAUMA_RESILIENCE_ABSOLUTE`.
 pub(super) fn gain_absolute(world: &mut World, mob: Entity, kind: Kind) {
     if let Some(brain) = organs::organ(world, mob, Slot::Brain) {

@@ -620,3 +620,20 @@ fn fluoride_stare_withers_unblinked_eyes_until_saline() {
     assert!(remove_quirk(&mut world, mob, Quirk::FluorideStare));
     assert!(world.get::<ManualBlinking>(mob).is_none());
 }
+
+#[test]
+fn touchy_examines_only_what_it_can_touch() {
+    let mut world = World::new();
+    world.init_resource::<Time>();
+    world.init_resource::<ss13_world::SpatialIndex>();
+    let mob = world.spawn((Stat::Conscious, TilePos::new(1, 1, 0))).id();
+    let far = world.spawn(TilePos::new(4, 1, 0)).id();
+    let near = world.spawn(TilePos::new(1, 1, 0)).id();
+    let held = world.spawn(CarriedBy(mob)).id();
+    assert!(!touchy_blocks(&world, mob, far));
+    assert!(add_quirk(&mut world, mob, Quirk::Touchy, false, true));
+    assert!(touchy_blocks(&world, mob, far));
+    assert!(!touchy_blocks(&world, mob, near));
+    assert!(!touchy_blocks(&world, mob, held));
+    assert!(!touchy_blocks(&world, mob, mob));
+}
