@@ -601,7 +601,9 @@ fn apply_damage(
     }
     // A modular shield field passes its damage to its generator (`take_damage` override).
     let brute_or_burn = matches!(damtype, DamageType::Brute | DamageType::Burn);
-    if crate::eng_machines::modular_shield::absorb(world, target, amount, brute_or_burn) {
+    if crate::eng_machines::modular_shield::absorb(world, target, amount, brute_or_burn)
+        || crate::devices::forcefield::absorb(world, target, amount)
+    {
         return Hit {
             damage: 0.0,
             broke: false,

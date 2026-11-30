@@ -68,6 +68,7 @@
 //! | 1767 | `clothing::gear::toggle_magboots` |
 //! | 1773 | `devices::door_remote::attack_self` (the next mode) |
 //! | 1777 | `devices::jammer::attack_self` (the disruptor wave) |
+//! | 1785 | `devices::forcefield::attack_self` (all fields off) |
 //! | 1787 | `mobs::guardian::attack_self` (a guardian creator: the type menu and the ghost poll) |
 //! | 1800 | `explosions::sources::c4_attack_self` |
 //! | 1897 | `science::relics::attack_self` (a strange object: the hint, or its power) |
@@ -668,6 +669,7 @@
 //! | 4713 | `storage_quick::gather` (a held bag with `allow_quick_gather` picks up an item or its tile) |
 //! | 4745 | `extinguisher::spray_click` (far clicks: `RangedClick`) |
 //! | 4753 | `devices::laser_pointer::laser_act` (shining at what is clicked; far clicks: `RangedClick`) |
+//! | 4755 | `devices::forcefield::interact` (a field projected, or its own removed; far clicks: `RangedClick`) |
 //! | 4759 | `service::photo::snap` (a camera takes a picture; far clicks: `RangedClick`) |
 //! | 4800 | `cargo::bounty::item_interaction` |
 //! | 4900 | `brig::prisoner::item_interaction` |

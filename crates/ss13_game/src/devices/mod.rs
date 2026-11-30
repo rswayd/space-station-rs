@@ -12,22 +12,25 @@
 //!   lists the crew whose suit sensors are on tracking (the contractor's: any mode) on its level
 //!   or another station level, by ID name, and points at the chosen one until their sensors
 //!   stop tracking (`scan_for_target`); used again it turns off.
+//! - Material sniffers (`/obj/item/pinpointer/material_sniffer`): while on and without a target,
+//!   they lock onto the closest stack of 10+ iron or glass sheets on their station level that no
+//!   mob holds and say how many sheets they found; the target is kept until turned off.
 //! - Handheld crew monitors (`/obj/item/sensor_device`): the crew console's window
 //!   (`crate::clothing::sensors`) for the level the holder is on.
 //! - Flashlights ([`flashlight`]), GPS units ([`gps`]), the RCD ([`rcd`]) and its family
 //!   (RLD, RTD, RDD, RPLD, RWD, RSF: [`rhd`]), tape recorders
 //!   ([`taperecorder`]), laser pointers ([`laser_pointer`]), tracking and choice beacons
-//!   ([`beacons`]), binoculars ([`binoculars`]), broadcast cameras ([`broadcast_camera`]), door remotes ([`door_remote`]), door seals ([`door_seal`]), radio jammers ([`jammer`]),
+//!   ([`beacons`]), binoculars ([`binoculars`]), broadcast cameras ([`broadcast_camera`]), door remotes ([`door_remote`]), door seals ([`door_seal`]), radio jammers ([`jammer`]), forcefield projectors ([`forcefield`]),
 //!   table clocks
 //!   ([`table_clock`]) and hand gestures ([`hand_items`]).
 // shortcut: the voice spans are bold text (tg `SPAN_COMMAND` is bold and large, the clown's
 // `SPAN_CLOWN`, an emagged one `SPAN_REALLYBIG`): the chat has no larger span yet; no emag, no
 // TTS filter (no TTS), no sign language check; only local speech is loud, not what goes to a
 // radio.
-// shortcut: no bounty shuttle or material sniffer pinpointers; the handheld monitor has no
-// drag-to-activate; its window is the console's (List and Map tabs, `crate::nanomap`).
+// shortcut: the handheld monitor has no drag-to-activate; its window is the console's (List and Map tabs, `crate::nanomap`).
 // Cost: one pass over the megaphones (a handful per map) per tick, one lookup per spoken line;
-// the active pair and crew pinpointers every 0.2 s (a crew pinpointer's choice list: one pass
+// the active pair, crew and sniffer pinpointers every 0.2 s (a sniffer without a target: one
+// pass over the iron and glass stacks, `Sniffable`) (a crew pinpointer's choice list: one pass
 // over the mobs with an inventory, on use).
 
 pub mod beacons;
@@ -36,6 +39,7 @@ pub mod broadcast_camera;
 pub mod door_remote;
 pub mod door_seal;
 pub mod flashlight;
+pub mod forcefield;
 pub mod gps;
 pub mod hand_items;
 pub mod jammer;
@@ -84,6 +88,22 @@ const CREW_PINPOINTER: &str = "/obj/item/pinpointer/crew";
 const CONTRACTOR_PINPOINTER: &str = "/obj/item/pinpointer/crew/contractor";
 const CONTRACTOR_MINIMUM_RANGE: f64 = 25.0;
 const SENSOR_DEVICE: &str = "/obj/item/sensor_device";
+const SNIFFER: &str = "/obj/item/pinpointer/material_sniffer";
+/// The sheets with `sniffable = TRUE`.
+const SNIFFABLE: [&str; 2] = ["/obj/item/stack/sheet/iron", "/obj/item/stack/sheet/glass"];
+/// `potential_sheet.amount < 10`: smaller stacks are not worth it.
+const SNIFF_MIN_AMOUNT: u32 = 10;
+
+/// `/obj/item/pinpointer/material_sniffer`: `active`, `target`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SnifferPinpointer {
+    pub active: bool,
+    pub target: Option<Entity>,
+}
+
+/// A sheet stack with `sniffable = TRUE` (tg `GLOB.sniffable_sheets` candidates).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Sniffable;
 
 /// `/obj/item/pinpointer/crew`: `active`, `target`, `pinpointer_owner`,
 /// `ignore_suit_sensor_level`, `minimum_range`.
@@ -134,6 +154,8 @@ pub enum DeviceJob {
     StealShoes(Entity),
     /// A noogie's start (`iteration` 0, `first`) or its next round ([`hand_items`]).
     Noogie { iteration: u32, first: bool },
+    /// A forcefield materialising from this projector on the target's tile ([`forcefield`]).
+    Forcefield { projector: Entity },
 }
 
 /// The end of a [`DeviceJob`].
@@ -151,6 +173,9 @@ pub fn complete_job(
         DeviceJob::StealShoes(shoes) => hand_items::complete_steal(world, mob, target, shoes),
         DeviceJob::Noogie { iteration, first } => {
             hand_items::noogie_round(world, client, mob, target, iteration, first);
+        }
+        DeviceJob::Forcefield { projector } => {
+            forcefield::complete(world, mob, target, projector);
         }
     }
 }
@@ -173,6 +198,7 @@ impl Plugin for DevicesPlugin {
         jammer::build(app);
         table_clock::build(app);
         flashlight::build(app);
+        forcefield::build(app);
         gps::build(app);
         laser_pointer::build(app);
         pipe_painter::build(app);
@@ -301,7 +327,13 @@ fn add_pinpointer(add: On<Add<DmItem>>, items: Query<&DmItem>, mut commands: Com
     let Ok(item) = items.get(add.entity) else {
         return;
     };
-    if is_under(&item.path, PAIR_PINPOINTER) {
+    if is_under(&item.path, SNIFFER) {
+        commands
+            .entity(add.entity)
+            .try_insert_if_new(SnifferPinpointer::default());
+    } else if SNIFFABLE.iter().any(|p| is_under(&item.path, p)) {
+        commands.entity(add.entity).try_insert_if_new(Sniffable);
+    } else if is_under(&item.path, PAIR_PINPOINTER) {
         commands
             .entity(add.entity)
             .try_insert_if_new(PairPinpointer::default());
@@ -370,6 +402,20 @@ pub fn attack_self(world: &mut World, client: Entity, mob: Entity, item: Entity)
     }
     if world.get::<CrewPinpointer>(item).is_some() {
         crew_attack_self(world, client, mob, item);
+        return true;
+    }
+    if let Some(mut sniffer) = world.get_mut::<SnifferPinpointer>(item) {
+        sniffer.active = !sniffer.active;
+        let active = sniffer.active;
+        // `toggle_on`: turning off forgets the target.
+        sniffer.target = None;
+        toggle_sound(world, item);
+        if active {
+            refresh_sniffer(world, item);
+        } else {
+            set_pinpointer_overlay(world, item, None);
+        }
+        toggle_message(world, mob, active);
         return true;
     }
     let Some(mut pinpointer) = world.get_mut::<PairPinpointer>(item) else {
@@ -644,7 +690,65 @@ fn refresh_pair(world: &mut World, item: Entity) {
     set_pinpointer_overlay(world, item, Some(state));
 }
 
-/// `process` of the active pair and crew pinpointers (`SSfastprocess`).
+/// The closest candidate (first on ties, as tg's strict `<`).
+fn closest(
+    here: TilePos,
+    candidates: impl IntoIterator<Item = (Entity, TilePos)>,
+) -> Option<Entity> {
+    candidates
+        .into_iter()
+        .filter_map(|(e, at)| Some((here.chebyshev(at)?, e)))
+        .fold(None, |best: Option<(u32, Entity)>, (d, e)| match best {
+            Some((b, _)) if b <= d => best,
+            _ => Some((d, e)),
+        })
+        .map(|(_, e)| e)
+}
+
+/// `material_sniffer/scan_for_target` + `update_overlays`: a sniffer without a target locks onto
+/// the closest unheld stack of 10+ sniffable sheets on its level and announces it.
+fn refresh_sniffer(world: &mut World, item: Entity) {
+    let Some(p) = world.get::<SnifferPinpointer>(item).copied() else {
+        return;
+    };
+    let Some(here) = turf_of(world, item) else {
+        return;
+    };
+    // A used-up stack is dropped and the sniffer looks again (tg keeps pointing at nothing).
+    let mut target = p.target.filter(|&t| world.get_entity(t).is_ok());
+    if target.is_none() && crate::events::controller::station_levels(world).contains(&here.z) {
+        let mut q = world
+            .query_filtered::<(Entity, &crate::tools::Stack, Has<CarriedBy>), With<Sniffable>>();
+        let candidates: Vec<Entity> = q
+            .iter(world)
+            .filter(|(_, stack, held)| stack.amount >= SNIFF_MIN_AMOUNT && !held)
+            .map(|(e, ..)| e)
+            .collect();
+        let candidates: Vec<(Entity, TilePos)> = candidates
+            .into_iter()
+            .filter_map(|e| Some((e, turf_of(world, e)?)))
+            .collect();
+        target = closest(here, candidates);
+        if let Some(sheet) = target {
+            let amount = world
+                .get::<crate::tools::Stack>(sheet)
+                .map_or(0, |s| s.amount);
+            let name = crate::medical::name_of(world, sheet);
+            crate::atmos_machinery::machine_say(
+                world,
+                item,
+                &format!("Обнаружено: {name}, {amount} шт.!"),
+            );
+        }
+    }
+    if let Some(mut p) = world.get_mut::<SnifferPinpointer>(item) {
+        p.target = target;
+    }
+    let there = target.and_then(|t| turf_of(world, t));
+    set_pinpointer_overlay(world, item, Some(pinpointer_state(here, there, false)));
+}
+
+/// `process` of the active pair, crew and sniffer pinpointers (`SSfastprocess`).
 fn tick_pinpointers(world: &mut World, mut next: Local<f64>) {
     let now = world.resource::<Time>().elapsed_secs_f64();
     if now < *next {
@@ -669,6 +773,15 @@ fn tick_pinpointers(world: &mut World, mut next: Local<f64>) {
     for e in crew {
         refresh_crew(world, e);
     }
+    let sniffers: Vec<Entity> = world
+        .query::<(Entity, &SnifferPinpointer)>()
+        .iter(world)
+        .filter(|(_, p)| p.active)
+        .map(|(e, _)| e)
+        .collect();
+    for e in sniffers {
+        refresh_sniffer(world, e);
+    }
 }
 
 /// `/obj/item/pinpointer/pair/examine`: who holds the other half; `/obj/item/pinpointer/examine`
@@ -679,6 +792,8 @@ pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::exami
     broadcast_camera::examine_lines(world, target, lines);
     crate::silicon::mob_cameras::examine_lines(world, target, lines);
     door_seal::examine_lines(world, target, lines);
+    crate::instruments::boombox::examine_lines(world, target, lines);
+    forcefield::examine_lines(world, target, lines);
     table_clock::examine_lines(world, target, lines);
     rhd::examine_lines(world, target, lines);
     laser_pointer::examine_lines(world, target, lines);
@@ -687,6 +802,15 @@ pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::exami
         target: Some(tracked),
         ..
     }) = world.get::<CrewPinpointer>(target)
+    {
+        let name = crate::medical::name_of(world, tracked);
+        lines.push((Span::Plain, format!("Он отслеживает {name}.")));
+        return;
+    }
+    if let Some(&SnifferPinpointer {
+        target: Some(tracked),
+        ..
+    }) = world.get::<SnifferPinpointer>(target)
     {
         let name = crate::medical::name_of(world, tracked);
         lines.push((Span::Plain, format!("Он отслеживает {name}.")));
@@ -720,6 +844,23 @@ mod tests {
         ];
         let out: Vec<String> = unique_names(names).into_iter().map(|(n, _)| n).collect();
         assert_eq!(out, ["Unknown", "Ян", "Ян (2)", "Ян (3)"]);
+    }
+
+    #[test]
+    fn the_sniffer_takes_the_closest_sheet_on_its_level() {
+        let e = |n| Entity::from_raw_u32(n).unwrap();
+        let here = TilePos::new(10, 10, 1);
+        let got = closest(
+            here,
+            [
+                (e(1), TilePos::new(10, 10, 2)),
+                (e(2), TilePos::new(20, 10, 1)),
+                (e(3), TilePos::new(13, 8, 1)),
+                (e(4), TilePos::new(7, 10, 1)),
+            ],
+        );
+        assert_eq!(got, Some(e(3)));
+        assert_eq!(closest(here, [(e(1), TilePos::new(1, 1, 2))]), None);
     }
 
     #[test]

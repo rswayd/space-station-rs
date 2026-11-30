@@ -9,8 +9,11 @@
 //!   `use_sound_tokens`) for everyone within 12 tiles (`SOUND_RANGE` + medium extra range,
 //!   falloff exponent 1), following them; stop silences it, eject stops it and drops the tape.
 //! - Dragged onto its user it is picked up (`/datum/element/drag_pickup`).
-// shortcut: no shoulder (swag) mode, no music note particles, no examine lines (tape inside,
-// track label); the robocop tape has no track (see
+//! - Alt+right click toggles wearing it on the shoulder (`swag_mode`: the `boombox_swag` in-hand
+//!   sprite); examine tells the tape inside, a tape's examine its track label.
+// shortcut: no music note particles (BYOND particles, `effects/effect-systems.md`); the alt+right
+// click reaches a boombox on the floor only (the hand slots' alt-click chain is the inventory's);
+// the robocop tape has no track (see
 // `ss13_mapload::instruments::BOOMBOX_TRACKS`) and plays nothing.
 
 use bevy::ecs::message::{MessageCursor, Messages};
@@ -31,6 +34,8 @@ pub const MUSIC_TAPE: &str = "/obj/item/music_tape";
 const RECORDER_TAPE: &str = "/obj/item/tape";
 const SOUND_CLOSE: &str = "sound/items/taperecorder/taperecorder_close.ogg";
 const SOUND_CLICK: &str = "sound/machines/click.ogg";
+/// The boombox's `pickup_sound`.
+const SOUND_PICKUP: &str = "sound/items/handling/ammobox_pickup.ogg";
 /// `/datum/looping_sound/boombox` `falloff_exponent`.
 const FALLOFF_EXPONENT: f32 = 1.0;
 
@@ -101,6 +106,8 @@ impl MusicTape {
 pub struct Boombox {
     pub tape: Option<Entity>,
     pub active: bool,
+    /// `swag_mode`: worn on the shoulder.
+    pub swag: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +144,66 @@ pub(super) fn add_item(commands: &mut Commands, e: Entity, path: &str) {
 fn sound(world: &mut World, e: Entity, file: &str, volume: f32, vary: bool) {
     if let Some(pos) = turf_of(world, e) {
         playsound(world, PlaySound::new(pos, file, volume, vary));
+    }
+}
+
+/// `click_alt_secondary`: the shoulder mode toggles. True when `target` is a boombox.
+pub fn click_alt_secondary(world: &mut World, mob: Entity, target: Entity) -> bool {
+    let Some(mut b) = world.get_mut::<Boombox>(target) else {
+        return false;
+    };
+    b.swag = !b.swag;
+    let swag = b.swag;
+    let text = if swag {
+        "носите на плече"
+    } else {
+        "носите в руке"
+    };
+    crate::balloon::balloon_alert(world, mob, target, text);
+    let carrier = world.get::<CarriedBy>(target).map(|c| c.0);
+    if carrier == Some(mob) {
+        sound(world, target, SOUND_PICKUP, 30.0, false);
+    }
+    // `update_icon_state` + `update_held_items`.
+    if let Some(mut item) = world.get_mut::<DmItem>(target) {
+        item.inhand_icon_state = if swag { "boombox_swag" } else { "boombox" }.to_owned();
+    }
+    if let Some(carrier) = carrier
+        && let Some(mut inventory) = world.get_mut::<Inventory>(carrier)
+    {
+        inventory.set_changed();
+    }
+    true
+}
+
+/// `boombox/examine` and `music_tape/examine`.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    use ss13_shared::chat::Span;
+    if let Some(b) = world.get::<Boombox>(target) {
+        lines.push((
+            Span::Notice,
+            "Бумбокс можно носить в руке или на плече. Alt+ПКМ — переключить.".to_owned(),
+        ));
+        match b.tape.filter(|&t| world.get_entity(t).is_ok()) {
+            Some(tape) => {
+                let name = crate::medical::name_of(world, tape);
+                lines.push((Span::Plain, format!("Внутри — {name}.")));
+            }
+            None => lines.push((Span::Plain, "Кассеты внутри нет.".to_owned())),
+        }
+        return;
+    }
+    if let Some(tape) = world.get::<MusicTape>(target) {
+        lines.push((
+            Span::Notice,
+            "Похоже, её можно проиграть на бумбоксе Nanomusic™ от Nanotrasen™ — по крайней мере, пока они не запатентовали и саму идею бумбокса.".to_owned(),
+        ));
+        if !tape.song_name.is_empty() {
+            lines.push((
+                Span::Notice,
+                format!("На этикетке трека написано: {}.", tape.song_name),
+            ));
+        }
     }
 }
 

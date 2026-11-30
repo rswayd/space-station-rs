@@ -212,6 +212,10 @@ fn alt_clicks(world: &mut World, mut clicks: Local<MessageCursor<AltClick>>) {
                     click.client,
                     click.mob,
                     click.target,
+                ) || crate::instruments::boombox::click_alt_secondary(
+                    world,
+                    click.mob,
+                    click.target,
                 ) || crate::window_structures::click_alt(
                     world,
                     click.client,

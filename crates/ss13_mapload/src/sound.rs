@@ -497,7 +497,7 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 566] = [
+    pub const GAME_CODE: [&str; 567] = [
         "sound/items/weapons/rapierhit.ogg",
         "sound/misc/chain_rattling.ogg",
         "sound/music/antag/bloodcult/bloodcult_gain.ogg",
@@ -1074,6 +1074,8 @@ pub mod files {
         "sound/machines/juicer.ogg",
         // A delayed unrestricted airlock side's latch (`ss13_game::doors`).
         "sound/machines/airlock/airlock_latch_hiss.ogg",
+        // The boombox's shoulder mode (`ss13_game::instruments::boombox`).
+        "sound/items/handling/ammobox_pickup.ogg",
     ];
     /// Admin verbs (`ss13_admin::verbs`): BandaStation's Man Up.
     pub const ADMIN: [&str; 1] = ["modular_bandastation/admin/sound/manup1.ogg"];

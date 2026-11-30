@@ -28,7 +28,7 @@ const AIRLOCK: &str = "/obj/machinery/door/airlock";
 /// Types the construction code spawns or turns turfs into, so `ss13-mapload convert` emits them
 /// even when no converted map uses them. Fixtures convert without them; the game then skips
 /// what has no prototype.
-pub const CONSTRUCTION_TYPES: [&str; 31] = [
+pub const CONSTRUCTION_TYPES: [&str; 32] = [
     "/turf/open/floor/plating",
     "/turf/open/floor/iron",
     // Plating built up with rods, plasteel, plastitanium (`ss13_game::reinforced_floor`).
@@ -51,6 +51,8 @@ pub const CONSTRUCTION_TYPES: [&str; 31] = [
     "/obj/structure/holosign/barrier/atmos",
     "/obj/structure/holosign/barrier/medical",
     "/obj/structure/holosign/barrier/cyborg",
+    // The forcefield projector's field (`ss13_game::devices::forcefield`).
+    "/obj/structure/projected_forcefield",
     "/obj/structure/grille",
     "/obj/structure/lattice",
     "/obj/structure/lattice/catwalk",
