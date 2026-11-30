@@ -644,7 +644,9 @@ fn ai_clicks(world: &mut World, mut clicks: Local<MessageCursor<AiClick>>) {
             super::interact::attack_ai(world, click.client, click.eye, click.target);
         } else if m.right && !m.middle {
             // tg `A.attack_ai_secondary(src)`.
-            super::holopad::attack_ai_secondary(world, click.client, click.eye, click.target);
+            if !super::cyborg::station_ai_secondary(world, click.target) {
+                super::holopad::attack_ai_secondary(world, click.client, click.eye, click.target);
+            }
         }
     }
 }

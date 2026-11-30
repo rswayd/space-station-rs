@@ -337,6 +337,8 @@ pub enum ChassisJob {
     Weld,
     /// The cable coil of `item_interaction`: 30 burn off.
     Cable,
+    /// The janitor model's auto-wash revving up (`super::auto_wash`).
+    AutoWash,
 }
 
 fn wires_exposed(world: &World, borg: Entity) -> bool {
@@ -400,6 +402,10 @@ fn cable_act(world: &mut World, actor: Actor, coil: Entity, borg: Entity) {
 /// The end of a [`ChassisJob`]: the tool is used up then (tg `use_tool`, `coil.use(1)`).
 pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: ChassisJob) {
     let borg = action.target;
+    if job == ChassisJob::AutoWash {
+        super::auto_wash::revved_up(world, borg);
+        return;
+    }
     if world.get::<Chassis>(borg).is_none() {
         return;
     }
@@ -414,6 +420,7 @@ pub fn complete(world: &mut World, mob: Entity, action: &DoAfter, job: ChassisJo
     let (kind, text, own) = match job {
         ChassisJob::Weld => (DamageType::Brute, "dents fixed", "dents"),
         ChassisJob::Cable => (DamageType::Burn, "wires repaired", "burnt wires"),
+        ChassisJob::AutoWash => return,
     };
     if let Some(mut health) = world.get_mut::<Health>(borg) {
         health.adjust(kind, -REPAIR_AMOUNT);

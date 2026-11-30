@@ -35,21 +35,26 @@
 //! - Model traits: the engineering and saboteur models negate gravity
 //!   (`crate::spacemove::negates_gravity`; `TRAIT_PUSHIMMUNE` is `crate::bump`), the engineering
 //!   and mining ones get "Toggle Meson Vision" (`borg_meson`: the player sees turfs through
-//!   walls).
+//!   walls and dark areas tinted green, `lighting_color_cutoffs` 5/15/5); the janitor one the
+//!   auto-wash (`super::auto_wash`).
 //! - The recharging station: a click with an empty hand opens or closes it (tg `toggle_open`);
-//!   closing takes the cyborg on its tile in, and while closed and powered it charges the cell
-//!   by tg's `recharge_speed` (`5e-3 * capacitor tiers * cell maxcharge`; a mapped one has two
-//!   tier 1 capacitors and a high-capacity cell: 1 kW). Walking out
-//!   opens it (tg `relaymove`).
+//!   closing takes the cyborg or human on its tile in, and while closed and powered it charges
+//!   a cyborg's cell by tg's `recharge_speed` (`5e-3 * capacitor tiers * cell maxcharge`; a
+//!   mapped one has two tier 1 capacitors and a high-capacity cell: 1 kW), an ethereal's
+//!   stomach at 1/3.5 of it and a worn MODsuit's standard core. Its servos above tier 1 repair
+//!   a cyborg (`repairs` brute and burn per machine tick). Each tick 0.5% of the cyborg's
+//!   charge refills its consumables (`respawn_consumable`: flashes, the janitor's soap, light
+//!   replacer and sprays, the service enzyme, energy guns' shots, the security taser) and is
+//!   used up when something was refilled. A right click (or the AI's) toggles restocking from
+//!   the ore silo on its z-level (on by default when it closes). Walking out opens it (tg
+//!   `relaymove`).
 //! - A cyborg built around an MMI or a posibrain (`super::mmi`) starts the same way
 //!   ([`spawn_borg`], [`activate`]).
 // shortcut: no cyborg HUD (the human slots are shown; only the hands and the back slot work;
 // the third module slot shares the right hand's cell, see `ModuleSlots`; the lamp and the
 // tablet are action buttons), no eye lights overlay, ion thrusters, transform flick or
-// smoke, tipping, auto-wash, meson colour cutoff; the syndicate models have no thermal
-// vision, chameleon projector, syndicate access or factions; consumables but the flashes are
-// not respawned at the station (nor their 0.5% of the charge drawn, which tg takes only when
-// something was restocked).
+// smoke, tipping; the syndicate models have no thermal vision, chameleon projector, syndicate
+// access or factions.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -171,6 +176,7 @@ pub struct CyborgPlugin;
 
 impl Plugin for CyborgPlugin {
     fn build(&self, app: &mut App) {
+        super::auto_wash::build(app);
         // Click chain hooks (`crate::click_handlers`).
         use crate::click_handlers::{AddClickHandler, ClickPhase};
         // tg `attack_robot`: a cyborg's empty hand picks nothing up.
@@ -825,6 +831,9 @@ pub fn transform_to(world: &mut World, borg: Entity, index: usize, model: &Robot
         cyborg.model = Some(index);
         cyborg.model_item = item;
     }
+    if model.path == super::auto_wash::JANITOR {
+        super::auto_wash::grant(world, borg);
+    }
     if MESON_MODELS.contains(&model.path.as_str()) {
         super::malf_modules::add_button(
             world,
@@ -857,6 +866,7 @@ fn remove_model_item(world: &mut World, borg: Entity) {
     // The model's actions go with it (`borg_meson/Remove`).
     super::malf_modules::remove_button(world, borg, MESON_BUTTON);
     world.entity_mut(borg).remove::<MesonVision>();
+    super::auto_wash::revoke(world, borg);
 }
 
 /// tg `designation`: the current model's name, "Default" before one is chosen.
@@ -955,6 +965,22 @@ pub fn reset_model(world: &mut World, borg: Entity) -> bool {
         open_model_choice(world, client, borg);
     }
     true
+}
+
+/// tg `model.modules`: what the model holds, the modules out in the slots included.
+pub fn model_modules(world: &World, borg: Entity) -> Vec<Entity> {
+    let Some(model) = world.get::<Cyborg>(borg).and_then(|c| c.model_item) else {
+        return Vec::new();
+    };
+    let mut modules: Vec<Entity> = world
+        .get::<Stored>(model)
+        .map(|s| s.items().to_vec())
+        .unwrap_or_default();
+    if let Some(inventory) = world.get::<Inventory>(borg) {
+        modules.extend(inventory.hands.iter().flatten().copied());
+    }
+    modules.extend(world.get::<ModuleSlots>(borg).and_then(|s| s.spare));
+    modules
 }
 
 /// A cyborg's slot items in slot order: the left hand, then the right hand and the spare slot.
@@ -1639,16 +1665,62 @@ pub fn toggle_meson(world: &mut World, borg: Entity) {
     }
 }
 
-/// The player's sight follows the meson vision (tg `update_sight` with `TRAIT_MESON_VISION`:
-/// `SEE_TURFS`).
-// Cost: per tick one component read per cyborg with a player.
+/// `borg_meson/on_initial_sight`: `lighting_color_cutoffs` blended with (5, 15, 5).
+const MESON_COLOR_CUTOFFS: [f32; 3] = [5.0, 15.0, 5.0];
+
+/// What a cyborg sees (tg `update_sight` with `TRAIT_MESON_VISION`): turfs through walls, and
+/// the meson action's green in the dark. The lighting cutoff stays `LIGHTING_CUTOFF_VISIBLE`:
+/// `LIGHTING_CUTOFF_REAL_LOW` (4.5) minus the colour cutoffs' average is below it.
+pub fn borg_vision(meson: bool, dead: bool) -> crate::hud::FullscreenHudData {
+    if !meson || dead {
+        return crate::hud::FullscreenHudData::default();
+    }
+    crate::hud::FullscreenHudData {
+        cutoff: MESON_COLOR_CUTOFFS.map(|c| c / 100.0),
+        see_behind: true,
+        ..default()
+    }
+}
+
+/// The player's sight and lighting cutoff follow the meson vision.
+// Cost: per tick a few component reads per cyborg with a player.
 fn borg_sight(
-    borgs: Query<(&crate::server::PlayerMob, Has<MesonVision>, &Stat), With<Cyborg>>,
+    mut borgs: Query<
+        (
+            Entity,
+            &crate::server::PlayerMob,
+            Has<MesonVision>,
+            &Stat,
+            Option<&mut crate::hud::FullscreenHudData>,
+        ),
+        With<Cyborg>,
+    >,
     sights: Query<&ss13_net::server::Sight>,
+    mut open: MessageWriter<OpenUi>,
     mut commands: Commands,
 ) {
-    for (player, meson, stat) in &borgs {
-        let want = if meson && *stat != Stat::Dead {
+    for (borg, player, meson, stat, hud) in &mut borgs {
+        let dead = *stat == Stat::Dead;
+        let data = borg_vision(meson, dead);
+        let changed = match hud {
+            Some(mut old) => old.set_if_neq(data),
+            // The window opens on the first change, once the source exists.
+            None => {
+                commands
+                    .entity(borg)
+                    .insert(crate::hud::FullscreenHudData::default());
+                false
+            }
+        };
+        if changed {
+            open.write(OpenUi::new::<crate::hud::FullscreenHudUi>(
+                player.client,
+                borg,
+                borg,
+                "",
+            ));
+        }
+        let want = if meson && !dead {
             ss13_net::server::Sight::SEE_TURFS
         } else {
             0
@@ -1705,13 +1777,23 @@ fn station_clicks(world: &mut World, mut clicks: Local<MessageCursor<ClickResolv
         {
             continue;
         }
+        // `attack_hand_secondary`: the restock toggle instead of the door.
+        if click.modifiers.right {
+            toggle_restock(world, click.target);
+            continue;
+        }
         let new = if station.open {
+            // `close_machine`: the last cyborg or human on the tile (`occupant_typecache`).
             let occupant = world
                 .resource::<ss13_world::SpatialIndex>()
                 .on_tile(click.target_pos)
                 .iter()
                 .copied()
-                .find(|&e| world.get::<Cyborg>(e).is_some());
+                .filter(|&e| {
+                    world.get::<Cyborg>(e).is_some()
+                        || world.get::<crate::human::HumanLook>(e).is_some()
+                })
+                .last();
             RechargeStation {
                 open: false,
                 occupant,
@@ -1725,11 +1807,59 @@ fn station_clicks(world: &mut World, mut clicks: Local<MessageCursor<ClickResolv
         let mut e = world.entity_mut(click.target);
         e.insert(new);
         if new.open {
-            e.remove::<ss13_world::Density>();
+            e.remove::<(ss13_world::Density, Restocking)>();
         } else {
             e.insert(ss13_world::Density);
+            // `toggle_open`: "defaults to enabled".
+            toggle_restock(world, click.target);
         }
     }
+}
+
+/// tg `sendmats`: the station restocks its cyborg's material modules from the ore silo.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Restocking;
+
+/// The ore silo a station's `remote_materials` links to at map load (the station silo on its
+/// z-level, as `crate::science::lathe` links the lathes).
+fn station_silo(world: &mut World, station: Entity) -> Option<Entity> {
+    let z = world.get::<TilePos>(station)?.z;
+    let mut q = world.query_filtered::<(Entity, &TilePos), With<crate::science::lathe::OreSilo>>();
+    q.iter(world).find(|(_, p)| p.z == z).map(|(e, _)| e)
+}
+
+/// tg `toggle_restock`: right-click (a human's or an AI's) and closing the station.
+pub fn toggle_restock(world: &mut World, station: Entity) {
+    let Some(state) = world.get::<RechargeStation>(station).copied() else {
+        return;
+    };
+    let say = crate::atmos_machinery::machine_say;
+    if world.get::<Restocking>(station).is_some() {
+        world.entity_mut(station).remove::<Restocking>();
+        say(world, station, "Restocking from ore silo: disabled.");
+        return;
+    }
+    let Some(occupant) = state.occupant.filter(|_| !state.open) else {
+        return;
+    };
+    if world.get::<Cyborg>(occupant).is_none() {
+        return;
+    }
+    if station_silo(world, station).is_none() {
+        say(world, station, "Error: ore silo connection offline.");
+        return;
+    }
+    world.entity_mut(station).insert(Restocking);
+    say(world, station, "Restocking from ore silo: enabled.");
+}
+
+/// `attack_ai_secondary`. True when `target` is a station.
+pub fn station_ai_secondary(world: &mut World, target: Entity) -> bool {
+    if world.get::<RechargeStation>(target).is_none() {
+        return false;
+    }
+    toggle_restock(world, target);
+    true
 }
 
 /// tg `recharge_station/RefreshParts`: `5e-3 * tier` per capacitor, times each cell's
@@ -1742,46 +1872,272 @@ pub fn recharge_speed(parts: &crate::stock_parts::PartRatings) -> f64 {
     parts.cells.iter().fold(caps, |speed, max| speed * max)
 }
 
-/// tg `recharge_station/process` -> `robot/charge`: the cell fills by `recharge_speed`; an
-/// occupant who left opens the station (`relaymove`).
-fn charge_occupants(
-    time: Res<Time>,
-    mut stations: Query<(
-        &mut RechargeStation,
+/// tg `SSmachines` `wait`: what `process` gives per tick, here per second / this.
+const MACHINE_TICK: f64 = 2.0;
+/// `/obj/item/soap/nanotrasen` `uses`: the built-in soap refills up to it.
+const BORG_SOAP_USES: u32 = 300;
+/// `LIGHT_CHARGE_COEFF`: refill charge per light replacer use.
+const LIGHT_CHARGE_COEFF: f64 = 30_000.0;
+
+/// tg `recharge_station/RefreshParts` `repairs`: `servo.tier - 1` per servo.
+pub fn station_repairs(parts: Option<&crate::stock_parts::PartRatings>) -> f32 {
+    parts.map_or(0, |p| {
+        p.tiers(crate::stock_parts::PartKind::Servo)
+            .map(|t| t.saturating_sub(1))
+            .sum::<u32>()
+    }) as f32
+}
+
+/// tg `recharge_station/process` -> `COMSIG_PROCESS_BORGCHARGER_OCCUPANT`: a cyborg restocks,
+/// is repaired and charged (`robot/charge`), a human's ethereal stomach (at 1/3.5 the rate)
+/// and standard MOD core fill. An occupant who left opens the station (`relaymove`).
+fn charge_occupants(world: &mut World) {
+    let dt = world.resource::<Time>().delta_secs_f64();
+    let mut q = world.query::<(
+        Entity,
+        &RechargeStation,
         &TilePos,
         Has<Unpowered>,
         Option<&crate::stock_parts::PartRatings>,
-    )>,
-    mut borgs: Query<(&mut Cyborg, &TilePos)>,
-    mut commands: Commands,
-) {
-    let dt = time.delta_secs_f64();
-    for (mut station, pos, unpowered, parts) in &mut stations {
-        let Some(occupant) = station.occupant else {
+    )>();
+    let stations: Vec<(Entity, Entity, TilePos, bool, f64, f32)> = q
+        .iter(world)
+        .filter_map(|(e, station, &pos, unpowered, parts)| {
+            // A mapped station without refreshed parts has its board's defaults.
+            let speed = parts.map_or(RECHARGE_SPEED, recharge_speed);
+            Some((
+                e,
+                station.occupant?,
+                pos,
+                unpowered,
+                speed,
+                station_repairs(parts),
+            ))
+        })
+        .collect();
+    for (station, occupant, pos, unpowered, speed, repairs) in stations {
+        let Some(&at) = world.get::<TilePos>(occupant) else {
+            if let Some(mut s) = world.get_mut::<RechargeStation>(station) {
+                s.occupant = None;
+            }
             continue;
         };
-        let Ok((mut cyborg, borg_pos)) = borgs.get_mut(occupant) else {
-            station.occupant = None;
-            continue;
-        };
-        if borg_pos != pos {
-            *station = RechargeStation {
+        if at != pos {
+            world.entity_mut(station).insert(RechargeStation {
                 open: true,
                 occupant: None,
-            };
+            });
             continue;
         }
         if unpowered {
             continue;
         }
-        // A mapped station without refreshed parts has its board's defaults.
-        let speed = parts.map_or(RECHARGE_SPEED, recharge_speed);
-        cyborg.charge = (cyborg.charge + speed * dt).min(cyborg.max_charge);
-        // `respawn_consumable`: the flashes are whole again.
-        commands.queue(move |world: &mut World| {
-            crate::security::restock_flashes(world, occupant);
-        });
+        if world.get::<Cyborg>(occupant).is_some() {
+            charge_borg(world, occupant, speed, repairs, dt);
+        } else {
+            charge_human(world, occupant, speed, dt);
+        }
     }
+}
+
+/// tg `robot/charge`.
+fn charge_borg(world: &mut World, borg: Entity, speed: f64, repairs: f32, dt: f64) {
+    let Some(cyborg) = world.get::<Cyborg>(borg).cloned() else {
+        return;
+    };
+    if cyborg.model.is_some() && cyborg.charge > 0.0 {
+        // `respawn_consumable(src, cell.charge * 0.005)`, then `cell.use` of the same when
+        // something was refilled; per machine tick.
+        let coeff = cyborg.charge * 0.005 * dt / MACHINE_TICK;
+        if respawn_consumable(world, borg, coeff)
+            && let Some(mut c) = world.get_mut::<Cyborg>(borg)
+        {
+            c.charge = (c.charge - coeff).max(0.0);
+        }
+    }
+    if cyborg.model.is_some()
+        && let Some(station) = restocking_at(world, borg)
+    {
+        restock_consumable(world, borg, station);
+    }
+    // `heal_bodypart_damage(repairs, repairs)`.
+    if repairs > 0.0
+        && let Some(mut health) = world.get_mut::<Health>(borg)
+    {
+        let heal = repairs * (dt / MACHINE_TICK) as f32;
+        health.adjust(crate::health::DamageType::Brute, -heal);
+        health.adjust(crate::health::DamageType::Burn, -heal);
+    }
+    if let Some(mut c) = world.get_mut::<Cyborg>(borg) {
+        c.charge = (c.charge + speed * dt).min(c.max_charge);
+    }
+}
+
+/// The station restocking `borg`.
+fn restocking_at(world: &mut World, borg: Entity) -> Option<Entity> {
+    let mut q = world.query_filtered::<(Entity, &RechargeStation), With<Restocking>>();
+    q.iter(world)
+        .find(|(_, s)| s.occupant == Some(borg))
+        .map(|(e, _)| e)
+}
+
+/// tg `robot_model/restock_consumable`: each non-renewable material storage takes from the
+/// silo; when none needs anything the restock is complete.
+// shortcut: cyborgs have no `/datum/robot_energy_storage` yet (their stacks are plain items,
+// "Предметы-модули киборгов"), so there is never anything to take and the first tick
+// completes; the storages bring the silo draw with them.
+fn restock_consumable(world: &mut World, borg: Entity, station: Entity) {
+    crate::balloon::balloon_alert(world, borg, station, "restock process complete");
+    world.entity_mut(station).remove::<Restocking>();
+}
+
+/// The human signal handlers: `stomach/ethereal/charge`, `mod/core/standard/on_borg_charge`.
+fn charge_human(world: &mut World, mob: Entity, speed: f64, dt: f64) {
+    if let Some(stomach) = crate::power::ethereal::stomach(world, mob)
+        && let Some(mut cell) = world.get_mut::<crate::power::ethereal::EtherealStomach>(stomach)
+    {
+        // "Ethereals don't have NT designed charging ports, so they charge slower."
+        cell.adjust_charge(speed * dt / 3.5);
+    }
+    if let Some(control) = crate::modsuit::server::worn_suit(world, mob)
+        && world
+            .get::<crate::modsuit::server::ModSuit>(control)
+            .and_then(|s| s.core)
+            .and_then(|core| world.get::<crate::modsuit::server::ModCore>(core))
+            .is_some_and(|c| c.standard)
+    {
+        crate::modsuit::server::add_charge(world, control, speed * dt);
+    }
+}
+
+/// tg `robot_model/respawn_consumable` with the janitor, clown and service overrides: true
+/// when something was refilled. `coeff` is per machine tick, scaled to this frame.
+fn respawn_consumable(world: &mut World, borg: Entity, coeff: f64) -> bool {
+    let modules = model_modules(world, borg);
+    let path_of = |world: &World, e: Entity| {
+        world
+            .get::<ss13_mapload::DmItem>(e)
+            .map(|i| i.path.clone())
+            .unwrap_or_default()
+    };
+    // The flashes: only a burnt one counts as refilled.
+    let mut refilled = modules.iter().any(|&m| {
+        world
+            .get::<crate::security::Flash>(m)
+            .is_some_and(|f| f.burnt_out)
+    });
+    crate::security::restock_flashes(world, borg);
+    for module in modules {
+        let path = path_of(world, module);
+        let is = |root: &str| crate::obj_damage::is_under(&path, root);
+        if world
+            .get::<crate::power::lighting::LightReplacer>(module)
+            .is_some()
+        {
+            refilled |= charge_light_replacer(world, module, coeff);
+        } else if is("/obj/item/soap/nanotrasen/cyborg") {
+            if let Some(mut soap) = world.get_mut::<crate::janitor::Soap>(module)
+                && soap.uses < BORG_SOAP_USES
+            {
+                // `ROUND_UP(initial(soap.uses) / 100) * coeff`, capped at the initial uses.
+                let add = (f64::from(BORG_SOAP_USES.div_ceil(100)) * coeff).ceil() as u32;
+                soap.uses = (soap.uses + add).min(BORG_SOAP_USES);
+                refilled = true;
+            }
+        } else if is("/obj/item/reagent_containers/spray/cyborg_drying") {
+            refilled |= refill(world, module, "/datum/reagent/drying_agent", 5.0 * coeff);
+        } else if is("/obj/item/reagent_containers/spray/cyborg_lube") {
+            refilled |= refill(world, module, "/datum/reagent/lube", 2.0 * coeff);
+        } else if is("/obj/item/reagent_containers/condiment/enzyme") {
+            refilled |= refill(
+                world,
+                module,
+                "/datum/reagent/consumable/enzyme",
+                2.0 * coeff,
+            );
+        } else if let Some((max, cost, charge)) = energy_gun(world, module) {
+            // `if(!gun.chambered)`: an energy gun's shot is chambered while its cell pays for
+            // it, so `recharge_newshot` has nothing more to load.
+            refilled |= cost.is_none_or(|c| charge < c);
+            // The security model's taser: `cell.give(shot.e_cost * coeff)` while not full.
+            if is("/obj/item/gun/energy/e_gun/advtaser/cyborg")
+                && let Some(cost) = cost
+                && charge < max
+                && let Some(mut gun) = world.get_mut::<crate::guns::Gun>(module)
+            {
+                gun.charge = (gun.charge + cost * coeff).min(max);
+                refilled = true;
+            }
+        }
+    }
+    refilled
+}
+
+/// An energy gun's cell `maxcharge`, its fire mode's `e_cost` and its charge.
+fn energy_gun(world: &World, gun: Entity) -> Option<(f64, Option<f64>, f64)> {
+    let dm = world.get::<ss13_mapload::DmGun>(gun).filter(|d| d.energy)?;
+    let state = world.get::<crate::guns::Gun>(gun)?;
+    let cost = dm.shots.get(state.select).map(|s| s.e_cost);
+    Some((dm.cell_maxcharge, cost, state.charge))
+}
+
+/// `reagents.add_reagent(reagent, amount)` while not full; true when it was not full.
+fn refill(world: &mut World, item: Entity, reagent: &str, amount: f64) -> bool {
+    let Some(chem) = world
+        .get_resource::<crate::chem::Chem>()
+        .map(|c| c.0.clone())
+    else {
+        return false;
+    };
+    let Some(id) = chem.id(reagent) else {
+        return false;
+    };
+    let Some(mut reagents) = world.get_mut::<crate::chem::Reagents>(item) else {
+        return false;
+    };
+    if reagents.0.total_volume >= reagents.0.maximum_volume {
+        return false;
+    }
+    reagents.0.add_reagent(
+        &chem,
+        id,
+        amount as f32,
+        ss13_reagents::DEFAULT_REAGENT_TEMPERATURE,
+        None,
+        None,
+        false,
+        false,
+    );
+    true
+}
+
+/// The light replacer's refill charge (`/obj/item/lightreplacer` `charge`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReplacerCharge(pub f64);
+
+/// `lightreplacer/Charge(coeff)` while not full: a use per `LIGHT_CHARGE_COEFF`.
+fn charge_light_replacer(world: &mut World, replacer: Entity, coeff: f64) -> bool {
+    let Some(state) = world
+        .get::<crate::power::lighting::LightReplacer>(replacer)
+        .copied()
+    else {
+        return false;
+    };
+    if state.uses >= state.max_uses {
+        return false;
+    }
+    let charge = world.get::<ReplacerCharge>(replacer).map_or(0.0, |c| c.0) + coeff;
+    let uses = (charge / LIGHT_CHARGE_COEFF).floor();
+    world
+        .entity_mut(replacer)
+        .insert(ReplacerCharge(charge - uses * LIGHT_CHARGE_COEFF));
+    if uses > 0.0
+        && let Some(mut r) = world.get_mut::<crate::power::lighting::LightReplacer>(replacer)
+    {
+        // `add_uses`: `clamp(uses + amount, 0, max_uses)`.
+        r.uses = (r.uses + uses as u32).min(r.max_uses);
+    }
+    true
 }
 
 /// tg `recharge_station/update_icon_state` and its density.
@@ -1810,7 +2166,10 @@ fn station_looks(
             appearance.icon_state = id;
         }
         if station.open {
-            commands.entity(e).remove::<ss13_world::Density>();
+            // `open_machine`: `sendmats = FALSE`.
+            commands
+                .entity(e)
+                .remove::<(ss13_world::Density, Restocking)>();
         }
     }
 }
@@ -1847,6 +2206,91 @@ mod tests {
                 ModuleSlots::default(),
             ))
             .id()
+    }
+
+    #[test]
+    fn meson_vision_tints_the_dark_green() {
+        assert_eq!(
+            borg_vision(false, false),
+            crate::hud::FullscreenHudData::default()
+        );
+        assert_eq!(
+            borg_vision(true, true),
+            crate::hud::FullscreenHudData::default()
+        );
+        let v = borg_vision(true, false);
+        assert_eq!(v.cutoff, [0.05, 0.15, 0.05]);
+        assert!(v.see_behind);
+    }
+
+    #[test]
+    fn station_servos_repair_and_consumables_cost_charge() {
+        use crate::stock_parts::{PartKind, PartRatings};
+        assert_eq!(station_repairs(None), 0.0);
+        let parts = PartRatings {
+            parts: vec![(PartKind::Servo, 3), (PartKind::Capacitor, 4)],
+            cells: vec![],
+        };
+        assert_eq!(station_repairs(Some(&parts)), 2.0);
+
+        let mut world = World::new();
+        let borg = test_borg(&mut world);
+        let model = world.spawn_empty().id();
+        let replacer = world
+            .spawn(crate::power::lighting::LightReplacer {
+                uses: 0,
+                max_uses: 20,
+                shards: 0,
+            })
+            .id();
+        {
+            let mut c = world.get_mut::<Cyborg>(borg).unwrap();
+            c.model = Some(0);
+            c.model_item = Some(model);
+            c.charge = 100_000.0;
+            c.max_charge = 200_000.0;
+        }
+        world.get_mut::<Inventory>(borg).unwrap().hands[0] = Some(replacer);
+        let mut health = Health::default();
+        health.adjust(crate::health::DamageType::Brute, 10.0);
+        health.adjust(crate::health::DamageType::Burn, 10.0);
+        world.entity_mut(borg).insert(health);
+        // One machine tick: 0.5% of the charge refills the replacer and is used, the station
+        // charges 2 s of 1 kW and the servos heal 2 of each.
+        charge_borg(&mut world, borg, 1000.0, 2.0, MACHINE_TICK);
+        assert_eq!(
+            world.get::<Cyborg>(borg).unwrap().charge,
+            100_000.0 - 500.0 + 2000.0
+        );
+        let health = world.get::<Health>(borg).unwrap();
+        assert!((health.brute - 8.0).abs() < 0.01, "{}", health.brute);
+        assert!((health.burn - 8.0).abs() < 0.01, "{}", health.burn);
+        assert_eq!(
+            world.get::<ReplacerCharge>(replacer),
+            Some(&ReplacerCharge(500.0))
+        );
+        // A use per `LIGHT_CHARGE_COEFF`.
+        assert!(charge_light_replacer(
+            &mut world,
+            replacer,
+            LIGHT_CHARGE_COEFF
+        ));
+        let r = world
+            .get::<crate::power::lighting::LightReplacer>(replacer)
+            .unwrap();
+        assert_eq!(r.uses, 1);
+        assert_eq!(
+            world.get::<ReplacerCharge>(replacer),
+            Some(&ReplacerCharge(500.0))
+        );
+        // Full: nothing refilled, no charge used.
+        world
+            .get_mut::<crate::power::lighting::LightReplacer>(replacer)
+            .unwrap()
+            .uses = 20;
+        let before = world.get::<Cyborg>(borg).unwrap().charge;
+        charge_borg(&mut world, borg, 0.0, 0.0, MACHINE_TICK);
+        assert_eq!(world.get::<Cyborg>(borg).unwrap().charge, before);
     }
 
     #[test]
