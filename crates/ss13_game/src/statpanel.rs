@@ -43,6 +43,12 @@ pub const OOC_VERB_MOTD: &str = "MOTD";
 pub const OOC_VERB_ADMIN_NOTICE: &str = "Уведомление администрации";
 /// `/mob/vote` (`crate::votes`).
 pub const OOC_VERB_VOTE: &str = "Голосование";
+/// The living mob's hidden verbs `mob_sleep` and `suicide` (`crate::rest`, `crate::death`).
+// shortcut: tg types them in BYOND's command bar (no statpanel category); the port has no
+// command bar, so they get a tab.
+pub const IC_TAB: &str = "IC";
+pub const IC_VERB_SLEEP: &str = "Сон";
+pub const IC_VERB_SUICIDE: &str = "Самоубийство";
 /// tg's `"AI Commands"` verb category.
 pub const AI_TAB: &str = "Команды ИИ";
 /// BandaStation `ai_cryo` (`crate::cryosleep`).
@@ -346,6 +352,12 @@ mod server {
             if !verbs.is_empty() {
                 tabs.push((EMOTES_TAB, verbs));
             }
+        }
+        if world.get::<crate::health::Health>(mob).is_some()
+            && world.get::<crate::health::Stat>(mob).is_some()
+            && world.get::<Ghost>(mob).is_none()
+        {
+            tabs.push((IC_TAB, vec![IC_VERB_SLEEP, IC_VERB_SUICIDE]));
         }
         if world.get::<crate::silicon::ai::AiCore>(mob).is_some()
             || world.get::<crate::silicon::ai::AiEye>(mob).is_some()

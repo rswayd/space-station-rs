@@ -15,6 +15,13 @@
 //!   once they were said, dies of oxygen damage down to the death threshold. A whisper from hard
 //!   crit is cut by the health left and makes the mob succumb itself (`ss13_chat`'s
 //!   [`LastWords`], tg `succumbed` in `/mob/living/say`).
+//! - Suicide (`/mob/living/verb/suicide`, the statpanel's IC tab): a conscious mob outside a
+//!   `BLOCK_SUICIDE` area confirms "Вы уверены, что хотите совершить самоубийство?", is checked
+//!   again, marked [`Suicided`] (`TRAIT_SUICIDED`), tells the room how it does it with its bare
+//!   hands (a human: the combat mode or brain damage pick the lines) and dies of oxygen damage
+//!   up to twice its `maxHealth` (`final_checkout`); its ghost cannot re-enter the body.
+// shortcut: no `suicide_act` of held items (each item's own, with its group: a held item's
+// suicide is the bare-handed one here) and no `COMSIG_LIVING_SUICIDE_ACT` mob overrides.
 // shortcut: no `TRAIT_SUCCUMB_OVERRIDE` (a zombie's alert-only succumb, `crate::antag::zombie`);
 // synthflesh and rezadone do not unhusk
 // (reagent `expose_mob` is not ported, `crate::chem`); no `persistent_client` time of death (no
@@ -37,6 +44,7 @@ use crate::health::{
 use crate::hud::AlertHudUi;
 use crate::human::{HumanLook, Husk};
 use crate::inventory::Inventory;
+use crate::round::Suicided;
 use crate::server::PlayerMob;
 use crate::species::Trait;
 use crate::tools::tell;
@@ -87,7 +95,12 @@ impl Plugin for DeathPlugin {
         )
         .add_systems(
             Update,
-            (succumb_clicks, succumb_answers.after(PromptSystems::Answer))
+            (
+                succumb_clicks,
+                succumb_answers.after(PromptSystems::Answer),
+                suicide_verb,
+                suicide_answers.after(PromptSystems::Answer),
+            )
                 .in_set(UiSystems::Handle),
         )
         .add_systems(
@@ -377,10 +390,202 @@ fn succumb_after_words(world: &mut World) {
     }
 }
 
+/// On a suicide confirmation alert.
+#[derive(Component, Clone, Copy, Debug)]
+struct SuicidePrompt;
+
+/// `BLOCK_SUICIDE` of `area_flags`.
+const BLOCK_SUICIDE: u32 = 1 << 5;
+
+/// tg `can_suicide`: `false` with its message when the mob may not.
+pub fn can_suicide(world: &mut World, client: Entity, mob: Entity) -> bool {
+    let line = if world.get::<Suicided>(mob).is_some() {
+        "Вы уже совершаете самоубийство!"
+    } else if world
+        .get::<ss13_shared::TilePos>(mob)
+        .is_some_and(|&pos| crate::teleport::area_flags(world, pos).1 & BLOCK_SUICIDE != 0)
+    {
+        "Здесь нельзя совершить самоубийство! Можете стать призраком, если хотите."
+    } else {
+        let stat = world.get::<Stat>(mob).copied().unwrap_or(Stat::Dead);
+        let knocked_out = crate::status_effects::incapacitation(world, mob).knocked_out
+            || world
+                .get::<Health>(mob)
+                .is_some_and(|h| h.oxy >= crate::health::OXYLOSS_PASSOUT_THRESHOLD);
+        // `IS_UNCONSCIOUS_OR_CRIT`, then `IS_UNCONSCIOUS`.
+        if stat == Stat::Conscious && !knocked_out {
+            return true;
+        }
+        if stat == Stat::Dead {
+            "Вы уже мертвы!"
+        } else if stat == Stat::HardCrit || knocked_out {
+            "Чтобы совершить самоубийство, нужно быть в сознании!"
+        } else {
+            "Вы не можете совершить самоубийство в критическом состоянии!"
+        }
+    };
+    tell(world, client, Span::Warning, line);
+    false
+}
+
+/// The IC tab's suicide verb: `suicide_alert`.
+fn suicide_verb(
+    world: &mut World,
+    mut acts: Local<MessageCursor<UiActed<crate::statpanel::StatPanelUi>>>,
+) {
+    use crate::statpanel::{IC_TAB, IC_VERB_SUICIDE, StatPanelHost, StatPanelUi};
+    let pending: Vec<(Entity, Entity)> = acts
+        .read(world.resource::<Messages<UiActed<StatPanelUi>>>())
+        .filter(|a| a.act.tab == IC_TAB && a.act.name == IC_VERB_SUICIDE)
+        .map(|a| (a.client, a.source))
+        .collect();
+    for (client, source) in pending {
+        if world.get::<StatPanelHost>(source).map(|h| h.client) != Some(client) {
+            continue;
+        }
+        let Some(mob) = world.resource::<crate::server::Players>().mob(client) else {
+            continue;
+        };
+        if world.get::<Health>(mob).is_none() || !can_suicide(world, client, mob) {
+            continue;
+        }
+        let ask = Ask::new(
+            client,
+            mob,
+            "Подтвердите самоубийство",
+            "Вы уверены, что хотите совершить самоубийство?",
+            PromptKind::Alert {
+                buttons: vec!["Да".into(), "Нет".into()],
+                autofocus: true,
+            },
+        );
+        let prompt = ask_world(world, ask);
+        world.entity_mut(prompt).insert(SuicidePrompt);
+    }
+}
+
+/// The answer: checked again (`can_suicide`, the same player in the body), then
+/// `handle_suicide`; anything but yes aborts.
+fn suicide_answers(world: &mut World, mut answers: Local<MessageCursor<PromptAnswered>>) {
+    let pending: Vec<(Entity, Entity, Entity, Option<PromptAnswer>)> = answers
+        .read(world.resource::<Messages<PromptAnswered>>())
+        .map(|a| (a.prompt, a.client, a.actor, a.answer.clone()))
+        .collect();
+    for (prompt, client, mob, answer) in pending {
+        if world.get::<SuicidePrompt>(prompt).is_none()
+            || world.get::<PlayerMob>(mob).map(|p| p.client) != Some(client)
+            || !can_suicide(world, client, mob)
+        {
+            continue;
+        }
+        if answer != Some(PromptAnswer::Button(0)) {
+            crate::balloon::balloon_alert(world, client, mob, "попытка самоубийства прервана!");
+            continue;
+        }
+        handle_suicide(world, client, mob);
+    }
+}
+
+/// human `send_applicable_messages`: the lines of a bare-handed suicide.
+const COMBAT_SUICIDES: [&str; 4] = [
+    "{name} пытается откусить свой язык! Кажется, он пытается совершить самоубийство.",
+    "{name} задерживает свое дыхание! Кажется, он пытается совершить самоубийство.",
+    "{name} вставляет свои пальцы себе в глазницы! Кажется, он пытается совершить самоубийство.",
+    "{name} сворачивает свою шею! Кажется, он пытается совершить самоубийство.",
+];
+const DEFAULT_SUICIDES: [&str; 3] = [
+    "{name} слишком увлекается жизнью! Кажется, он пытается совершить самоубийство.",
+    "{name} запятюнивает себя до смерти! Кажется, он пытается совершить самоубийство.",
+    "{name} обнимает себя до смерти! Кажется, он пытается совершить самоубийство.",
+];
+const BRAIN_DAMAGE_SUICIDE: &str = "{name} вытягивает обе руки перед грудью и отводит их за \
+    спину, повторяет это движение с меньшим размахом до бёдер ещё два раза, переставляя ноги в \
+    подобии ходьбы, хлопает в ладоши перед собой, стукнув коленями друг о друга, качает руками \
+    вниз, выворачивая запястья и растопыривая пальцы, скрещивая ноги туда и обратно, повторяет \
+    это ещё два раза, опустив плечи и сгорбившись, делает пальцами пистолет правой рукой, \
+    уперев левую в бедро и глядя прямо перед собой, выставив левую ногу вперёд, затем скрещивает \
+    руки и немного откидывается назад, согнув колени! Кажется, он пытается совершить \
+    самоубийство.";
+
+/// tg `handle_suicide` without a held item's `suicide_act`: `set_suicide(TRUE)`,
+/// `perform_basic_suicide` (the messages, `final_checkout`).
+pub fn handle_suicide(world: &mut World, client: Entity, mob: Entity) {
+    world.entity_mut(mob).insert(Suicided);
+    let name = ss13_shared::capitalize(&crate::security::name_of(world, mob));
+    let line = if world.get::<HumanLook>(mob).is_some() {
+        let combat = world
+            .get::<crate::combat::CombatMode>(mob)
+            .is_some_and(|c| c.0);
+        let brain = crate::medical::organs::state(world, mob, crate::medical::organs::Slot::Brain)
+            .map_or(0.0, |b| b.damage);
+        let mut rng = world.get_resource_or_init::<CombatRng>();
+        let template = if combat {
+            COMBAT_SUICIDES[rng.range(0, COMBAT_SUICIDES.len() as u32 - 1) as usize]
+        } else if brain >= 75.0 {
+            BRAIN_DAMAGE_SUICIDE
+        } else {
+            DEFAULT_SUICIDES[rng.range(0, DEFAULT_SUICIDES.len() as u32 - 1) as usize]
+        };
+        template.replace("{name}", &name)
+    } else {
+        // living `get_visible_suicide_message`.
+        format!("{name} начинает падать. Кажется, он потерял волю к жизни.")
+    };
+    crate::medical::visible(world, mob, &line, &line, Span::Danger);
+    final_checkout(world, client, mob);
+}
+
+/// tg `final_checkout`: `apply_suicide_damage` (oxygen damage up to twice `maxHealth`),
+/// `death(FALSE)`, `ghostize(FALSE)`.
+fn final_checkout(world: &mut World, client: Entity, mob: Entity) {
+    let (Some(mut health), Some(mut stat)) = (
+        world.get::<Health>(mob).cloned(),
+        world.get::<Stat>(mob).copied(),
+    ) else {
+        return;
+    };
+    let amount = (health.max * 2.0 - health.tox - health.burn - health.brute - health.oxy).max(0.0);
+    apply_damage(&mut health, &mut stat, DamageType::Oxy, amount);
+    stat = Stat::Dead;
+    world.entity_mut(mob).insert((health, stat));
+    info!("{mob} committed suicide");
+    let Some(ghost) = crate::ghost::ghostize_client(world, client) else {
+        return;
+    };
+    let body = world
+        .get_mut::<crate::ghost::Ghost>(ghost)
+        .and_then(|mut g| g.body.take());
+    // The mind still knows its body (an admin revive brings it back).
+    if let Some(body) = body {
+        world.entity_mut(ghost).insert(crate::mind::DnrBody(body));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn suicide_marks_the_body_and_suffocates_it() {
+        let mut world = World::new();
+        world.insert_resource(crate::server::Players::default());
+        world.init_resource::<Messages<ss13_net::chat::server::SendChat>>();
+        let client = world.spawn_empty().id();
+        let mob = world.spawn((Health::default(), Stat::Conscious)).id();
+        assert!(can_suicide(&mut world, client, mob));
+        let mut hurt = Health::default();
+        hurt.adjust(DamageType::Tox, 30.0);
+        world.entity_mut(mob).insert(hurt);
+        handle_suicide(&mut world, client, mob);
+        assert!(world.get::<Suicided>(mob).is_some());
+        assert_eq!(world.get::<Stat>(mob), Some(&Stat::Dead));
+        // `maxHealth * 2` minus the damage it had.
+        assert_eq!(world.get::<Health>(mob).unwrap().oxy, 170.0);
+        assert!(!can_suicide(&mut world, client, mob), "already suicided");
+        let crit = world.spawn((Health::default(), Stat::SoftCrit)).id();
+        assert!(!can_suicide(&mut world, client, crit));
+    }
 
     fn burnt(burn: f32) -> Health {
         let mut health = Health::default();

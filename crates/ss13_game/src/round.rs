@@ -773,7 +773,7 @@ fn setup(world: &mut World, now: f64) {
 }
 
 /// tg `TRAIT_SUICIDED` (`GLOB.suicided_mob_list`): this body's player killed it with the suicide
-/// verb. The verb is `docs/parity/mobs/life-and-health.md`'s (not ported yet); it inserts this.
+/// verb (`crate::death::handle_suicide`); an admin heal takes it away (`HEAL_ADMIN`).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Suicided;
 
