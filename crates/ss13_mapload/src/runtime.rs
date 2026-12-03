@@ -194,6 +194,11 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // `modsuit::paint`, `bots::construction` (Vim) and the rest of the latest wave.
     "/obj/item/mod/module/waddle",
     "/obj/vehicle/sealed/mecha/vim",
+    // `modsuit::modules` devices of active modules, `modsuit::service` balloons.
+    "/obj/item/stamp/mod",
+    "/obj/item/sensor_device",
+    "/obj/item/toy/balloon",
+    "/obj/item/toy/balloon/long",
     // `smoking`: butts (`type_butt`), rollies from rolling paper.
     "/obj/item/cigbutt",
     "/obj/item/cigbutt/roach",

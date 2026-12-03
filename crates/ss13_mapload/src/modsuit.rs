@@ -176,6 +176,12 @@ pub struct ModuleDef {
     /// The atom `color` (the insignia's stripe).
     #[serde(default)]
     pub color: String,
+    /// `use_mod_colors`: the worn overlay takes the control unit's color.
+    #[serde(default)]
+    pub use_mod_colors: bool,
+    /// `device`: the item an active module extends into the wearer's hand; empty for none.
+    #[serde(default)]
+    pub device: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -406,6 +412,8 @@ fn module(types: &DmTypes, p: &str) -> ModuleDef {
         overlay_icon: resource(types.resolved(p, "overlay_icon_file")),
         mask_worn_overlay: n("mask_worn_overlay") != 0.0,
         color: text(types.resolved(p, "color")),
+        use_mod_colors: n("use_mod_colors") != 0.0,
+        device: type_path(types.resolved(p, "device")),
     }
 }
 

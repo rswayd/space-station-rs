@@ -37,9 +37,24 @@ const GRAVITY_DAMAGE_MAXIMUM: f32 = 1.5;
 const GRAVITUM: &str = "/datum/reagent/inverse/gravitum";
 
 /// tg `/datum/element/forced_gravity` on a mob (only the values above standard gravity matter
-/// here).
+/// here, 0 floats it, [`NEGATIVE_GRAVITY`] turns it upside down).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct ForcedGravity(pub f32);
+
+/// `NEGATIVE_GRAVITY`: falls go up (`crate::multiz`), the mob walks on the ceiling.
+pub const NEGATIVE_GRAVITY: f32 = -1.0;
+
+/// tg `TRAIT_MOVE_UPSIDE_DOWN` (`update_gravity` at negative gravity): drawn flipped and 4 px up
+/// (`crate::health`'s look).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpsideDown;
+
+/// `has_gravity() <= NEGATIVE_GRAVITY` of a mob.
+pub fn negative_gravity(world: &World, e: Entity) -> bool {
+    world
+        .get::<ForcedGravity>(e)
+        .is_some_and(|g| g.0 <= NEGATIVE_GRAVITY)
+}
 
 /// The last applied `speed_change` (`add_or_update_variable_movespeed_modifier`), to adjust the
 /// shared [`MoveSpeedModifier`] by the difference.

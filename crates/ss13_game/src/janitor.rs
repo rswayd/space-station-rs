@@ -707,6 +707,10 @@ pub fn expose_by(
         .and_then(|_| world.get::<TilePos>(target).copied());
     let living =
         world.get::<Health>(target).is_some() && world.get::<crate::ghost::Ghost>(target).is_none();
+    // `COMSIG_ATOM_EXPOSE_REAGENTS`: a sealed MOD springlock snaps at touch, vapor or a patch.
+    if living && methods & (TOUCH | VAPOR | PATCH) != 0 && !holder.reagents.is_empty() {
+        crate::modsuit::service::springlock_exposed(world, target);
+    }
     // `getarmor(null, BIO)`: the torso's (no zone-less armour here).
     let touch_protection = if living && methods & (VAPOR | TOUCH) != 0 {
         crate::armor::getarmor(world, target, crate::zone::BodyZone::Chest, "bio") * 0.01

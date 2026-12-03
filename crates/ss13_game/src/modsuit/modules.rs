@@ -47,11 +47,18 @@
 //! - supply modules (GPS, clamps, drill, ore bag, loader arms and magnet, disposal selector, ash
 //!   accretion, sphere transform): [`super::supply`]; science modules (reagent scanners,
 //!   anti-gravity, teleporter, kinesis): [`super::science`]; the pathfinder:
-//!   [`super::pathfinder`].
+//!   [`super::pathfinder`]; service and maintenance modules (microwave beam, waddle, perfumer,
+//!   tanner, balloon blowers, paper dispenser, springlock, atrocinator, the MOD stamp):
+//!   [`super::service`].
+//! - devices (`device`, [`ModDevice`]): an active module's item lives inside it, comes out into
+//!   an empty hand while it is active and goes back when it is not (the drop key, leaving the
+//!   wearer's hand); a device destroyed takes its module with it.
 //! - worn overlays (`generate_worn_overlay`): the module's inactive / active / use state drawn
 //!   over the part of its first required slot (the unit without required slots) while its parts
 //!   are sealed; `mask_worn_overlay` ones (insignia, syndicate optical suite) over every sealed
-//!   part and the active unit, masked by that item's worn sprite ([`ModOverlays`]).
+//!   part and the active unit, masked by that item's worn sprite ([`ModOverlays`]); from the
+//!   wearer's species file first (BandaStation `worn_icon_species`), in the unit's color with
+//!   `use_mod_colors`.
 //!
 //! Every other module still installs, counts its complexity, toggles or selects, pays its power
 //! and cooldown.
@@ -61,9 +68,8 @@
 // shortcut: tethers, the diagnostic visor and the remaining department modules toggle and pay
 // power but have no effect yet (no tether component, diagnostic HUD); the radiation counter panel,
 // the constructor's RCD holograms (no `rcd_memory`) and the longfall's mook dust are not drawn;
-// BandaStation species overlay files (`worn_icon_species`) and `use_mod_colors` (no worn-sprite
-// colors, `super::paint`) are not drawn; no light color picker, the light is omnidirectional
-// (tg: directional), no chemical scan mode effect. Add them with their mechanics.
+// no light color picker, the light is omnidirectional (tg: directional), no chemical scan mode
+// effect. Add them with their mechanics.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -193,6 +199,15 @@ pub enum Kind {
     ShockAbsorber,
     /// `longfall`: falls are paid in charge instead of damage ([`longfall_landing`]).
     Longfall,
+    /// Service and maintenance modules ([`super::service`]).
+    MicrowaveBeam,
+    Waddle,
+    SelfCleaner,
+    Tanner,
+    Balloon,
+    PaperDispenser,
+    Springlock,
+    Atrocinator,
     Other,
 }
 
@@ -293,6 +308,22 @@ impl Kind {
             Self::ShockAbsorber
         } else if under("longfall") {
             Self::Longfall
+        } else if under("microwave_beam") {
+            Self::MicrowaveBeam
+        } else if under("waddle") {
+            Self::Waddle
+        } else if under("selfcleaner") {
+            Self::SelfCleaner
+        } else if under("tanner") {
+            Self::Tanner
+        } else if under("balloon") {
+            Self::Balloon
+        } else if under("paper_dispenser") {
+            Self::PaperDispenser
+        } else if under("springlock") {
+            Self::Springlock
+        } else if under("atrocinator") {
+            Self::Atrocinator
         } else {
             Self::Other
         }
@@ -412,6 +443,8 @@ pub fn init_module(world: &mut World, module: Entity) {
         return;
     };
     let module_def = &db.data.modules[def];
+    let device = (module_def.module_type == MODULE_ACTIVE && !module_def.device.is_empty())
+        .then(|| module_def.device.clone());
     let state = ModModule {
         def,
         kind: Kind::of(module_def),
@@ -425,6 +458,13 @@ pub fn init_module(world: &mut World, module: Entity) {
     };
     let kind = state.kind;
     world.entity_mut(module).insert(state);
+    // `device = new device(src)` with `TRAIT_NODROP`.
+    if let Some(device) = device.and_then(|path| crate::construction::spawn_detached(world, &path))
+    {
+        crate::storage::put_inside(world, device, module);
+        world.entity_mut(device).insert(crate::inventory::NoDrop);
+        world.entity_mut(module).insert(ModDevice(device));
+    }
     super::supply::init(world, module, kind);
     super::pathfinder::init(world, module, kind);
 }
@@ -511,6 +551,84 @@ pub fn on_uninstall(world: &mut World, control: Entity, module: Entity) {
         }
         _ => {}
     }
+}
+
+/// An active module's `device`: inside the module, or in the wearer's hand while it is active.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModDevice(pub Entity);
+
+/// `wearer.put_in_hands(device)`: an empty usable hand, the active one first.
+fn extend_device(world: &mut World, wearer: Entity, device: Entity) -> bool {
+    let Some(inventory) = world.get::<crate::inventory::Inventory>(wearer) else {
+        return false;
+    };
+    let Some(hand) = [inventory.active, 1 - inventory.active]
+        .into_iter()
+        .find(|&h| {
+            inventory.hands[h].is_none() && crate::medical::bodyparts::has_hand(world, wearer, h)
+        })
+    else {
+        return false;
+    };
+    world
+        .entity_mut(device)
+        .remove::<(crate::storage::StoredIn, ss13_shared::TilePos)>()
+        .insert((
+            crate::inventory::CarriedBy(wearer),
+            ss13_net::server::Networked,
+        ));
+    if let Some(mut inventory) = world.get_mut::<crate::inventory::Inventory>(wearer) {
+        inventory.hands[hand] = Some(device);
+    }
+    crate::inventory::refresh_look(world, wearer);
+    true
+}
+
+/// `on_exit` / `on_device_deletion` of an active module's device, once per process: a device
+/// gone deletes its module, one that left the wearer retracts it. True when the module is gone.
+fn check_device(world: &mut World, control: Entity, module: Entity) -> bool {
+    let Some(device) = world.get::<ModDevice>(module).map(|d| d.0) else {
+        return false;
+    };
+    if world.get_entity(device).is_err() {
+        super::server::uninstall(world, control, module);
+        world.despawn(module);
+        return true;
+    }
+    let wearer = suit(world, control).and_then(|s| s.wearer);
+    let held = world
+        .get::<crate::inventory::CarriedBy>(device)
+        .map(|c| c.0);
+    let inside = world
+        .get::<crate::storage::StoredIn>(device)
+        .is_some_and(|s| s.0 == module);
+    if !inside && (held.is_none() || held != wearer) {
+        deactivate(world, control, module, false);
+    }
+    false
+}
+
+/// `dropkey` (`COMSIG_KB_MOB_DROPITEM_DOWN`): the drop key with an extended device in the
+/// active hand retracts it. True when it did.
+pub fn device_dropkey(world: &mut World, mob: Entity) -> bool {
+    let Some(held) = world
+        .get::<crate::inventory::Inventory>(mob)
+        .and_then(crate::inventory::Inventory::active_item)
+    else {
+        return false;
+    };
+    let Some(control) = super::server::worn_suit(world, mob) else {
+        return false;
+    };
+    let Some(module) = suit(world, control).and_then(|s| {
+        s.modules.into_iter().find(|&m| {
+            world.get::<ModDevice>(m).is_some_and(|d| d.0 == held)
+                && world.get::<ModModule>(m).is_some_and(|m| m.active)
+        })
+    }) else {
+        return false;
+    };
+    deactivate(world, control, module, true)
 }
 
 /// The gun in a MOD holster (tg `holstered`).
@@ -640,6 +758,9 @@ pub fn on_part_activation(world: &mut World, control: Entity, module: Entity) {
         Kind::WeaponRecall => {
             super::ninja::on_part_activation(world, control, module, Kind::WeaponRecall)
         }
+        k @ (Kind::Waddle | Kind::Springlock) => {
+            super::service::on_part_activation(world, control, module, k)
+        }
         _ => {}
     }
 }
@@ -683,6 +804,9 @@ pub fn on_part_deactivation(world: &mut World, control: Entity, module: Entity) 
         Kind::AshAccretion => super::supply::shed_ash(world, control, module),
         k @ (Kind::WeaponRecall | Kind::EnergyNet) => {
             super::ninja::on_part_deactivation(world, control, module, k)
+        }
+        k @ (Kind::Waddle | Kind::Springlock) => {
+            super::service::on_part_deactivation(world, control, module, k)
         }
         _ => {}
     }
@@ -780,12 +904,35 @@ pub fn activate(
         if let Some(mut s) = world.get_mut::<ModSuit>(control) {
             s.selected = Some(module);
         }
-        world.entity_mut(wearer).insert(ModuleSelected);
-        let text = format!(
-            "{} активирован, используйте средней кнопкой мыши",
-            name(world, module)
-        );
-        tell_mob(world, wearer, Span::Notice, text);
+        match world.get::<ModDevice>(module).map(|d| d.0) {
+            Some(device) => {
+                let device_name = name(world, device);
+                if !extend_device(world, wearer, device) {
+                    if let Some(mut s) = world.get_mut::<ModSuit>(control)
+                        && s.selected == Some(module)
+                    {
+                        s.selected = None;
+                    }
+                    let text = format!("не удаётся выдвинуть {device_name}!");
+                    tell_opt(world, activator, Span::Warning, text);
+                    return false;
+                }
+                tell_opt(
+                    world,
+                    activator,
+                    Span::Notice,
+                    format!("{device_name} выдвинут"),
+                );
+            }
+            None => {
+                world.entity_mut(wearer).insert(ModuleSelected);
+                let text = format!(
+                    "{} активирован, используйте средней кнопкой мыши",
+                    name(world, module)
+                );
+                tell_mob(world, wearer, Span::Notice, text);
+            }
+        }
     }
     if let Some(mut m) = world.get_mut::<ModModule>(module) {
         m.active = true;
@@ -800,6 +947,11 @@ pub fn deactivate(world: &mut World, control: Entity, module: Entity, display: b
     let (Some(suit), Some(def)) = (suit(world, control), def_of(world, module)) else {
         return false;
     };
+    // `atrocinator/deactivate`: no way back once flying off.
+    if super::service::stuck_on(world, module) {
+        tell_opt(world, suit.wearer, Span::Danger, "Слишком поздно.");
+        return false;
+    }
     if let Some(mut m) = world.get_mut::<ModModule>(module) {
         m.active = false;
     }
@@ -809,12 +961,22 @@ pub fn deactivate(world: &mut World, control: Entity, module: Entity, display: b
         {
             s.selected = None;
         }
+        let device = world.get::<ModDevice>(module).map(|d| d.0);
         if let Some(wearer) = suit.wearer.filter(|&w| world.get_entity(w).is_ok()) {
-            world.entity_mut(wearer).remove::<ModuleSelected>();
+            if device.is_none() {
+                world.entity_mut(wearer).remove::<ModuleSelected>();
+            }
             if display {
-                let text = format!("{} деактивирован", name(world, module));
+                let text = match device {
+                    Some(device) => format!("{} убран", name(world, device)),
+                    None => format!("{} деактивирован", name(world, module)),
+                };
                 tell_mob(world, wearer, Span::Notice, text);
             }
+        }
+        // `transferItemToLoc(device, src, force = TRUE)`.
+        if let Some(device) = device.filter(|&d| world.get_entity(d).is_ok()) {
+            crate::storage::put_inside(world, device, module);
         }
     }
     on_deactivation(world, control, module);
@@ -864,6 +1026,9 @@ fn on_use(world: &mut World, control: Entity, module: Entity, activator: Entity)
         Kind::Gps => return super::supply::gps_use(world, control, module),
         Kind::OreBag => return super::supply::orebag_use(world, control, module),
         Kind::Pathfinder => return super::pathfinder::on_use(world, control, module, activator),
+        k @ (Kind::SelfCleaner | Kind::Tanner | Kind::Balloon | Kind::PaperDispenser) => {
+            return super::service::on_use(world, control, module, activator, k);
+        }
         k => {
             super::ninja::on_use(world, control, module, k);
             return;
@@ -947,6 +1112,7 @@ pub fn on_select_use(
         Kind::Sphere => return super::supply::sphere_fire(world, ctx),
         Kind::Teleporter => return super::science::teleporter(world, ctx),
         Kind::Kinesis => return super::science::kinesis(world, ctx),
+        Kind::MicrowaveBeam => return super::service::microwave_beam(world, ctx),
         _ => {}
     }
     if super::ninja::on_select_use(world, control, module, kind, target) {
@@ -1029,6 +1195,7 @@ fn on_activation(world: &mut World, control: Entity, module: Entity) {
         Kind::Antigrav => super::science::antigrav_on(world, control, wearer),
         Kind::Sphere => super::supply::sphere_on(world, control, module, wearer),
         k @ Kind::Stealth { .. } => super::ninja::on_activation(world, control, module, k),
+        Kind::Atrocinator => super::service::atrocinator_on(world, control, module, wearer),
         _ => {}
     }
 }
@@ -1068,6 +1235,7 @@ fn strip_wearer(world: &mut World, module: Entity, kind: Kind, wearer: Entity) {
         Kind::Sphere => super::supply::sphere_off(world, module, wearer),
         Kind::Magnet => super::supply::magnet_off(world, wearer),
         Kind::Stealth { .. } => super::ninja::strip(world, module, kind, wearer),
+        Kind::Atrocinator => super::service::atrocinator_off(world, module, wearer),
         Kind::Megaphone
             if world
                 .get::<ModMegaphone>(wearer)
@@ -1281,6 +1449,16 @@ pub fn madness_immune(world: &World, mob: Entity) -> bool {
     world.get::<VisorHud>(mob).is_some_and(|v| v.meson)
 }
 
+/// BandaStation `/obj/item/mod/module` `worn_icon_species`: the module overlays of a species.
+fn species_modules_dmi(world: &World, mob: Entity) -> Option<&'static str> {
+    match crate::species::def_of(world, mob).key {
+        "vulpkanin" => Some("icons/bandastation/mob/species/vulpkanin/clothing/modules.dmi"),
+        "tajaran" => Some("icons/bandastation/mob/species/tajaran/clothing/modules.dmi"),
+        "skrell" => Some("icons/bandastation/mob/species/skrell/clothing/modules.dmi"),
+        _ => None,
+    }
+}
+
 /// `get_current_overlay_state`.
 fn overlay_state(def: &ModuleDef, state: &ModModule, now: f64) -> Option<String> {
     let pick = if !def.overlay_use.is_empty() && now < state.cooldown_until {
@@ -1318,6 +1496,11 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
     let theme = theme_of(world, &suit);
     let sealed = suit.part_slots(&theme, true);
     let now = now(world);
+    let species_dmi = suit.wearer.and_then(|w| species_modules_dmi(world, w));
+    // `use_mod_colors`: the unit's `color` (here its paint tint, `super::paint`).
+    let mod_color = world
+        .get::<ss13_shared::Appearance>(control)
+        .and_then(|a| a.color);
     let mut wanted: Vec<(Entity, Vec<ModOverlay>)> = suit
         .parts
         .iter()
@@ -1335,7 +1518,7 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
         if !def.mask_worn_overlay && !has_required_parts(&def, sealed) {
             continue;
         }
-        let mut color = None;
+        let mut color = if def.use_mod_colors { mod_color } else { None };
         // The subtypes' `generate_worn_overlay`: per skin; the insignia in its own color, the
         // syndicate optical suite "on" in combat mode.
         if is_under(&def.path, INSIGNIA) {
@@ -1357,9 +1540,14 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
         } else {
             def.overlay_icon.as_str()
         };
+        // BandaStation `worn_icon_species`: the wearer's species file first.
         let Some(id) = world
             .get_resource::<ss13_mapload::fidelity::IconIndex>()
-            .and_then(|i| i.get(dmi, &icon_state))
+            .and_then(|i| {
+                species_dmi
+                    .and_then(|s| i.get(s, &icon_state))
+                    .or_else(|| i.get(dmi, &icon_state))
+            })
         else {
             continue;
         };
@@ -1417,6 +1605,9 @@ pub fn on_process(world: &mut World, control: Entity, module: Entity, dt: f64) {
     if !state.part_activated {
         return;
     }
+    if state.active && check_device(world, control, module) {
+        return;
+    }
     if state.active {
         if !drain_power(world, control, active_power(world, module) * dt) {
             deactivate(world, control, module, true);
@@ -1448,6 +1639,9 @@ pub fn on_process(world: &mut World, control: Entity, module: Entity, dt: f64) {
         }
     } else {
         drain_power(world, control, def.idle_power_cost * dt);
+    }
+    if state.kind == Kind::Springlock {
+        super::service::springlock_gas(world, control, module);
     }
 }
 

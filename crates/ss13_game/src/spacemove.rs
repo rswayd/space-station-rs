@@ -144,6 +144,10 @@ pub fn weightless_at(world: &World, e: Entity, pos: TilePos) -> bool {
     if negates_gravity(world, e) {
         return false;
     }
+    // Negative gravity holds anywhere (`has_gravity()` of -1 is true).
+    if crate::gravity::negative_gravity(world, e) {
+        return false;
+    }
     world
         .get::<crate::gravity::ForcedGravity>(e)
         .is_some_and(|g| g.0 <= 0.0)

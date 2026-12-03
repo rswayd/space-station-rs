@@ -247,6 +247,17 @@ pub fn buckle(world: &mut World, carrier: Entity, mob: Entity, fireman: bool) ->
     {
         return false;
     }
+    // `atrocinator/on_someone_buckled`: nobody gets onto an upside-down carrier.
+    if crate::modsuit::service::upside_down(world, carrier) {
+        let buckler = if fireman { carrier } else { mob };
+        let text = if buckler == carrier {
+            "вы вверх ногами!"
+        } else {
+            "он вверх ногами!"
+        };
+        crate::tools::tell_mob(world, buckler, Span::Warning, text);
+        return false;
+    }
     if !is_human(world, mob) {
         let text = format!(
             "Кажется, {} не может оседлать {}...",
