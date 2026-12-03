@@ -14,14 +14,16 @@
 //!   goes onto a grill at the clicked point. An empty hand (5 s) takes an unlit one apart into its
 //!   logs and a rod. Prelit ones light once the air exists. Fire on its tile lights it; water puts
 //!   it out.
+//! - A lit fireplace reads "warm and cozy" (`desc`), back to its own when it goes out.
+//! - A bonfire's stake takes a restrained mob only (`buckle_requires_restraints`), drawn 13 px up
+//!   (`crate::furniture::Seated`); an empty hand unbuckles it before anything else.
 //! - Both play the burning loop while lit (`crate::looping_sound`: `match_strike`, then `comfyfire`).
-// shortcut: no buckling to the stake (`buckle_requires_restraints`, the 13 px shift), the rod is an
-// overlay rather than an underlay; no smoke/bonfire particles, no "warm and cozy" description, no
-// screentips. Add with buckling by state and particles.
+// shortcut: no smoke/bonfire particles (the client draws no BYOND particles), no screentips. Add
+// with client particles.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
-use ss13_mapload::{DmAtom, DmItem, DmObj, IconIndex};
+use ss13_mapload::{DmAtom, DmItem, DmName, DmObj, IconIndex};
 use ss13_shared::chat::Span;
 use ss13_shared::protocol::ClickModifiers;
 use ss13_shared::{Appearance, Dir, Facing, IconStateId, LightSource, Optics, Overlay, TilePos};
@@ -60,6 +62,10 @@ const FIREPLACE_LIGHT_ANGLE: u16 = 170;
 const BONFIRE_LIGHT: f32 = 6.0;
 /// Every process tick; tg's SSobj runs every 2 s with `seconds_per_tick` 2, the rates scale.
 const TICK_SECS: f32 = 1.0;
+/// `fireplace/ignite`: `desc`.
+const FIREPLACE_LIT_DESC: &str = "A large stone brick fireplace, warm and cozy.";
+/// `bonfire/buckle_mob`: `pixel_y += 13`.
+const STAKE_UP: i16 = 13;
 
 /// tg `fireplace` vars: `lit`, `fuel_added` (ds, unlit), `flame_expiry_timer` (game seconds, lit).
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -68,6 +74,8 @@ pub struct Fireplace {
     pub fuel_added: f64,
     pub expiry: f64,
     overlays: Vec<IconStateId>,
+    /// `initial(desc)`, kept while lit.
+    unlit_desc: Option<String>,
 }
 
 /// tg `bonfire` vars: `burning`, `grill`, `can_buckle` (the stake).
@@ -289,13 +297,28 @@ fn ignite_fireplace(world: &mut World, e: Entity) {
         f.expiry = t + f.fuel_added / 10.0;
         f.fuel_added = 0.0;
     }
+    let old = world
+        .get_mut::<DmName>(e)
+        .map(|mut n| std::mem::replace(&mut n.desc, FIREPLACE_LIT_DESC.to_owned()));
+    if let Some(mut f) = world.get_mut::<Fireplace>(e)
+        && f.unlit_desc.is_none()
+    {
+        f.unlit_desc = old;
+    }
     fireplace_look(world, e);
 }
 
 /// `fireplace/put_out`.
 fn put_out_fireplace(world: &mut World, e: Entity) {
+    let mut desc = None;
     if let Some(mut f) = world.get_mut::<Fireplace>(e) {
         f.lit = false;
+        desc = f.unlit_desc.take();
+    }
+    if let Some(desc) = desc
+        && let Some(mut n) = world.get_mut::<DmName>(e)
+    {
+        n.desc = desc;
     }
     fireplace_look(world, e);
 }
@@ -429,8 +452,10 @@ fn bonfire_look(world: &mut World, e: Entity) {
     if b.stake
         && let Some(id) = icon_id(world, e, "bonfire_rod")
     {
+        // `underlays += rod_underlay` with `pixel_z = 16`.
         new.push(Overlay {
             pixel_offset: [0, 16],
+            below: true,
             ..Overlay::new(id)
         });
         ids.push(id);
@@ -655,6 +680,18 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, target: Entit
     let Some(b) = world.get::<Bonfire>(target).cloned() else {
         return false;
     };
+    let actor = Actor {
+        client,
+        mob,
+        item: None,
+    };
+    // `/atom/movable/attack_hand`: a buckled mob comes off first.
+    if b.stake
+        && let Some(buckled) = crate::medical::surgery::buckled_to(world, target)
+    {
+        crate::medical::surgery::unbuckle(world, actor, buckled);
+        return true;
+    }
     if b.burning {
         let name = name_of(world, target);
         tell(
@@ -665,22 +702,92 @@ pub fn attack_hand(world: &mut World, client: Entity, mob: Entity, target: Entit
         );
         return true;
     }
-    let buckled = world
-        .query::<&crate::medical::surgery::Buckled>()
-        .iter(world)
-        .any(|x| x.0 == target);
-    if !buckled {
+    if crate::medical::surgery::buckled_to(world, target).is_none() {
         crate::tools::do_after(
             world,
-            Actor {
-                client,
-                mob,
-                item: None,
-            },
+            actor,
             target,
             DISMANTLE_DS,
             0,
             crate::construction::Job::Bonfire,
+        );
+    }
+    true
+}
+
+/// A bonfire with a stake (`can_buckle`, `buckle_requires_restraints`).
+pub fn has_stake(world: &World, e: Entity) -> bool {
+    world.get::<Bonfire>(e).is_some_and(|b| b.stake)
+}
+
+/// After `crate::medical::surgery::buckle` put `mob` on a stake: `bonfire/buckle_mob` (13 px up)
+/// and `buckle_feedback`. True when `bonfire` is one.
+pub fn post_buckle(world: &mut World, actor: Actor, mob: Entity, bonfire: Entity) -> bool {
+    if !has_stake(world, bonfire) {
+        return false;
+    }
+    world.entity_mut(mob).insert(crate::furniture::Seated {
+        chair: bonfire,
+        up: STAKE_UP,
+    });
+    if let Some(&pos) = world.get::<TilePos>(bonfire) {
+        crate::tables::reelevate(world, pos);
+    }
+    let (user, target, what) = (
+        name_of(world, actor.mob),
+        name_of(world, mob),
+        name_of(world, bonfire),
+    );
+    if mob == actor.mob {
+        visible(
+            world,
+            mob,
+            &format!("Вы пристегиваете себя к {what}."),
+            &format!("{user} пристегивает себя к {what}."),
+            Span::Notice,
+        );
+    } else {
+        visible(
+            world,
+            actor.mob,
+            &format!("Вы пристегиваете {target} к {what}!"),
+            &format!("{user} пристегивает {target} к {what}!"),
+            Span::Warning,
+        );
+    }
+    true
+}
+
+/// After `crate::medical::surgery::unbuckle` freed `mob` from a bonfire: `bonfire/unbuckle_mob`
+/// (back down) and `unbuckle_feedback`. True when `bonfire` is one.
+pub fn post_unbuckle(world: &mut World, actor: Actor, mob: Entity, bonfire: Entity) -> bool {
+    if world.get::<Bonfire>(bonfire).is_none() {
+        return false;
+    }
+    world.entity_mut(mob).remove::<crate::furniture::Seated>();
+    if let Some(&pos) = world.get::<TilePos>(mob) {
+        crate::tables::reelevate(world, pos);
+    }
+    let (user, target, what) = (
+        name_of(world, actor.mob),
+        name_of(world, mob),
+        name_of(world, bonfire),
+    );
+    if mob == actor.mob {
+        visible(
+            world,
+            mob,
+            &format!("Вы отстегиваете себя от {what}."),
+            &format!("{user} отстегивает себя от {what}."),
+            Span::Notice,
+        );
+    } else {
+        visible(
+            world,
+            actor.mob,
+            &format!("Вы отстёгиваете {target} от {what}."),
+            &format!("{user} отстёгивает {target} от {what}."),
+            Span::Notice,
         );
     }
     true

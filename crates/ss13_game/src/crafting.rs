@@ -19,15 +19,16 @@
 //!   with the tool part scaled by tool speed, the checks again, then the ingredients are used
 //!   (reagents into a temporary holder, stack amounts, items, consumed machines/structures), the
 //!   result appears facing the crafter (a turf on top, a stack of `result_amount`), with
-//!   `CRAFT_CLEARS_REAGENTS` / `CRAFT_TRANSFERS_REAGENT_COMPONENTS`, food ingredients' reagents
+//!   `CRAFT_CLEARS_REAGENTS` / `CRAFT_TRANSFERS_REAGENT_COMPONENTS`, the recipe's `parts` moved
+//!   inside it (deleted under a turf), food ingredients' reagents
 //!   (`/datum/component/edible/OnCraft`) and `TRAIT_HANDMADE`; an item goes into the hands. Mass
 //!   crafting repeats until something fails.
 // shortcut: no icons, search, material tab or food type filters in the window (tabs by
 // category, dish category for food); no learned recipes (`CRAFT_MUST_BE_LEARNED` hidden);
 // recipes with their own `check_requirements`/`check_tools` and the results' own
 // `on_craft_completion` (guns, molotovs, clothing) are not ported (the former are never made);
-// `parts` are deleted instead of moved into the result; materials of the result
-// (`set_custom_materials`) are not applied; no slapcrafting.
+// materials of the result (`set_custom_materials`) are not applied; stack `parts` are used up
+// rather than kept inside the result (tg moves the tally stack); no slapcrafting.
 
 use serde::{Deserialize, Serialize};
 use ss13_tgui::UiInterface;
@@ -1142,6 +1143,16 @@ mod server {
             if world.get_entity(part).is_err() {
                 continue;
             }
+            // `on_craft_completion`: the recipe's `parts` go inside the result (the logs of a
+            // bonfire come back when it is taken apart); a turf result deletes them.
+            let is_part = !turf
+                && world
+                    .get::<DmItem>(part)
+                    .is_some_and(|i| recipe.parts.iter().any(|p| is_under(&i.path, &p.path)));
+            if is_part {
+                take_into(world, part, result);
+                continue;
+            }
             if world.get::<DmFood>(part).is_some() {
                 crate::food_storage::release(world, part);
             }
@@ -1152,6 +1163,17 @@ mod server {
             crate::assemblies::server::to_hands(world, mob, result);
         }
         true
+    }
+
+    /// `transferItemToLoc` / `forceMove` of a part into the result.
+    fn take_into(world: &mut World, item: Entity, result: Entity) {
+        if let Some(holder) = world.get::<crate::inventory::CarriedBy>(item).map(|c| c.0)
+            && let Some(mut inventory) = world.get_mut::<Inventory>(holder)
+            && let Some(slot) = inventory.slot_of(item)
+        {
+            *inventory.slot_mut(slot) = None;
+        }
+        crate::storage::put_inside(world, item, result);
     }
 
     /// tg `get_used_reqs`: takes the ingredients. Returns the items and objects to delete and

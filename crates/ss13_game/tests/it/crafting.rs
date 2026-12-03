@@ -57,6 +57,11 @@ const TYPES: &str = r##"{
             { "assoc": [{ "path": "/obj/item/food/patty" }, 1] },
             { "assoc": [{ "path": "/obj/item/food/bun" }, 1] } ] },
         "result": { "path": "/obj/item/food/burger" } } },
+    "/datum/crafting_recipe/bonfire": { "parent": "/datum/crafting_recipe",
+        "declared_vars": { "name": "Bonfire", "time": 10, "category": "Tools",
+        "reqs": { "list": [{ "assoc": [{ "path": "/obj/item/grown/log" }, 2] }] },
+        "parts": { "list": [{ "assoc": [{ "path": "/obj/item/grown/log" }, 2] }] },
+        "result": { "path": "/obj/structure/bonfire" } } },
     "/atom": { "parent": "/datum", "vars": {
         "name": null, "desc": null, "icon": null, "icon_state": null, "layer": 2, "plane": -4,
         "alpha": 255, "color": null, "dir": 2, "density": 0, "opacity": 0, "pixel_x": 0,
@@ -89,6 +94,13 @@ const TYPES: &str = r##"{
     "/obj/item/food/burger": { "parent": "/obj/item/food", "vars": { "name": "burger" },
         "declared_vars": { "name": "burger", "crafting_complexity": 2,
         "food_reagents": { "list": [{ "assoc": [{ "path": "/datum/reagent/consumable/nutriment" }, 6] }] } } },
+    "/obj/item/grown": { "parent": "/obj/item" },
+    "/obj/item/grown/log": { "parent": "/obj/item/grown", "vars": { "name": "log" },
+        "declared_vars": { "name": "log" } },
+    "/obj/structure": { "parent": "/obj", "declared_vars": { "anchored": 1 } },
+    "/obj/structure/bonfire": { "parent": "/obj/structure", "vars": { "name": "bonfire" },
+        "declared_vars": { "name": "bonfire", "icon": { "resource": "e.dmi" },
+        "icon_state": "bonfire" } },
     "/obj/item/card": { "parent": "/obj/item" },
     "/obj/item/card/id": { "parent": "/obj/item/card", "declared_vars": {
         "access": { "list": [] }, "icon_state": "card_grey", "slot_flags": 256 } },
@@ -130,7 +142,9 @@ wwwwww
 "}
 "##;
 
-const STATES: [(&str, &str); 5] = [
+const STATES: [(&str, &str); 7] = [
+    ("e.dmi", "bonfire"),
+    ("e.dmi", "bonfire_rod"),
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -143,6 +157,9 @@ const PATTY: &str = "/obj/item/food/patty";
 const BURGER: &str = "/obj/item/food/burger";
 const KNIFE: &str = "/obj/item/knife";
 const BURGER_RECIPE: &str = "/datum/crafting_recipe/food/burger";
+const LOG: &str = "/obj/item/grown/log";
+const BONFIRE: &str = "/obj/structure/bonfire";
+const BONFIRE_RECIPE: &str = "/datum/crafting_recipe/bonfire";
 
 fn fixture_assets(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -154,6 +171,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         PATTY,
         BURGER,
         KNIFE,
+        LOG,
+        BONFIRE,
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -292,4 +311,67 @@ fn a_burger_is_cooked_from_what_lies_around() {
     assert!(s.try_get::<ss13_game::food::Handmade>(burger).is_some());
     // The line comes with the craft; the client may read it a tick after the burger.
     s.run_until("the done line", |s| s.heard("Plain Burger: готово."));
+}
+
+/// tg `/datum/crafting_recipe/bonfire`: the logs are `parts`, kept inside the bonfire (they come
+/// back when it is taken apart). Its stake takes only a restrained mob, drawn 13 px up.
+#[test]
+fn a_bonfire_keeps_its_logs_and_its_stake_wants_restraints() {
+    use ss13_game::fireplace::Bonfire;
+    use ss13_game::medical::surgery::{Buckled, buckle, unbuckle};
+    use ss13_game::tools::Actor;
+
+    let mut s = Station::start("a_bonfire_keeps_its_logs_and_its_stake_wants_restraints");
+    s.without_mood();
+    let a = s.players[0].mob;
+    let here = TilePos::new(2, 3, 1);
+    let logs = [s.spawn(LOG, here), s.spawn(LOG, TilePos::new(3, 3, 1))];
+
+    s.run_until("the button", |s| s.window(CraftButtonUi::NAME).is_some());
+    let button = s.window(CraftButtonUi::NAME).unwrap();
+    s.act(0, button, OPEN, &[]);
+    s.run_until("the menu opens", |s| {
+        s.window(PersonalCraftingUi::NAME).is_some()
+    });
+    let menu = s.window(PersonalCraftingUi::NAME).unwrap();
+    s.act(0, menu, MAKE, &[(RECIPE, BONFIRE_RECIPE)]);
+    fn built(s: &mut Station) -> Option<Entity> {
+        let world = s.server.world_mut();
+        world
+            .query_filtered::<Entity, With<Bonfire>>()
+            .iter(world)
+            .next()
+    }
+    s.run_until("the bonfire is built", |s| built(s).is_some());
+    let bonfire = built(&mut s).unwrap();
+    for log in logs {
+        let inside = s.try_get::<ss13_game::storage::StoredIn>(log).map(|i| i.0);
+        assert_eq!(inside, Some(bonfire), "a log is kept inside, not deleted");
+    }
+
+    // A stake: a free mob is refused, a restrained one is buckled 13 px up.
+    let actor = Actor {
+        client: s.players[0].link,
+        mob: a,
+        item: None,
+    };
+    let world = s.server.world_mut();
+    world.get_mut::<Bonfire>(bonfire).unwrap().stake = true;
+    buckle(world, actor, a, bonfire);
+    assert!(world.get::<Buckled>(a).is_none(), "not restrained");
+    world
+        .entity_mut(a)
+        .insert(ss13_game::status_effects::Incapacitation {
+            restrained: true,
+            ..Default::default()
+        });
+    buckle(world, actor, a, bonfire);
+    assert_eq!(world.get::<Buckled>(a).map(|b| b.0), Some(bonfire));
+    assert_eq!(
+        world.get::<ss13_game::furniture::Seated>(a).map(|x| x.up),
+        Some(13)
+    );
+    unbuckle(world, actor, a);
+    assert!(world.get::<Buckled>(a).is_none());
+    assert!(world.get::<ss13_game::furniture::Seated>(a).is_none());
 }

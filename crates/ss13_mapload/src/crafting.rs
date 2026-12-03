@@ -88,6 +88,9 @@ pub struct RecipeDef {
     pub result_amount: u32,
     /// `reqs`, reagents first (`cmp_crafting_req_priority`).
     pub reqs: Vec<Req>,
+    /// `parts`: ingredients moved into the result instead of deleted (`on_craft_completion`).
+    #[serde(default)]
+    pub parts: Vec<Req>,
     /// Types never used as ingredients (exact types, `get_environment`).
     pub blacklist: Vec<String>,
     /// `blacklist_result` after `New()`: an item of the result's type is no ingredient.
@@ -301,6 +304,7 @@ fn recipe(types: &DmTypes, p: &str) -> Option<RecipeDef> {
         result,
         result_amount,
         reqs,
+        parts: path_amounts(get("parts")),
         blacklist: path_list(get("blacklist")),
         blacklist_result,
         tool_behaviors: texts(get("tool_behaviors")),
@@ -389,6 +393,7 @@ mod tests {
             "tool_behaviors": { "list": ["screwdriver"] },
             "machinery": { "list": [{ "path": "/obj/machinery/oven" }] },
             "reqs": { "list": [{ "assoc": [{ "path": "/obj/item/stack/rods" }, 1] }] },
+            "parts": { "list": [{ "assoc": [{ "path": "/obj/item/stack/rods" }, 1] }] },
             "result": { "path": "/obj/item/spear" } }, "procs": ["check_requirements"] },
         "/datum/crafting_recipe/nothing": { "parent": "/datum/crafting_recipe",
             "declared_vars": { "name": "Nothing" } },
@@ -479,6 +484,13 @@ mod tests {
             }]
         );
         assert!(spear.custom_checks);
+        assert_eq!(
+            spear.parts,
+            [Req {
+                path: "/obj/item/stack/rods".into(),
+                amount: 1.0
+            }]
+        );
         assert!(d.prototype_types().contains("/obj/item/spear"));
         assert!(
             d.names

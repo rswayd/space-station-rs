@@ -79,7 +79,9 @@ pub fn mouse_drop_receive(
     dropped: Entity,
 ) -> bool {
     let path = crate::construction::path_of(world, furniture).unwrap_or_default();
-    if !crate::furniture::can_buckle(&path) || world.get::<Health>(dropped).is_none() {
+    // A bonfire's stake (`can_buckle` set by its rod).
+    let stake = crate::fireplace::has_stake(world, furniture);
+    if !(crate::furniture::can_buckle(&path) || stake) || world.get::<Health>(dropped).is_none() {
         return false;
     }
     // `nest/user_buckle_mob`: only aliens wrap someone in a nest.
@@ -87,6 +89,9 @@ pub fn mouse_drop_receive(
         return true;
     }
     if furniture_taken(world, furniture) || world.get::<Buckled>(dropped).is_some() {
+        return true;
+    }
+    if !restraints_allow(world, furniture, dropped) {
         return true;
     }
     let same_tile = world.get::<TilePos>(dropped) == world.get::<TilePos>(furniture);
@@ -116,6 +121,14 @@ pub fn mouse_drop_receive(
     true
 }
 
+/// `buckle_requires_restraints` (a bonfire's stake): only a restrained mob (`TRAIT_RESTRAINED`).
+fn restraints_allow(world: &World, furniture: Entity, mob: Entity) -> bool {
+    !crate::fireplace::has_stake(world, furniture)
+        || world
+            .get::<crate::status_effects::Incapacitation>(mob)
+            .is_some_and(|t| t.restrained)
+}
+
 pub(super) fn furniture_taken(world: &mut World, furniture: Entity) -> bool {
     world
         .query::<&Buckled>()
@@ -133,11 +146,17 @@ pub fn buckle(world: &mut World, actor: Actor, mob: Entity, furniture: Entity) {
         .get::<TilePos>(mob)
         .and_then(|p| p.chebyshev(pos))
         .is_some_and(|d| d <= 1);
-    if !near || furniture_taken(world, furniture) || world.get::<Buckled>(mob).is_some() {
+    if !near
+        || furniture_taken(world, furniture)
+        || world.get::<Buckled>(mob).is_some()
+        || !restraints_allow(world, furniture, mob)
+    {
         return;
     }
     world.entity_mut(mob).insert((pos, Buckled(furniture)));
-    if crate::furniture::post_buckle(world, actor, mob, furniture) {
+    if crate::furniture::post_buckle(world, actor, mob, furniture)
+        || crate::fireplace::post_buckle(world, actor, mob, furniture)
+    {
         return;
     }
     let (user, target, what) = (
@@ -182,7 +201,9 @@ pub fn unbuckle(world: &mut World, actor: Actor, mob: Entity) {
     if crate::mobs::riding::post_unbuckle(world, actor, mob, furniture) {
         return;
     }
-    if crate::furniture::post_unbuckle(world, actor, mob, furniture) {
+    if crate::furniture::post_unbuckle(world, actor, mob, furniture)
+        || crate::fireplace::post_unbuckle(world, actor, mob, furniture)
+    {
         return;
     }
     let (user, target, what) = (
