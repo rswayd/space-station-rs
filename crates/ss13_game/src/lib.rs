@@ -323,6 +323,8 @@ pub mod drag;
 #[cfg(feature = "server")]
 pub mod dreams;
 #[cfg(feature = "server")]
+pub mod drink_effects;
+#[cfg(feature = "server")]
 pub mod drugs;
 #[cfg(feature = "server")]
 pub mod duffelbag;

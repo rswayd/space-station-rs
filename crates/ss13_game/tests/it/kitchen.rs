@@ -186,6 +186,16 @@ const TYPES: &str = r##"{
         "parent": "/obj/item/reagent_containers/cup/glass", "vars": { "name": "shaker" },
         "declared_vars": { "name": "shaker", "desc": "A metal shaker to mix drinks in.",
         "icon": { "resource": "b.dmi" }, "icon_state": "shaker", "volume": 100 } },
+    "/obj/item/reagent_containers/cup/glass/waterbottle": {
+        "parent": "/obj/item/reagent_containers/cup/glass", "vars": { "name": "bottle of water" },
+        "declared_vars": { "name": "bottle of water", "icon": { "resource": "b.dmi" },
+        "icon_state": "smallbottle",
+        "list_reagents": { "list": [{ "assoc": [{ "path": "/datum/reagent/water" }, 50] }] } } },
+    "/obj/item/reagent_containers/cup/glass/coffee": {
+        "parent": "/obj/item/reagent_containers/cup/glass", "vars": { "name": "robust coffee" },
+        "declared_vars": { "name": "robust coffee", "icon": { "resource": "b.dmi" },
+        "icon_state": "coffee",
+        "list_reagents": { "list": [{ "assoc": [{ "path": "/datum/reagent/water" }, 30] }] } } },
     "/obj/item/reagent_containers/cup/soda_cans": { "parent": "/obj/item/reagent_containers/cup",
         "declared_vars": { "abstract_type": { "path": "/obj/item/reagent_containers/cup/soda_cans" },
         "icon": { "resource": "s.dmi" }, "icon_state": "cola", "initial_reagent_flags": 0,
@@ -299,7 +309,7 @@ const FRIDGE: TilePos = TilePos::new(3, 2, 1);
 const BY_FRIDGE: TilePos = TilePos::new(2, 2, 1);
 
 /// Manifest order = `IconStateId`.
-const STATES: [(&str, &str); 32] = [
+const STATES: [(&str, &str); 37] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -332,6 +342,11 @@ const STATES: [(&str, &str); 32] = [
     ("i.dmi", "rawpancakes_1"),
     ("icons/effects/steam.dmi", "steam_single"),
     ("icons/effects/steam.dmi", "steam_triple"),
+    ("b.dmi", "smallbottle"),
+    ("b.dmi", "coffee"),
+    ("b.dmi", "coffee_full"),
+    ("b.dmi", "coffee_empty"),
+    ("icons/obj/drinks/drink_effects.dmi", "bottle_cap_small"),
 ];
 
 fn fixture_assets(test: &str) -> PathBuf {
@@ -351,6 +366,8 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/reagent_containers/cup/glass/drinkingglass",
         "/obj/item/reagent_containers/cup/soda_cans/cola",
         "/obj/item/reagent_containers/cup/glass/shaker",
+        "/obj/item/reagent_containers/cup/glass/waterbottle",
+        "/obj/item/reagent_containers/cup/glass/coffee",
         "/obj/item/trash/can",
         "/obj/item/food/pancakes",
         "/obj/item/food/pancakes/raw",
@@ -957,4 +974,85 @@ fn soda_shake_crush_and_shaker_labels() {
         (name.name.as_str(), name.desc.as_str()),
         ("Gargle Blaster", "Like a brick of gold.")
     );
+}
+
+#[test]
+fn water_bottle_cap_and_coffee_lid() {
+    let mut s = Station::start("water_bottle_cap_and_coffee_lid");
+    let spawn = |s: &mut Station, path: &str| {
+        ss13_game::construction::spawn_obj(s.server.world_mut(), path, SPAWN).unwrap()
+    };
+    let state = |s: &Station, dmi: &str, state: &str| {
+        s.server
+            .world()
+            .resource::<IconIndex>()
+            .get(dmi, state)
+            .unwrap()
+    };
+
+    // A water bottle starts capped: sealed, the cap drawn over it.
+    let bottle = spawn(&mut s, "/obj/item/reagent_containers/cup/glass/waterbottle");
+    s.run_until("the bottle is replicated", |s| {
+        s.net_id(0, bottle).is_some()
+    });
+    let sealed = |s: &Station| {
+        !s.server
+            .world()
+            .get::<Reagents>(bottle)
+            .unwrap()
+            .0
+            .is_open_container()
+    };
+    let cap = state(&s, "icons/obj/drinks/drink_effects.dmi", "bottle_cap_small");
+    let capped = |s: &Station| {
+        s.get::<Appearance>(bottle)
+            .overlays
+            .iter()
+            .any(|o| o.icon_state == cap)
+    };
+    assert!(sealed(&s));
+    s.run_until("the cap is drawn", capped);
+
+    // Alt-click on it in hand unscrews the cap, then screws it back on.
+    s.take(bottle);
+    let slot = s.active_slot();
+    s.send(0, ss13_shared::protocol::ClientIntent::AltClickSlot(slot));
+    s.run_until("uncapped", |s| !sealed(s) && !capped(s));
+    s.run_until("told", |s| s.said("Вы откручиваете крышку"));
+    s.send(0, ss13_shared::protocol::ClientIntent::AltClickSlot(slot));
+    s.run_until("capped again", |s| sealed(s) && capped(s));
+
+    // The coffee cup's lid comes off with an Alt-click on the floor: the open cup is drawn full,
+    // then empty.
+    let coffee = spawn(&mut s, "/obj/item/reagent_containers/cup/glass/coffee");
+    s.run_until("the coffee is replicated", |s| {
+        s.net_id(0, coffee).is_some()
+    });
+    let full = state(&s, "b.dmi", "coffee_full");
+    s.click_with(
+        coffee,
+        ClickModifiers {
+            alt: true,
+            ..default()
+        },
+    );
+    s.run_until("the lid is off", |s| {
+        s.get::<Appearance>(coffee).icon_state == full
+    });
+    assert!(
+        s.server
+            .world()
+            .get::<ss13_game::bar::LidOpen>(coffee)
+            .is_some()
+    );
+    s.server
+        .world_mut()
+        .get_mut::<Reagents>(coffee)
+        .unwrap()
+        .0
+        .clear();
+    let empty = state(&s, "b.dmi", "coffee_empty");
+    s.run_until("drawn empty", |s| {
+        s.get::<Appearance>(coffee).icon_state == empty
+    });
 }

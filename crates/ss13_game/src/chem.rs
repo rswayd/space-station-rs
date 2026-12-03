@@ -846,7 +846,20 @@ fn gulp(world: &mut World, actor: Actor, target: Entity) {
     let held = actor.item.expect("a held container");
     let gulp = world.get::<DmReagents>(held).map_or(5.0, |d| d.gulp_size);
     transfer_to_mob(world, held, target, gulp, true);
+    // `playsound(target_mob, consumption_sound, rand(10, 50), TRUE)`.
+    if let Some(pos) = map_pos(world, target) {
+        let vol = world.get_resource_or_init::<CombatRng>().range(10, 50) as f32;
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, DRINK_SOUND, vol, true),
+        );
+    }
 }
+
+/// `/obj/item/reagent_containers/cup` `consumption_sound`.
+const DRINK_SOUND: &str = "sound/items/drink.ogg";
+/// `splash_reagents` and `try_splash`.
+pub(crate) const SLOSH: &str = "sound/effects/slosh.ogg";
 
 /// tg `try_inject` of a human: the selected zone's bodypart must not be covered by clothing with
 /// `THICKMATERIAL`. Feedback to the user when it fails.
@@ -1658,6 +1671,9 @@ fn try_splash(world: &mut World, actor: Actor, target: Entity) -> bool {
             &format!("{user} выплёскивает на вас содержимое {src}!"),
         );
     }
+    if let Some(pos) = map_pos(world, target) {
+        crate::sound::playsound(world, crate::sound::PlaySound::new(pos, SLOSH, 25.0, true));
+    }
     if let Some(h) = holder(world, held).cloned() {
         crate::janitor::expose(world, target, &h, 1.0);
     }
@@ -2229,6 +2245,10 @@ fn refresh_look(world: &mut World, chem: &Chemistry, e: Entity) {
         }
         fill = icons.get(&dm.fill_icon, &format!("{prefix}{}", dm_num(pick)));
     }
+    // `waterbottle/update_overlays` and the cups' `update_icon_state` (`crate::bar`).
+    let cap = crate::bar::cap_state(&item_path, h).and_then(|s| icons.get(crate::bar::CAP_ICON, s));
+    let lid_state =
+        crate::bar::cup_state(world, e, &item_path, total).and_then(|s| icons.get(&atom.icon, &s));
     let base = match world.get::<BaseOverlays>(e) {
         Some(b) => b.0.clone(),
         None => {
@@ -2246,9 +2266,17 @@ fn refresh_look(world: &mut World, chem: &Chemistry, e: Entity) {
         overlay.color = color;
         overlays.push(overlay);
     }
+    if let Some(id) = cap {
+        overlays.push(Overlay::new(id));
+    }
     if let Some(mut appearance) = world.get_mut::<Appearance>(e) {
         if appearance.overlays != overlays {
             appearance.overlays = overlays;
+        }
+        if let Some(id) = lid_state
+            && appearance.icon_state != id
+        {
+            appearance.icon_state = id;
         }
         if let Some((Some(id), _)) = &state
             && appearance.icon_state != *id
@@ -2426,6 +2454,10 @@ fn apply_glass_style(
     };
     if world.get::<UnstyledName>(e).is_none() {
         world.entity_mut(e).insert(UnstyledName(own.clone()));
+    }
+    // `drinkingglass/on_reagent_change`: emptied, it loses the shaker's label.
+    if !filled && world.get::<crate::bar::WasRenamed>(e).is_some() {
+        world.entity_mut(e).remove::<crate::bar::WasRenamed>();
     }
     let renamed = world.get::<crate::bar::WasRenamed>(e).is_some();
     let mut name = own.clone();
@@ -2626,14 +2658,16 @@ fn metabolize_mobs(world: &mut World, mut last_fired: Local<u64>) {
         Has<crate::medical::c2::C2Active>,
         Has<crate::pyrotechnics::Cryostylane>,
         Has<crate::medical::liver::BeepskySmashed>,
+        Has<crate::drink_effects::DrinksActive>,
     ), Without<crate::medical::stasis::InStasis>>();
     let mobs: Vec<Entity> = query
         .iter(world)
-        .filter(|(_, m, drugs, c2, cryo, smashed)| {
+        .filter(|(_, m, drugs, c2, cryo, smashed, drinks)| {
             !m.blood.reagents.is_empty()
                 || !m.stomach.reagents.is_empty()
                 || m.drunk > 0.0
                 || *drugs
+                || *drinks
                 || *c2
                 || *cryo
                 || *smashed
@@ -2813,6 +2847,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
         crate::addictions::metabolized(world, chem, mob, &metabolized);
     }
     crate::drugs::metabolized(world, chem, mob, &metabolized, seconds);
+    crate::drink_effects::metabolized(world, chem, mob, &metabolized, seconds);
     crate::genetics::mutation_toxin::metabolized(world, chem, mob, &metabolized, seconds);
     crate::pyrotechnics::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::c2::metabolized(world, chem, mob, &metabolized, seconds);

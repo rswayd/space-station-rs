@@ -501,7 +501,10 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 573] = [
+    pub const GAME_CODE: [&str; 575] = [
+        // Water bottle caps (`ss13_game::bar`).
+        "sound/items/handling/reagent_containers/plastic_bottle/bottle_cap_open.ogg",
+        "sound/items/handling/reagent_containers/plastic_bottle/bottle_cap_close.ogg",
         "sound/items/handling/ammobox_pickup.ogg",
         // BandaStation holsters (`ss13_game::clothing::holsters`).
         "modular_bandastation/weapon/sound/ranged/holsterin.ogg",

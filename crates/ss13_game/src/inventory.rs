@@ -794,9 +794,9 @@ fn apply(world: &mut World, client: Entity, action: Action) {
             {
                 // The forensic scanner's log is cleared.
             } else if let Some(item) = inventory.slot(slot)
-                && crate::bar::shaker_click_alt(world, client, mob, item)
+                && crate::bar::click_alt(world, client, mob, item)
             {
-                // A shaker's custom drinks.
+                // A shaker's custom drinks, a cup lid, a bottle cap.
             } else if let Some(item) = inventory.slot(slot)
                 && crate::radiation::geiger_alt_click(world, client, item)
             {

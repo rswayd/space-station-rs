@@ -567,6 +567,8 @@ pub fn wash(world: &mut World, target: Entity, clean_types: u32) -> bool {
         | crate::window_structures::wash(world, target, clean_types)
         // `deepfryer/on_cleaned`, `microwave/wash`.
         | crate::cooking::clean_act(world, target)
+        // `drinkingglass/on_cleaned`: the shaker's label.
+        | crate::bar::clean_act(world, target)
         | crate::kitchen::wash(world, target, clean_types);
     match world.get::<Cleanable>(target) {
         Some(c)
