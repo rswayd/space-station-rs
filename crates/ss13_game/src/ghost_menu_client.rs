@@ -288,7 +288,7 @@ impl ClientUi for GhostMenuUi {
     const HEIGHT: f32 = 630.0;
 
     fn content(_: &(), data: &GhostMenuData) -> impl Scene {
-        let body: Vec<_> = data
+        let mut body: Vec<_> = data
             .body_name
             .iter()
             .flat_map(|name| {
@@ -308,6 +308,12 @@ impl ClientUi for GhostMenuUi {
                 ]
             })
             .collect();
+        body.push(act_button(
+            "Восстановить облик персонажа".to_owned(),
+            MENU_RESTORE,
+            Vec::new(),
+            false,
+        ));
         let darkness: Vec<_> = GHOST_LIGHTINGS
             .iter()
             .enumerate()
@@ -320,19 +326,25 @@ impl ClientUi for GhostMenuUi {
                 )
             })
             .collect();
-        let vision = EntityScene(act_button(
-            "Ghost Vision".to_owned(),
-            MENU_TOGGLE,
-            vec![(MENU_TOGGLING.to_owned(), GHOST_VISION.to_owned())],
-            data.ghost_vision,
-        ));
-        let health = EntityScene(act_button(
-            "Health Scanner".to_owned(),
-            MENU_TOGGLE,
-            vec![(MENU_TOGGLING.to_owned(), GHOST_HEALTH.to_owned())],
-            data.health_scan,
-        ));
-        let tray = EntityScene(act_button(
+        // tg `hud_info`, in its order, then the T-ray button.
+        let mut hud: Vec<_> = [
+            ("Data HUDs", GHOST_DATA_HUDS, data.data_huds),
+            ("Ghost Vision", GHOST_VISION, data.ghost_vision),
+            ("Health Scanner", GHOST_HEALTH, data.health_scan),
+            ("Chemical Scanner", GHOST_CHEM, data.chem_scan),
+            ("Gas Scanner", GHOST_GAS, data.gas_scan),
+        ]
+        .into_iter()
+        .map(|(label, flag, on)| {
+            act_button(
+                label.to_owned(),
+                MENU_TOGGLE,
+                vec![(MENU_TOGGLING.to_owned(), flag.to_owned())],
+                on,
+            )
+        })
+        .collect();
+        hud.push(act_button(
             "T-ray scan".to_owned(),
             MENU_TRAY,
             Vec::new(),
@@ -373,7 +385,7 @@ impl ClientUi for GhostMenuUi {
                 @Section { @title: "HUD" }
                 Children [
                     Node { flex_direction: FlexDirection::Column, row_gap: px(2) }
-                    Children [ {vision} -- {health} -- {tray} ]
+                    Children [ {hud} ]
                 ]
                 --
                 @Section { @title: "Fun", @scrollable: true }

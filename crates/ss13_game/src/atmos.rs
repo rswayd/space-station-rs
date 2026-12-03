@@ -261,9 +261,17 @@ pub(crate) fn scan_target(world: &mut World, client: Entity, item: Entity, targe
         };
         turf
     };
-    let Some(held) = analyzable(world, target) else {
+    let Some(held) = atmos_scan(world, client, target) else {
         return;
     };
+    let gasmixes = gasmixes(world, target, &held);
+    remember(world, item, target, gasmixes);
+}
+
+/// tg `atmos_scan(user, target, silent = TRUE)`: the readout of `target` to `client` when it
+/// holds gas (a ghost's gas scan too). `None`: it holds none, nothing is said.
+pub fn atmos_scan(world: &mut World, client: Entity, target: Entity) -> Option<Vec<Held>> {
+    let held = analyzable(world, target)?;
     let name = display_name(world, target);
     let mixes: Vec<ScanMix> = held
         .iter()
@@ -278,8 +286,7 @@ pub(crate) fn scan_target(world: &mut World, client: Entity, item: Entity, targe
         clients: vec![client],
         message,
     });
-    let gasmixes = gasmixes(world, target, &held);
-    remember(world, item, target, gasmixes);
+    Some(held)
 }
 
 fn remember(world: &mut World, item: Entity, target: Entity, gasmixes: Vec<Gasmix>) {

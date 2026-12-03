@@ -158,7 +158,8 @@ pub fn basic_health_visible(world: &World, inventory: Option<&Inventory>) -> boo
 
 /// The data HUDs `mob` has (`TRAIT_SECURITY_HUD`, `TRAIT_MEDICAL_HUD`): (security, medical).
 pub fn wearer_huds(world: &World, mob: Entity) -> (bool, bool) {
-    if borg_sensors(world, mob) {
+    // An observer's `observer_hud_traits` with `GHOST_DATA_HUDS` (`crate::ghost_verbs`).
+    if borg_sensors(world, mob) || crate::ghost_verbs::data_huds(world, mob) {
         return (true, true);
     }
     let Some(inventory) = world.get::<Inventory>(mob) else {

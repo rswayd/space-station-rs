@@ -247,6 +247,110 @@ pub fn healthscan(world: &World, target: Entity) -> Option<ChatMessage> {
     Some(lines.into_message())
 }
 
+/// `REAGENT_INVISIBLE`: hidden from scanners.
+const REAGENT_INVISIBLE: u32 = 1 << 1;
+
+/// A volume as DM prints `round(x, 0.001)`.
+fn dm_thousandths(x: f32) -> String {
+    let text = format!("{:.3}", (f64::from(x) * 1000.0).round() / 1000.0);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// tg `chemscan(user, target)`: the visible reagents in `target`'s blood and stomach (the
+/// stomach's own lining left out), its active addictions and Extreme Medicine Allergy. `None`:
+/// it has no reagents (tg `target.reagents`).
+// shortcut: no eigenstasium line (`/datum/status_effect/eigenstasium` is not ported); add it
+// with the status effect.
+pub fn chemscan(world: &World, target: Entity) -> Option<ChatMessage> {
+    use crate::medical::organs::{Slot, lacks};
+    use crate::medical::stomach::{STOMACH_LINING, STOMACH_LINING_UNITS};
+    let reagents = world.get::<crate::chem::MobReagents>(target)?;
+    let chem = &world.get_resource::<crate::chem::Chem>()?.0;
+    let row = |name: &str, volume: f32, overdosed: bool| {
+        let amount = format!("{} юнитов {name}", dm_thousandths(volume));
+        if overdosed {
+            vec![
+                ChatSegment::new(Span::Notice, amount),
+                ChatSegment::new(Span::Plain, " - "),
+                ChatSegment::new(Span::BoldWarning, "ПЕРЕДОЗИРОВКА"),
+            ]
+        } else {
+            vec![ChatSegment::new(Span::Notice, format!("{amount}."))]
+        }
+    };
+    let mut lines = Lines::default();
+    let blood: Vec<_> = reagents
+        .blood
+        .reagents
+        .iter()
+        .filter(|r| chem.def(r.id).chemical_flags & REAGENT_INVISIBLE == 0)
+        .map(|r| row(&chem.def(r.id).name, r.volume, r.overdosed))
+        .collect();
+    if blood.is_empty() {
+        lines.text(Span::Notice, "Субъект не содержит реагенты в кровотоке.");
+    } else {
+        lines.text(
+            Span::Notice,
+            "Субъект содержит следующие реагенты в кровотоке:",
+        );
+        blood.into_iter().for_each(|r| lines.line(r));
+    }
+    if !lacks(world, target, Slot::Stomach) {
+        let stomach: Vec<_> = reagents
+            .stomach
+            .reagents
+            .iter()
+            .filter(|r| chem.def(r.id).chemical_flags & REAGENT_INVISIBLE == 0)
+            .filter_map(|r| {
+                let def = chem.def(r.id);
+                // `belly.food_reagents`: only what is beyond the stomach's own.
+                let volume = if def.path == STOMACH_LINING {
+                    r.volume - STOMACH_LINING_UNITS
+                } else {
+                    r.volume
+                };
+                (volume > 0.0).then(|| row(&def.name, volume, r.overdosed))
+            })
+            .collect();
+        if stomach.is_empty() {
+            lines.text(Span::Notice, "Субъект не содержит реагенты в желудке.");
+        } else {
+            lines.text(
+                Span::Notice,
+                "Субъект содержит следующие реагенты в желудке:",
+            );
+            stomach.into_iter().for_each(|r| lines.line(r));
+        }
+    }
+    if let Some(addictions) = world
+        .get::<crate::addictions::Addictions>(target)
+        .filter(|a| !a.active.is_empty())
+    {
+        lines.text(
+            Span::BoldAnnounce,
+            "Субъект зависим от следующих видов наркотиков:",
+        );
+        for (addiction, _) in &addictions.active {
+            lines.text(Span::Warning, addiction.name());
+        }
+    }
+    // `istype(quirk, /datum/quirk/item_quirk/allergic)`: Extreme Medicine Allergy only.
+    let allergic = world
+        .get::<crate::quirks::Quirks>(target)
+        .is_some_and(|q| q.has(crate::quirks::Quirk::MedicineAllergy));
+    if allergic {
+        lines.text(
+            Span::Warning,
+            "У субъекта сильная аллергия на следующие химические вещества:",
+        );
+        lines.text(
+            Span::Warning,
+            crate::quirks::allergy_string(world, target, crate::quirks::Quirk::MedicineAllergy),
+        );
+    }
+    Some(lines.into_message())
+}
+
 /// tg `/obj/item/autopsy_scanner/scan_cadaver`: the autopsy report's text (Markdown), like
 /// `healthscan` with every limb, wound sources left out, the chemicals with their descriptions
 /// and the diseases.
@@ -503,5 +607,86 @@ mod tests {
             dead.contains("Субъект умер 1 минута и 1 секунда назад."),
             "{dead}"
         );
+    }
+
+    /// `chemscan`: visible blood reagents with the overdose mark, the stomach without its own
+    /// lining, the active addictions.
+    #[test]
+    fn chemscan_lists_blood_stomach_and_addictions() {
+        use std::sync::Arc;
+
+        use ss13_reagents::{ChemData, Chemistry, ReagentDef};
+
+        let def = |path: &str, name: &str, flags: u32| ReagentDef {
+            path: path.into(),
+            name: name.into(),
+            description: String::new(),
+            color: "#000000".into(),
+            taste_description: String::new(),
+            taste_mult: 1.0,
+            metabolization_rate: 0.2,
+            overdose_threshold: 0.0,
+            ph: 7.0,
+            specific_heat: 200.0,
+            chemical_flags: flags,
+            purity: 1.0,
+            creation_purity: 1.0,
+            inverse_chem: None,
+            inverse_chem_val: 0.25,
+            purge_multiplier: 1.0,
+            toxpwr: 0.0,
+            health_required: 0.0,
+            liver_tolerance_multiplier: 1.0,
+            liver_damage_multiplier: 1.0,
+            silent_toxin: false,
+            boozepwr: 0.0,
+            brute_heal: 0.0,
+            nutriment_factor: 0.0,
+            penetrates_skin: 0,
+            default_container: String::new(),
+            addiction_types: Vec::new(),
+        };
+        let chem = Chemistry::new(ChemData {
+            reagents: vec![
+                def("/datum/reagent/medicine/c2/libital", "Либитал", 0),
+                def("/datum/reagent/hidden", "Скрытое", REAGENT_INVISIBLE),
+                def(crate::medical::stomach::STOMACH_LINING, "Ткань", 0),
+            ],
+            ..Default::default()
+        });
+        let mut world = World::new();
+        world.insert_resource(crate::chem::Chem(Arc::new(chem.clone())));
+        let mut blood = crate::chem::mob_holder();
+        blood.add_reagent(&chem, 0, 2.5, 310.0, None, None, true, false);
+        blood.add_reagent(&chem, 1, 1.0, 310.0, None, None, true, false);
+        blood.reagents[0].overdosed = true;
+        let mut stomach = crate::chem::mob_holder();
+        stomach.add_reagent(&chem, 2, 5.0, 310.0, None, None, true, false);
+        let mob = world
+            .spawn((
+                crate::chem::MobReagents {
+                    blood,
+                    stomach,
+                    drunk: 0.0,
+                },
+                crate::addictions::Addictions {
+                    points: Vec::new(),
+                    active: vec![(crate::addictions::Addiction::Opioids, 1.0)],
+                },
+            ))
+            .id();
+        let text = chemscan(&world, mob).unwrap().plain_text();
+        let expected = [
+            "Субъект содержит следующие реагенты в кровотоке:",
+            "2.5 юнитов Либитал - ПЕРЕДОЗИРОВКА",
+            "Субъект не содержит реагенты в желудке.",
+            "Субъект зависим от следующих видов наркотиков:",
+            "opioid",
+        ];
+        assert_eq!(text, expected.join("\n"));
+        assert_eq!(dm_thousandths(1.23456), "1.235");
+        assert_eq!(dm_thousandths(5.0), "5");
+        let empty = world.spawn_empty().id();
+        assert!(chemscan(&world, empty).is_none(), "no reagents");
     }
 }
