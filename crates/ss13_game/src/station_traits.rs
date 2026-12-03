@@ -22,7 +22,7 @@
 // glowsticks, premium internals, deathrattle departments, cybernetic revolution, luxury and cramped
 // pods, advanced medbots, shuttle loans, wise cows, ion storms, shuttle sale, missing wallet,
 // assistant gimmicks, hangover, overflow bureaucracy, bot and machine languages, Pun Pun's revenge,
-// revolutionary trashing, nebulae, structural weaknesses, every neutral trait but the announcers,
+// revolutionary trashing, nebulae, every neutral trait but the announcers,
 // the bananium shipment and two job traits; planetary-only ones (bright day, forested, eternal
 // storm) never apply to the space maps here. No admin traits panel (forcing is
 // `SS13_STATION_TRAITS`), no `revert()`. Job traits: the bridge assistant and the veteran advisor
@@ -53,6 +53,7 @@ pub const SLOW_SHUTTLE: &str = "/datum/station_trait/slow_shuttle";
 pub const RAD_STORMS: &str = "/datum/station_trait/random_event_weight_modifier/rad_storms";
 pub const DUST_STORMS: &str = "/datum/station_trait/random_event_weight_modifier/dust_storms";
 pub const SPIKED_DRINKS: &str = "/datum/station_trait/spiked_drinks";
+pub const STRUCTURAL_WEAKNESS: &str = "/datum/station_trait/structural_weakness";
 pub const VENDING_SHORTAGE: &str = "/datum/station_trait/vending_shortage";
 pub const XENOBUREAUCRACY_ERROR: &str = "/datum/station_trait/xenobureaucracy_error";
 pub const BANANIUM_SHIPMENT: &str = "/datum/station_trait/bananium_shipment";
@@ -152,7 +153,7 @@ const fn def(
 use TraitKind::{Negative, Neutral, Positive};
 
 /// The ported traits with tg's (BandaStation's) vars, in tg's file order.
-pub static TRAITS: [TraitDef; 21] = [
+pub static TRAITS: [TraitDef; 22] = [
     def(
         GALACTIC_GRANT,
         "Галактический грант",
@@ -306,6 +307,18 @@ pub static TRAITS: [TraitDef; 21] = [
         COST_LOW,
         "Из-за аварии на мегафабрике Robust Softdrinks в некоторых напитках могут содержаться \
          следы этанола или психоактивных химических веществ.",
+        &[],
+    ),
+    // More round-start weakpoints (`crate::effects::weakpoint`).
+    def(
+        STRUCTURAL_WEAKNESS,
+        "Structural Weaknesses",
+        Negative,
+        5,
+        COST_FULL,
+        "Our station subdivision informed us that this station may have been built with a number \
+         of structural weaknesses due to defective construction materials. Be on the lookout for \
+         them and try not to let anything explode.",
         &[],
     ),
     def(

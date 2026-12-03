@@ -90,7 +90,7 @@ TGUI `Uplink`: категории, поиск, компактный режим, 
 C-4, X-4, мешок C-4, гранаты (осколочная, EMP, дымовая), бомба-пицца, минибомба, бомба Синдиката, Earthcracker, Detomatix, слипокалипсис.
 
 - **Код:** [`/datum/uplink_item/explosives`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/uplink/uplink_items/explosive.dm#L5)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_mapload/src/antag.rs`: продаются C-4, X-4, мешок C-4, осколочная граната, минибомба, EMP-кит (`crates/ss13_game/src/grenades.rs`, `crates/ss13_game/src/implants/`); нет бомбы Синдиката (маяк, ядро, провода), дымового кита (имплант дыма), бомбы-пиццы, Earthcracker, Detomatix, слипокалипсиса
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_mapload/src/antag.rs`: продаются C-4, X-4, мешок C-4, осколочная граната, минибомба, EMP-кит (`crates/ss13_game/src/grenades.rs`, `crates/ss13_game/src/implants/`); нет бомбы Синдиката (маяк, ядро, провода), дымового кита (имплант дыма), бомбы-пиццы, Earthcracker, Detomatix, слипокалипсиса; перенесено из ../effects/misc-effects.md: отсчёт бомбы Синдиката для призраков (`/obj/effect/countdown/syndicatebomb`: `seconds_remaining()` пока `active`, механизм отсчёта — `crates/ss13_game/src/effects/countdown.rs`) — нет, вместе с бомбой; перенесено из ../effects/misc-effects.md: механизм трещин для Earthcracker (`/obj/effect/weakpoint/big`: 15/6/3) готов — `crates/ss13_game/src/effects/weakpoint.rs` (`spawn_weakpoint(WEAKPOINT_BIG)`), нет самого предмета
 
 ### Категория «Боеприпасы»
 Магазины 9 мм (обычные, бронебойные, экспансивные, зажигательные), спидлоадер .357, патроны Donksoft.

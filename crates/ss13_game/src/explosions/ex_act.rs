@@ -118,6 +118,9 @@ pub fn ex_act_movable(world: &mut World, thing: Entity, severity: Severity) {
     if crate::events::space_vines::ex_act(world, thing, severity) {
         return;
     }
+    if crate::effects::weakpoint::ex_act(world, thing, severity) {
+        return;
+    }
     if crate::power::singularity::ex_act(world, thing, severity) {
         return;
     }

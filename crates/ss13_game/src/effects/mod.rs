@@ -19,7 +19,9 @@
 //!   `/datum/element/frozen`, objects frozen by condensing vapor; [`thermite`]:
 //!   `/datum/component/thermite`, thermite coating a turf until it burns through;
 //!   [`countdown`]: `/obj/effect/countdown`, the observers' numbers over a nuke, a supermatter,
-//!   an anomaly or a doomsday device.
+//!   an anomaly or a doomsday device; [`seethrough`]: `/datum/component/seethrough`, big objects
+//!   fading for the player behind them; [`weakpoint`]: `/obj/effect/weakpoint`, round-start
+//!   cracks that explosions spread.
 //!
 //! Cost: each system runs only while its effects exist (`run_if(any_with_component)`), one
 //! pass over its live particles per tick.
@@ -37,12 +39,14 @@ pub mod gibs;
 pub mod mines;
 pub mod particles;
 pub(crate) mod reactions;
+pub mod seethrough;
 pub mod smoke;
 pub mod splash;
 pub mod teleporters;
 pub mod temp_visual;
 pub mod thermite;
 pub mod trail;
+pub mod weakpoint;
 pub mod webs;
 
 pub struct EffectsPlugin;
@@ -50,6 +54,8 @@ pub struct EffectsPlugin;
 impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
         countdown::build(app);
+        seethrough::build(app);
+        weakpoint::build(app);
         app.init_resource::<FluidGroups>()
             .add_systems(
                 Update,

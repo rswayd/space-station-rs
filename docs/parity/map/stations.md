@@ -21,7 +21,7 @@
 
 - **Код:** [`deltastation.json`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/_maps/map_jsons/deltastation.json#L1), [`DeltaStation2.dmm`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/_maps/map_files/Deltastation/DeltaStation2.dmm)
 - **BandaStation:** [`fluff_name`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/_maps/map_jsons/deltastation.json#L6), [шаблоны `deltastation`](https://github.com/ss220club/BandaStation/tree/ce5b1f159748db35281bd3b673551598807f4a0b/_maps/bandastation/automapper/templates/deltastation)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_assets/tests/dmm_real_maps.rs`: `.dmm` разбирается и грузится общим загрузчиком (`SS13_MAP=_maps/map_files/Deltastation/DeltaStation2.dmm`), json-шаттлы находятся по `map_file`; игровой раунд не проверялся, автомаппер и `job_changes` не применяются
+- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_assets/tests/dmm_real_maps.rs`: `.dmm` разбирается и грузится общим загрузчиком (`SS13_MAP=_maps/map_files/Deltastation/DeltaStation2.dmm`), json-шаттлы находятся по `map_file`; игровой раунд не проверялся, автомаппер и `job_changes` не применяются; перенесено из ../effects/misc-effects.md: `bonus_weakpoints` json (+2 трещины в начале раунда, `crates/ss13_game/src/effects/weakpoint.rs` `place_weakpoints`) — нет, из json читаются только шаттлы
 
 ### Cyberiad («ИСН Кибериада»)
 Станция форка (порт карты SS220/Paradise), два уровня (`main_floor = 2`), игрокам выдаются крюки (`give_players_hooks`), свой приветственный звук; шаттлы `emergency_delta`, `cargo_box`.

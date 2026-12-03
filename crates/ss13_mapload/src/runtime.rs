@@ -1051,6 +1051,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     AP_MINE,
     CAPMINE_PELLET,
     SMOKE_BAD,
+    // Round-start and child weakpoint cracks (`ss13_game::effects::weakpoint`).
+    "/obj/effect/weakpoint",
     // The effect systems' particles, smoke, foam and foam results (`ss13_game::effects`).
     "/obj/effect/particle_effect/sparks",
     "/obj/effect/particle_effect/sparks/quantum",

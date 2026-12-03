@@ -9,9 +9,10 @@
 //!
 //! Cost: one pass over the live countdowns per tick (a handful on a station); the `Appearance`
 //! changes only when the shown text does.
-// shortcut: no syndicate bomb, transformer or hourglass countdowns (their machines are not
-// ported); the doomsday's `valign='middle'` is drawn at the bottom of the box; the flower bud's
-// unrounded seconds are shown to a tenth (tg's `SSfastprocess` 0.2 s steps).
+//
+// The syndicate bomb, transformer and hourglass countdowns belong to those objects' groups (not
+// ported). The flower bud shows its unrounded seconds; tg samples them every `SSfastprocess`
+// fire (0.2 s), so they are cut to that step here too.
 
 use bevy::prelude::*;
 use ss13_mapload::DmObj;
@@ -28,6 +29,9 @@ use crate::silicon::malf_doomsday::Doomsday;
 /// A countdown's drawn nothing: tg's has no icon, only maptext.
 const BLANK: (&str, &str) = ("icons/effects/effects.dmi", "nothing");
 const SHARD: &str = "/obj/machinery/power/supermatter_crystal/shard";
+
+/// `/obj/effect/countdown`'s `desc`.
+const DESC: &str = "We're leaving together\nBut still it's farewell\nAnd maybe we'll come back\nTo Earth, who can tell?";
 
 /// What a countdown counts (its subtype).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,11 +217,25 @@ fn value(
         CountdownKind::FlowerBud => {
             let bud = world.get::<FlowerBud>(attached).ok_or(())?;
             let left = (bud.planted + GROWTH_TIME - now).max(0.0);
-            let tenths = (left * 10.0).round() / 10.0;
-            (tenths > 0.0).then(|| tenths.to_string())
+            // `SSfastprocess` wait: 0.2 s.
+            let stepped = (left * 5.0).round() / 5.0;
+            (stepped > 0.0).then(|| stepped.to_string())
         }
     };
     Ok(shown)
+}
+
+/// `countdown/examine`: the desc (the countdown has no `DmName`), then the shown value.
+pub fn examine_lines(world: &World, target: Entity, lines: &mut Vec<crate::examine::Line>) {
+    let Some(c) = world.get::<Countdown>(target) else {
+        return;
+    };
+    lines.push((ss13_shared::chat::Span::Italics, DESC.to_owned()));
+    let shown = c.shown.as_deref().unwrap_or_default();
+    lines.push((
+        ss13_shared::chat::Span::Plain,
+        format!("This countdown is displaying: {shown}."),
+    ));
 }
 
 /// `countdown/process()`: follows the thing and redraws on a new value.
@@ -315,6 +333,12 @@ mod tests {
         }
         tick_countdowns(&mut world);
         assert_eq!(text(&world).as_deref(), Some("90"));
+        let mut lines = Vec::new();
+        examine_lines(&world, countdown, &mut lines);
+        assert_eq!(
+            lines.last().map(|l| l.1.as_str()),
+            Some("This countdown is displaying: 90.")
+        );
         world
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_secs(30));
