@@ -719,7 +719,7 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         }
         crate::chem::soda_thrown(world, item);
         if world.get_entity(item).is_ok() {
-            crate::bar::glass_thrown(world, item, None);
+            crate::bar::glass_thrown(world, item, None, thrown.thrower);
         }
         return;
     };
@@ -773,7 +773,7 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
         if world.get::<CarriedBy>(item).is_none() && world.get_entity(item).is_ok() {
             crate::chem::soda_thrown(world, item);
             if world.get_entity(item).is_ok() {
-                crate::bar::glass_thrown(world, item, Some(hit));
+                crate::bar::glass_thrown(world, item, Some(hit), thrown.thrower);
             }
         }
     } else if crate::effects::frozen::shatter(world, item) {
@@ -807,7 +807,7 @@ fn finish(world: &mut World, item: Entity, thrown: &Thrown, hit: Option<Entity>)
     if world.get::<Health>(hit).is_none() && world.get_entity(item).is_ok() {
         crate::chem::soda_thrown(world, item);
         if world.get_entity(item).is_ok() {
-            crate::bar::glass_thrown(world, item, Some(hit));
+            crate::bar::glass_thrown(world, item, Some(hit), thrown.thrower);
         }
     }
     // `/obj/item/light/throw_impact`: a bulb not caught shatters on what it hit.

@@ -94,7 +94,7 @@ const fn ev(id: &'static str, description: &'static str, change: f32, timeout: f
 /// `/datum/mood_event/*` of `drug_events.dm` and `drink_events.dm` (BandaStation's texts).
 pub(crate) const SMOKED: MoodEvent = ev("smoked", "Я недавно курил.", 2.0, 360.0);
 const NARCOTIC_HEAVY: MoodEvent = ev("narcotic_heavy", "Я как будто окутан в хлопок!", 9.0, 180.0);
-const STIMULANT_MEDIUM: MoodEvent = ev(
+pub(crate) const STIMULANT_MEDIUM: MoodEvent = ev(
     "stimulant_medium",
     "Я наполнен энергией! Такое ощущение, что я могу всё!",
     4.0,
@@ -236,7 +236,7 @@ fn on_end_metabolize(world: &mut World, mob: Entity, path: &'static str) {
     }
 }
 
-fn prob(world: &mut World, percent: f32, secs: f32) -> bool {
+pub(crate) fn prob(world: &mut World, percent: f32, secs: f32) -> bool {
     let mut rng = world.get_resource_or_init::<CombatRng>();
     crate::medical::wounds::spt_prob(&mut rng, percent, secs)
 }
@@ -245,16 +245,16 @@ fn chance(world: &mut World, percent: f32) -> bool {
     world.get_resource_or_init::<CombatRng>().chance(percent)
 }
 
-fn rand(world: &mut World, low: u32, high: u32) -> u32 {
+pub(crate) fn rand(world: &mut World, low: u32, high: u32) -> u32 {
     world.get_resource_or_init::<CombatRng>().range(low, high)
 }
 
-fn pick<'a>(world: &mut World, list: &[&'a str]) -> &'a str {
+pub(crate) fn pick<'a>(world: &mut World, list: &[&'a str]) -> &'a str {
     list[rand(world, 0, list.len() as u32 - 1) as usize]
 }
 
 /// `emote(pick(keys))`; keys without a human emote here do nothing, as tg's unknown keys.
-fn emote(world: &mut World, mob: Entity, keys: &[&str]) {
+pub(crate) fn emote(world: &mut World, mob: Entity, keys: &[&str]) {
     let key = pick(world, keys);
     crate::speech::run_emote(world, mob, key);
 }

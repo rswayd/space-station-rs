@@ -232,7 +232,7 @@ fn heal(world: &mut World, mob: Entity, kind: DamageType, amount: f32) {
 }
 
 /// `say(line, forced)`: the mob's own say (a player only).
-fn force_say(world: &mut World, mob: Entity, line: &str) {
+pub(crate) fn force_say(world: &mut World, mob: Entity, line: &str) {
     if let Some(client) = world.get::<crate::server::PlayerMob>(mob).map(|p| p.client) {
         world.write_message(IntentReceived {
             client,
