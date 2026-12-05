@@ -34,7 +34,7 @@ pub fn span_size(span: Span) -> f32 {
 
 pub fn span_style(span: Span) -> SpanStyle {
     let (color, bold, italic) = match span {
-        Span::Plain | Span::Say | Span::Emote => (CHAT_TEXT, false, false),
+        Span::Plain | Span::Say | Span::Emote | Span::UpsideDown => (CHAT_TEXT, false, false),
         Span::Name | Span::Bold => (CHAT_TEXT, true, false),
         Span::Italics => (CHAT_TEXT, false, true),
         Span::Radio => (Color::hsl(132.8, 0.744, 0.459), false, false),

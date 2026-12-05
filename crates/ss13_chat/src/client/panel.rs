@@ -23,7 +23,7 @@ use bevy::text::{
     EditableText, FontCx, FontSize, FontSourceTemplate, FontStyle, FontWeight, LayoutCx,
     TextBackgroundColor,
 };
-use bevy::ui::ComputedNode;
+use bevy::ui::{ComputedNode, UiTransform};
 use ss13_net::admin::client::{AdminResponseReceived, SendAdminRequest};
 use ss13_net::chat::client::CloseSayReceived;
 use ss13_net::client::SendIntent;
@@ -670,6 +670,14 @@ fn run_scene(
     outer: Option<Span>,
     size: f32,
 ) -> impl Scene {
+    // `.upside_down`: `transform: rotate(180deg); display: inline-block`.
+    let flip = texts
+        .iter()
+        .any(|(span, also, _, _)| is_upside_down(*span, *also))
+        .then(|| {
+            let rotation = UiTransform::from_rotation(Rot2::degrees(180.0));
+            bsn! { rotation }
+        });
     let spans: Vec<_> = texts
         .into_iter()
         .map(|(span, also, text, mark)| {
@@ -705,7 +713,12 @@ fn run_scene(
         @{text}
         @{icon}
         @{link}
+        @{flip}
     }
+}
+
+fn is_upside_down(span: Span, also: Option<Span>) -> bool {
+    span == Span::UpsideDown || also == Some(Span::UpsideDown)
 }
 
 fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
@@ -749,6 +762,25 @@ fn row_scene(line: Option<Arc<ChatLine>>) -> impl Scene {
                         vec![(*span, *also, text.clone(), mark)],
                         None,
                         Some(id),
+                        outer,
+                        size,
+                    ));
+                }
+                // Its own run, so the rotation turns only these words in place.
+                _ if is_upside_down(*span, *also) => {
+                    if !texts.is_empty() {
+                        runs.push(run_scene(
+                            std::mem::take(&mut texts),
+                            None,
+                            None,
+                            outer,
+                            size,
+                        ));
+                    }
+                    runs.push(run_scene(
+                        vec![(*span, *also, text.clone(), mark)],
+                        None,
+                        None,
                         outer,
                         size,
                     ));

@@ -94,6 +94,9 @@ pub enum Span {
     Mansus,
     /// `.hypnophrase` (`span_hypnophrase`: influences drained, sacrifices accepted).
     Hypnophrase,
+    /// `.upside_down` (`TRAIT_MOVE_UPSIDE_DOWN` speech, the MOD atrocinator): the text drawn
+    /// rotated by 180 degrees.
+    UpsideDown,
     /// BandaStation `.looc`.
     Looc,
     /// `.adminooc`: an admin in OOC.

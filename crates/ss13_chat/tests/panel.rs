@@ -11,7 +11,7 @@ use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::render::RenderPlugin;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy::time::TimeUpdateStrategy;
-use bevy::ui::{ComputedNode, UiGlobalTransform};
+use bevy::ui::{ComputedNode, UiGlobalTransform, UiTransform};
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use bevy::winit::WinitPlugin;
@@ -260,6 +260,35 @@ fn highlights_and_font_size_reach_the_rows() {
             .iter()
             .all(|l| l.font_size == 20.0)
     );
+}
+
+/// `.upside_down` (the MOD atrocinator): only the quoted words are turned by 180 degrees.
+#[test]
+fn upside_down_words_are_rotated_alone() {
+    let mut app = headless(2500);
+    settle(&mut app, 1);
+    let mut message = say("Боб", "привет");
+    message.segments[2] = ChatSegment::new(Span::UpsideDown, "привет").with_also(Some(Span::Say));
+    push(&mut app, message);
+    settle(&mut app, 3);
+    let world = app.world_mut();
+    let mut texts = world.query::<(&TextSpan, &ChildOf)>();
+    let flipped: Vec<(String, bool)> = texts
+        .iter(world)
+        .map(|(t, parent)| {
+            // TextSpan -> Text -> run node.
+            let run = world.get::<ChildOf>(parent.parent()).map(|r| r.parent());
+            let turned = run
+                .and_then(|r| world.get::<UiTransform>(r))
+                .is_some_and(|t| t.rotation != Rot2::IDENTITY);
+            (t.0.clone(), turned)
+        })
+        .collect();
+    assert!(
+        flipped.contains(&("привет".to_owned(), true)),
+        "{flipped:?}"
+    );
+    assert!(flipped.contains(&("Боб".to_owned(), false)), "{flipped:?}");
 }
 
 #[test]

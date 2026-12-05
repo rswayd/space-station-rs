@@ -20,12 +20,12 @@
 //! - atrocinator: on, the wearer is upside down at negative gravity
 //!   (`crate::gravity::NEGATIVE_GRAVITY`: it falls up through open space, `crate::multiz`), walks
 //!   over tables, makes no footsteps but its own every other step, and nobody rides it; under
-//!   a planetary sky with nothing above it flies away for good.
+//!   a planetary sky with nothing above it flies away for good; its words are upside down
+//!   (`ss13_chat::speech::UpsideDownSpeech`).
 //! - the stamper's MOD stamp (`/obj/item/stamp/mod`) switches between granted, denied and void
 //!   on a radial when used in hand.
-// shortcut: the atrocinator's speech is not upside down (no `upside_down` span in the shared
-// chat contract), no negative gravity alert or flip animation (the flip is instant); the
-// springlock's red screen flash and achievement are not shown. Add them with the span and a
+// shortcut: the atrocinator has no negative gravity alert or flip animation (the flip is
+// instant); the springlock's red screen flash and achievement are not shown. Add them with a
 // client colour flash.
 
 use bevy::ecs::message::{MessageCursor, Messages};
@@ -749,6 +749,7 @@ pub fn atrocinator_on(world: &mut World, control: Entity, module: Entity, wearer
     world.entity_mut(wearer).insert((
         crate::gravity::ForcedGravity(crate::gravity::NEGATIVE_GRAVITY),
         crate::gravity::UpsideDown,
+        ss13_chat::speech::UpsideDownSpeech,
         crate::modsuit::ninja::SilentFootsteps,
         PassFlags(pass | crate::projectile::PASSTABLE),
         Atrocinated {
@@ -783,6 +784,7 @@ pub fn atrocinator_off(world: &mut World, module: Entity, wearer: Entity) {
     e.remove::<(
         Atrocinated,
         crate::gravity::UpsideDown,
+        ss13_chat::speech::UpsideDownSpeech,
         crate::modsuit::ninja::SilentFootsteps,
     )>();
     if pass == 0 {

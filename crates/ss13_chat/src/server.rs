@@ -43,9 +43,9 @@ use crate::language::{self, LanguageHolder, LanguageId, ScrambleSeed, Tongue};
 use crate::speech::{
     ANXIOUS_FILLERS, AlienHivemind, Anxiety, AnxiousSay, BinaryCapable, ChangelingHivemind,
     EarsWorn, HolopadSpeaker, Impediments, LastBreath, Muffled, NativeFallback, RadioExtension,
-    RadioTarget, SpeakerStat, SpeechEffects, Tongueless, VoiceSpan, WhisperHeard, capitalize,
-    derpspeech, last_words, muffle, parse_mods_speaking, slur, stars, stutter, stutter_with,
-    unintelligize, whisper_heard,
+    RadioTarget, SpeakerStat, SpeechEffects, Tongueless, UpsideDownSpeech, VoiceSpan, WhisperHeard,
+    capitalize, derpspeech, last_words, muffle, parse_mods_speaking, slur, stars, stutter,
+    stutter_with, unintelligize, whisper_heard,
 };
 use crate::speech_filter::{NOTIFICATIONS as FILTER_NOTIFICATIONS, SpeechFilter, SpeechFiltered};
 use crate::trauma_speech::TraumaSpeech;
@@ -802,6 +802,18 @@ fn quote_message(
     }
 }
 
+/// The quoted words of a [`quote_message`] in `.upside_down` over their own class: tg wraps
+/// the message in every speech span.
+// shortcut: the span's second class (an emagged megaphone's `userdanger`) gives way to the
+// flip, until segments carry more than two classes.
+fn flipped(mut message: ChatMessage, upside: bool) -> ChatMessage {
+    if upside && let Some(words) = message.segments.get_mut(2) {
+        words.also = Some(words.span);
+        words.span = Span::UpsideDown;
+    }
+    message
+}
+
 /// tg `span_emote("<b>[user]</b> [msg]")`.
 pub fn emote_message(name: &str, text: &str) -> ChatMessage {
     ChatMessage {
@@ -897,7 +909,7 @@ fn handle_say(
     ): (
         Query<&SeeInvisible>,
         Senses,
-        Query<&VoiceSpan>,
+        Query<(Option<&VoiceSpan>, Has<UpsideDownSpeech>)>,
         Option<Res<ScrambleSeed>>,
         Query<&VisibleToMobs>,
         Query<Entity, With<SixthSense>>,
@@ -1457,12 +1469,15 @@ fn handle_say(
                 .ok()
                 .and_then(|body| codewords.get(body.0).ok())
         };
+        let upside = voices.get(speaker).is_ok_and(|(_, upside)| upside);
         if !whisper {
             let hearers = hearers_within(HEARING_RANGE)
                 .into_iter()
                 .map(|(c, _, body)| (c, understand(body)));
             let span = voices
                 .get(speaker)
+                .ok()
+                .and_then(|(v, _)| v)
                 .map_or((Span::Say, None), |v| (v.0, v.1));
             let verb = say_verb(&message);
             for heard in split_heard(seed, spoken_in, &message, hearers) {
@@ -1479,7 +1494,10 @@ fn handle_say(
                 write_heard(
                     &mut chat,
                     heard.clients,
-                    tagged(quote_message(&name, verb, &heard.text, span), heard.tag),
+                    tagged(
+                        flipped(quote_message(&name, verb, &heard.text, span), upside),
+                        heard.tag,
+                    ),
                     &heard.text,
                     &message,
                     codewords_of,
@@ -1527,7 +1545,10 @@ fn handle_say(
                 &mut chat,
                 heard.clients,
                 tagged(
-                    whisper_message_verb(&name, whisper_verb, &heard.text),
+                    flipped(
+                        whisper_message_verb(&name, whisper_verb, &heard.text),
+                        upside,
+                    ),
                     heard.tag,
                 ),
                 &heard.text,
@@ -1562,7 +1583,10 @@ fn handle_say(
             write_heard(
                 &mut chat,
                 heard.clients,
-                tagged(whisper_message_verb(&name, whisper_verb, &text), heard.tag),
+                tagged(
+                    flipped(whisper_message_verb(&name, whisper_verb, &text), upside),
+                    heard.tag,
+                ),
                 &text,
                 &message,
                 codewords_of,
@@ -1671,6 +1695,22 @@ mod tests {
         assert_eq!(sanitize_say("<b>x</b>").unwrap(), "Bx/b");
         assert_eq!(sanitize_say("ёлки (палки) 😀").unwrap(), "Ёлки палки");
         assert_eq!(sanitize_say("😀"), Err(SayReject::Empty));
+    }
+
+    #[test]
+    fn upside_down_speech_flips_only_the_words() {
+        let message = flipped(say_message("Боб", "привет"), true);
+        let words = &message.segments[2];
+        assert_eq!(
+            (words.span, words.also),
+            (Span::UpsideDown, Some(Span::Say))
+        );
+        assert_eq!(words.text, "привет");
+        assert_eq!(message.segments[1].span, Span::Say);
+        assert_eq!(
+            flipped(say_message("Боб", "привет"), false),
+            say_message("Боб", "привет")
+        );
     }
 
     #[test]

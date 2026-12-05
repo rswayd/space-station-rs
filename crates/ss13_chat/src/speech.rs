@@ -77,6 +77,11 @@ pub struct VoiceSpan(
     pub Option<ss13_shared::chat::Span>,
 );
 
+/// On a body whose spoken words are upside down (tg `speech_args[SPEECH_SPANS] |= "upside_down"`
+/// of an active MOD atrocinator), kept by the game.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpsideDownSpeech;
+
 /// On a body without a tongue (tg: no `TRAIT_SPEAKS_CLEARLY` from one), kept by the game: its
 /// speech loses its hard consonants and it gurgles ([`tongueless`]).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
