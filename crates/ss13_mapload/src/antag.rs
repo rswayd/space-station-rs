@@ -69,10 +69,13 @@ pub const CULT_RUNTIME_TYPES: [&str; 36] = [
 
 /// What the heretic makes at runtime (`ss13_game::antag::heretic`): influences, the rune, the
 /// Mansus grasp's hand and every ritual's results (`result_atoms`).
-pub const HERETIC_RUNTIME_TYPES: [&str; 83] = [
+pub const HERETIC_RUNTIME_TYPES: [&str; 85] = [
     "/obj/effect/heretic_influence",
     "/obj/effect/visible_heretic_influence",
     "/obj/effect/heretic_rune/big",
+    // Heretic rust's glowing rune; a rusted cult altar's rune (`ss13_game::antag::heretic`).
+    "/obj/effect/glowing_rune",
+    "/obj/effect/heretic_rune",
     "/obj/item/melee/touch_attack/mansus_fist",
     "/obj/item/ammo_box/speedloader/strilka310/lionhunter",
     "/obj/item/canvas",

@@ -434,9 +434,11 @@ fn has_buckled_mobs(world: &World, mob: Entity) -> bool {
         .is_some_and(|load| world.get::<crate::bots::mule::Riding>(load).is_some())
 }
 
-/// tg `TRAIT_PUSHIMMUNE`: the Hulk and some cyborg models.
+/// tg `TRAIT_PUSHIMMUNE`: the Hulk, some cyborg models, the Rustbringer on rust.
 fn push_immune(world: &World, mob: Entity) -> bool {
-    if crate::genetics::effects::is_hulk(world, mob) {
+    if crate::genetics::effects::is_hulk(world, mob)
+        || crate::antag::heretic::server::rust_immune(world, mob)
+    {
         return true;
     }
     let Some(model) = world

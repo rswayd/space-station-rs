@@ -410,6 +410,7 @@
 //! | 9 | `antag::spy::try_steal` (right click with a spy uplink on a bounty's target: the scan) |
 //! | 21 | `power::supermatter_consume::attackby_hit` (an item on the crystal turns to dust; a cigarette lights) |
 //! | 25 | `weapons::special::sm_pre_attack` (the supermatter sword consumes an object or a turf) |
+//! | 31 | `antag::heretic::server::rust` (a Rust heretic's grasp right-clicked on something not living: it rusts) |
 //! | 35 | `weapons::special::powerfist_interaction` (a tank, wrench or screwdriver on a power-fist) |
 //! | 43 | `embedding::item_interaction` (a hemostat or wirecutters pluck what is embedded in the aimed bodypart) |
 //! | 45 | `genetics::dna_vault` (a DNA probe links to a vault, samples, uploads) |

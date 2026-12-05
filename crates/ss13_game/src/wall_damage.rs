@@ -9,9 +9,12 @@
 //!   wirebrush (2 s) or a welder with 1 fuel (5 s), right click, scrapes or burns it off; a
 //!   rusty floor takes no tiles or rods. [`rust_turf`] rusts a turf: a rusty wall crumbles, a
 //!   rusty reinforced wall becomes a plain rusty wall, a floor becomes rusty plating.
+//! - Heretic rust ([`HereticRust`], `/datum/element/rust/heretic`): the mapped `heretic_rust`
+//!   turfs and what [`rust_turf`] rusts by magic; who walks on it is corrupted
+//!   (`crate::antag::heretic::server::rust`). Losing the rust takes its glowing runes
+//!   ([`GlowingRune`]) and the corruption of who stands there.
 // shortcut: dents land at a random offset rather than the projectile's entry point; no space
-// cola washing rust off, no heretic rust effects (runes, corruption of who walks on it), no
-// `NO_RUST`/`TRAIT_RUSTIMMUNE` turfs (no caller rusts those yet).
+// cola washing rust off, no `TRAIT_RUSTIMMUNE` turfs (nothing gives a turf that trait).
 
 use bevy::prelude::*;
 use ss13_mapload::construct::DmTurfBuild;
@@ -28,6 +31,10 @@ use crate::tools::{Actor, ToolKind, tell, tool_of, tool_usable, use_tool};
 const WALL: &str = "/turf/closed/wall";
 const R_WALL: &str = "/turf/closed/wall/r_wall";
 const FLOOR: &str = "/turf/open/floor";
+const TITANIUM_WALL: &str = "/turf/closed/wall/mineral/titanium";
+const CONCRETE_R_WALL: &str = "/turf/closed/wall/concrete/reinforced";
+/// `NO_RUST` of `turf_flags`.
+const NO_RUST: u32 = 1 << 5;
 const PLATING: &str = "/turf/open/floor/plating";
 pub const RUSTY_WALL: &str = "/turf/closed/wall/rust";
 const EFFECTS_DMI: &str = "icons/effects/effects.dmi";
@@ -51,6 +58,12 @@ const MAPPED_RUST: [&str; 7] = [
     "/turf/open/floor/plating/heretic_rust",
     "/turf/open/floor/plating/plasma/rust",
 ];
+/// The mapped types whose rust is `/datum/element/rust/heretic`.
+const MAPPED_HERETIC_RUST: [&str; 3] = [
+    "/turf/closed/wall/heretic_rust",
+    "/turf/closed/wall/r_wall/heretic_rust",
+    "/turf/open/floor/plating/heretic_rust",
+];
 /// Mapped only tinted (`color = COLOR_BROWN`), cleared by their `Initialize`.
 const MAP_TINTED: [&str; 1] = ["/turf/open/floor/plating/rust"];
 
@@ -68,6 +81,14 @@ pub struct WallDents(pub Vec<IconStateId>);
 /// `TRAIT_RUSTY` of a turf.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rusty;
+
+/// `/datum/element/rust/heretic` on a [`Rusty`] turf.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HereticRust;
+
+/// `/obj/effect/glowing_rune`: left where a heretic's rust took.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlowingRune;
 
 /// A timed rust removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +129,7 @@ fn mapped_rust(add: On<Add<DmTurfBuild>>, turfs: Query<&DmTurfBuild>, mut comman
         return;
     }
     let untint = MAP_TINTED.iter().any(|p| is_under(&build.path, p));
+    let heretic = MAPPED_HERETIC_RUST.iter().any(|p| is_under(&build.path, p));
     commands.queue(move |world: &mut World| {
         if world.get_entity(e).is_err() {
             return;
@@ -116,6 +138,9 @@ fn mapped_rust(add: On<Add<DmTurfBuild>>, turfs: Query<&DmTurfBuild>, mut comman
             appearance.color = None;
         }
         add_rust(world, e);
+        if heretic {
+            world.entity_mut(e).insert(HereticRust);
+        }
     });
 }
 
@@ -197,10 +222,26 @@ pub fn add_rust(world: &mut World, turf: Entity) {
     }
 }
 
-/// The rust element's `Detach`.
+/// The rust element's `Detach`; the heretic kind also takes the glowing runes on the turf and
+/// the corruption of who stands there.
 pub fn remove_rust(world: &mut World, turf: Entity) {
     if world.entity_mut(turf).take::<Rusty>().is_none() {
         return;
+    }
+    if world.entity_mut(turf).take::<HereticRust>().is_some()
+        && let Some(&pos) = world.get::<TilePos>(turf)
+    {
+        let here: Vec<Entity> = world
+            .resource::<ss13_world::SpatialIndex>()
+            .on_tile(pos)
+            .to_vec();
+        for e in here {
+            if world.get::<GlowingRune>(e).is_some() {
+                world.despawn(e);
+            } else if world.get::<crate::curses::RustCorruption>(e).is_some() {
+                crate::curses::set_rust_corruption(world, e, false);
+            }
+        }
     }
     if let Some(id) = icon(world, RUST_DMI, RUST_STATE)
         && let Some(mut appearance) = world.get_mut::<Appearance>(turf)
@@ -210,8 +251,9 @@ pub fn remove_rust(world: &mut World, turf: Entity) {
     }
 }
 
-/// tg `rust_turf()` of the turf of `pos`. True when something happened.
-pub fn rust_turf(world: &mut World, pos: TilePos) -> bool {
+/// tg `rust_turf(magic)` of the turf of `pos`: `magic` rust is the heretic kind. True when
+/// something happened.
+pub fn rust_turf(world: &mut World, pos: TilePos, magic: bool) -> bool {
     let Some(turf) = turf_at(world, pos) else {
         return false;
     };
@@ -219,15 +261,22 @@ pub fn rust_turf(world: &mut World, pos: TilePos) -> bool {
         return false;
     };
     let rusty = world.get::<Rusty>(turf).is_some();
-    if is_under(&path, R_WALL) && rusty {
-        // `/turf/closed/wall/r_wall/rust_turf`: `ChangeTurf(/turf/closed/wall/rust)`.
+    let hardened = is_under(&path, R_WALL)
+        || is_under(&path, TITANIUM_WALL)
+        || is_under(&path, CONCRETE_R_WALL);
+    if hardened && rusty {
+        // `r_wall`, `titanium` and `concrete/reinforced` `rust_turf`:
+        // `ChangeTurf(/turf/closed/wall/rust)`.
         let stack = baseturfs_of(world, turf);
         return change_turf(world, pos, RUSTY_WALL, stack, false).is_some();
     }
     if is_under(&path, WALL) && rusty {
         return scrape_away(world, pos, false).is_some();
     }
-    if rusty {
+    let no_rust = world
+        .get::<DmTurfBuild>(turf)
+        .is_some_and(|b| b.turf_flags & NO_RUST != 0);
+    if rusty || no_rust {
         return false;
     }
     let turf = if is_under(&path, FLOOR) {
@@ -241,6 +290,9 @@ pub fn rust_turf(world: &mut World, pos: TilePos) -> bool {
         turf
     };
     add_rust(world, turf);
+    if magic {
+        world.entity_mut(turf).insert(HereticRust);
+    }
     true
 }
 

@@ -16,14 +16,15 @@
 //! - [`MidasBlight`] ([`apply_midas_blight`]): 5 blood a second turns into 30 units of cursed
 //!   gold a second, slowing by the gold in the blood; death ends it.
 //! - [`RustCorruption`] ([`set_rust_corruption`]): silicons and bots rust (10 brute a second),
-//!   others lose 0.75 units of every reagent a second.
+//!   others are disgusted (5 a second) and lose 0.75 units of every reagent a second, a
+//!   carbon's robotic limbs take 10 brute every 2 s.
 //! - [`Strandling`] ([`apply_strandling`]): a breath lost every breath (2 s); a help click (also on
 //!   oneself) takes it off in 3.5 s, wirecutters in 1.4 s.
 // shortcut: no curse fullscreen, wasting visual, grasping curse hands (the projectile is not
 // ported: the flag is kept), trance monochrome colour or deafness check, ants speech lines (the
 // scream only) or washing off by cleaning, midas overlays, flare light of
 // the designated target, most `TRAIT_DISCOORDINATED_TOOL_USER` users (guns and windows check it), the
-// `deletes_mob` fade; the rust's disgust (not ported) and robotic limb damage. Fake virus and
+// `deletes_mob` fade. Fake virus and
 // the tower of Babel live in `crate::events`.
 
 use bevy::ecs::message::MessageCursor;
@@ -910,8 +911,9 @@ pub fn set_rust_corruption(world: &mut World, mob: Entity, on: bool) {
     }
 }
 
-/// `rust_corruption/tick`: silicons and bots take 10 brute a second; others lose 0.75 units of
-/// every reagent a second.
+/// `rust_corruption/tick` (every 2 s): silicons and bots take 10 brute a second; others get 5
+/// disgust and lose 0.75 units of every reagent a second, and a carbon's robotic limbs take 10
+/// brute each.
 fn rust_tick(world: &mut World) {
     let now = now(world);
     for mob in ids::<RustCorruption>(world) {
@@ -930,9 +932,11 @@ fn rust_tick(world: &mut World) {
             crate::medical::diseases::damage(world, mob, DamageType::Brute, 20.0);
             continue;
         }
+        crate::medical::stomach::adjust_disgust(world, mob, 10.0);
         if let Some(mut reagents) = world.get_mut::<crate::chem::MobReagents>(mob) {
             reagents.blood.remove_all(1.5);
         }
+        crate::antag::heretic::server::damage_robotic_limbs(world, mob, 10.0);
     }
 }
 

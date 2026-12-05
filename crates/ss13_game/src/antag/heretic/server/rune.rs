@@ -293,7 +293,9 @@ pub(super) fn do_ritual(
     let Some(loc) = loc else {
         return;
     };
-    if !void::cold_check(world, client, def.path, loc) {
+    if !void::cold_check(world, client, def.path, loc)
+        || !rust::bridge_check(world, client, def.path, loc)
+    {
         return;
     }
     void::prison_atoms(def.path, &mut atoms);
@@ -648,7 +650,7 @@ pub(super) fn finish_recipe(
             true
         }
         Kind::Ultimate => {
-            ascend(world, mob, def);
+            ascend(world, mob, def, loc);
             true
         }
         // Started by `do_ritual` ([`begin_summon`]).
