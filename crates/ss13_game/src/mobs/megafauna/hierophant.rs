@@ -26,8 +26,8 @@
 // armor against blasts (random limb, 50 penetration), no blast catching mobs that step in during
 // its 0.13 s burst, no arena squares or step squares visuals, no alpha fade or purple tint
 // animation (the tint is instant), no projectiles stopped by the arena walls, no wall smoothing,
-// no player control, no boss music, no crusher trophy; arena traps are checked on its AI ticks
-// rather than on each of its steps.
+// no player control (boss music and the crusher trophy are `super`'s); arena traps are checked
+// on its AI ticks rather than on each of its steps.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;

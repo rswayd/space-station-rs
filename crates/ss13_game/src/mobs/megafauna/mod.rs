@@ -15,20 +15,27 @@
 //!   station).
 //! - Abilities share one cooldown (`MOB_SHARED_COOLDOWN_1`) and block melee for their cooldown
 //!   (`next_melee_use_time`); their sleeps and timers are timed steps of the mob's queue,
-//!   dropped when it dies (`SLEEP_CHECK_DEATH`). [`bubblegum`], [`colossus`], [`drake`] and
-//!   [`legion`] hold them; the icemoon clockwork defender has none (melee twice a tick, its
-//!   alloy on death).
+//!   dropped when it dies (`SLEEP_CHECK_DEATH`). [`bubblegum`], [`colossus`], [`drake`],
+//!   [`legion`], [`hierophant`] and [`icemoon`] (the wendigo, the demonic frost miner) hold
+//!   them; the icemoon clockwork defender has none (melee twice a tick, its alloy on death).
+//! - `rapid_melee` strikes spread over the AI tick, started within `melee_queue_distance`.
 //! - Explosions deal 250/100/50 brute and never gib (`ex_act`); death drops the necropolis
-//!   chest with its loot (`loot`, `necropolis_chests.dm` `PopulateContents`).
+//!   chest with its loot (`loot`, `necropolis_chests.dm` `PopulateContents`); a boss the kinetic
+//!   crusher took 60% of drops its trophy, or its crusher chest (`crusher_loot`).
+//! - The hierophant and the frost miner play their boss music to each new target
+//!   (`boss_music`).
 //! - [`placement`]: the bosses on the mining level (tg biome population, `SPAWN_MEGAFAUNA`).
-// shortcut: no wall smashing (`environment_smash`), GPS signals, achievements, crusher loot or
-// trophies, sentient (player) control or ability buttons; no organ removal on `devour`.
+//! - A boss has its GPS signal (`gps_name`); `devour` eats a carbon's lungs, heart and liver;
+//!   away from its target it smashes the dense machines and structures in the way
+//!   (`DestroyPathToTarget`).
+// shortcut: no achievements (persistence), sentient (player) control or ability buttons.
 
 pub mod bubblegum;
 pub mod colossus;
 pub mod drake;
 pub mod elites;
 pub mod hierophant;
+pub mod icemoon;
 pub mod legion;
 pub mod placement;
 
@@ -74,6 +81,8 @@ pub const VISION_RANGE: u32 = 5;
 pub const AGGRO_VISION_RANGE: u32 = 18;
 /// `attack_delay` (`basic_mob_attack_telegraph`'s `telegraph_duration`).
 const ATTACK_DELAY_SECS: f64 = 0.25;
+/// `melee_queue_distance`.
+const MELEE_QUEUE_DISTANCE: u32 = 4;
 /// `devour`: brute to the victim.
 const DEVOUR_DAMAGE: f32 = 500.0;
 /// Steps one mob may run in one tick (catching up after a long frame).
@@ -97,6 +106,9 @@ pub enum Kind {
     Hierophant,
     /// A lavaland elite (`/mob/living/simple_animal/hostile/asteroid/elite`, [`elites`]).
     Elite,
+    /// The icemoon bosses ([`icemoon`]).
+    Wendigo,
+    FrostMiner,
 }
 
 impl Kind {
@@ -115,6 +127,10 @@ impl Kind {
             Some(Self::Hierophant)
         } else if elites::EliteKind::of(path).is_some() {
             Some(Self::Elite)
+        } else if is_under(path, icemoon::WENDIGO) {
+            Some(Self::Wendigo)
+        } else if is_under(path, icemoon::FROST_MINER) {
+            Some(Self::FrostMiner)
         } else {
             None
         }
@@ -148,6 +164,7 @@ pub struct Megafauna {
     pub legion: legion::State,
     pub hierophant: hierophant::State,
     pub elite: elites::State,
+    pub icemoon: icemoon::State,
 }
 
 impl Megafauna {
@@ -169,6 +186,7 @@ impl Megafauna {
             legion: legion::State::default(),
             hierophant: hierophant::State::default(),
             elite: elites::State::default(),
+            icemoon: icemoon::State::default(),
         }
     }
 
@@ -205,6 +223,7 @@ pub enum Step {
     Legion(legion::Step),
     Hierophant(hierophant::Step),
     Elite(elites::Step),
+    Icemoon(icemoon::Step),
 }
 
 /// tg `/datum/status_effect/gutted`: devoured; while dead, never a target again.
@@ -246,21 +265,28 @@ impl Visual {
 pub(super) fn build(app: &mut App) {
     hierophant::build(app);
     elites::build(app);
-    app.add_systems(PostStartup, placement::place).add_systems(
-        Update,
-        (
-            think,
-            run_queues,
-            drake::land_strikes,
-            bubblegum::bleed,
-            legion::sentinels,
-            hierophant::tick,
-            expire_visuals,
+    app.add_systems(PostStartup, placement::place)
+        .add_systems(
+            Update,
+            icemoon::steer.before(crate::projectile::ProjectileSystems),
         )
-            .chain()
-            .after(crate::click::ResolveClicks)
-            .before(HealthSystems),
-    );
+        .add_systems(
+            Update,
+            (
+                think,
+                run_queues,
+                icemoon::stomps,
+                drake::land_strikes,
+                bubblegum::bleed,
+                legion::sentinels,
+                hierophant::tick,
+                end_boss_music,
+                expire_visuals,
+            )
+                .chain()
+                .after(crate::click::ResolveClicks)
+                .before(HealthSystems),
+        );
 }
 
 /// tg `Initialize` of a megafauna: its brain, and an AI controller for its steps (its own
@@ -284,6 +310,125 @@ pub(super) fn attach(world: &mut World, mob: Entity, def: &MobDef) {
     }
     if kind == Kind::Elite {
         elites::attach(world, mob, &def.path);
+    }
+    if icemoon::is_icemoon(kind) {
+        icemoon::attach(world, mob, &def.path);
+    }
+    // `AddComponent(/datum/component/gps, gps_name)` of a `true_spawn` boss.
+    if let Some(tag) = gps_name(kind) {
+        world
+            .entity_mut(mob)
+            .insert(crate::devices::gps::Gps::fixed(tag));
+    }
+}
+
+/// `gps_name` of a boss (elites have none).
+fn gps_name(kind: Kind) -> Option<&'static str> {
+    Some(match kind {
+        Kind::Bubblegum => "Bloody Signal",
+        Kind::Colossus => "Angelic Signal",
+        Kind::Drake => "Fiery Signal",
+        Kind::Legion => "Echoing Signal",
+        Kind::ClockworkDefender => "Clockwork Signal",
+        Kind::Hierophant => "Zealous Signal",
+        Kind::Wendigo => "Berserk Signal",
+        Kind::FrostMiner => "Bloodchilling Signal",
+        Kind::Elite => return None,
+    })
+}
+
+/// `/datum/component/boss_music`: the listeners of a boss's track and when it ends for each.
+#[derive(Component, Clone, Debug, Default)]
+pub struct BossMusic {
+    pub listeners: Vec<(Entity, f64)>,
+}
+
+/// The `boss_music` track of a boss.
+fn boss_track(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Hierophant => Some("sound/music/boss/hiero_boss.ogg"),
+        Kind::FrostMiner => Some("sound/music/boss/bdm_boss.ogg"),
+        _ => None,
+    }
+}
+
+/// `boss_music/on_target_found` (`COMSIG_HOSTILE_FOUND_TARGET`): a player's new target plays
+/// the track to them, on the boss music channel, once until it ends.
+fn boss_music(world: &mut World, mob: Entity, target: Entity, now: f64) {
+    let Some(track) = kind_of(world, mob).and_then(boss_track) else {
+        return;
+    };
+    let listening = world
+        .get::<BossMusic>(mob)
+        .is_some_and(|m| m.listeners.iter().any(|&(e, _)| e == target));
+    let Some(client) = world.get::<PlayerMob>(target).map(|p| p.client) else {
+        return;
+    };
+    if listening {
+        return;
+    }
+    let length = crate::ambience::sound_length(world, track);
+    match world.get_mut::<BossMusic>(mob) {
+        Some(mut m) => m.listeners.push((target, now + length)),
+        None => {
+            world.entity_mut(mob).insert(BossMusic {
+                listeners: vec![(target, now + length)],
+            });
+        }
+    }
+    // `playsound_local(..., 200, channel = CHANNEL_BOSS_MUSIC, pressure_affected = FALSE)`:
+    // BYOND caps the volume at 100.
+    if crate::sound::can_hear(world, target)
+        && world.contains_resource::<Messages<ss13_net::sound::server::SendChannelSound>>()
+    {
+        world.write_message(ss13_net::sound::server::SendChannelSound {
+            client,
+            sound: ss13_shared::protocol::ChannelSound {
+                channel: ss13_shared::protocol::CHANNEL_BOSS_MUSIC,
+                sound: Some(ss13_shared::protocol::SoundEvent {
+                    file: track.to_owned(),
+                    volume: 100.0,
+                    speed: 1.0,
+                    offset: Some([0, 0]),
+                }),
+                ..default()
+            },
+        });
+    }
+}
+
+/// `boss_music/clear_target`: a listener whose track ended or who died (`COMSIG_LIVING_DEATH`)
+/// may hear it again; a dead boss's listeners all stop (`Destroy`).
+// Cost: per tick, the bosses with listeners (two kinds of boss, a few players each).
+fn end_boss_music(world: &mut World) {
+    let now = now(world);
+    let bosses: Vec<(Entity, bool, Vec<(Entity, f64)>)> = world
+        .query::<(Entity, &BossMusic, &Stat)>()
+        .iter(world)
+        .filter(|(_, m, _)| !m.listeners.is_empty())
+        .map(|(e, m, s)| (e, *s == Stat::Dead, m.listeners.clone()))
+        .collect();
+    for (boss, boss_dead, listeners) in bosses {
+        let mut kept = Vec::new();
+        for (listener, until) in listeners {
+            let gone = boss_dead
+                || now >= until
+                || world.get::<Stat>(listener).is_none_or(|s| *s == Stat::Dead);
+            if !gone {
+                kept.push((listener, until));
+                continue;
+            }
+            if let Some(client) = world.get::<PlayerMob>(listener).map(|p| p.client) {
+                crate::sound::stop_sound_channel(
+                    world,
+                    client,
+                    ss13_shared::protocol::CHANNEL_BOSS_MUSIC,
+                );
+            }
+        }
+        if let Some(mut m) = world.get_mut::<BossMusic>(boss) {
+            m.listeners = kept;
+        }
     }
 }
 
@@ -370,6 +515,9 @@ fn think_one(world: &mut World, mob: Entity, now: f64) {
         m.target = Some(target);
         m.aggro = true;
     }
+    if current != Some(target) {
+        boss_music(world, mob, target, now);
+    }
     if hierophant {
         if current == Some(target) {
             hierophant::on_target(world, mob, target, now);
@@ -384,6 +532,7 @@ fn think_one(world: &mut World, mob: Entity, now: f64) {
         .resource::<SpatialIndex>()
         .adjacent(pos, to, |e| e == target);
     if !adjacent {
+        destroy_path_to_target(world, mob, pos, to);
         open_fire(world, mob, target);
     }
     if !moving_itself(world, mob) {
@@ -396,8 +545,54 @@ fn think_one(world: &mut World, mob: Entity, now: f64) {
         if let Some(mut c) = world.get_mut::<AiController>(mob) {
             c.movement.start(Target::Entity(target), min_dist);
         }
-        if adjacent {
+        // `melee_queue_distance`: a rapid striker starts its strikes within 4 tiles (each lands
+        // only next to the target).
+        let rapid = rapid_melee(kind_of(world, mob)) > 1
+            && pos.chebyshev(to).is_some_and(|d| d <= MELEE_QUEUE_DISTANCE);
+        if adjacent || rapid {
             melee_action(world, mob, target, now);
+        }
+    }
+}
+
+/// `DestroyPathToTarget` (`environment_smash`, every AI tick away from the target): a blow
+/// (`attack_animal`, `obj_damage`) on the first dense machine or structure next to it toward the
+/// target, on both sides of a diagonal. Walls only signal `COMSIG_ATOM_ATTACK_ANIMAL` there and
+/// stand.
+fn destroy_path_to_target(world: &mut World, mob: Entity, pos: TilePos, to: TilePos) {
+    let smashes = world
+        .get::<BasicMob>(mob)
+        .is_some_and(|b| b.def.environment_smash > 0);
+    let Some(dir) = crate::pull::dir_between(pos, to).filter(|_| smashes) else {
+        return;
+    };
+    let (dx, dy) = dir.offset();
+    let steps: &[(i32, i32)] = if dx != 0 && dy != 0 {
+        &[(dx, 0), (0, dy)]
+    } else {
+        &[(dx, dy)]
+    };
+    for &(dx, dy) in steps {
+        let tile = TilePos::new(pos.x + dx, pos.y + dy, pos.z);
+        // `CanSmashTurfs`: a wall or rock there takes the blow, so nothing on it does.
+        let closed = crate::construction::turf_at(world, tile)
+            .and_then(|t| world.get::<ss13_mapload::DmTurf>(t))
+            .is_some_and(|t| t.closed);
+        if closed {
+            continue;
+        }
+        let obstacle = {
+            let index = world.resource::<SpatialIndex>();
+            index.dense_on_tile(tile).iter().copied().find(|&e| {
+                world.get::<ss13_mapload::DmObj>(e).is_some_and(|o| {
+                    is_under(&o.path, "/obj/machinery") || is_under(&o.path, "/obj/structure")
+                }) && index.adjacent(pos, tile, |b| b == e)
+            })
+        };
+        if let Some(obstacle) = obstacle {
+            // The AI's blow waits on nothing but its tick.
+            world.entity_mut(mob).remove::<crate::combat::NextMove>();
+            super::defense::attack_obj(world, mob, obstacle);
         }
     }
 }
@@ -410,6 +605,9 @@ fn vision(kind: Kind) -> (u32, u32) {
         // `aggro_vision_range = 21`: one side of its arena to the other.
         Kind::Hierophant => (VISION_RANGE, 21),
         Kind::Elite => (elites::VISION_RANGE, AGGRO_VISION_RANGE),
+        Kind::Wendigo => (9, AGGRO_VISION_RANGE),
+        // `vision_range = 18`: a fight does not end when its target runs a bit away.
+        Kind::FrostMiner => (AGGRO_VISION_RANGE, AGGRO_VISION_RANGE),
         _ => (VISION_RANGE, AGGRO_VISION_RANGE),
     }
 }
@@ -421,6 +619,7 @@ fn moving_itself(world: &World, mob: Entity) -> bool {
         || bubblegum::charging(world, mob)
         || legion::flying(world, mob)
         || hierophant::blinking(world, mob)
+        || icemoon::rooted(world, mob)
 }
 
 /// `CanAttack` of a megafauna: a living mob (dead too) not of its faction, not gutted.
@@ -488,6 +687,7 @@ fn open_fire(world: &mut World, mob: Entity, target: Entity) {
         Kind::Legion => legion::open_fire(world, mob, target, now),
         Kind::Hierophant => hierophant::open_fire(world, mob, target, now),
         Kind::Elite => elites::open_fire(world, mob, target, now),
+        Kind::Wendigo | Kind::FrostMiner => icemoon::open_fire(world, mob, target, now),
         // `clockwork_defender/OpenFire`: nothing.
         Kind::ClockworkDefender => {}
     }
@@ -503,15 +703,20 @@ fn melee_action(world: &mut World, mob: Entity, target: Entity, now: f64) {
     if now < m.melee_ready || pending {
         return;
     }
-    schedule(world, mob, now + ATTACK_DELAY_SECS, Step::Melee(target));
-    // `rapid_melee = 2`: two strikes per AI tick, a second apart.
-    if kind_of(world, mob) == Some(Kind::ClockworkDefender) {
-        schedule(
-            world,
-            mob,
-            now + ATTACK_DELAY_SECS + NPC_TICK_SECS / 2.0,
-            Step::Melee(target),
-        );
+    // `rapid_melee`: that many strikes per AI tick, spread over it.
+    let rapid = rapid_melee(kind_of(world, mob));
+    for i in 0..rapid {
+        let at = now + ATTACK_DELAY_SECS + f64::from(i) * NPC_TICK_SECS / f64::from(rapid);
+        schedule(world, mob, at, Step::Melee(target));
+    }
+}
+
+/// `rapid_melee` of a boss.
+fn rapid_melee(kind: Option<Kind>) -> u32 {
+    match kind {
+        Some(Kind::ClockworkDefender) => 2,
+        Some(Kind::FrostMiner) => 4,
+        _ => 1,
     }
 }
 
@@ -539,7 +744,12 @@ fn attacking_target(world: &mut World, mob: Entity, target: Entity) {
         hierophant::attacking_target(world, mob, target, now);
         return;
     }
-    super::defense::melee_attack(world, mob, target);
+    // A simple animal's strikes wait on its AI and `recovery_time` only, never on a basic
+    // mob's `melee_attack_cooldown` (its `rapid_melee` strikes come faster).
+    world.entity_mut(mob).remove::<crate::combat::NextMove>();
+    if super::defense::melee_attack(world, mob, target) {
+        icemoon::after_melee(world, mob, target);
+    }
     if kind_of(world, mob) == Some(Kind::Legion) {
         legion::after_attack(world, mob, target);
     }
@@ -570,6 +780,14 @@ fn devour(world: &mut World, mob: Entity, victim: Entity) {
     }
     if kind_of(world, mob) == Some(Kind::Hierophant) {
         hierophant::celebrate_kill(world, mob, victim);
+    }
+    // A carbon's lungs, heart and liver are eaten.
+    use crate::medical::organs::{self, Slot};
+    for slot in [Slot::Lungs, Slot::Heart, Slot::Liver] {
+        if let Some(organ) = organs::organ(world, victim, slot) {
+            organs::remove(world, organ, false);
+            world.despawn(organ);
+        }
     }
     super::defense::hurt(world, victim, DamageType::Brute, DEVOUR_DAMAGE, None);
     world.entity_mut(victim).insert((Stat::Dead, Gutted));
@@ -618,6 +836,7 @@ fn run_queues(world: &mut World) {
                 Step::Legion(step) => legion::run(world, mob, at, step),
                 Step::Hierophant(step) => hierophant::run(world, mob, at, step),
                 Step::Elite(step) => elites::run(world, mob, at, step),
+                Step::Icemoon(step) => icemoon::run(world, mob, at, step),
             }
         }
     }
@@ -756,6 +975,10 @@ pub fn ex_act(world: &mut World, mob: Entity, severity: Severity) -> bool {
     let Some(kind) = kind_of(world, mob).filter(|&k| k != Kind::Elite) else {
         return false;
     };
+    if kind == Kind::FrostMiner {
+        icemoon::absorb_explosion(world, mob, f32::from(severity as u8));
+        return true;
+    }
     let amount = match severity {
         Severity::Light if matches!(kind, Kind::Drake | Kind::Bubblegum) => return true,
         _ if kind == Kind::Bubblegum => 50.0,
@@ -778,24 +1001,56 @@ pub fn on_projectile_hit(world: &mut World, p: &crate::projectile::Projectile, t
     if kind_of(world, target) == Some(Kind::Colossus) {
         colossus::shield(world, target);
     }
-    if p.data.path == colossus::BOLT {
+    // `/obj/projectile/colossus/on_hit` of every subtype but the snowball
+    // (`explode_hit_objects`); the frost orb and the ice blast `EX_ACT` once more on top.
+    let path = p.data.path.as_str();
+    if is_under(path, colossus::BOLT) && !is_under(path, icemoon::SNOWBALL) {
         colossus::bolt_hit(world, target);
+        if is_under(path, icemoon::FROST_ORB) || is_under(path, icemoon::ICE_BLAST) {
+            colossus::bolt_hit(world, target);
+        }
     }
 }
 
 /// `PopulateContents` of a boss chest by its type, for a chest mapped or spawned without its
-/// boss (`crate::mining::necropolis::populate`).
-// shortcut: the crusher chests' trophies are left out (no crusher trophies yet).
+/// boss (`crate::mining::necropolis::populate`); a `/crusher` chest adds its boss's trophy.
 pub fn chest_loot(world: &mut World, path: &str) -> Option<Vec<&'static str>> {
-    if is_under(path, bubblegum::CHEST) {
-        Some(bubblegum::loot(world))
+    let (kind, mut loot) = if is_under(path, bubblegum::CHEST) {
+        (Kind::Bubblegum, bubblegum::loot(world))
     } else if is_under(path, colossus::CHEST) {
-        Some(colossus::loot(world))
+        (Kind::Colossus, colossus::loot(world))
     } else if is_under(path, drake::CHEST) {
-        Some(drake::loot(world))
+        (Kind::Drake, drake::loot(world))
     } else {
-        None
+        return None;
+    };
+    if path.ends_with("/crusher") {
+        loot.extend(crusher_trophy(kind));
     }
+    Some(loot)
+}
+
+/// The kinetic crusher trophy of a boss (`crusher_loot`, the crusher chests' `PopulateContents`).
+fn crusher_trophy(kind: Kind) -> Option<&'static str> {
+    Some(match kind {
+        Kind::Bubblegum => "/obj/item/crusher_trophy/demon_claws",
+        Kind::Colossus => "/obj/item/crusher_trophy/blaster_tubes",
+        Kind::Drake => "/obj/item/crusher_trophy/tail_spike",
+        Kind::Hierophant => "/obj/item/crusher_trophy/vortex_talisman",
+        Kind::FrostMiner => "/obj/item/crusher_trophy/ice_block_talisman",
+        Kind::Wendigo => "/obj/item/crusher_trophy/wendigo_horn",
+        Kind::Legion | Kind::ClockworkDefender | Kind::Elite => return None,
+    })
+}
+
+/// `crusher_loot` with `guaranteed_drop = 0.6`: kinetic crusher hits dealt 60% of the boss's
+/// health ([`crate::mobs::lavaland::CrusherDamage`]).
+fn crusher_earned(world: &World, mob: Entity) -> bool {
+    let dealt = world
+        .get::<crate::mobs::lavaland::CrusherDamage>(mob)
+        .map_or(0.0, |d| d.0);
+    let max = world.get::<Health>(mob).map_or(0.0, |h| h.max);
+    max > 0.0 && dealt / max >= 0.6
 }
 
 /// tg `drop_loot` of a dying megafauna, before `del_on_death`: its necropolis chest with what
@@ -809,14 +1064,39 @@ pub(super) fn on_death(world: &mut World, mob: Entity, pos: TilePos) {
         m.target = None;
     }
     stop_moving(world, mob);
+    // `boss_music/Destroy` of a boss gone with `del_on_death`.
+    let listeners = world
+        .get_mut::<BossMusic>(mob)
+        .map(|mut m| std::mem::take(&mut m.listeners))
+        .unwrap_or_default();
+    for (listener, _) in listeners {
+        if let Some(client) = world.get::<PlayerMob>(listener).map(|p| p.client) {
+            crate::sound::stop_sound_channel(
+                world,
+                client,
+                ss13_shared::protocol::CHANNEL_BOSS_MUSIC,
+            );
+        }
+    }
     drake::end_swoop_state(world, mob);
     if kind == Kind::Bubblegum {
         bubblegum::on_death(world, mob);
+    }
+    let crusher = crusher_earned(world, mob);
+    // `drop_immediately = del_on_death`: a boss that leaves no corpse drops its trophy; the
+    // wendigo's corpse keeps it as butcher loot.
+    // shortcut: no wendigo horn until mobs can be butchered.
+    if crusher
+        && matches!(kind, Kind::Hierophant | Kind::FrostMiner)
+        && let Some(trophy) = crusher_trophy(kind)
+    {
+        crate::construction::spawn_obj(world, trophy, pos);
     }
     match kind {
         Kind::Legion => return legion::on_death(world, mob, pos),
         Kind::Hierophant => return hierophant::on_death(world, mob, pos),
         Kind::Elite => return elites::on_death(world, mob, pos),
+        Kind::Wendigo | Kind::FrostMiner => return icemoon::on_death(world, mob, pos),
         Kind::ClockworkDefender => {
             crate::construction::spawn_obj(world, CLOCKWORK_ALLOY, pos);
             return;
@@ -827,11 +1107,24 @@ pub(super) fn on_death(world: &mut World, mob: Entity, pos: TilePos) {
     if world.get::<Megafauna>(mob).is_some_and(|m| m.drake.lesser) {
         return;
     }
-    let (chest, loot) = match kind {
+    let (chest, mut loot) = match kind {
         Kind::Bubblegum => (bubblegum::CHEST, bubblegum::loot(world)),
         Kind::Colossus => (colossus::CHEST, colossus::loot(world)),
         Kind::Drake => (drake::CHEST, drake::loot(world)),
-        Kind::Legion | Kind::ClockworkDefender | Kind::Hierophant | Kind::Elite => return,
+        Kind::Legion
+        | Kind::ClockworkDefender
+        | Kind::Hierophant
+        | Kind::Elite
+        | Kind::Wendigo
+        | Kind::FrostMiner => return,
+    };
+    // `replace_crusher_drop`: the crusher chest, its trophy on top of the loot.
+    let crusher_chest = format!("{chest}/crusher");
+    let chest = if crusher {
+        loot.extend(crusher_trophy(kind));
+        crusher_chest.as_str()
+    } else {
+        chest
     };
     let Some(chest) = crate::construction::spawn_obj(world, chest, pos) else {
         return;

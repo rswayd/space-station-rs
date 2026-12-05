@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use ss13_game::explosions::Severity;
 use ss13_game::explosions::ex_act::ex_act_mob;
 use ss13_game::health::{Health, Stat};
+use ss13_game::mobs::megafauna::icemoon::{EXIT_PORTAL, FROST_MINER, ICE_CRYSTAL, WENDIGO};
 use ss13_game::mobs::megafauna::{BUBBLEGUM, COLOSSUS, DRAKE, Megafauna};
 use ss13_game::storage::StoredIn;
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
@@ -168,6 +169,57 @@ const TYPES: &str = r##"{
     "/obj/item/hierophant_club": { "parent": "/obj/item", "declared_vars": { "name": "hierophant club" } },
     "/obj/item/storm_staff": { "parent": "/obj/item", "declared_vars": { "name": "staff of storms" } },
     "/obj/item/clockwork_alloy": { "parent": "/obj/item", "declared_vars": { "name": "clockwork alloy" } },
+    "/mob/living/simple_animal/hostile/megafauna/wendigo": {
+        "parent": "/mob/living/simple_animal/hostile/megafauna", "declared_vars": {
+        "name": "wendigo", "maxHealth": 2500, "health": 2500, "melee_damage_lower": 40,
+        "melee_damage_upper": 40, "speed": 6, "del_on_death": 0, "attack_verb_continuous": "claws",
+        "attack_verb_simple": "claw", "speak_emote": { "list": ["roars"] },
+        "icon_state": "wendigo", "icon_living": "wendigo", "icon_dead": "wendigo_dead" } },
+    "/mob/living/simple_animal/hostile/megafauna/demonic_frost_miner": {
+        "parent": "/mob/living/simple_animal/hostile/megafauna", "declared_vars": {
+        "name": "demonic-frost miner", "maxHealth": 1500, "health": 1500, "melee_damage_lower": 10,
+        "melee_damage_upper": 10, "speed": 20, "del_on_death": 1,
+        "attack_verb_continuous": "pummels", "attack_verb_simple": "pummel",
+        "icon_state": "demonic_miner", "icon_living": "demonic_miner", "icon_dead": "" } },
+    "/obj/projectile/colossus/wendigo_shockwave": { "parent": "/obj/projectile/colossus",
+        "declared_vars": { "name": "wendigo shockwave" } },
+    "/obj/projectile/colossus/wendigo_shockwave/spiral": {
+        "parent": "/obj/projectile/colossus/wendigo_shockwave", "declared_vars": { "damage": 15 } },
+    "/obj/projectile/colossus/wendigo_shockwave/wave": {
+        "parent": "/obj/projectile/colossus/wendigo_shockwave", "declared_vars": { "speed": 0.125 } },
+    "/obj/projectile/colossus/wendigo_shockwave/wave/alternate": {
+        "parent": "/obj/projectile/colossus/wendigo_shockwave/wave" },
+    "/obj/projectile/colossus/frost_orb": { "parent": "/obj/projectile/colossus", "declared_vars": {
+        "name": "frost orb", "damage": 20, "speed": 0.1, "range": 500, "damage_type": "burn" } },
+    "/obj/projectile/colossus/snowball": { "parent": "/obj/projectile/colossus", "declared_vars": {
+        "name": "machine-gun snowball", "damage": 5, "speed": 0.33, "range": 150 } },
+    "/obj/projectile/colossus/ice_blast": { "parent": "/obj/projectile/colossus", "declared_vars": {
+        "name": "ice blast", "damage": 15, "speed": 0.33, "range": 150 } },
+    "/obj/projectile/kinetic": { "parent": "/obj/projectile", "declared_vars": {
+        "name": "kinetic force", "damage": 40, "armor_flag": "bomb", "range": 3 } },
+    "/obj/projectile/kinetic/miner": { "parent": "/obj/projectile/kinetic", "declared_vars": {
+        "damage": 18, "range": 4 } },
+    "/obj/effect/portal": { "parent": "/obj/effect", "declared_vars": { "name": "portal",
+        "icon": { "resource": "i.dmi" }, "icon_state": "toy", "anchored": 1 } },
+    "/obj/effect/portal/permanent": { "parent": "/obj/effect/portal" },
+    "/obj/effect/portal/permanent/one_way": { "parent": "/obj/effect/portal/permanent" },
+    "/obj/effect/decal": { "parent": "/obj/effect", "declared_vars": {
+        "icon": { "resource": "i.dmi" }, "icon_state": "toy" } },
+    "/obj/effect/decal/remains": { "parent": "/obj/effect/decal" },
+    "/obj/effect/decal/remains/plasma": { "parent": "/obj/effect/decal/remains" },
+    "/obj/item/ice_energy_crystal": { "parent": "/obj/item", "declared_vars": { "name": "ice energy crystal" } },
+    "/obj/item/resurrection_crystal": { "parent": "/obj/item", "declared_vars": { "name": "resurrection crystal" } },
+    "/obj/item/crusher_trophy": { "parent": "/obj/item" },
+    "/obj/item/crusher_trophy/ice_block_talisman": { "parent": "/obj/item/crusher_trophy",
+        "vars": { "name": "ice block talisman" }, "declared_vars": { "name": "ice block talisman" } },
+    "/obj/item/clothing/shoes/winterboots": { "parent": "/obj/item/clothing/shoes" },
+    "/obj/item/clothing/shoes/winterboots/ice_boots": { "parent": "/obj/item/clothing/shoes/winterboots" },
+    "/obj/item/clothing/shoes/winterboots/ice_boots/ice_trail": {
+        "parent": "/obj/item/clothing/shoes/winterboots/ice_boots" },
+    "/obj/item/pickaxe": { "parent": "/obj/item" },
+    "/obj/item/pickaxe/drill": { "parent": "/obj/item/pickaxe" },
+    "/obj/item/pickaxe/drill/jackhammer": { "parent": "/obj/item/pickaxe/drill" },
+    "/obj/item/pickaxe/drill/jackhammer/demonic": { "parent": "/obj/item/pickaxe/drill/jackhammer" },
     "/obj/structure/closet/crate/necropolis/tendril": {
         "parent": "/obj/structure/closet/crate/necropolis" },
     "/turf": { "parent": "/atom", "declared_vars": { "icon": { "resource": "t.dmi" } } },
@@ -273,8 +325,45 @@ wwwwwwwwwwwwwwww
 "}
 "##;
 
-const STATES: [(&str, &str); 14] = [
+/// `s` the player (3,4), `W` the wendigo (8,4).
+const WENDIGO_MAP: &str = r##""w" = (/turf/closed/wall,/area/lavaland_test)
+"f" = (/turf/open/floor,/area/lavaland_test)
+"s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/lavaland_test)
+"W" = (/mob/living/simple_animal/hostile/megafauna/wendigo,/turf/open/floor,/area/lavaland_test)
+
+(1,1,1) = {"
+wwwwwwwwwwwwwwww
+wffffffffffffffw
+wffffffffffffffw
+wfsffffWfffffffw
+wffffffffffffffw
+wffffffffffffffw
+wwwwwwwwwwwwwwww
+"}
+"##;
+
+/// `s` the player (3,4), `M` the demonic frost miner (8,4).
+const FROST_MINER_MAP: &str = r##""w" = (/turf/closed/wall,/area/lavaland_test)
+"f" = (/turf/open/floor,/area/lavaland_test)
+"s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/lavaland_test)
+"M" = (/mob/living/simple_animal/hostile/megafauna/demonic_frost_miner,/turf/open/floor,/area/lavaland_test)
+
+(1,1,1) = {"
+wwwwwwwwwwwwwwww
+wffffffffffffffw
+wffffffffffffffw
+wfsffffMfffffffw
+wffffffffffffffw
+wffffffffffffffw
+wwwwwwwwwwwwwwww
+"}
+"##;
+
+const STATES: [(&str, &str); 17] = [
     ("m.dmi", "hierophant"),
+    ("m.dmi", "wendigo"),
+    ("m.dmi", "wendigo_dead"),
+    ("m.dmi", "demonic_miner"),
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
@@ -290,7 +379,24 @@ const STATES: [(&str, &str); 14] = [
     ("cr.dmi", "necrocrateopen"),
 ];
 
-const USED: [&str; 44] = [
+const USED: [&str; 61] = [
+    WENDIGO,
+    FROST_MINER,
+    "/obj/projectile/colossus/wendigo_shockwave",
+    "/obj/projectile/colossus/wendigo_shockwave/spiral",
+    "/obj/projectile/colossus/wendigo_shockwave/wave",
+    "/obj/projectile/colossus/wendigo_shockwave/wave/alternate",
+    "/obj/projectile/colossus/frost_orb",
+    "/obj/projectile/colossus/snowball",
+    "/obj/projectile/colossus/ice_blast",
+    "/obj/projectile/kinetic/miner",
+    EXIT_PORTAL,
+    "/obj/effect/decal/remains/plasma",
+    ICE_CRYSTAL,
+    "/obj/item/resurrection_crystal",
+    "/obj/item/crusher_trophy/ice_block_talisman",
+    "/obj/item/clothing/shoes/winterboots/ice_boots/ice_trail",
+    "/obj/item/pickaxe/drill/jackhammer/demonic",
     "/mob/living/simple_animal/hostile/megafauna/hierophant",
     "/obj/effect/hierophant",
     "/obj/item/hierophant_club",
@@ -615,4 +721,109 @@ fn hierophant_blasts_its_target_and_leaves_its_club() {
         .iter(world)
         .any(|(i, p)| i.path == CLUB && *p == at);
     assert!(club, "its club where it died");
+}
+
+/// tg `wendigo.dm`: it hurts a player who comes near (stomps, slams, shockwaves); dying, it
+/// keeps its corpse and opens the arena's exit portal where it was created.
+#[test]
+fn wendigo_hurts_its_target_and_opens_the_exit_portal() {
+    use ss13_game::mobs::megafauna::Kind;
+    let mut s = Station::start("wendigo", WENDIGO_MAP);
+    let wendigo = s.mob_of(WENDIGO);
+    assert_eq!(s.get::<Megafauna>(wendigo).kind, Kind::Wendigo);
+    assert_eq!(
+        s.get::<ss13_game::devices::gps::Gps>(wendigo).tag,
+        "Berserk Signal",
+        "its GPS signal"
+    );
+    let start = s.pos(wendigo);
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    s.run_until_for(40.0, "the wendigo hurts its target", |s| {
+        s.get::<Health>(me).brute > 0.0
+    });
+    s.kill(wendigo);
+    assert_eq!(s.get::<Stat>(wendigo), &Stat::Dead, "the corpse stays");
+    let world = s.0.server.world_mut();
+    let portal = world
+        .query::<(&ss13_mapload::DmTrigger, &TilePos)>()
+        .iter(world)
+        .any(|(t, p)| t.path == EXIT_PORTAL && t.id == "wendigo arena exit" && *p == start);
+    assert!(portal, "the exit portal where it was created");
+}
+
+/// tg `demonic_frost_miner.dm`: explosions heal it, it shoots a player who comes near, a
+/// quarter of its health enrages it (healed full, rising, then flying in its second form), and
+/// dying it leaves its ice energy crystal and one prize.
+#[test]
+fn frost_miner_absorbs_blasts_enrages_and_leaves_its_prize() {
+    use ss13_game::health::DamageType;
+    use ss13_game::mobs::megafauna::Kind;
+    let mut s = Station::start("frost_miner", FROST_MINER_MAP);
+    let miner = s.mob_of(FROST_MINER);
+    assert_eq!(s.get::<Megafauna>(miner).kind, Kind::FrostMiner);
+    {
+        let world = s.0.server.world_mut();
+        world
+            .get_mut::<Health>(miner)
+            .unwrap()
+            .adjust(DamageType::Brute, 100.0);
+        ex_act_mob(world, miner, Severity::Heavy);
+        assert_eq!(
+            world.get::<Health>(miner).unwrap().health(),
+            1460.0,
+            "healed 60"
+        );
+        // Below a quarter: its first ability enrages it instead.
+        world
+            .get_mut::<Health>(miner)
+            .unwrap()
+            .adjust(DamageType::Brute, 1200.0);
+    }
+    let p = s.join("p0", |_| {});
+    let me = s.players[p].mob;
+    s.run_until_for(10.0, "it enrages", |s| {
+        s.get::<Megafauna>(miner).icemoon.enraged
+    });
+    assert_eq!(s.get::<Health>(miner).health(), 1500.0, "healed full");
+    assert!(s.get::<Megafauna>(miner).icemoon.enraging, "rising");
+    s.run_until_for(10.0, "it lands", |s| {
+        !s.get::<Megafauna>(miner).icemoon.enraging
+    });
+    s.run_until_for(40.0, "the frost miner hurts its target", |s| {
+        let h = s.get::<Health>(me);
+        h.brute + h.burn > 0.0
+    });
+    let at = s.pos(miner);
+    // Crusher hits took 60% of its health: its trophy drops (`guaranteed_drop`).
+    s.0.server
+        .world_mut()
+        .entity_mut(miner)
+        .insert(ss13_game::mobs::lavaland::CrusherDamage(900.0));
+    s.kill(miner);
+    assert!(
+        s.0.server.world().get_entity(miner).is_err(),
+        "del_on_death"
+    );
+    let world = s.0.server.world_mut();
+    let items: Vec<String> = world
+        .query::<(&DmItem, &TilePos)>()
+        .iter(world)
+        .filter(|(_, p)| **p == at)
+        .map(|(i, _)| i.path.clone())
+        .collect();
+    assert!(items.contains(&ICE_CRYSTAL.to_owned()), "{items:?}");
+    assert!(
+        items.contains(&"/obj/item/crusher_trophy/ice_block_talisman".to_owned()),
+        "{items:?}"
+    );
+    let prizes = ss13_game::mobs::megafauna::icemoon::FROST_MINER_DROPS;
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| prizes.contains(&i.as_str()))
+            .count(),
+        1,
+        "{items:?}"
+    );
 }
