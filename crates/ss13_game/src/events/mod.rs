@@ -408,6 +408,14 @@ pub fn controls() -> Vec<EventControl> {
             anomalies::make_bluespace,
         ),
         c(anomalies::GRAV, 25, 20.0, 1, 5, anomalies::make_grav),
+        c(
+            anomalies::GRAV_HIGH,
+            15,
+            20.0,
+            1,
+            1,
+            anomalies::make_grav_high,
+        ),
         c(anomalies::PYRO, 20, 20.0, 1, 5, anomalies::make_pyro),
         c(anomalies::VORTEX, 10, 20.0, 20, 2, anomalies::make_vortex),
         c(

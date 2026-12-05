@@ -349,10 +349,13 @@ pub struct FullscreenHudData {
     pub see_behind: bool,
 }
 
-/// tg's `screens` categories the port draws, in draw order: by tg layer (`FULLSCREEN_LAYER` 2
-/// for flash and the impaired overlays, `UI_DAMAGE_LAYER` 3, `BLIND_LAYER` 4, `CRIT_LAYER` 5).
+/// tg's `screens` categories the port draws, in draw order: by tg layer (`FLASH_LAYER` 1 for the
+/// bluespace sparkle, `FULLSCREEN_LAYER` 2 for flash and the impaired overlays, `UI_DAMAGE_LAYER`
+/// 3, `BLIND_LAYER` 4, `CRIT_LAYER` 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ScreenCategory {
+    /// `"flash"` of `type = /atom/movable/screen/fullscreen/bluespace_sparkle` (`FLASH_LAYER` 1).
+    Sparkle,
     /// `"tint"`: `/atom/movable/screen/fullscreen/impaired` from worn tint.
     Tint,
     /// `"nearsighted"`: `impaired` by severity.
@@ -404,6 +407,9 @@ impl FullscreenScreen {
     pub fn icon(&self) -> (&'static str, String) {
         let base = match self.category {
             ScreenCategory::Flash => return (SCREEN_GEN_DMI, "flash".to_owned()),
+            ScreenCategory::Sparkle => {
+                return ("icons/effects/effects.dmi", "shieldsparkles".to_owned());
+            }
             ScreenCategory::Tint | ScreenCategory::Nearsighted => "impairedoverlay",
             ScreenCategory::Brute => "brutedamageoverlay",
             ScreenCategory::Oxy | ScreenCategory::CritVision => "oxydamageoverlay",

@@ -24,7 +24,7 @@
 Притягивает и швыряет предметы и мобов; высокоинтенсивный вариант создаёт вокруг поле изменённой гравитации радиусом 7.
 
 - **Код:** [`/datum/round_event_control/anomaly/anomaly_grav`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/anomaly/anomaly_grav.dm#L1), [`/datum/round_event_control/anomaly/anomaly_grav/high`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/events/anomaly/anomaly_grav.dm#L16)
-- **Статус в ss13-rs:** 🟡 частично — `crates/ss13_game/src/events/anomalies.rs`: обычная (вес 25, до 5 раз, звук `ANNOUNCER_GRANOMALIES`); нет High Intensity (нет поля гравитации и генератора гравитации); сама аномалия — ../science/anomalies.md
+- **Статус в ss13-rs:** ✅ реализовано — `crates/ss13_game/src/events/anomalies.rs` (`make_grav`, `make_grav_high`, `spawn_grav_high`), регистрация — `crates/ss13_game/src/events/mod.rs`: обычная (вес 25, до 5 раз) и High Intensity (вес 15, 1 раз, не раньше 20 минут), общее объявление со звуком `ANNOUNCER_GRANOMALIES`; сама аномалия и её поле гравитации — ../science/anomalies.md
 
 ### Anomaly: Pyroclastic
 Выпускает горячую плазму вокруг, в конце порождает огненного слайма.

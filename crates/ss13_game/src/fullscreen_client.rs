@@ -171,6 +171,7 @@ fn spawn_root(
 /// The states [`FullscreenScreen::icon`] can name (severities 0-10).
 fn all_icons() -> Vec<(&'static str, String)> {
     let categories = [
+        ScreenCategory::Sparkle,
         ScreenCategory::Tint,
         ScreenCategory::Nearsighted,
         ScreenCategory::Flash,
@@ -185,7 +186,7 @@ fn all_icons() -> Vec<(&'static str, String)> {
             let max = match c {
                 ScreenCategory::Tint | ScreenCategory::Nearsighted => 3,
                 ScreenCategory::Brute => 6,
-                ScreenCategory::Flash => 0,
+                ScreenCategory::Flash | ScreenCategory::Sparkle => 0,
                 _ => 10,
             };
             (0..=max).map(move |s| FullscreenScreen::new(c, Some(s)).icon())

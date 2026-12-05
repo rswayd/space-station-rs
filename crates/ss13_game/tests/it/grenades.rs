@@ -167,7 +167,8 @@ fn fixture_assets(test: &str) -> PathBuf {
     write_fixture(&dir, TYPES, &used, &STATES, &[("map.dmm", &map())])
 }
 
-fn server(test: &str) -> App {
+/// Also the anomalies' smoke and fire checks (`super::events2`).
+pub(crate) fn server(test: &str) -> App {
     let assets = fixture_assets(test);
     let mut app = testing::server_app(fixture_map(&assets, &["map.dmm"]), |app| {
         app.add_plugins(ss13_atmos::AtmosPlugin);

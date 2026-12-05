@@ -68,6 +68,8 @@ pub struct Vision {
     /// The `"flash"` overlay, and the length it was shown for (its fade-out).
     pub flash: f32,
     pub flash_length: f32,
+    /// The flash is `/atom/movable/screen/fullscreen/bluespace_sparkle`.
+    pub sparkle: bool,
 }
 
 impl Vision {
@@ -273,9 +275,14 @@ pub fn hud_data(world: &World, mob: Entity) -> FullscreenHudData {
         });
     }
     if vision.flash > 0.0 {
+        let category = if vision.sparkle {
+            ScreenCategory::Sparkle
+        } else {
+            ScreenCategory::Flash
+        };
         screens.push(FullscreenScreen {
             fade: vision.flash_length,
-            ..FullscreenScreen::new(ScreenCategory::Flash, None)
+            ..FullscreenScreen::new(category, None)
         });
     }
     screens.sort_by_key(|s| s.category);
@@ -452,6 +459,18 @@ pub fn eye_protection(world: &World, mob: Entity, worn: i32) -> i32 {
 
 use crate::tools::tell_mob;
 
+/// tg `flash_act(affect_silicon = TRUE, visual = TRUE, type = bluespace_sparkle, length)`:
+/// the bluespace sparkle over the eyes instead of the white flash. True when shown.
+pub fn bluespace_sparkle(world: &mut World, mob: Entity, length: f32) -> bool {
+    if !flash_act(world, mob, 1, true, true, length) {
+        return false;
+    }
+    if let Some(mut v) = vision_mut(world, mob) {
+        v.sparkle = true;
+    }
+    true
+}
+
 /// tg `flash_act(intensity, override_blindness_check, visual = visual, length = length)` of a
 /// living mob (the carbon one for a mob with organs): the flash overlay for `length` seconds,
 /// then, unless `visual`, the eyes burn by how much `intensity` beats the eye protection. True
@@ -490,6 +509,7 @@ pub fn flash_act(
     if let Some(mut v) = vision_mut(world, mob) {
         v.flash = length;
         v.flash_length = length;
+        v.sparkle = false;
     }
     if !carbon || visual {
         return true;

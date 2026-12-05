@@ -103,7 +103,7 @@ const DEFILE_MAX: i64 = 50;
 const HAUNT_TARGETS: usize = 7;
 const HAUNT_MIN: i64 = 60;
 const HAUNT_MAX: i64 = 180;
-const HAUNT_TICK: f64 = 2.0;
+pub(crate) const HAUNT_TICK: f64 = 2.0;
 /// `EMP_HEAVY`.
 const EMP_HEAVY: u8 = 1;
 /// Malfunction's `no_emag_typecache`.

@@ -804,3 +804,161 @@ fn weather_anomaly_storm_winds_down_when_neutralized() {
         "struck"
     );
 }
+
+/// A neutralized anomaly leaves a puff of bad smoke; a devastating blast deletes an anomaly, a
+/// lighter one does not; anomalies glow; a pulsed pyroclastic core lights fires around itself.
+/// On the grenades fixture (it has the smoke and the air).
+#[test]
+fn anomaly_smoke_blast_light_and_pyro_core() {
+    use ss13_game::assemblies::server::activate;
+    use ss13_game::effects::smoke::{Smoke, SmokeKind};
+    use ss13_game::events::anomalies::neutralize;
+    use ss13_game::explosions::Severity;
+    use ss13_game::explosions::ex_act::ex_act_movable;
+    let mut app = super::grenades::server("anomaly_smoke");
+    let world = app.world_mut();
+    let at = TilePos::new(8, 5, 1);
+    let grav = spawn_anomaly(world, AnomalyKind::Grav, at, None);
+    let light = world
+        .get::<ss13_shared::Optics>(grav)
+        .and_then(|o| o.light)
+        .expect("a light");
+    assert_eq!(light.range, 3.0);
+    neutralize(world, grav);
+    world.flush();
+    let smoke = world
+        .resource::<SpatialIndex>()
+        .on_tile(at)
+        .iter()
+        .find_map(|&e| world.get::<Smoke>(e).map(|s| s.kind));
+    assert_eq!(smoke, Some(SmokeKind::Bad));
+
+    let flux = spawn_anomaly(world, AnomalyKind::Flux, TilePos::new(3, 4, 1), None);
+    ex_act_movable(world, flux, Severity::Heavy);
+    assert!(world.get_entity(flux).is_ok(), "heavy spares it");
+    ex_act_movable(world, flux, Severity::Devastate);
+    assert!(world.get_entity(flux).is_err(), "devastated");
+
+    let pyro_at = TilePos::new(14, 5, 1);
+    let pyro = world
+        .spawn((
+            pyro_at,
+            DmItem {
+                path: "/obj/item/assembly/signaler/anomaly/pyro".into(),
+                ..default()
+            },
+        ))
+        .id();
+    world.flush();
+    assert!(activate(world, pyro));
+    let atmos = world.resource::<ss13_atmos::Atmos>();
+    assert!(atmos.hotspot(pyro_at).is_some(), "a fire on its tile");
+    assert!(
+        atmos.hotspot(TilePos::new(15, 6, 1)).is_some(),
+        "and around it"
+    );
+}
+
+/// The high intensity gravitational anomaly forces a gravity of 0-3 within 7 tiles while it
+/// lives; the field goes with it.
+#[test]
+fn high_gravity_anomaly_forces_a_field() {
+    use ss13_game::events::anomalies::spawn_grav_high;
+    use ss13_game::gravity::{GravityFields, field_gravity};
+    let mut app = server("grav_high");
+    let world = app.world_mut();
+    let at = TilePos::new(8, 2, 1);
+    let e = spawn_grav_high(world, at, None);
+    world.get_mut::<Anomaly>(e).unwrap().move_chance = 0.0;
+    let field = world.resource::<GravityFields>().of(e).expect("a field");
+    assert_eq!((field.center, field.range), (at, 7));
+    assert!((0.0..=3.0).contains(&field.gravity));
+    assert_eq!(
+        field_gravity(world, TilePos::new(15, 2, 1)),
+        Some(field.gravity)
+    );
+    assert_eq!(field_gravity(world, TilePos::new(16, 2, 1)), None);
+    world.get_mut::<Anomaly>(e).unwrap().death_time = 0.0;
+
+    run(&mut app, 2.5);
+    let world = app.world();
+    assert!(world.get_entity(e).is_err(), "detonated");
+    assert!(
+        world.resource::<GravityFields>().of(e).is_none(),
+        "field gone"
+    );
+}
+
+/// A pulsed gravitational core pulls a loose item within 2 a step closer, then waits out its
+/// cooldown; a core that hears its code neutralizes the anomaly on its tile instead of
+/// pulsing.
+#[test]
+fn anomaly_cores_signal_their_effects() {
+    use ss13_game::assemblies::server::{Assembly, Device, activate, post_signal};
+    let mut app = server("anomaly_cores");
+    let world = app.world_mut();
+    let item = |world: &mut World, path: &str, pos: TilePos| {
+        let e = world
+            .spawn((
+                pos,
+                DmItem {
+                    path: path.into(),
+                    ..default()
+                },
+            ))
+            .id();
+        world.flush();
+        e
+    };
+    let core = item(
+        world,
+        "/obj/item/assembly/signaler/anomaly/grav",
+        TilePos::new(8, 2, 1),
+    );
+    let loose = item(world, "/obj/item/test", TilePos::new(10, 2, 1));
+    assert!(world.get::<Assembly>(core).is_some(), "an assembly");
+    assert!(activate(world, core));
+    assert_eq!(
+        *world.get::<TilePos>(loose).unwrap(),
+        TilePos::new(9, 2, 1),
+        "pulled a step"
+    );
+    assert!(!activate(world, core), "cooling down");
+
+    let anomaly_at = TilePos::new(11, 2, 1);
+    let anomaly = spawn_anomaly(world, AnomalyKind::Hallucination, anomaly_at, None);
+    let listener = item(
+        world,
+        "/obj/item/assembly/signaler/anomaly/flux",
+        anomaly_at,
+    );
+    if let Some(mut a) = world.get_mut::<Assembly>(listener)
+        && let Device::Signaler {
+            frequency, code, ..
+        } = &mut a.device
+    {
+        *frequency = 1457;
+        *code = 42;
+    }
+    let sender = world.spawn_empty().id();
+    post_signal(world, sender, None, 1457, 42, None, 0);
+    assert!(
+        world.get_entity(anomaly).is_err(),
+        "neutralized on its tile"
+    );
+    assert!(world.get_entity(listener).is_ok());
+}
+
+/// The bluespace sparkle takes the flash's place over the eyes.
+#[test]
+fn bluespace_sparkle_replaces_the_flash() {
+    use ss13_game::vision::{Vision, bluespace_sparkle, flash_act};
+    let mut app = server("sparkle");
+    let victim = mob(&mut app, TilePos::new(8, 2, 1));
+    let world = app.world_mut();
+    assert!(bluespace_sparkle(world, victim, 2.0));
+    let v = world.get::<Vision>(victim).unwrap();
+    assert!(v.sparkle && v.flash == 2.0);
+    assert!(flash_act(world, victim, 1, true, true, 2.5));
+    assert!(!world.get::<Vision>(victim).unwrap().sparkle);
+}
