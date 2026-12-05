@@ -870,6 +870,7 @@ fn tick_flights(world: &mut World) {
                 let moved = initiate_docking(world, port, nav.transit);
                 info!("shuttle {port} into transit: {moved:?}");
                 if moved.is_ok() {
+                    crate::escape_pods::unlock_storage(world, port);
                     Flight::Transit {
                         dest,
                         until: now + nav.call_secs,

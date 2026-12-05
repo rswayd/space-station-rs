@@ -1,5 +1,6 @@
 //! The luxury shuttle's ticket field over real WebTransport on 127.0.0.1: a passenger without
 //! a ticket is stopped, one carrying 500 cr pays with the bill on bumping it and walks through.
+//! A wabbajack altar with no statue near goes inert.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ use bevy::prelude::*;
 use ss13_game::inventory::{CarriedBy, Inventory};
 use ss13_game::shuttle_special::LuxuryPassengers;
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
-use ss13_mapload::DmItem;
+use ss13_mapload::{DmItem, DmName, DmObj};
 use ss13_shared::{Dir, TilePos};
 use ss13_world::SpatialIndex;
 
@@ -53,6 +54,12 @@ const TYPES: &str = r##"{
         "icon": { "resource": "g.dmi" }, "icon_state": "scangate", "name": "scanner gate" } },
     "/obj/machinery/scanner_gate/luxury_shuttle": { "parent": "/obj/machinery/scanner_gate",
         "declared_vars": { "name": "luxury shuttle ticket field", "density": 0 } },
+    "/obj/structure": { "parent": "/obj", "declared_vars": { "anchored": 1, "density": 1 } },
+    "/obj/structure/table": { "parent": "/obj/structure", "declared_vars": {
+        "icon": { "resource": "g.dmi" }, "icon_state": "table" } },
+    "/obj/structure/table/abductor": { "parent": "/obj/structure/table" },
+    "/obj/structure/table/abductor/wabbajack": { "parent": "/obj/structure/table/abductor",
+        "declared_vars": { "name": "wabbajack altar" } },
     "/mob": { "parent": "/atom/movable", "declared_vars": { "layer": 4, "density": 1 } },
     "/mob/living": { "parent": "/mob" },
     "/mob/living/carbon": { "parent": "/mob/living" },
@@ -71,16 +78,18 @@ const TYPES: &str = r##"{
   }
 }"##;
 
-/// The spawn `s` (2,2) with a 500 cr bill `$` north of it (2,3), the ticket field `G` (3,2).
+/// The spawn `s` (2,2) with a 500 cr bill `$` north of it (2,3), the ticket field `G` (3,2), a
+/// wabbajack altar `A` (5,3) with no statue near.
 const MAP: &str = r##""w" = (/turf/closed/wall,/area/station)
 "f" = (/turf/open/floor,/area/station)
 "s" = (/obj/effect/landmark/start/assistant,/turf/open/floor,/area/station)
 "$" = (/obj/item/stack/spacecash/c500,/turf/open/floor,/area/station)
 "G" = (/obj/machinery/scanner_gate/luxury_shuttle,/turf/open/floor,/area/station)
+"A" = (/obj/structure/table/abductor/wabbajack,/turf/open/floor,/area/station)
 
 (1,1,1) = {"
 wwwwww
-w$fffw
+w$ffAw
 wsGffw
 wwwwww
 "}
@@ -89,14 +98,16 @@ wwwwww
 const SPAWN: TilePos = TilePos::new(2, 2, 1);
 const BILL: TilePos = TilePos::new(2, 3, 1);
 const GATE: TilePos = TilePos::new(3, 2, 1);
+const ALTAR: TilePos = TilePos::new(5, 3, 1);
 
-const STATES: [(&str, &str); 6] = [
+const STATES: [(&str, &str); 7] = [
     ("t.dmi", "floor"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
     ("h.dmi", "human_basic"),
     ("i.dmi", "toy"),
     ("g.dmi", "scangate"),
+    ("g.dmi", "table"),
 ];
 
 fn fixture_assets() -> PathBuf {
@@ -106,6 +117,7 @@ fn fixture_assets() -> PathBuf {
         "/obj/item/stack/spacecash/c500",
         "/obj/item/holochip",
         "/obj/machinery/scanner_gate/luxury_shuttle",
+        "/obj/structure/table/abductor/wabbajack",
         "/turf/open/floor",
         "/turf/closed/wall",
         "/turf/open/space/basic",
@@ -189,4 +201,24 @@ fn luxury_gate_takes_the_fare() {
     let world = s.server.world();
     assert!(world.resource::<LuxuryPassengers>().approved.contains(&mob));
     assert!(world.get_entity(bill).is_err(), "the bill was taken");
+}
+
+/// `wabbajack/process` with no statue within 4 tiles: the altar is named "inert ...".
+#[test]
+fn wabbajack_altar_without_a_statue_is_inert() {
+    let mut s = Station::start();
+    let world = s.server.world();
+    let altar = (world
+        .resource::<SpatialIndex>()
+        .on_tile(ALTAR)
+        .iter()
+        .copied())
+    .find(|&e| world.get::<DmObj>(e).is_some())
+    .expect("the altar");
+    s.run_until("the altar is inert", |s| {
+        s.server
+            .world()
+            .get::<DmName>(altar)
+            .is_some_and(|n| n.name == "inert wabbajack altar")
+    });
 }

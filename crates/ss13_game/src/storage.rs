@@ -919,6 +919,9 @@ pub fn storage_sound(world: &mut World, storage: Entity, which: StorageSound) {
 
 /// tg `open_storage`: shows `storage` to `mob` if it can reach it.
 pub fn open_view(world: &mut World, client: Entity, mob: Entity, storage: Entity) {
+    if crate::escape_pods::refuse_open(world, client, mob, storage) {
+        return;
+    }
     if !reachable(world, mob, storage) {
         return;
     }

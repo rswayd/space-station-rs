@@ -82,6 +82,8 @@ use crate::security_level::{ALERT_COEFF_GREEN, SecLevel};
 pub const ENGINE_START_SECS: f64 = 10.0;
 /// tg `ALERT_COEFF_AUTOEVAC_CRITICAL`.
 pub const ALERT_COEFF_AUTOEVAC_CRITICAL: f64 = 0.4;
+/// tg `ALERT_COEFF_AUTOEVAC_NORMAL`.
+pub const ALERT_COEFF_AUTOEVAC_NORMAL: f64 = 2.5;
 /// tg `CALL_SHUTTLE_REASON_LENGTH`.
 pub const CALL_SHUTTLE_REASON_LENGTH: usize = 12;
 /// tg `ACCESS_COMMAND`, the console's `req_access`.
@@ -713,7 +715,7 @@ impl Plugin for ShuttleServerPlugin {
         app.insert_resource(roundstart);
         app.init_resource::<ShuttleBlocks>();
         app.add_systems(Startup, setup_shuttle)
-            .add_systems(Update, tick)
+            .add_systems(Update, (tick, auto_evac_triggers))
             .add_plugins((
                 crate::comms_server::CommsServerPlugin,
                 crate::shuttle_console_server::ShuttleConsoleServerPlugin,
@@ -1873,6 +1875,7 @@ pub fn recall_shuttle(world: &mut World, origin: Option<String>) -> bool {
 /// `/obj/docking_port/mobile/emergency/on_security_level_changed`: a call or a recall in
 /// progress takes the new level's coefficient.
 pub fn on_security_level_changed(world: &mut World, level: SecLevel) {
+    crate::escape_pods::on_security_level_changed(world);
     let now = world.resource::<Time>().elapsed_secs_f64();
     if let Some(mut shuttle) = world.get_resource_mut::<EmergencyShuttle>()
         && matches!(shuttle.state.mode, ShuttleMode::Call | ShuttleMode::Recall)
@@ -2194,6 +2197,74 @@ fn check_auto_evac(world: &mut World, config: &ShuttleConfig, now: f64) {
     if call {
         call_shuttle(world, "", None, ALERT_COEFF_AUTOEVAC_CRITICAL);
     }
+}
+
+/// What calls tg `SSshuttle.autoEvac`: a communications console or an AI deleted, an AI dead.
+fn auto_evac_triggers(
+    mut consoles: RemovedComponents<crate::comms_server::CommsConsole>,
+    mut ais: RemovedComponents<crate::silicon::ai::AiCore>,
+    died: Query<&Stat, (With<crate::silicon::ai::AiCore>, Changed<Stat>)>,
+    mut commands: Commands,
+) {
+    let gone = consoles.read().count() + ais.read().count() > 0;
+    if gone || died.iter().any(|s| *s == Stat::Dead) {
+        commands.queue(auto_evac);
+    }
+}
+
+/// tg `SSshuttle.autoEvac`: no working communications console and no conscious AI with a player
+/// left on a station level calls an idle or recalled shuttle.
+// shortcut: no supermatter cascade check, the cascade is not modelled.
+pub fn auto_evac(world: &mut World) {
+    let playing = world
+        .get_resource::<Ticker>()
+        .is_some_and(|t| t.state() == GameState::Playing);
+    if !playing || !world.contains_resource::<EmergencyShuttle>() {
+        return;
+    }
+    let mut consoles = world.query_filtered::<Entity, With<crate::comms_server::CommsConsole>>();
+    let consoles: Vec<Entity> = consoles.iter(world).collect();
+    let mut ais = world.query_filtered::<Entity, With<crate::silicon::ai::AiCore>>();
+    let ais: Vec<Entity> = ais.iter(world).collect();
+    let working_console = consoles.into_iter().filter(|&c| {
+        !world
+            .get::<crate::obj_damage::Integrity>(c)
+            .is_some_and(|i| i.broken)
+    });
+    let callers = working_console.chain(ais.into_iter().filter(|&ai| ai_can_call(world, ai)));
+    let reachable = callers
+        .filter_map(|e| caller_turf(world, e))
+        .any(|pos| crate::comms_server::on_station_level(world, pos));
+    if reachable {
+        return;
+    }
+    if matches!(
+        world.resource::<EmergencyShuttle>().state.mode,
+        ShuttleMode::Idle | ShuttleMode::Recall
+    ) {
+        info!(
+            "There is no means of calling the emergency shuttle anymore. Shuttle automatically called."
+        );
+        call_shuttle(world, "", None, ALERT_COEFF_AUTOEVAC_NORMAL);
+    }
+}
+
+/// An AI in `autoEvac`: conscious, with its player on its own eye (a deployed AI's player is in
+/// the shell, so it does not count).
+fn ai_can_call(world: &World, ai: Entity) -> bool {
+    let eye = world.get::<crate::silicon::ai::AiCore>(ai).map(|c| c.eye);
+    world.get::<Stat>(ai) == Some(&Stat::Conscious)
+        && eye.is_some_and(|e| world.get::<crate::server::PlayerMob>(e).is_some())
+}
+
+/// tg `get_turf` of a caller: an AI in a card, an APC or a suit is where its holder is.
+fn caller_turf(world: &World, e: Entity) -> Option<TilePos> {
+    use crate::silicon::ai::AiInside;
+    let holder = match world.get::<AiInside>(e) {
+        Some(AiInside::Card(h) | AiInside::Apc(h) | AiInside::Terminal(h) | AiInside::Mod(h)) => *h,
+        None => e,
+    };
+    crate::explosions::turf_of(world, holder)
 }
 
 /// tg `SSticker.check_finished`: the emergency shuttle reached CentCom.

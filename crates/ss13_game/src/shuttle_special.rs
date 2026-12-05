@@ -6,10 +6,11 @@
 //!   living carbon lying on one is put to sleep (refreshed to 20 s) with a purple glow message;
 //!   after 10 s asleep there it leaves its body as a ghost that can come back, and leaving the
 //!   altar pulls the ghost back in. An occupied altar chants its description (the first time,
-//!   then 5%). With two occupied altars the wabbajack statue within 4 tiles opens its eyes.
+//!   then 5%). With two occupied altars the wabbajack statue within 4 tiles opens its eyes. An
+//!   altar without a statue near is named "inert ...".
 //! - The shuttle bar (`/obj/structure/table/wood/shuttle_bar`): whoever climbs onto it and is
 //!   not bar staff (a Bartender, a bardrone, an ID with CentCom bar access) is paralyzed 4 s and
-//!   thrown 5 tiles off it.
+//!   thrown 5 tiles off it towards its mapped `boot_dir`.
 //! - The luxury shuttle's ticket field (`/obj/machinery/scanner_gate/luxury_shuttle`): only
 //!   approved passengers (and items, and structures without anyone inside) pass. A mob (or a
 //!   vehicle, for its driver) bumping it pays 500 cr from its ID's account, then from the
@@ -19,13 +20,13 @@
 //!
 //! Cost: the altars once per 2 s; one tile scan per step onto a bar; the gates per bump.
 // shortcut: the wabbajack statue fires nothing (no `/obj/projectile/magic/change`), no purple
-// colour on sleepers, no "inert" altar name; the bar throws north (no mapped `boot_dir`); the
-// gate takes no pulled ID card or money and gives no armless hint; no bardrones (drones are not
-// ported) or fight pit bear behaviour beyond a bear's; add with those mechanics.
+// colour on sleepers; the gate takes no pulled ID card or money and gives no armless hint; no
+// bardrones (drones are not ported) or fight pit bear behaviour beyond a bear's; add with those
+// mechanics.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
-use ss13_mapload::DmObj;
+use ss13_mapload::{DmName, DmObj};
 use ss13_shared::chat::Span;
 use ss13_shared::{Dir, TilePos};
 use ss13_world::{Bumped, EnterPolicy, Moved, SpatialIndex};
@@ -160,8 +161,10 @@ fn altars(world: &mut World, mut next: Local<f64>) {
     let mut statues: Vec<Entity> = Vec::new();
     for (altar, state, path, pos) in altars {
         let Some(statue) = statue_near(world, pos) else {
+            set_inert(world, altar, true);
             continue;
         };
+        set_inert(world, altar, false);
         if !statues.contains(&statue) {
             statues.push(statue);
         }
@@ -253,6 +256,20 @@ fn altars(world: &mut World, mut next: Local<f64>) {
     }
 }
 
+/// An altar without a statue near is `"inert [initial(name)]"`, with one its own name again.
+fn set_inert(world: &mut World, altar: Entity, inert: bool) {
+    const INERT: &str = "inert ";
+    let Some(name) = world.get::<DmName>(altar).map(|n| n.name.clone()) else {
+        return;
+    };
+    let renamed = match name.strip_prefix(INERT) {
+        Some(plain) if !inert => plain.to_owned(),
+        None if inert => format!("{INERT}{name}"),
+        _ => return,
+    };
+    world.get_mut::<DmName>(altar).expect("read above").name = renamed;
+}
+
 /// `locate(/obj/machinery/power/emitter/energycannon/magical) in orange(4, src)`.
 fn statue_near(world: &World, pos: TilePos) -> Option<Entity> {
     world
@@ -323,16 +340,23 @@ fn bar_climbs(world: &mut World, mut moves: Local<MessageCursor<Moved>>) {
         {
             continue;
         }
-        let on_bar = world
+        let bar = world
             .resource::<SpatialIndex>()
             .on_tile(to)
             .iter()
-            .any(|&e| world.get::<ShuttleBar>(e).is_some());
-        if !on_bar || is_barstaff(world, mob) {
+            .copied()
+            .find(|&e| world.get::<ShuttleBar>(e).is_some());
+        let Some(bar) = bar.filter(|_| !is_barstaff(world, mob)) else {
             continue;
-        }
+        };
         crate::status_effects::apply(world, mob, Incap::Paralyze, BAR_PARALYZE_SECS);
-        let target = (0..BAR_THROW_RANGE).fold(to, |p, _| p.step(Dir::North));
+        // `get_edge_target_turf(src, boot_dir)`; the throw stops after its 5 tiles anyway.
+        let boot_dir = world
+            .get::<DmObj>(bar)
+            .and_then(|o| u8::try_from(o.boot_dir).ok())
+            .and_then(Dir::from_bits)
+            .unwrap_or(Dir::North);
+        let target = (0..BAR_THROW_RANGE).fold(to, |p, _| p.step(boot_dir));
         crate::throw::throw_at(world, mob, target, BAR_THROW_RANGE, 1.0);
         tell_mob(
             world,

@@ -257,6 +257,8 @@ pub struct DmObj {
     pub assembly_type: String,
     /// Reflectors: `rotation_angle`, -1 = from `dir`.
     pub rotation_angle: i32,
+    /// The shuttle bar: `boot_dir`, where it throws climbers (a `dir` bit set; 0: north).
+    pub boot_dir: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -404,6 +406,9 @@ const AIRLOCK_VARS: [(&str, &str, Kind); 1] = [("assemblytype", "assembly_type",
 
 const REFLECTOR: &str = "/obj/structure/reflector";
 const REFLECTOR_VARS: [(&str, &str, Kind); 1] = [("rotation_angle", "rotation_angle", Kind::Int)];
+
+const SHUTTLE_BAR: &str = "/obj/structure/table/wood/shuttle_bar";
+const SHUTTLE_BAR_VARS: [(&str, &str, Kind); 1] = [("boot_dir", "boot_dir", Kind::Int)];
 
 const CHAIR_VARS: [(&str, &str, Kind); 5] = [
     ("buildstacktype", "build_stack", Kind::Path),
@@ -761,6 +766,9 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
         if is_under(path, REFLECTOR) {
             fields(types, path, OBJ_COMPONENT, &REFLECTOR_VARS, &mut out);
         }
+        if is_under(path, SHUTTLE_BAR) {
+            fields(types, path, OBJ_COMPONENT, &SHUTTLE_BAR_VARS, &mut out);
+        }
         if is_under(path, "/obj/structure/chair") {
             fields(types, path, OBJ_COMPONENT, &CHAIR_VARS, &mut out);
         }
@@ -780,11 +788,19 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
     out
 }
 
-/// `.dmm` var edits: a stack's `amount`, a reflector's `rotation_angle`.
+/// `.dmm` var edits: a stack's `amount`, a reflector's `rotation_angle`, a shuttle bar's
+/// `boot_dir`.
 pub fn ext_field(path: &str, var: &str, value: Val) -> Result<Field, Skip> {
-    if var == "rotation_angle" && is_under(path, REFLECTOR) {
+    let int_var = if var == "rotation_angle" && is_under(path, REFLECTOR) {
+        Some("rotation_angle")
+    } else if var == "boot_dir" && is_under(path, SHUTTLE_BAR) {
+        Some("boot_dir")
+    } else {
+        None
+    };
+    if let Some(key) = int_var {
         return match value {
-            Val::Num(n) => Ok(ext(OBJ_COMPONENT, "rotation_angle", (n as i32).to_string())),
+            Val::Num(n) => Ok(ext(OBJ_COMPONENT, key, (n as i32).to_string())),
             _ => Err(Skip::Unsupported),
         };
     }

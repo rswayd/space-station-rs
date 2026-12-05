@@ -600,6 +600,29 @@ fn red_alert_call_and_level_change() {
     assert!((after - before * 4.0).abs() < 1e-6, "{before} -> {after}");
 }
 
+/// tg `SSshuttle.autoEvac`: the last communications console on the station is gone and no AI
+/// is there to call: the idle shuttle is called with `ALERT_COEFF_AUTOEVAC_NORMAL`.
+#[test]
+fn auto_evac_without_consoles() {
+    let mut s = Station::fixture("auto_evac_without_consoles");
+    s.run_for(1.0);
+    assert_eq!(s.mode(), ShuttleMode::Idle);
+    let console = s.console();
+    s.server.world_mut().despawn(console);
+    s.run_until_for(10.0, "called", |s| s.mode() == ShuttleMode::Call);
+    let now = s.now();
+    let left = s
+        .server
+        .world()
+        .resource::<EmergencyShuttle>()
+        .state
+        .timer
+        .left(now)
+        .unwrap();
+    assert!(left > 10.0, "5 s x 2.5, {left} left");
+    s.run_until_for(10.0, "announced", |s| s.said("Эвакуационный шаттл вызван."));
+}
+
 /// tg `check_effects` and `checkHostileEnvironment`: ripples cover the landing tiles in the last
 /// 10 s of the call and go when the shuttle docks; a hostile environment strands the igniting
 /// shuttle (no calls, no launch) until it is cleared, then it docks for the full dock time.

@@ -16,9 +16,12 @@
 //! - The random dock moves to a random tile of `target_area` (`/area/lavaland/surface/outdoors`)
 //!   on the mining level ([`ss13_mapload::mining_z`]) at least `edge_distance` from the edges,
 //!   with no fit check (`override_can_dock_checks`): the pod crushes what it lands on.
+//! - The wall safe of space suits (`/obj/item/storage/pod`, `/datum/storage/pod`) is locked
+//!   below red alert ([`storage_locked`], through `crate::lockbox::is_locked`: no opening, no
+//!   insertion, open views close) and for good opened once its pod leaves the station.
 // shortcut: the random dock is placed at the launch, not at map load. Without a mining level it
 // moves to a random open space spot of its own (the station's) level instead, away from the
-// edges, where the pod's whole footprint is space. No pod storage lock (`/datum/storage/pod`), no station traits for cramped or luxury pods.
+// edges, where the pod's whole footprint is space. No station traits for cramped or luxury pods.
 
 use std::path::PathBuf;
 
@@ -26,7 +29,7 @@ use bevy::prelude::*;
 
 use ss13_mapload::fidelity::is_under;
 use ss13_mapload::spawner::Rng;
-use ss13_mapload::{DEFAULT_AREA, DmDockingPort, MapSeed};
+use ss13_mapload::{DEFAULT_AREA, DmDockingPort, DmItem, MapSeed};
 use ss13_shared::TilePos;
 use ss13_world::SpatialIndex;
 
@@ -46,6 +49,11 @@ const SPACE_TURF: &str = "/turf/open/space";
 const EDGE_DISTANCE: i32 = 16;
 /// Random spots tried before the pod refuses to launch.
 const PLACEMENT_TRIES: usize = 400;
+/// `/obj/item/storage/pod`.
+const POD_STORAGE: &str = "/obj/item/storage/pod";
+/// `/datum/storage/pod/open_storage` refusal.
+pub const STORAGE_RED_ONLY: &str =
+    "Хранилище откроется только при красном или дельта-уровне угрозы.";
 /// tg `/obj/docking_port/mobile/pod/request` refusal.
 pub const RED_ONLY: &str = "Escape pods will only launch during \"Code Red\" security alert.";
 
@@ -76,6 +84,10 @@ pub struct Pod {
     pub level_z: u16,
     pub status: LaunchStatus,
 }
+
+/// `/datum/storage/pod` `always_unlocked`: its pod left the station.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct PodStorageOpen;
 
 /// The round's escape pods.
 #[derive(Resource, Debug, Default)]
@@ -166,6 +178,9 @@ pub fn on_emergency_launch(world: &mut World) {
         }
         let moved = initiate_docking(world, pod.port, pod.transit);
         info!("escape pod launched: {moved:?}");
+        if moved.is_ok() {
+            unlock_storage(world, pod.port);
+        }
         world.resource_mut::<EscapePods>().0[i].status = LaunchStatus::EndgameLaunched;
     }
 }
@@ -312,4 +327,117 @@ pub fn place_on_mining_level(world: &mut World, dock: Entity, z: u16) -> bool {
     }
     info!("random dock {dock} placed on the mining level at {pos:?}");
     true
+}
+
+fn is_pod_storage(world: &World, e: Entity) -> bool {
+    world
+        .get::<DmItem>(e)
+        .is_some_and(|i| is_under(&i.path, POD_STORAGE))
+}
+
+/// `/datum/storage/pod` `locked`: below red alert, until its pod has launched.
+pub fn storage_locked(world: &World, storage: Entity) -> bool {
+    is_pod_storage(world, storage)
+        && world.get::<PodStorageOpen>(storage).is_none()
+        && crate::security_level::current(world) < SecLevel::Red
+}
+
+/// `/datum/storage/pod/open_storage`: a locked one tells the living why. True when refused.
+pub fn refuse_open(world: &mut World, client: Entity, mob: Entity, storage: Entity) -> bool {
+    if !storage_locked(world, storage) {
+        return false;
+    }
+    if world.get::<crate::health::Health>(mob).is_some() {
+        crate::tools::tell(
+            world,
+            client,
+            ss13_shared::chat::Span::Warning,
+            STORAGE_RED_ONLY,
+        );
+    }
+    true
+}
+
+/// `update_icon_state`: `wall_safe`, `wall_safe_locked`.
+fn refresh_storage(world: &mut World, storage: Entity) {
+    let state = if storage_locked(world, storage) {
+        "wall_safe_locked"
+    } else {
+        "wall_safe"
+    };
+    crate::obj_damage::set_icon_state(world, storage, state);
+}
+
+fn pod_storages(world: &mut World) -> Vec<Entity> {
+    let mut q = world.query_filtered::<Entity, With<crate::storage::Storage>>();
+    let all: Vec<Entity> = q.iter(world).collect();
+    all.into_iter()
+        .filter(|&e| is_pod_storage(world, e))
+        .collect()
+}
+
+/// `/datum/storage/pod/update_lock` on `COMSIG_SECURITY_LEVEL_CHANGED` (the closing of open
+/// views follows from [`storage_locked`]).
+pub fn on_security_level_changed(world: &mut World) {
+    for storage in pod_storages(world) {
+        refresh_storage(world, storage);
+    }
+}
+
+/// `/datum/storage/pod/pod_launch`: the pod at `port` left the station, its safes open for
+/// good. A no-op for any other shuttle.
+pub fn unlock_storage(world: &mut World, port: Entity) {
+    let is_pod = world
+        .get_resource::<EscapePods>()
+        .is_some_and(|pods| pods.0.iter().any(|p| p.port == port));
+    let Some(areas) = world
+        .get::<MobileDock>(port)
+        .filter(|_| is_pod)
+        .map(|m| m.areas.clone())
+    else {
+        return;
+    };
+    for storage in pod_storages(world) {
+        let aboard = crate::explosions::turf_of(world, storage).is_some_and(|pos| {
+            world
+                .resource::<ss13_mapload::Areas>()
+                .area_at(pos)
+                .is_some_and(|a| areas.contains(&a))
+        });
+        if aboard {
+            world.entity_mut(storage).insert(PodStorageOpen);
+            refresh_storage(world, storage);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security_level::SecurityLevel;
+
+    #[test]
+    fn pod_storage_opens_on_red_or_after_launch() {
+        let mut world = World::new();
+        let item = |path: &str| DmItem {
+            path: path.to_owned(),
+            ..default()
+        };
+        let safe = world.spawn(item("/obj/item/storage/pod")).id();
+        let backpack = world.spawn(item("/obj/item/storage/backpack")).id();
+        assert!(storage_locked(&world, safe), "green without the subsystem");
+        assert!(!storage_locked(&world, backpack));
+        world.insert_resource(SecurityLevel {
+            current: SecLevel::Blue,
+            ..default()
+        });
+        assert!(storage_locked(&world, safe));
+        for level in [SecLevel::Red, SecLevel::Delta] {
+            world.resource_mut::<SecurityLevel>().current = level;
+            assert!(!storage_locked(&world, safe), "{level:?}");
+        }
+        world.resource_mut::<SecurityLevel>().current = SecLevel::Green;
+        world.entity_mut(safe).insert(PodStorageOpen);
+        assert!(!storage_locked(&world, safe), "launched: always unlocked");
+    }
 }
