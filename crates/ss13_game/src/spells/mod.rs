@@ -26,7 +26,8 @@
 //!   blocks spells cast on its bearer and stops it casting; holy water in the blood is tg's
 //!   `TRAIT_HOLY`. Spells and magic bolts that tg checks call it.
 //!
-//! The effects are in [`effects`], staves and wands in [`magic_guns`].
+//! The effects are in [`effects`] (the later pointed spells in [`pointed`], the later touch
+//! spells in [`touch`]), staves and wands in [`magic_guns`].
 // shortcut: antimagic with charges (the holymelon helmet, the psyker's) and from implants or
 // organs is not ported; no spell levels past the spellbook's limits from admins, no
 // `TRAIT_EMOTEMUTE`, no `COMSIG_MOB_PRE_INVOCATION` (chuuni) and no
@@ -38,8 +39,10 @@ pub mod cone;
 pub mod conjure;
 pub mod effects;
 pub mod magic_guns;
+pub mod pointed;
 pub mod shapeshift;
 pub mod telepathy;
+pub mod touch;
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -172,6 +175,17 @@ pub enum Spell {
     /// The mime's "Break Vow" (`crate::jobs::service`).
     VowOfSilence,
     SacredFlame,
+    UntieShoes,
+    BarnyardCurse,
+    AbyssalGaze,
+    Dominate,
+    FingerGuns,
+    Terrorize,
+    SpellCards,
+    MindSwap,
+    ScreamForMe,
+    DuffelCurse,
+    LesserHeal,
 }
 
 /// A spell type's vars.
@@ -238,7 +252,7 @@ const fn def(spell: Spell, path: &'static str, name: &'static str) -> SpellDef {
 }
 
 /// Every ported spell, in [`Spell`] order.
-pub const SPELLS: [SpellDef; 53] = [
+pub const SPELLS: [SpellDef; 64] = [
     SpellDef {
         desc: "This spell fires several, slow moving, magic projectiles at nearby targets.",
         icon: "magicm",
@@ -1033,6 +1047,206 @@ pub const SPELLS: [SpellDef; 53] = [
             "Sacred Flame",
         )
     },
+    SpellDef {
+        desc: "This unassuming spell unties and then knots the target's shoes.",
+        icon: "lace",
+        cooldown: 3.0,
+        cooldown_reduction_per_rank: 0.2,
+        max_level: 4,
+        invocation: "Acetato!",
+        invocation_type: Invocation::Shout,
+        requirements: 0,
+        antimagic: MAGIC_RESISTANCE | MAGIC_RESISTANCE_HOLY,
+        // `cast_range = INFINITY`.
+        targeting: Targeting::Pointed { range: u32::MAX },
+        active_msg: "You prepare to tie your target's shoes!",
+        ..def(
+            Spell::UntieShoes,
+            "/datum/action/cooldown/spell/pointed/untie_shoes",
+            "Untie Shoes",
+        )
+    },
+    SpellDef {
+        desc: "This spell dooms an unlucky soul to possess the speech and facial attributes of a \
+               barnyard animal.",
+        icon: "barn",
+        cooldown: 15.0,
+        cooldown_reduction_per_rank: 3.0,
+        invocation: "KN'A FTAGHU, PUCK 'BTHNK!",
+        invocation_type: Invocation::Shout,
+        requirements: SPELL_REQUIRES_NO_ANTIMAGIC,
+        targeting: Targeting::Pointed { range: 7 },
+        active_msg: "You prepare to curse a target...",
+        deactive_msg: "You dispel the curse.",
+        ..def(
+            Spell::BarnyardCurse,
+            "/datum/action/cooldown/spell/pointed/barnyardcurse",
+            "Curse of the Barnyard",
+        )
+    },
+    SpellDef {
+        desc: "This spell instills a deep terror in your target, temporarily chilling and \
+               blinding it.",
+        dmi: "icons/mob/actions/actions_cult.dmi",
+        icon: "abyssal_gaze",
+        background: "bg_demon",
+        overlay: "bg_demon_border",
+        cooldown: 75.0,
+        requirements: 0,
+        antimagic: MAGIC_RESISTANCE | MAGIC_RESISTANCE_HOLY | MAGIC_RESISTANCE_MIND,
+        targeting: Targeting::Pointed { range: 5 },
+        active_msg: "You prepare to instill a deep terror in a target...",
+        ..def(
+            Spell::AbyssalGaze,
+            "/datum/action/cooldown/spell/pointed/abyssal_gaze",
+            "Abyssal Gaze",
+        )
+    },
+    SpellDef {
+        desc: "This spell dominates the mind of a lesser creature to the will of Nar'Sie, \
+               allying it only to her direct followers.",
+        dmi: "icons/mob/actions/actions_cult.dmi",
+        icon: "dominate",
+        background: "bg_demon",
+        overlay: "bg_demon_border",
+        cooldown: 60.0,
+        requirements: 0,
+        antimagic: MAGIC_RESISTANCE | MAGIC_RESISTANCE_HOLY | MAGIC_RESISTANCE_MIND,
+        targeting: Targeting::Pointed { range: 7 },
+        active_msg: "You prepare to dominate the mind of a target...",
+        ..def(
+            Spell::Dominate,
+            "/datum/action/cooldown/spell/pointed/dominate",
+            "Dominate",
+        )
+    },
+    SpellDef {
+        desc: "Shoot up to three mimed bullets from your fingers that damage and mute their \
+               targets. Can't be used if you have something in your hands.",
+        dmi: "icons/mob/actions/actions_mime.dmi",
+        icon: "finger_guns",
+        background: "bg_mime",
+        overlay: "bg_mime_border",
+        cooldown: 30.0,
+        max_level: 1,
+        invocation: "%CASTER fires %PRONOUN_their finger gun!",
+        invocation_type: Invocation::Emote,
+        emote_self: "You fire your finger gun!",
+        requirements: SPELL_REQUIRES_HUMAN | SPELL_REQUIRES_MIME_VOW,
+        antimagic: 0,
+        targeting: Targeting::Pointed { range: 20 },
+        active_msg: "You draw your fingers!",
+        deactive_msg: "You put your fingers at ease. Another time.",
+        ..def(
+            Spell::FingerGuns,
+            "/datum/action/cooldown/spell/pointed/projectile/finger_guns",
+            "Finger Guns",
+        )
+    },
+    SpellDef {
+        desc: "Project yourself into a victim's mind, inflicting them with terror buildup. Prey \
+               will become increasingly terrified. Swatting terrified prey with an open hand \
+               will scare and disorient them.",
+        icon: "terrify",
+        background: "bg_alien",
+        overlay: "bg_alien_border",
+        cooldown: 25.0,
+        requirements: 0,
+        antimagic: MAGIC_RESISTANCE_MIND,
+        targeting: Targeting::Pointed { range: 9 },
+        active_msg: "You prepare to stare down a target...",
+        deactive_msg: "You refocus your eyes...",
+        ..def(
+            Spell::Terrorize,
+            "/datum/action/cooldown/spell/pointed/terrorize",
+            "Terrorize",
+        )
+    },
+    SpellDef {
+        desc: "Blazing hot rapid-fire homing cards. Send your foes to the shadow realm with \
+               their mystical power!",
+        icon: "spellcard",
+        cooldown: 5.0,
+        cooldown_reduction_per_rank: 2.0,
+        max_level: 3,
+        invocation: "Sigi'lu M'Fan 'Tasia!",
+        invocation_type: Invocation::Shout,
+        requirements: SPELL_REQUIRES_NO_ANTIMAGIC,
+        targeting: Targeting::Pointed { range: 40 },
+        ..def(
+            Spell::SpellCards,
+            "/datum/action/cooldown/spell/pointed/projectile/spell_cards",
+            "Spell Cards",
+        )
+    },
+    SpellDef {
+        desc: "This spell allows the user to switch bodies with a target next to him.",
+        icon: "mindswap",
+        cooldown: 60.0,
+        cooldown_reduction_per_rank: 10.0,
+        invocation: "GIN'YU CAPAN.",
+        invocation_type: Invocation::Whisper,
+        requirements: SPELL_REQUIRES_NO_ANTIMAGIC | SPELL_REQUIRES_MIND,
+        antimagic: MAGIC_RESISTANCE | MAGIC_RESISTANCE_MIND,
+        targeting: Targeting::Pointed { range: 1 },
+        active_msg: "You prepare to swap minds with a target...",
+        deactive_msg: "You dispel mind swap.",
+        ..def(
+            Spell::MindSwap,
+            "/datum/action/cooldown/spell/pointed/mind_transfer",
+            "Mind Swap",
+        )
+    },
+    SpellDef {
+        desc: "This wicked spell inflicts many severe wounds on your target, causing them to \
+               likely bleed to death unless they receive immediate medical attention.",
+        icon: "scream_for_me",
+        cooldown: 60.0,
+        cooldown_reduction_per_rank: 10.0,
+        invocation: "SCREAM FOR ME!!",
+        invocation_type: Invocation::Shout,
+        targeting: Targeting::Touch {
+            hand: "/obj/item/melee/touch_attack/scream_for_me",
+        },
+        ..def(
+            Spell::ScreamForMe,
+            "/datum/action/cooldown/spell/touch/scream_for_me",
+            "Scream For Me",
+        )
+    },
+    SpellDef {
+        desc: "A spell that summons a duffel bag demon on the target, slowing them down and \
+               slowly eating them.",
+        icon: "duffelbag_curse",
+        sound: "sound/effects/magic/mm_hit.ogg",
+        cooldown: 6.0,
+        cooldown_reduction_per_rank: 1.0,
+        invocation: "HU'SWCH H'ANS!!",
+        invocation_type: Invocation::Shout,
+        requirements: SPELL_REQUIRES_NO_ANTIMAGIC,
+        targeting: Targeting::Touch {
+            hand: "/obj/item/melee/touch_attack/duffelbag",
+        },
+        ..def(
+            Spell::DuffelCurse,
+            "/datum/action/cooldown/spell/touch/duffelbag",
+            "Bestow Cursed Duffel Bag",
+        )
+    },
+    SpellDef {
+        desc: "Heals a small amount of brute and burn damage to the caster.",
+        sound: "sound/effects/magic/staff_healing.ogg",
+        cooldown: 10.0,
+        cooldown_reduction_per_rank: 1.25,
+        invocation: "Victus sano!",
+        invocation_type: Invocation::Whisper,
+        requirements: SPELL_REQUIRES_NO_ANTIMAGIC | SPELL_REQUIRES_HUMAN,
+        ..def(
+            Spell::LesserHeal,
+            "/datum/action/cooldown/spell/basic_heal",
+            "Lesser Heal",
+        )
+    },
 ];
 
 impl Spell {
@@ -1093,6 +1307,8 @@ pub struct KnownSpell {
     pub conjured: Vec<Entity>,
     /// A shapeshift spell's `shapeshift_type`.
     pub shape: Option<&'static str>,
+    /// Untie Shoes' invocation, picked once (`New`: `pick("Acetato!", "Agaletto!")`).
+    pub variant: u8,
 }
 
 impl KnownSpell {
@@ -1102,7 +1318,12 @@ impl KnownSpell {
 
     /// `name` after `level_spell`.
     pub fn name(&self) -> String {
-        format!("{}{}", spell_title(self.level), self.spell.def().name)
+        let title = if self.spell == Spell::UntieShoes {
+            pointed::untie_title(self.level)
+        } else {
+            spell_title(self.level)
+        };
+        format!("{title}{}", self.spell.def().name)
     }
 }
 
@@ -1116,6 +1337,8 @@ pub struct Spells {
     pub second_target: Option<Entity>,
     /// Telepathy's `message`: read by its `cast` right after the prompts.
     pub message: Option<String>,
+    /// `current_amount` of the aimed projectile spell with charges (`projectile_amount > 1`).
+    pub shots: u32,
 }
 
 impl Spells {
@@ -1177,7 +1400,14 @@ impl Plugin for SpellsPlugin {
                     .after(ss13_world::WorldSystems::Movement)
                     .before(crate::health::HealthSystems),
             )
-            .add_systems(Update, (effects::jaunt_look, refresh_on_change))
+            .add_systems(
+                Update,
+                (
+                    effects::jaunt_look,
+                    refresh_on_change,
+                    pointed::tick.run_if(any_with_component::<pointed::MagicTies>),
+                ),
+            )
             .add_systems(
                 Update,
                 (
@@ -1220,6 +1450,7 @@ pub fn learn(world: &mut World, mob: Entity, spell: Spell) -> Learned {
                 robeless: false,
                 conjured: Vec::new(),
                 shape: None,
+                variant: 0,
             });
             Learned::New
         }
@@ -1227,6 +1458,22 @@ pub fn learn(world: &mut World, mob: Entity, spell: Spell) -> Learned {
     if matches!(result, Learned::Leveled(l) if spell == Spell::Simian && l == spell.def().max_level)
     {
         conjure::simian_mastery(world, mob);
+    }
+    if spell == Spell::UntieShoes {
+        match result {
+            Learned::New => {
+                let variant = world
+                    .get_resource_mut::<crate::combat::CombatRng>()
+                    .map_or(0, |mut rng| rng.range(0, 1) as u8);
+                if let Some(mut spells) = world.get_mut::<Spells>(mob)
+                    && let Some(known) = spells.get_mut(spell)
+                {
+                    known.variant = variant;
+                }
+            }
+            Learned::Leveled(level) => pointed::untie_level_up(world, mob, level),
+            Learned::MaxLevel => {}
+        }
     }
     refresh(world, mob);
     result
@@ -1463,6 +1710,12 @@ fn area_path(world: &World, pos: TilePos) -> Option<String> {
         .map(|p| p.path.clone())
 }
 
+/// tg `mob.mind`: the mind's data, or a player in the body (a jobless antagonist has no
+/// [`crate::mind::MindData`] yet still a mind).
+pub fn has_mind(world: &World, mob: Entity) -> bool {
+    world.get::<crate::mind::MindData>(mob).is_some() || world.get::<PlayerMob>(mob).is_some()
+}
+
 /// `IsAvailable` + `can_cast_spell`: `Err(Some(text))` with tg's feedback, `Err(None)` silent.
 pub fn can_cast(world: &World, mob: Entity, spell: Spell) -> Result<(), Option<String>> {
     let def = spell.def();
@@ -1490,9 +1743,7 @@ pub fn can_cast(world: &World, mob: Entity, spell: Spell) -> Result<(), Option<S
         return Err(Some(format!("You can't cast {} here!", def.name)));
     }
     // Mindless mobs are not players: no feedback.
-    if def.requirements & SPELL_REQUIRES_MIND != 0
-        && world.get::<crate::mind::MindData>(mob).is_none()
-    {
+    if def.requirements & SPELL_REQUIRES_MIND != 0 && !has_mind(world, mob) {
         return Err(None);
     }
     if def.requirements & SPELL_REQUIRES_MIME_VOW != 0
@@ -1508,8 +1759,32 @@ pub fn can_cast(world: &World, mob: Entity, spell: Spell) -> Result<(), Option<S
             def.name
         )));
     }
-    if let Some(text) = cannot_invoke(world, mob, def) {
+    if invocation_of(world, mob, spell).0 != Invocation::None
+        && let Some(text) = cannot_invoke(world, mob, def)
+    {
         return Err(Some(text));
+    }
+    // `finger_guns`: `AB_CHECK_HANDS_BLOCKED | AB_CHECK_INCAPACITATED`, then its `try_invoke`.
+    if spell == Spell::FingerGuns {
+        let incap = crate::status_effects::incapacitation(world, mob);
+        if incap.hands_blocked || incap.incapacitated || world.get::<HumanLook>(mob).is_none() {
+            return Err(None);
+        }
+        if world
+            .get::<Inventory>(mob)
+            .and_then(Inventory::active_item)
+            .is_some()
+        {
+            return Err(Some(
+                "You can't properly fire your finger guns with something in your hand.".into(),
+            ));
+        }
+    }
+    // `mind_transfer/can_cast_spell`.
+    if spell == Spell::MindSwap && world.get::<crate::round::Suicided>(mob).is_some() {
+        return Err(Some(
+            "You're killing yourself! You can't concentrate enough to do this!".into(),
+        ));
     }
     if world.get::<HumanLook>(mob).is_some() {
         if garb {
@@ -1562,6 +1837,26 @@ fn cannot_invoke(world: &World, mob: Entity, def: &SpellDef) -> Option<String> {
             .is_some_and(|e| e.silenced);
     (mute && matches!(def.invocation_type, Invocation::Shout | Invocation::Whisper))
         .then(|| format!("You can't get the words out to invoke {}!", def.name))
+}
+
+/// `invocation_type` and `invocation` of `spell` as `mob` knows it: Untie Shoes picked its words
+/// when learned and is silent from level 4 (`level_spell`).
+fn invocation_of(world: &World, mob: Entity, spell: Spell) -> (Invocation, &'static str) {
+    let def = spell.def();
+    if spell != Spell::UntieShoes {
+        return (def.invocation_type, def.invocation);
+    }
+    let known = world.get::<Spells>(mob).and_then(|s| s.get(spell));
+    let words = if known.is_some_and(|k| k.variant == 1) {
+        "Agaletto!"
+    } else {
+        "Acetato!"
+    };
+    if known.is_some_and(|k| k.level >= 4) {
+        (Invocation::None, words)
+    } else {
+        (def.invocation_type, words)
+    }
 }
 
 /// [`can_cast`] with its feedback to the caster.
@@ -1636,13 +1931,14 @@ pub fn say_invocation(world: &mut World, mob: Entity, kind: Invocation, text: &s
 /// `spell_feedback`: the invocation and the sound.
 fn feedback(world: &mut World, mob: Entity, spell: Spell, words: Option<&str>) {
     let def = spell.def();
-    let words = words.unwrap_or(def.invocation);
-    if def.invocation_type == Invocation::Emote {
+    let (kind, own_words) = invocation_of(world, mob, spell);
+    let words = words.unwrap_or(own_words);
+    if kind == Invocation::Emote {
         spell_emote(world, mob, def);
     } else if def.garble {
-        invoke(world, mob, def.invocation_type, words);
+        invoke(world, mob, kind, words);
     } else {
-        say_invocation(world, mob, def.invocation_type, words);
+        say_invocation(world, mob, kind, words);
     }
     if !def.sound.is_empty()
         && let Some(&pos) = world.get::<TilePos>(mob)
@@ -1711,13 +2007,14 @@ fn tongue_check(world: &mut World, mob: Entity, spell: Spell) -> bool {
         start_cooldown(world, mob, spell, Some(TONGUELESS_COOLDOWN));
         return false;
     }
-    if !matches!(def.invocation_type, Invocation::Shout | Invocation::Whisper)
+    let (kind, words) = invocation_of(world, mob, spell);
+    if !matches!(kind, Invocation::Shout | Invocation::Whisper)
         || world.get::<HumanLook>(mob).is_none()
         || world.get::<ss13_chat::speech::Tongueless>(mob).is_none()
     {
         return true;
     }
-    invoke(world, mob, def.invocation_type, def.invocation);
+    invoke(world, mob, kind, words);
     chat_to(
         world,
         mob,
@@ -1783,7 +2080,14 @@ pub fn cast(world: &mut World, client: Entity, mob: Entity, spell: Spell, on: Ca
     if !effects::cast(world, client, mob, spell, level, on) {
         return false;
     }
-    start_cooldown(world, mob, spell, None);
+    // `untie_shoes/after_cast`: its own cooldown, ten times longer out of sight.
+    let secs = match on {
+        CastOn::Atom { pos, .. } if spell == Spell::UntieShoes => {
+            Some(pointed::untie_cooldown(world, mob, level, pos))
+        }
+        _ => None,
+    };
+    start_cooldown(world, mob, spell, secs);
     true
 }
 
@@ -1815,6 +2119,20 @@ fn trigger(world: &mut World, client: Entity, mob: Entity, spell: Spell) {
             if aiming == Some(spell) {
                 // `unset_click_ability(refund_cooldown = TRUE)` -> `on_deactivation`.
                 set_aim(world, mob, None);
+                // `pointed/projectile/on_deactivation`: the shots fired count.
+                let amount = pointed::projectile_amount(spell);
+                let shots = world.get::<Spells>(mob).map_or(0, |s| s.shots);
+                if amount > 1 && shots > 0 {
+                    let used = f64::from(amount - shots.min(amount)) / f64::from(amount);
+                    let full = world
+                        .get::<Spells>(mob)
+                        .and_then(|s| s.get(spell))
+                        .map_or(0.0, KnownSpell::cooldown);
+                    start_cooldown(world, mob, spell, Some(full * used));
+                    if let Some(mut spells) = world.get_mut::<Spells>(mob) {
+                        spells.shots = 0;
+                    }
+                }
                 let def = spell.def();
                 let text = if def.deactive_msg.is_empty() {
                     format!("You dispel {}.", def.name)
@@ -1828,6 +2146,10 @@ fn trigger(world: &mut World, client: Entity, mob: Entity, spell: Spell) {
                 return;
             }
             set_aim(world, mob, Some(spell));
+            // `pointed/projectile/on_activation`: `current_amount = projectile_amount`.
+            if let Some(mut spells) = world.get_mut::<Spells>(mob) {
+                spells.shots = pointed::projectile_amount(spell);
+            }
             let def = spell.def();
             let active = if def.active_msg.is_empty() {
                 format!("You prepare to use {} on a target...", def.name)
@@ -1947,9 +2269,29 @@ fn pointed_clicks(world: &mut World, mut clicks: Local<MessageCursor<Intercepted
             pos: click.target_pos,
             right: click.right,
         };
-        if cast(world, click.client, click.mob, spell, on)
-            && world.get::<Spells>(click.mob).and_then(|s| s.aiming) == Some(spell)
-        {
+        if !cast(world, click.client, click.mob, spell, on) {
+            continue;
+        }
+        // A projectile spell with charges (`projectile_amount > 1`, no `unset_after_click`):
+        // `fire_projectile` uses one up, `after_cast` makes the spell ready again while any are
+        // left, the last one unsets the click (the cooldown already started).
+        if pointed::projectile_amount(spell) > 1 {
+            let t = now(world);
+            let left = world.get_mut::<Spells>(click.mob).map_or(0, |mut s| {
+                s.shots = s.shots.saturating_sub(1);
+                s.shots
+            });
+            if left > 0 {
+                if let Some(mut spells) = world.get_mut::<Spells>(click.mob)
+                    && let Some(known) = spells.get_mut(spell)
+                {
+                    known.ready_at = t;
+                }
+                refresh(world, click.mob);
+                continue;
+            }
+        }
+        if world.get::<Spells>(click.mob).and_then(|s| s.aiming) == Some(spell) {
             // `unset_after_click`.
             set_aim(world, click.mob, None);
         }
@@ -1958,6 +2300,9 @@ fn pointed_clicks(world: &mut World, mut clicks: Local<MessageCursor<Intercepted
 
 /// `is_valid_target` of the pointed spells.
 fn valid_target(world: &mut World, mob: Entity, spell: Spell, target: Entity) -> bool {
+    if let Some(valid) = pointed::valid_target(world, mob, spell, target) {
+        return valid;
+    }
     match spell {
         // `pointed/projectile/is_valid_target`: anything.
         Spell::Fireball | Spell::LightningBolt => true,

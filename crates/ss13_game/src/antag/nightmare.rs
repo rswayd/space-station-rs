@@ -27,7 +27,7 @@
 //!   cyborg is paralyzed, others take the force again, a corpse is gored).
 //! - [`roundend_report`]: each nightmare and its objective.
 // shortcut: no
-// `is_safe_turf` check; the terrorize spell and its terror buildup, the light eater's butchering,
+// `is_safe_turf` check; the light eater's butchering,
 // mining tool behaviour, the heart's eating and transplant behaviour (a removed heart
 // only takes the blade away), the mood modifier and the shadow jaunt's purple look are not
 // ported; a carried light (a PDA's) goes out on the holder until it is switched again (the
@@ -362,6 +362,8 @@ pub fn make_nightmare(world: &mut World, mob: Entity) -> bool {
         .entity_mut(mob)
         .insert((nightmare.clone(), AntagHudData::default()));
     refresh_buttons(world, mob);
+    // The brain's `on_mob_insert`: a true nightmare's terrorize spell.
+    crate::spells::learn(world, mob, crate::spells::Spell::Terrorize);
     if let Some(client) = client {
         // `greet` + `announce_objectives`.
         tell(world, client, Span::Bold, format!("Вы - {ANTAG_NAME}."));

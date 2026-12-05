@@ -22,10 +22,12 @@ use ss13_game::antag::wizard::server::{
     WizardObjective, add_apprentice, add_imposter, add_minion, give_back, purchase, randomize,
     refund, roundend_report, submit_custom_objective, team_master, wizard_loadout,
 };
+use ss13_game::clothing::laces::{Laces, Tied};
 use ss13_game::grenades::Smoke;
-use ss13_game::health::Health;
+use ss13_game::health::{DamageType, Health};
 use ss13_game::inventory::{CarriedBy, Inventory};
 use ss13_game::jobs::{PlayerJob, fallback_jobs};
+use ss13_game::server::PlayerMob;
 use ss13_game::spells::effects::TeleportScroll;
 use ss13_game::spells::{
     CastOn, JauntStep, Jaunting, MAGIC_RESISTANCE, Spell, Spells, can_block_magic, can_cast, cast,
@@ -568,6 +570,79 @@ fn wizard_buys_teleports_casts_and_takes_an_apprentice() {
             .any(|l| l.contains("Teleport") && l.contains("Magic Missile")),
         "{text:?}"
     );
+
+    // Untie Shoes (no robes needed): the crewman's laces untied, then knotted.
+    {
+        let world = s.server.world_mut();
+        ss13_game::spells::learn(world, wizard, Spell::UntieShoes);
+        let shoes = world
+            .get::<Inventory>(crew)
+            .unwrap()
+            .shoes
+            .expect("the crewman's shoes");
+        let at = *world.get::<TilePos>(crew).unwrap();
+        let on = CastOn::Atom {
+            target: crew,
+            pos: at,
+            right: false,
+        };
+        assert!(cast(world, client, wizard, Spell::UntieShoes, on));
+        assert_eq!(
+            world.get::<Laces>(shoes).map(|l| l.tied),
+            Some(Tied::Untied)
+        );
+        let mut spells = world.get_mut::<Spells>(wizard).unwrap();
+        spells.get_mut(Spell::UntieShoes).unwrap().ready_at = 0.0;
+        assert!(cast(world, client, wizard, Spell::UntieShoes, on));
+        assert_eq!(
+            world.get::<Laces>(shoes).map(|l| l.tied),
+            Some(Tied::Knotted)
+        );
+    }
+
+    // Lesser Heal: 10 brute off.
+    {
+        let world = s.server.world_mut();
+        ss13_game::spells::learn(world, wizard, Spell::LesserHeal);
+        world
+            .get_mut::<Health>(wizard)
+            .unwrap()
+            .adjust(DamageType::Brute, 30.0);
+        let before = world.get::<Health>(wizard).unwrap().brute;
+        assert!(cast(
+            world,
+            client,
+            wizard,
+            Spell::LesserHeal,
+            CastOn::Caster
+        ));
+        let after = world.get::<Health>(wizard).unwrap().brute;
+        assert!((before - after - 10.0).abs() < 0.01, "{before} -> {after}");
+    }
+
+    // Mind Swap: the wizard's player and the crewman's trade bodies; the spells go along.
+    let crew_link = s.players[c].link;
+    {
+        let world = s.server.world_mut();
+        ss13_game::spells::learn(world, wizard, Spell::MindSwap);
+        let at = *world.get::<TilePos>(crew).unwrap();
+        let on = CastOn::Atom {
+            target: crew,
+            pos: at,
+            right: false,
+        };
+        assert!(cast(world, client, wizard, Spell::MindSwap, on));
+        assert_eq!(world.get::<PlayerMob>(crew).map(|p| p.client), Some(client));
+        assert_eq!(
+            world.get::<PlayerMob>(wizard).map(|p| p.client),
+            Some(crew_link)
+        );
+        assert!(
+            knows(world, crew, Spell::MindSwap),
+            "the spells follow the mind"
+        );
+        assert!(!knows(world, wizard, Spell::Fireball));
+    }
 }
 
 /// The book's other pages and the wizard team: the contract given back for its points (a used

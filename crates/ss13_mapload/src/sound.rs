@@ -501,7 +501,7 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 578] = [
+    pub const GAME_CODE: [&str; 584] = [
         // A failed malfunctioning AI at round end (`ss13_game::silicon::malf`).
         "sound/ambience/misc/ambifailure.ogg",
         // Water bottle caps (`ss13_game::bar`).
@@ -1095,6 +1095,14 @@ pub mod files {
         // The MOD springlock's click and the atrocinator's flip (`ss13_game::modsuit::service`).
         "sound/items/modsuit/springlock.ogg",
         "sound/effects/curse/curseattack.ogg",
+        // Mind swap, Lesser Heal, the cursed duffel bag and the barnyard masks
+        // (`ss13_game::spells`).
+        "sound/effects/magic/mandswap.ogg",
+        "sound/effects/magic/staff_healing.ogg",
+        "sound/effects/magic/mm_hit.ogg",
+        "sound/effects/magic/pighead_curse.ogg",
+        "sound/effects/magic/cowhead_curse.ogg",
+        "sound/effects/magic/horsehead_curse.ogg",
     ];
     /// Admin verbs (`ss13_admin::verbs`): BandaStation's Man Up.
     pub const ADMIN: [&str; 1] = ["modular_bandastation/admin/sound/manup1.ogg"];

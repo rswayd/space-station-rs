@@ -484,7 +484,7 @@ pub const SUMMONED_MAGIC_OBJECTIVES: &[&str] = &[
     "/obj/item/warp_whistle",
 ];
 
-pub const WIZARD_RUNTIME_TYPES: [&str; 40] = [
+pub const WIZARD_RUNTIME_TYPES: [&str; 57] = [
     "/obj/item/spellbook",
     "/obj/item/teleportation_scroll",
     "/obj/item/teleportation_scroll/apprentice",
@@ -525,6 +525,25 @@ pub const WIZARD_RUNTIME_TYPES: [&str; 40] = [
     "/obj/effect/landmark/start/wizard",
     "/area/centcom/wizard_station",
     "/obj/item/clothing/suit/wizrobe/red",
+    // Spell Cards, Finger Guns, the touch spells' hands, the cursed duffel bag, Untie Shoes'
+    // summoned shoes and the barnyard curse's masks (`ss13_game::spells`).
+    "/obj/projectile/magic/spellcard",
+    "/obj/projectile/bullet/mime",
+    "/obj/item/melee/touch_attack/scream_for_me",
+    "/obj/item/melee/touch_attack/duffelbag",
+    "/obj/item/storage/backpack/duffelbag/cursed",
+    "/obj/item/clothing/shoes/sneakers/random",
+    "/obj/item/clothing/mask/animal/pig/cursed",
+    "/obj/item/clothing/mask/animal/frog/cursed",
+    "/obj/item/clothing/mask/animal/cowmask/cursed",
+    "/obj/item/clothing/mask/animal/horsehead/cursed",
+    "/obj/item/clothing/mask/animal/small/rat/cursed",
+    "/obj/item/clothing/mask/animal/small/fox/cursed",
+    "/obj/item/clothing/mask/animal/small/bee/cursed",
+    "/obj/item/clothing/mask/animal/small/bear/cursed",
+    "/obj/item/clothing/mask/animal/small/bat/cursed",
+    "/obj/item/clothing/mask/animal/small/raven/cursed",
+    "/obj/item/clothing/mask/animal/small/jackal/cursed",
 ];
 
 /// What the abductors make at runtime (`ss13_game::antag::abductor`): their outfits, the

@@ -44,8 +44,7 @@
 //!   mode, `crate::events::controller::summon_events`).
 //! - [`roundend_report`]: each wizard, its objectives and what it bought; a team's members.
 //! - `/datum/antagonist/wizard/academy` has no port: nothing in tg creates it.
-// shortcut: the robeless school teaches only Knock until mindswap is ported (`spells.md`).
-// Entries whose mechanics are missing (mutate, rod form, mindswap, time stop, lichdom, the
+// Entries whose mechanics are missing (mutate, rod form, time stop, lichdom, the
 // hammers, perks, the other summons and challenges, ...) are not in the book; their loadouts
 // appear with them.
 
@@ -245,7 +244,7 @@ const fn item(
 }
 
 /// The book's entries (`subtypesof(/datum/spellbook_entry)` that are ported), tg's order.
-pub const ENTRIES: [EntryDef; 34] = [
+pub const ENTRIES: [EntryDef; 40] = [
     spell(
         "/datum/spellbook_entry/fireball",
         "Fireball",
@@ -253,6 +252,15 @@ pub const ENTRIES: [EntryDef; 34] = [
         2,
         Spell::Fireball,
         "Выпускает в цель взрывной огненный шар. Считается классическим среди всех волшебников.",
+    ),
+    spell(
+        "/datum/spellbook_entry/spell_cards",
+        "Spell Cards",
+        OFFENSIVE,
+        2,
+        Spell::SpellCards,
+        "Пылающие жаром быстрые самонаводящиеся карты. Отправляйте своих врагов в теневую \
+         реальность с помощью их мистической силы!",
     ),
     spell(
         "/datum/spellbook_entry/disintegrate",
@@ -272,6 +280,16 @@ pub const ENTRIES: [EntryDef; 34] = [
         "Временно ослепляет одну цель.",
     ),
     spell(
+        "/datum/spellbook_entry/tie_shoes",
+        "Tie Shoes",
+        OFFENSIVE,
+        1,
+        Spell::UntieShoes,
+        "This unassuming spell first unties, then knots the target's shoes. While weak at first \
+         glance, each upgrade quietens the spell, allowing it to untie laceless footwear and \
+         even summon shoes to knot!",
+    ),
+    spell(
         "/datum/spellbook_entry/lightningbolt",
         "Lightning Bolt",
         OFFENSIVE,
@@ -279,6 +297,24 @@ pub const ENTRIES: [EntryDef; 34] = [
         Spell::LightningBolt,
         "Выпустите молнию в своих врагов! Она перепрыгивает между целями, но не может сбить их \
          с ног.",
+    ),
+    spell(
+        "/datum/spellbook_entry/barnyard",
+        "Barnyard Curse",
+        OFFENSIVE,
+        2,
+        Spell::BarnyardCurse,
+        "Это заклинание обрекает неудачливую душу на обладание речью и чертами лица домашнего \
+         скота.",
+    ),
+    spell(
+        "/datum/spellbook_entry/scream_for_me",
+        "Scream For Me",
+        OFFENSIVE,
+        1,
+        Spell::ScreamForMe,
+        "Садистско-кровожадное заклинание, наносящее многочисленные тяжелые кровоточащие раны \
+         по всему телу жертвы.",
     ),
     item(
         "/datum/spellbook_entry/item/staffchaos",
@@ -329,6 +365,17 @@ pub const ENTRIES: [EntryDef; 34] = [
         Spell::Forcewall,
         "Создайте магический барьер, через который сможете пройти только вы.",
     ),
+    spell(
+        "/datum/spellbook_entry/duffelbag",
+        "Bestow Cursed Duffel Bag",
+        DEFENSIVE,
+        1,
+        Spell::DuffelCurse,
+        "Проклятие, прочно прикрепляющее к спине цели демонический вещмешок. Сумка будет \
+         периодически наносить урон тому, к кому она прикреплена, если ее не кормить регулярно, \
+         и независимо от того, кормили ее или нет, она будет значительно замедлять передвижение \
+         того, кто ее носит.",
+    ),
     item(
         "/datum/spellbook_entry/item/staffhealing",
         "Staff of Healing",
@@ -346,6 +393,16 @@ pub const ENTRIES: [EntryDef; 34] = [
         "Коллекция палочек, позволяющих использовать их в самых разных целях. У палочек \
          ограниченное количество зарядов, поэтому будьте осторожны при их использовании. \
          Поставляется в удобном поясе или модной бандольере, если пояс уже экипирован.",
+    ),
+    spell(
+        "/datum/spellbook_entry/mindswap",
+        "Mindswap",
+        MOBILITY,
+        2,
+        Spell::MindSwap,
+        "Позволяет вам поменяться телами с целью, находящейся рядом с вами. Вы оба заснете, \
+         когда это произойдет, и будет совершенно очевидно, что вы - тело цели, если кто-то \
+         увидит, как вы это делаете..",
     ),
     spell(
         "/datum/spellbook_entry/knock",
@@ -654,8 +711,7 @@ impl School {
             School::Destruction => &[Spell::MagicMissile, Spell::Fireball],
             School::Bluespace => &[Spell::Teleport, Spell::EtherealJaunt],
             School::Healing => &[Spell::Charge, Spell::Forcewall],
-            // shortcut: mindswap is not ported.
-            School::Robeless => &[Spell::Knock],
+            School::Robeless => &[Spell::Knock, Spell::MindSwap],
         }
     }
 
@@ -679,7 +735,7 @@ impl School {
             School::Robeless => format!(
                 "Однако ваша служба не прошла даром. Учась у {master}, Вы выучили скрытные \
                  заклинания, не нуждающиеся в магических одеяниях. Вы можете использовать \
-                 заклинание «Knock»."
+                 заклинания «Knock» и «Mindswap»."
             ),
         }
     }
