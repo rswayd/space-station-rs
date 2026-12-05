@@ -12,7 +12,7 @@
 //! repairs it: one sheet at once when damaged, three over 6 s when shredded.
 // shortcut: no armor of the item itself (tg `run_atom_armor` with no damage flag also skips it),
 // no damage overlay on the item's own icon (only the worn uniform/mask overlay), no "bristle"
-// reminder while moving, no moths eating clothes.
+// reminder while moving.
 
 use bevy::prelude::*;
 use ss13_mapload::fidelity::is_under;
@@ -214,6 +214,18 @@ pub fn take_damage_zone(world: &mut World, item: Entity, zone: BodyZone, damage:
     world.entity_mut(item).insert(wear);
     if disable {
         disable_zone(world, item, zone, burn);
+    }
+}
+
+/// tg `take_damage(amount, damage_flag = CONSUME)` on the item's own integrity (a moth's bite,
+/// `crate::species::moth`).
+pub fn consume_damage(world: &mut World, item: Entity, amount: f32) {
+    let Some(mut wear) = wear_of(world, item) else {
+        return;
+    };
+    integrity_damage(world, item, &mut wear, amount, false);
+    if wear.state != Wear::Shredded {
+        world.entity_mut(item).insert(wear);
     }
 }
 

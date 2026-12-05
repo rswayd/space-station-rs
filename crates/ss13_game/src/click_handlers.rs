@@ -655,6 +655,7 @@
 //! | 4291 | `gun_attachments::attach` (a seclite, bayonet or screwdriver on a gun or helmet lying around) |
 //! | 4293 | `gun_modes::try_sawoff` (a saw on a gun lying around) |
 //! | 4300 | `tables::item_interaction` |
+//! | 4303 | `species::moth::attack` (a cloth eater's held clothing on a mob, combat mode off: eaten) |
 //! | 4313 | `devices::table_clock::attackby` (a heavy item smashes the clock) |
 //! | 4400 | `science::experi_scanner::pre_attack` (not on living mobs) |
 //! | 4451 | `antag::surplus::use_key` (a syndicrate key opens a united surplus crate) |

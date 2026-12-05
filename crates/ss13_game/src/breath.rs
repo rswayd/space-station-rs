@@ -128,6 +128,8 @@ pub enum AlertCategory {
     NotEnoughPlasma,
     /// `ALERT_NOT_ENOUGH_WATER` (fish lungs).
     NotEnoughWater,
+    /// `ALERT_NOT_ENOUGH_NITRO` (lungs with `safe_nitro_min`: ashwalkers').
+    NotEnoughNitro,
     TooMuchCo2,
     TooMuchPlasma,
     TooMuchN2o,
@@ -339,6 +341,10 @@ impl Alert {
                 "Удушье (Нехватка плазмы)",
                 "Недостаток плазмы. Используйте средства защиты дыхания или найдите источник \
                  плазмы.",
+            ),
+            "not_enough_nitro" => (
+                "Удушье (Нехватка N2)",
+                "Недостаток азота. Используйте средства защиты дыхания или найдите источник N2.",
             ),
             "not_enough_water" => (
                 "Обезвоживание (Нехватка H2O)",
@@ -681,6 +687,13 @@ pub struct BodyLife {
     pub safe_oxygen_min: f64,
     pub safe_plasma_min: f64,
     pub safe_plasma_max: f64,
+    /// The lungs' `safe_nitro_min` (0: no `breathe_nitro`), `safe_co2_max`, `BZ_trip_balls_min`,
+    /// `BZ_brain_damage_min`, `suffers_miasma`: all but the defaults only for lavaland lungs.
+    pub safe_nitro_min: f64,
+    pub safe_co2_max: f64,
+    pub bz_trip_balls_min: f64,
+    pub bz_brain_damage_min: f64,
+    pub suffers_miasma: bool,
     /// Fish lungs' `safe_water_level` (0: no `breathe_water` reaction).
     pub safe_water_min: f64,
     /// `/obj/item/organ/lungs/fish/amphibious`: oxygen is breathed only when the water fails.
@@ -708,6 +721,11 @@ impl Default for BodyLife {
             safe_oxygen_min: SAFE_OXYGEN_MIN,
             safe_plasma_min: 0.0,
             safe_plasma_max: SAFE_PLASMA_MAX,
+            safe_nitro_min: 0.0,
+            safe_co2_max: SAFE_CO2_MAX,
+            bz_trip_balls_min: BZ_TRIP_BALLS_MIN,
+            bz_brain_damage_min: BZ_BRAIN_DAMAGE_MIN,
+            suffers_miasma: true,
             safe_water_min: 0.0,
             amphibious: false,
             wet: false,
@@ -718,7 +736,7 @@ impl Default for BodyLife {
 impl BodyLife {
     /// The species of `mob` and its lungs' type (`/obj/item/organ/lungs/plasmaman` breathes
     /// plasma, `slime` is not hurt by it, `fish` breathes water vapor).
-    // shortcut: the other lungs subtypes (lavaland, ethereal, ...) breathe as human lungs.
+    // shortcut: the other lungs subtypes (ethereal, ...) breathe as human lungs.
     pub fn of(world: &World, mob: Entity) -> Self {
         use crate::species::{Trait, def_of, has_trait};
         let def = def_of(world, mob);
@@ -738,7 +756,7 @@ impl BodyLife {
             } else {
                 (SAFE_OXYGEN_MIN, 0.0, SAFE_PLASMA_MAX)
             };
-        Self {
+        let mut body = Self {
             normal: def.bodytemp_normal,
             heat_limit: def.bodytemp_heat_damage_limit,
             cold_limit: def.bodytemp_cold_damage_limit,
@@ -765,6 +783,38 @@ impl BodyLife {
             wet: world
                 .get::<crate::fire::WetStacks>(mob)
                 .is_some_and(|w| w.stacks > 0.0),
+            ..Self::default()
+        };
+        if is_under(lungs, "/obj/item/organ/lungs/lavaland")
+            && let Some(atmos) = world.get_resource::<Atmos>()
+            && let Some((_, text)) = atmos
+                .atmos_gen
+                .iter()
+                .find(|(id, _)| *id == ss13_atmos::planetary::LAVALAND.id)
+            && let Ok(air) = GasMixture::parse(text)
+        {
+            // Parsed per `Life()` rather than kept on the organ: only ashwalkers' lungs, a
+            // string of a few gases every 2 s.
+            body.adapt_to(&air);
+        }
+        body
+    }
+
+    /// `/obj/item/organ/lungs/lavaland/Initialize`: thresholds from one breath of the round's
+    /// lavaland air (a breath's partial pressure equals the turf's).
+    pub fn adapt_to(&mut self, air: &GasMixture) {
+        /// `GAS_TOLERANCE`, kPa.
+        const GAS_TOLERANCE: f64 = 5.0;
+        let pp = |g| air.partial_pressure(g);
+        self.safe_oxygen_min = (pp(GasId::O2) - GAS_TOLERANCE).max(0.0);
+        self.safe_nitro_min = (pp(GasId::N2) - GAS_TOLERANCE).max(0.0);
+        self.safe_plasma_min = (pp(GasId::PLASMA) - GAS_TOLERANCE).max(0.0);
+        self.safe_plasma_max += pp(GasId::PLASMA);
+        self.safe_co2_max = pp(GasId::CO2) + GAS_TOLERANCE * 2.0;
+        self.bz_trip_balls_min += pp(GasId::BZ);
+        self.bz_brain_damage_min += pp(GasId::BZ);
+        if pp(GasId::MIASMA) > 0.0 {
+            self.suffers_miasma = false;
         }
     }
 }
@@ -878,6 +928,10 @@ impl Respiration {
         if breathe_oxygen {
             self.breathe_oxygen(breath, &mut out, pp[o2], last[o2], ctx);
         }
+        if self.body.safe_nitro_min > 0.0 {
+            let n2 = gas(GasId::N2);
+            self.breathe_nitro(breath, &mut out, pp[n2], last[n2], ctx);
+        }
         let plasma = gas(GasId::PLASMA);
         if self.body.safe_plasma_min > 0.0 {
             self.breathe_plasma(breath, &mut out, pp[plasma], last[plasma], ctx);
@@ -888,7 +942,8 @@ impl Respiration {
         let co2 = gas(GasId::CO2);
         let n2o = gas(GasId::N2O);
         let plasma_toxic = self.body.safe_plasma_max > 0.0;
-        if present[co2] && self.too_much_co2(pp[co2], last[co2], ctx) {
+        let co2_toxic = self.body.safe_co2_max > 0.0;
+        if co2_toxic && present[co2] && self.too_much_co2(pp[co2], last[co2], ctx) {
             self.safe_co2(ctx);
         }
         if plasma_toxic
@@ -904,7 +959,7 @@ impl Respiration {
         }
         self.exotic_gases(breath, &present, &pp, ctx);
         // Gases of the last breath that this one lacks.
-        if last[co2] > 0.0 && breath.moles[co2] == 0.0 {
+        if co2_toxic && last[co2] > 0.0 && breath.moles[co2] == 0.0 {
             self.safe_co2(ctx);
         }
         if plasma_toxic && last[plasma] > 0.0 && breath.moles[plasma] == 0.0 {
@@ -920,7 +975,10 @@ impl Respiration {
         if last[gas(GasId::HEALIUM)] > 0.0 && !present[gas(GasId::HEALIUM)] {
             self.healium_euphoria = false;
         }
-        if last[gas(GasId::MIASMA)] > 0.0 && !present[gas(GasId::MIASMA)] {
+        if self.body.suffers_miasma
+            && last[gas(GasId::MIASMA)] > 0.0
+            && !present[gas(GasId::MIASMA)]
+        {
             ctx.events.push(LifeEvent::ClearMood("smell"));
         }
         self.last_pp = pp;
@@ -967,11 +1025,11 @@ impl Respiration {
         };
         if has(GasId::BZ) {
             let bz = p(GasId::BZ);
-            if bz > BZ_TRIP_BALLS_MIN {
+            if bz > self.body.bz_trip_balls_min {
                 let amount = bz.clamp(1.0, 5.0) as f32;
                 reagent(ctx, "/datum/reagent/bz_metabolites", amount, false);
             }
-            if bz > BZ_BRAIN_DAMAGE_MIN && ctx.chance(33.0) {
+            if bz > self.body.bz_brain_damage_min && ctx.chance(33.0) {
                 ctx.events.push(LifeEvent::OrganLoss {
                     slot: crate::medical::organs::Slot::Brain,
                     amount: 3.0,
@@ -1045,7 +1103,7 @@ impl Respiration {
                 reagent(ctx, "/datum/reagent/hypernoblium", 1.0, true);
             }
         }
-        if has(GasId::MIASMA) {
+        if self.body.suffers_miasma && has(GasId::MIASMA) {
             too_much_miasma(p(GasId::MIASMA), self.body.anosmia, ctx);
             take_all(breath, GasId::MIASMA);
         }
@@ -1184,6 +1242,36 @@ impl Respiration {
         }
     }
 
+    /// Lungs `breathe_nitro` (`safe_nitro_min`): nitrogen becomes CO2.
+    fn breathe_nitro(
+        &mut self,
+        breath: &mut GasMixture,
+        out: &mut GasMixture,
+        nitro_pp: f64,
+        old_nitro_pp: f64,
+        ctx: &mut LifeCtx,
+    ) {
+        let n2 = gas(GasId::N2);
+        let safe_min = self.body.safe_nitro_min;
+        if nitro_pp < safe_min && !self.body.no_breathless_damage {
+            ctx.alerts
+                .throw(AlertCategory::NotEnoughNitro, "not_enough_nitro", 0);
+            let breathed = self.handle_suffocation(nitro_pp, safe_min, breath.moles[n2], ctx);
+            if nitro_pp > 0.0 {
+                exchange(breath, out, GasId::N2, GasId::CO2, breathed);
+            }
+            return;
+        }
+        if old_nitro_pp < safe_min {
+            self.failed_last_breath = false;
+            ctx.alerts.clear(AlertCategory::NotEnoughNitro);
+        }
+        exchange(breath, out, GasId::N2, GasId::CO2, f64::INFINITY);
+        if ctx.health.health() >= crate::health::HEALTH_THRESHOLD_CRIT && ctx.health.oxy > 0.0 {
+            ctx.damage(DamageType::Oxy, -5.0);
+        }
+    }
+
     /// Fish lungs `breathe_water`: water vapor becomes CO2 unless the mob is wet; `true` when
     /// there was too little of it (`on_low_water`; amphibious lungs then breathe oxygen).
     fn breathe_water(
@@ -1292,10 +1380,11 @@ impl Respiration {
 
     /// Lungs `too_much_co2`; `true`: the CO2 is gone (`BREATH_LOST`).
     fn too_much_co2(&mut self, co2_pp: f64, old_co2_pp: f64, ctx: &mut LifeCtx) -> bool {
-        if co2_pp <= SAFE_CO2_MAX {
-            return old_co2_pp > SAFE_CO2_MAX;
+        let safe_max = self.body.safe_co2_max;
+        if co2_pp <= safe_max {
+            return old_co2_pp > safe_max;
         }
-        if old_co2_pp < SAFE_CO2_MAX {
+        if old_co2_pp < safe_max {
             self.co2_overload_since = ctx.now;
         }
         if ctx.chance(20.0) {
@@ -1327,14 +1416,15 @@ impl Respiration {
         old_plasma_pp: f64,
         ctx: &mut LifeCtx,
     ) -> bool {
-        if plasma_pp <= SAFE_PLASMA_MAX {
-            return old_plasma_pp > SAFE_PLASMA_MAX;
+        let safe_max = self.body.safe_plasma_max;
+        if plasma_pp <= safe_max {
+            return old_plasma_pp > safe_max;
         }
-        if old_plasma_pp < SAFE_PLASMA_MAX {
+        if old_plasma_pp < safe_max {
             ctx.alerts
                 .throw(AlertCategory::TooMuchPlasma, "too_much_plas", 0);
         }
-        let ratio = moles / SAFE_PLASMA_MAX * 10.0;
+        let ratio = moles / safe_max * 10.0;
         ctx.damage(
             DamageType::Tox,
             ratio.clamp(MIN_TOXIC_GAS_DAMAGE, MAX_TOXIC_GAS_DAMAGE),
@@ -2200,6 +2290,7 @@ fn live(world: &mut World, mob: Entity, fired: u64, now: f64) {
             AlertCategory::NotEnoughOxygen,
             AlertCategory::NotEnoughPlasma,
             AlertCategory::NotEnoughWater,
+            AlertCategory::NotEnoughNitro,
             AlertCategory::TooMuchCo2,
             AlertCategory::TooMuchPlasma,
             AlertCategory::TooMuchN2o,
@@ -2512,6 +2603,44 @@ mod tests {
         resp.check_breath(None, &mut body.ctx(Stat::Conscious));
         assert_eq!(body.health.oxy, 0.0);
         assert!(body.alerts.get(AlertCategory::NotEnoughOxygen).is_none());
+    }
+
+    #[test]
+    fn lavaland_lungs_adapt_to_the_rounds_lavaland_air() {
+        let air = GasMixture::parse("o2=10;n2=15;co2=8;bz=1;TEMP=293.15").unwrap();
+        let mut lavaland = BodyLife::default();
+        lavaland.adapt_to(&air);
+        let pp = |g| air.partial_pressure(g);
+        assert!((lavaland.safe_oxygen_min - (pp(GasId::O2) - 5.0)).abs() < 1e-9);
+        assert!((lavaland.safe_nitro_min - (pp(GasId::N2) - 5.0)).abs() < 1e-9);
+        assert!((lavaland.safe_co2_max - (pp(GasId::CO2) + 10.0)).abs() < 1e-9);
+        assert!((lavaland.bz_trip_balls_min - (1.0 + pp(GasId::BZ))).abs() < 1e-9);
+        assert_eq!(lavaland.safe_plasma_min, 0.0);
+        assert!(lavaland.suffers_miasma);
+        let lavaland_breath = || {
+            breath_of(&[
+                (GasId::O2, pp(GasId::O2)),
+                (GasId::N2, pp(GasId::N2)),
+                (GasId::CO2, pp(GasId::CO2)),
+            ])
+        };
+        // Ashwalker lungs breathe the planet's air; human lungs suffocate in it.
+        let mut body = Body::new();
+        let mut resp = Respiration {
+            body: lavaland,
+            ..Respiration::default()
+        };
+        assert!(resp.check_breath(Some(&mut lavaland_breath()), &mut body.ctx(Stat::Conscious)));
+        assert_eq!(body.health.oxy, 0.0);
+        let mut human = Respiration::default();
+        let mut body = Body::new();
+        assert!(!human.check_breath(Some(&mut lavaland_breath()), &mut body.ctx(Stat::Conscious)));
+        // Without nitrogen the ashwalker suffocates with the nitrogen alert.
+        let mut body = Body::new();
+        let mut o2_only = breath_of(&[(GasId::O2, 21.0)]);
+        assert!(!resp.check_breath(Some(&mut o2_only), &mut body.ctx(Stat::Conscious)));
+        assert!(body.alerts.get(AlertCategory::NotEnoughNitro).is_some());
+        assert!(body.health.oxy > 0.0);
     }
 
     #[test]

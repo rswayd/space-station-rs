@@ -2659,10 +2659,11 @@ fn metabolize_mobs(world: &mut World, mut last_fired: Local<u64>) {
         Has<crate::pyrotechnics::Cryostylane>,
         Has<crate::medical::liver::BeepskySmashed>,
         Has<crate::drink_effects::DrinksActive>,
+        Has<crate::species::moth::ClothFibers>,
     ), Without<crate::medical::stasis::InStasis>>();
     let mobs: Vec<Entity> = query
         .iter(world)
-        .filter(|(_, m, drugs, c2, cryo, smashed, drinks)| {
+        .filter(|(_, m, drugs, c2, cryo, smashed, drinks, fibers)| {
             !m.blood.reagents.is_empty()
                 || !m.stomach.reagents.is_empty()
                 || m.drunk > 0.0
@@ -2671,6 +2672,7 @@ fn metabolize_mobs(world: &mut World, mut last_fired: Local<u64>) {
                 || *c2
                 || *cryo
                 || *smashed
+                || *fibers
         })
         .map(|(e, ..)| e)
         .collect();
@@ -2853,6 +2855,7 @@ fn life(world: &mut World, chem: &Chemistry, mob: Entity, seconds: f32) {
     crate::medical::c2::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::adminordrazine(world, chem, mob, &metabolized, seconds);
     crate::species::bone_liver(world, chem, mob, &metabolized, seconds);
+    crate::species::moth::metabolized(world, chem, mob, &metabolized);
     crate::medical::liver::metabolized(world, chem, mob, &metabolized, seconds);
     crate::medical::liver::taken_over(world, mob, &taken_over, seconds);
     crate::medical::brain::metabolized(world, chem, mob, &metabolized, seconds);
