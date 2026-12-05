@@ -117,6 +117,10 @@ pub enum BoltKind {
     ArcaneBarrage,
     /// `/obj/projectile/magic/aoe/juggernaut`.
     GauntletEcho,
+    /// `/obj/projectile/magic/spellcard` (Spell Cards).
+    SpellCard,
+    /// `/obj/projectile/bullet/mime` (Finger Guns): a bullet, not magic.
+    MimeBullet,
 }
 
 /// On a flying magic projectile: what its hit does (read by `crate::projectile`).
@@ -331,10 +335,40 @@ pub(super) fn cast(
         (Spell::Telepathy, CastOn::Atom { target, .. }) => {
             super::telepathy::send(world, mob, target)
         }
+        (
+            s,
+            CastOn::Atom {
+                target, pos: at, ..
+            },
+        ) if super::pointed::handles(s) => super::pointed::cast(world, mob, s, level, target, at),
+        (Spell::LesserHeal, _) => {
+            lesser_heal(world, mob);
+            true
+        }
         (s, _) if super::shapeshift::handles(s) => super::shapeshift::cast(world, client, mob, s),
         (s, _) if super::conjure::handles(s) => super::conjure::cast(world, mob, s, level, pos),
         _ => false,
     }
+}
+
+/// `basic_heal/cast`: 10 brute and 10 burn healed.
+fn lesser_heal(world: &mut World, mob: Entity) {
+    let name = name_of(world, mob);
+    crate::medical::visible(
+        world,
+        mob,
+        "",
+        &format!("A wreath of gentle light passes over {name}!"),
+        Span::Warning,
+    );
+    chat_to(
+        world,
+        mob,
+        Span::Notice,
+        "You wreath yourself in healing light!",
+    );
+    hurt(world, mob, DamageType::Brute, -10.0);
+    hurt(world, mob, DamageType::Burn, -10.0);
 }
 
 /// `aoe/magic_missile/cast`: a missile at every other living mob around.
@@ -428,6 +462,27 @@ pub fn bolt_data(kind: BoltKind, level: u8) -> ProjectileData {
             knockdown: 50.0,
             ..base
         },
+        BoltKind::SpellCard => ProjectileData {
+            path: "/obj/projectile/magic/spellcard".into(),
+            damage: 2.0,
+            damage_type: "burn".into(),
+            ..base
+        },
+        // `/obj/projectile/bullet` with `damage = 40`.
+        BoltKind::MimeBullet => ProjectileData {
+            path: "/obj/projectile/bullet/mime".into(),
+            damage: 40.0,
+            damage_type: "brute".into(),
+            armor_flag: "bullet".into(),
+            armour_penetration: 0.0,
+            ricochet_decay_chance: 0.7,
+            ricochet_decay_damage: 0.7,
+            ricochet_incidence_leeway: 40.0,
+            wound_falloff_tile: -5.0,
+            // `SHARP_POINTY`.
+            sharpness: 2,
+            ..base
+        },
     }
 }
 
@@ -500,7 +555,22 @@ pub fn apply_bolt(world: &mut World, kind: BoltKind, firer: Entity, target: Enti
         return;
     };
     match kind {
-        BoltKind::Nothing | BoltKind::MagicMissile | BoltKind::ArcaneBarrage => {}
+        BoltKind::Nothing
+        | BoltKind::MagicMissile
+        | BoltKind::ArcaneBarrage
+        | BoltKind::SpellCard => {}
+        // `mime/on_hit`: `set_silence_if_lower(20 SECONDS)`.
+        BoltKind::MimeBullet => {
+            if living(world, target) {
+                crate::status_effects::set_timed(
+                    world,
+                    target,
+                    crate::status_effects::Timed::Silence,
+                    20.0,
+                    true,
+                );
+            }
+        }
         // `juggernaut/on_hit`: the impact (the dense objects within a tile are not ported).
         BoltKind::GauntletEcho => {
             play(world, at, "sound/items/weapons/resonator_blast.ogg");
@@ -1327,8 +1397,13 @@ pub(super) fn touch_clicks(world: &mut World, mut clicks: Local<MessageCursor<Cl
         let Some(touch) = world.get::<TouchHand>(hand).copied() else {
             continue;
         };
-        // `can_hit_with_hand`: a living mob, not the caster (`can_cast_on_self`).
-        if touch.owner != mob || target == mob || !living(world, target) {
+        // `can_hit_with_hand`: a living mob, not the caster (`can_cast_on_self`), and the
+        // spell's `is_valid_target`.
+        if touch.owner != mob
+            || target == mob
+            || !living(world, target)
+            || !super::touch::valid_target(world, touch.spell, target)
+        {
             continue;
         }
         if world.get::<NextMove>(mob).is_some_and(|n| now(world) < n.0) {
@@ -1351,7 +1426,10 @@ fn hand_hit(world: &mut World, mob: Entity, hand: Entity, spell: Spell, victim: 
     let Some(&center) = world.get::<TilePos>(mob) else {
         return;
     };
-    if can_block_magic(world, victim, spell.def().antimagic) {
+    let antimagic = can_block_magic(world, victim, spell.def().antimagic);
+    if antimagic && spell != Spell::Smite {
+        super::touch::on_antimagic(world, mob, hand, spell, victim);
+    } else if antimagic {
         // `smite/on_antimagic_triggered`: off goes the arm holding the hand.
         let target = name_of(world, victim);
         let caster = name_of(world, mob);
@@ -1392,7 +1470,9 @@ fn hand_hit(world: &mut World, mob: Entity, hand: Entity, spell: Spell, victim: 
                 info!("{victim} gibbed by {mob}'s smite");
                 crate::health::gib(world, victim);
             }
-            _ => return,
+            // `cast_on_hand_hit` FALSE: the hand stays.
+            _ if !super::touch::hand_hit(world, mob, spell, victim) => return,
+            _ => {}
         }
     }
     feedback(world, mob, spell, None);

@@ -883,6 +883,7 @@ mod tests {
             robeless: false,
             conjured: Vec::new(),
             shape: None,
+            variant: 0,
         };
         // Instant Summons has one level only: never levelled.
         assert_eq!(max, 1);
