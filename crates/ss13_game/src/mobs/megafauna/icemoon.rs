@@ -544,9 +544,7 @@ fn wendigo_open_fire(world: &mut World, mob: Entity, target: Entity, now: f64) {
                     };
                     for times in 1..=12u32 {
                         let aims = (1..=6)
-                            .map(|shot| {
-                                Aim::Angle(shot as f32 * 60.0 + times as f32 * 5.0 * dir * -1.0)
-                            })
+                            .map(|shot| Aim::Angle(shot as f32 * 60.0 - times as f32 * 5.0 * dir))
                             .collect();
                         steps.push((
                             now + start + f64::from(times - 1) * 0.6,
@@ -1201,7 +1199,9 @@ fn set_light(world: &mut World, e: Entity, color: [u8; 3], range: f32) {
 fn miner_death(world: &mut World, pos: TilePos) {
     light_prisms(world, PRISM_GREY, 1.0);
     let pick = roll(world, |rng| rng.range(0, 2)) as usize;
-    crate::construction::spawn_obj(world, FROST_MINER_DROPS[pick], pos);
+    // Every prize is in `MEGAFAUNA_RUNTIME_TYPES`.
+    let prize = FROST_MINER_DROPS[pick];
+    crate::construction::spawn_obj(world, prize, pos);
     crate::construction::spawn_obj(world, REMAINS, pos);
     crate::construction::spawn_obj(world, ICE_CRYSTAL, pos);
 }
