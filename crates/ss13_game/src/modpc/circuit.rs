@@ -185,6 +185,8 @@ mod tests {
             id_of: &crate::wiremod::circuit::no_id,
             id_card: &crate::wiremod::circuit::no_card,
             ntnet: false,
+            round_time: 0.0,
+            mob_kind: &crate::wiremod::circuit::no_mob,
             effects: Vec::new(),
         };
         c.attach_shell(&[Kind::Modpc], &mut ctx);

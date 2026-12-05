@@ -11,10 +11,14 @@ use ss13_game::inventory::{CarriedBy, Inventory};
 use ss13_game::mecha::core::ItemCell;
 use ss13_game::science::quantum_pad::QuantumPad;
 use ss13_game::testing::{self, Drive, fixture_map, write_fixture};
-use ss13_game::wiremod::circuit::Kind;
+use ss13_game::wiremod::circuit::{Kind, Value};
 use ss13_game::wiremod::devices::{self as dv, UsbAttached, UsbCable};
 use ss13_game::wiremod::server::{self as wm, IntegratedCircuit, Shell};
+use ss13_game::wiremod::{IntegratedCircuitUi, acts};
+use ss13_net::ui::client::UiMessageReceived;
 use ss13_shared::TilePos;
+use ss13_shared::ui::UiServerMessage;
+use ss13_tgui::UiInterface;
 
 const TYPES: &str = r##"{
   "schema": 3,
@@ -136,6 +140,21 @@ fn fixture(test: &str) -> PathBuf {
     write_fixture(&dir, TYPES, &used, &STATES, &[("map.dmm", MAP)])
 }
 
+/// The windows the player was opened: (id, interface).
+#[derive(Resource, Default)]
+struct Windows(Vec<(u32, String)>);
+
+fn record(mut ui: MessageReader<UiMessageReceived>, mut windows: ResMut<Windows>) {
+    for UiMessageReceived(message) in ui.read() {
+        if let UiServerMessage::Open {
+            window, interface, ..
+        } = message
+        {
+            windows.0.push((*window, interface.clone()));
+        }
+    }
+}
+
 struct Station(testing::Station);
 ss13_game::drive_station!(Station, 0);
 
@@ -146,7 +165,9 @@ impl Station {
             fixture_map(&assets, &["map.dmm"]),
             |_| {},
         ));
-        let p = s.0.join("p0", |_| {});
+        let p = s.0.join("p0", |app| {
+            app.init_resource::<Windows>().add_systems(Update, record);
+        });
         let (link, mob) = (s.players[p].link, s.players[p].mob);
         (s, link, mob)
     }
@@ -178,6 +199,22 @@ impl Station {
 
     fn world(&mut self) -> &mut World {
         self.0.server.world_mut()
+    }
+
+    fn circuit_window(&self) -> Option<u32> {
+        self.players[0]
+            .app
+            .world()
+            .resource::<Windows>()
+            .0
+            .iter()
+            .rev()
+            .find(|(_, i)| i == IntegratedCircuitUi::NAME)
+            .map(|(w, _)| *w)
+    }
+
+    fn circuit(&self, circuit: Entity) -> &ss13_game::wiremod::circuit::Circuit {
+        &self.get::<IntegratedCircuit>(circuit).circuit
     }
 
     fn timing(&self, a: Entity) -> bool {
@@ -328,4 +365,75 @@ fn a_usb_cable_connects_a_bot_to_a_quantum_pad() {
     assert_eq!(world.get::<TilePos>(cable), Some(&pos));
     let ic = world.get::<IntegratedCircuit>(circuit).unwrap();
     assert!(!ic.circuit.nodes.iter().any(|n| n.usb.is_some()));
+}
+
+/// The window adds a variable, a setter and a getter of it; a value typed into the setter
+/// reaches the getter's output.
+#[test]
+fn window_variables_are_set_and_got() {
+    let (mut s, client, mob) = Station::start("variables");
+    let pos = *s.get::<TilePos>(mob);
+    let circuit = s.give(mob, CIRCUIT);
+    assert!(wm::attack_self(s.world(), client, mob, circuit));
+    s.run_until("the circuit window opens", |s| s.circuit_window().is_some());
+    let window = s.circuit_window().unwrap();
+    // A cell and a shell: a circuit runs only powered and on.
+    let cell = s.spawn(CELL, pos);
+    let remote = s.spawn(REMOTE, pos);
+    let world = s.world();
+    world
+        .entity_mut(cell)
+        .insert(ItemCell(ss13_game::power::Cell {
+            charge: 1000.0,
+            maxcharge: 1000.0,
+            chargerate: 0.0,
+        }));
+    assert!(wm::item_interaction(world, client, mob, cell, circuit));
+    assert!(wm::item_interaction(world, client, mob, circuit, remote));
+    world.flush();
+
+    s.0.act(
+        0,
+        window,
+        acts::ADD_VARIABLE,
+        &[
+            (acts::VARIABLE_NAME, "count"),
+            (acts::VARIABLE_DATATYPE, "number"),
+        ],
+    );
+    s.run_until("the variable is added", |s| {
+        !s.circuit(circuit).variables.is_empty()
+    });
+    s.0.act(
+        0,
+        window,
+        acts::ADD_SETTER_OR_GETTER,
+        &[(acts::VARIABLE, "count"), (acts::IS_SETTER, "1")],
+    );
+    s.run_until("the setter joins", |s| s.circuit(circuit).nodes.len() == 2);
+    s.0.act(
+        0,
+        window,
+        acts::ADD_SETTER_OR_GETTER,
+        &[(acts::VARIABLE, "count")],
+    );
+    s.run_until("the getter joins", |s| s.circuit(circuit).nodes.len() == 3);
+    let kinds: Vec<Kind> = s.circuit(circuit).nodes.iter().map(|n| n.kind).collect();
+    assert_eq!(kinds, [Kind::CompactRemote, Kind::Setter, Kind::Getter]);
+
+    // The setter's `Input` (component 2, port 2).
+    s.0.act(
+        0,
+        window,
+        acts::SET_INPUT,
+        &[
+            (acts::COMPONENT_ID, "2"),
+            (acts::PORT_ID, "2"),
+            (acts::INPUT, "7"),
+        ],
+    );
+    s.run_until("the getter outputs the set value", |s| {
+        s.circuit(circuit).nodes[2].outputs[0].value == Value::Num(7.0)
+    });
+    assert_eq!(s.circuit(circuit).variables[0].value, Value::Num(7.0));
 }

@@ -277,6 +277,13 @@ fn id_info(world: &World, card: Entity) -> Option<crate::wiremod::circuit::IdInf
     })
 }
 
+/// The typecheck component's `ismob` and `ishuman`.
+fn mob_kind(world: &World, e: Entity) -> Option<bool> {
+    let mob = world.get::<crate::health::Health>(e).is_some()
+        || world.get::<crate::ghost::Ghost>(e).is_some();
+    mob.then(|| world.get::<crate::human::HumanLook>(e).is_some())
+}
+
 /// Runs `f` on circuit `e` with its cell's charge, the round's RNG and the names in range;
 /// then writes the charge back and applies the effects.
 pub fn with_circuit<R>(
@@ -307,6 +314,10 @@ pub fn with_circuit<R>(
         .any(|n| matches!(n.kind, Kind::NtnetSend | Kind::NtnetSendLiteral))
         && crate::ntnet_relay::find_functional_ntnet_relay(world);
     let mut rng = CombatRng(world.get_resource::<CombatRng>().map_or(0x5eed, |r| r.0));
+    let round_time = world
+        .get_resource::<crate::round::Ticker>()
+        .map_or(0.0, |t| t.round_duration(now))
+        .max(0.0);
     let (result, charge, effects) = {
         let w: &World = world;
         let names = move |t: Entity| -> Option<String> {
@@ -324,6 +335,7 @@ pub fn with_circuit<R>(
         let ids =
             move |mob: Entity, hands_first: bool| id_of(w, mob, hands_first).filter(|_| near(mob));
         let cards = move |card: Entity| id_info(w, card).filter(|_| near(card));
+        let mobs = move |e: Entity| mob_kind(w, e);
         let mut ctx = Ctx {
             now,
             charge,
@@ -333,6 +345,8 @@ pub fn with_circuit<R>(
             id_of: &ids,
             id_card: &cards,
             ntnet,
+            round_time,
+            mob_kind: &mobs,
             effects: Vec::new(),
         };
         let result = f(&mut ic.circuit, &mut ctx);
@@ -825,7 +839,7 @@ fn add_component(world: &mut World, client: Entity, circuit: Entity, item: Entit
         .shell
         .and_then(|s| world.get::<Shell>(s))
         .map(|s| s.kind.capacity());
-    if capacity.is_some_and(|cap| ic.circuit.size + 1 > cap) {
+    if capacity.is_some_and(|cap| ic.circuit.size + kind.size() > cap) {
         tell(world, client, Span::Warning, "it won't fit!");
         return;
     }
@@ -1079,6 +1093,7 @@ impl ServerUi for IntegratedCircuitUi {
                 .cell
                 .and_then(|c| cells.get(c).ok())
                 .map(|c| c.0.percent().round().max(0.0) as u32),
+            variables: ic.circuit.variables_ui(),
         }
     }
 
@@ -1130,6 +1145,21 @@ impl ServerUi for IntegratedCircuitUi {
             acts::PERFORM_ACTION => CircuitAct::Perform {
                 component: index(params, acts::COMPONENT_ID)?,
                 action: params.text(acts::ACTION_NAME)?,
+            },
+            acts::ADD_VARIABLE => CircuitAct::AddVariable {
+                name: params.text(acts::VARIABLE_NAME).unwrap_or_default(),
+                datatype: params.text(acts::VARIABLE_DATATYPE).unwrap_or_default(),
+                is_list: flag(params, acts::IS_LIST),
+                is_assoc: flag(params, acts::IS_ASSOC_LIST),
+            },
+            acts::REMOVE_VARIABLE => {
+                CircuitAct::RemoveVariable(params.text(acts::VARIABLE_NAME).unwrap_or_default())
+            }
+            acts::ADD_SETTER_OR_GETTER => CircuitAct::AddSetterOrGetter {
+                variable: params.text(acts::VARIABLE).unwrap_or_default(),
+                is_setter: flag(params, acts::IS_SETTER),
+                x: params.number(acts::REL_X).unwrap_or(0.0),
+                y: params.number(acts::REL_Y).unwrap_or(0.0),
             },
             _ => return Err(UiReject::UnknownAction),
         })
@@ -1184,6 +1214,19 @@ pub enum CircuitAct {
     Perform {
         component: usize,
         action: String,
+    },
+    AddVariable {
+        name: String,
+        datatype: String,
+        is_list: bool,
+        is_assoc: bool,
+    },
+    RemoveVariable(String),
+    AddSetterOrGetter {
+        variable: String,
+        is_setter: bool,
+        x: f64,
+        y: f64,
     },
 }
 
@@ -1243,6 +1286,36 @@ fn circuit_acts(world: &mut World, mut cursor: Local<MessageCursor<UiActed<Integ
             }
             CircuitAct::Perform { component, action } => {
                 with_circuit(world, circuit, |c, _| c.perform_action(component, &action));
+            }
+            CircuitAct::AddVariable {
+                name,
+                datatype,
+                is_list,
+                is_assoc,
+            } => {
+                if let Some(mut ic) = world.get_mut::<IntegratedCircuit>(circuit) {
+                    ic.circuit.add_variable(&name, &datatype, is_list, is_assoc);
+                }
+            }
+            CircuitAct::RemoveVariable(name) => {
+                if let Some(mut ic) = world.get_mut::<IntegratedCircuit>(circuit) {
+                    ic.circuit.remove_variable(&name);
+                }
+            }
+            CircuitAct::AddSetterOrGetter {
+                variable,
+                is_setter,
+                x,
+                y,
+            } => {
+                let refused = with_circuit(world, circuit, |c, ctx| {
+                    c.add_setter_or_getter(&variable, is_setter, (x, y), ctx)
+                        .err()
+                })
+                .flatten();
+                if let Some(text) = refused {
+                    crate::balloon::balloon_alert(world, actor, circuit, text);
+                }
             }
         }
     }
