@@ -534,6 +534,10 @@ fn latejoin_officer_slots_and_access() {
     // A latejoin assistant arrives at the latejoin landmark, with the lobby name.
     s.select(a, window, "Assistant");
     s.run_until("a body", |s| s.has_mob(a));
+    // `get_spawn_message`: the role, the supervisors, the department radio.
+    s.wait_chat(a, "Ваша роль на станции: Ассистент.");
+    assert!(s.read(a, "Вы отвечаете непосредственно перед абсолютно всеми."));
+    assert!(s.read(a, "префикс :h"));
     assert_eq!(s.job(a), "Assistant");
     assert_eq!(s.pos(a), LATEJOIN);
     assert_eq!(

@@ -26,8 +26,10 @@ use ss13_mapload::jobs::{
 };
 use ss13_mapload::spawner::Rng;
 use ss13_mapload::{MapLoadPlugin, MapSeed, Template, read_manifest};
+use ss13_net::chat::server::SendChat;
 use ss13_net::server::{IntentReceived, SendNotice};
 use ss13_shared::TilePos;
+use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, Span};
 use ss13_shared::protocol::{ClientIntent, ServerNotice};
 use ss13_tgui::UiInterface;
 use ss13_tgui::interfaces::job_selection::{
@@ -55,6 +57,12 @@ pub const WINDOW_TITLE: &str = "Latejoin Menu";
 const FALLBACK_ID: &str = "/obj/item/card/id/advanced";
 /// Attempts at a name no player has before accepting a duplicate.
 const NAME_ATTEMPTS: usize = 16;
+/// tg `JOB_ASSISTANT`, the default `overflow_job` (`is_assistant_job`).
+const ASSISTANT: &str = "Assistant";
+/// tg `/datum/job/ai`.
+const AI_JOB: &str = "/datum/job/ai";
+/// BandaStation `OVERFLOW_CAP -1`: the overflow role is unlimited.
+const OVERFLOW_CAP: i32 = -1;
 
 pub struct JobsServerPlugin;
 
@@ -74,6 +82,8 @@ impl Plugin for JobsServerPlugin {
                     .chain()
                     .in_set(JobsStartup),
             )
+            // After every subsystem's `Initialize` (the holidays, the station traits).
+            .add_systems(PostStartup, change_overflow_role)
             .add_systems(
                 Update,
                 (
@@ -103,22 +113,73 @@ pub struct Jobs {
     pub(crate) blocked: HashSet<usize>,
     /// tg `SSjob.prioritized_jobs`, set by the HR app (`crate::modpc::programs::job_management`).
     pub prioritized: Vec<usize>,
+    /// Each job's `initial()` total and spawn positions and slot editability, which
+    /// [`Self::set_overflow_role`] gives back to the previous overflow role.
+    initial: Vec<(i32, i32, bool)>,
+    /// tg `jobs_have_minimal_access`, set by round start from `MINIMAL_ACCESS_THRESHOLD`
+    /// (`divide_occupations`); only the spawn message reads it here.
+    pub minimal_access: bool,
 }
 
 impl Jobs {
     pub fn new(data: JobsData, seed: u64) -> Self {
-        let default_job = data.job("Assistant").unwrap_or(0);
+        let overflow = data.job(ASSISTANT);
         let static_data = Arc::new(static_data(&data));
-        Self {
+        let initial = data
+            .jobs
+            .iter()
+            .map(|j| (j.total_positions, j.spawn_positions, j.slots_editable))
+            .collect();
+        let mut jobs = Self {
             positions: vec![0; data.jobs.len()],
             data,
-            default_job,
+            default_job: overflow.unwrap_or(0),
             static_data,
             rng: Rng::new(seed ^ 0x6a6f_6273),
             assigned_captain: false,
             blocked: HashSet::new(),
             prioritized: Vec::new(),
+            initial,
+            minimal_access: false,
+        };
+        // `SSjob/Initialize`: `set_overflow_role(CONFIG_GET(string/overflow_job))`.
+        if let Some(job) = overflow {
+            jobs.set_overflow_role(job);
         }
+        jobs
+    }
+
+    /// tg `SSjob.set_overflow_role`: `job` gets `OVERFLOW_CAP` slots and `JOB_CANNOT_OPEN_SLOTS`;
+    /// the previous overflow role gets its own positions back.
+    pub fn set_overflow_role(&mut self, job: usize) {
+        let new = &mut self.data.jobs[job];
+        new.total_positions = OVERFLOW_CAP;
+        new.spawn_positions = OVERFLOW_CAP;
+        new.slots_editable = false;
+        if job == self.default_job {
+            return;
+        }
+        let old = self.default_job;
+        if let (Some(&(total, spawn, editable)), Some(o)) =
+            (self.initial.get(old), self.data.jobs.get_mut(old))
+        {
+            o.total_positions = total;
+            o.spawn_positions = spawn;
+            o.slots_editable = editable;
+        }
+        self.default_job = job;
+        info!("overflow role set to {}", self.data.jobs[job].title);
+    }
+
+    /// tg `SSjob.get_valid_overflow_jobs`: the jobs with `allow_bureaucratic_error`.
+    pub fn valid_overflow_jobs(&self) -> Vec<usize> {
+        (0..self.data.jobs.len())
+            .filter(|&j| {
+                j != self.default_job
+                    && !crate::events::bureaucratic_error::PROTECTED
+                        .contains(&self.data.jobs[j].path.as_str())
+            })
+            .collect()
     }
 
     /// A copy for a dry run of `divide_occupations` (tg `pure = TRUE`), rolling from its own
@@ -133,6 +194,8 @@ impl Jobs {
             assigned_captain: self.assigned_captain,
             blocked: self.blocked.clone(),
             prioritized: self.prioritized.clone(),
+            initial: self.initial.clone(),
+            minimal_access: self.minimal_access,
         }
     }
 
@@ -180,7 +243,16 @@ impl Jobs {
             return Some(format!("{ru} недоступна для выбора."));
         }
         let full = j.total_positions >= 0 && self.positions(job) >= j.total_positions as u32;
-        full.then(|| format!("Роль {ru} уже заполнена до максимума."))
+        // `IsJobUnavailable`: a full assistant job stays open while no other job has a slot.
+        // shortcut: no "newbies can always be assistants" (`player_age <= 14`), the account age
+        // is the persistence group's.
+        let other_open = || {
+            self.data.jobs.iter().enumerate().any(|(i, other)| {
+                i != job && i64::from(self.positions(i)) < i64::from(other.total_positions)
+            })
+        };
+        (full && (j.title != ASSISTANT || other_open()))
+            .then(|| format!("Роль {ru} уже заполнена до максимума."))
     }
 
     fn data(&self, round_secs: f64) -> JobSelectionData {
@@ -343,6 +415,10 @@ pub struct JobSpawns {
     /// `/obj/effect/landmark/secequipment` (tg `GLOB.secequipment`): where extra officer lockers
     /// go, in map order.
     pub secequipment: Vec<TilePos>,
+    /// tg `GLOB.jobspawn_overrides`: start landmarks with `jobspawn_override` (the
+    /// `/obj/effect/landmark/start/assistant/override`), which win over every other spawn point
+    /// of their job, at round start and latejoin.
+    pub overrides: HashMap<String, Vec<TilePos>>,
     next: HashMap<String, usize>,
 }
 
@@ -449,6 +525,8 @@ pub fn fallback_jobs() -> JobsData {
             template_access: ["captain", "change_ids", "hop"].map(str::to_owned).to_vec(),
             sechud_icon_state: "hudassistant".into(),
             slots_editable: true,
+            supervisors: "абсолютно всеми".into(),
+            crew_member: true,
             ..default()
         }],
         names: default(),
@@ -462,7 +540,7 @@ fn load_jobs(world: &mut World) {
     let path = world
         .get_resource::<MapLoadPlugin>()
         .map(|m| m.assets.join(JOBS_FILE));
-    let data = match path.as_deref().map(JobsData::read) {
+    let mut data = match path.as_deref().map(JobsData::read) {
         Some(Ok(data)) if !data.jobs.is_empty() => data,
         Some(Err(e)) if path.as_deref().is_some_and(std::path::Path::exists) => {
             error!("{e:#}; only the assistant is available");
@@ -473,6 +551,19 @@ fn load_jobs(world: &mut World) {
             fallback_jobs()
         }
     };
+    // `setup_occupations`: a job failing `config_check` is not an occupation this round.
+    // shortcut: the latejoin menu still lists it, as unavailable.
+    let allow_ai = world
+        .get_resource::<RoundConfig>()
+        .is_none_or(|c| c.allow_ai);
+    if let Some(ai) = data
+        .jobs
+        .iter_mut()
+        .find(|j| j.path == AI_JOB)
+        .filter(|_| !allow_ai)
+    {
+        ai.unresolved.push("config: ALLOW_AI is off".to_owned());
+    }
     let playable = data.jobs.iter().filter(|j| j.unresolved.is_empty()).count();
     let spawns = world.resource::<JobSpawns>();
     let with_landmark = data
@@ -486,6 +577,38 @@ fn load_jobs(world: &mut World) {
     );
     let seed = world.get_resource::<MapSeed>().map_or(0, |s| s.0);
     world.insert_resource(Jobs::new(data, seed));
+}
+
+/// `/datum/holiday/april_fools/celebrate` (the clown) and
+/// `/datum/station_trait/overflow_job_bureaucracy/set_overflow_job_override` (a random job that
+/// allows a bureaucratic error) change the overflow role.
+fn change_overflow_role(world: &mut World) {
+    use crate::events::holidays::{APRIL_FOOLS, check_holidays};
+    use crate::station_traits::{OVERFLOW_BUREAUCRACY, OverflowBureaucracy};
+    let april_fools = check_holidays(world, APRIL_FOOLS);
+    let bureaucracy = crate::station_traits::has(world, OVERFLOW_BUREAUCRACY);
+    let Some(mut jobs) = world.get_resource_mut::<Jobs>() else {
+        return;
+    };
+    if april_fools && let Some(clown) = jobs.data.job(service::CLOWN) {
+        jobs.set_overflow_role(clown);
+    }
+    if !bureaucracy {
+        return;
+    }
+    // A job this server cannot spawn (no outfit) would leave the overflow players nowhere.
+    let valid: Vec<usize> = jobs
+        .valid_overflow_jobs()
+        .into_iter()
+        .filter(|&j| jobs.data.jobs[j].unresolved.is_empty())
+        .collect();
+    if valid.is_empty() {
+        return;
+    }
+    let picked = valid[jobs.rng.range(0, valid.len() as i64 - 1) as usize];
+    jobs.set_overflow_role(picked);
+    let chosen = jobs.data.jobs[picked].title.to_lowercase();
+    world.insert_resource(OverflowBureaucracy(chosen));
 }
 
 fn build_outfit_templates(world: &mut World) {
@@ -568,6 +691,15 @@ pub fn character_name(world: &mut World, client: Entity) -> String {
 pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> Entity {
     let name = character_name(world, client);
     let mut def = world.resource::<Jobs>().data.jobs[job].clone();
+    // `equip_rank`: `set_assigned_role_with_greeting`.
+    let minimal_access = world.resource::<Jobs>().minimal_access;
+    world.write_message(SendChat {
+        clients: vec![client],
+        message: ChatMessage {
+            channel: ChatChannel::Info,
+            segments: spawn_message(&def, minimal_access),
+        },
+    });
     if let Some(mob) = crate::silicon::join(world, client, job, &def, &name, latejoin) {
         world.entity_mut(client).remove::<(NewPlayer, JobBoard)>();
         return mob;
@@ -590,6 +722,8 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
                 .filter(|_| !latejoin)
                 .and_then(|d| security::post_tile(world, d))
         })
+        // `get_latejoin_spawn_point` checks the overrides too, so late arrivals keep them.
+        .or_else(|| spawn_override(world, &def.title))
         .or_else(|| at_job_spawn.then(|| job_spawn(world, &def.title)).flatten())
         .unwrap_or_else(|| crate::server::pick_latejoin(world));
     let mob = crate::server::spawn_mob(world, client, pos, name.clone());
@@ -698,6 +832,84 @@ pub fn join(world: &mut World, client: Entity, job: usize, latejoin: bool) -> En
     mob
 }
 
+/// BandaStation `MINIMAL_ACCESS_THRESHOLD 20`: from this many players to assign at round start
+/// the jobs have minimal access (`divide_occupations`).
+pub const MINIMAL_ACCESS_THRESHOLD: usize = 20;
+
+/// `/datum/job/proc/get_spawn_message`: the job, its supervisors, its radio, whether it must
+/// adminhelp before leaving and the access policy of this shift, one bullet each.
+// shortcut: no `get_policy` line (no server policy config), the config group's.
+pub fn spawn_message(def: &Job, minimal_access: bool) -> Vec<ChatSegment> {
+    let title = job_ru(&def.title).unwrap_or(&def.title);
+    let mut info = vec![vec![
+        ChatSegment::new(Span::Bold, format!("Ваша роль на станции: {title}.")),
+        ChatSegment::new(Span::Plain, "\n"),
+    ]];
+    if !def.supervisors.is_empty() {
+        info.push(vec![ChatSegment::new(
+            Span::Plain,
+            format!(
+                "Вы отвечаете непосредственно перед {}. Особые обстоятельства могут изменить это.",
+                def.supervisors
+            ),
+        )]);
+    }
+    // `get_radio_information` and its AI, cyborg and captain overrides.
+    let radio = match def.path.as_str() {
+        "/datum/job/ai" => Some(vec![ChatSegment::new(
+            Span::Bold,
+            "Для коммуникации с киборгами и другими ИИ используйте префикс :b.",
+        )]),
+        "/datum/job/cyborg" => Some(vec![ChatSegment::new(
+            Span::Bold,
+            "Prefix your message with :b to speak with other cyborgs and AI.",
+        )]),
+        _ if def.crew_member => {
+            let mut radio = vec![ChatSegment::new(
+                Span::Bold,
+                "Для общения в радиоканале вашего отдела используйте префикс :h. Чтобы узнать \
+                 все доступные каналы осмотрите наушник.",
+            )];
+            if def.title == CAPTAIN {
+                radio.push(ChatSegment::new(
+                    Span::Plain,
+                    "\nУ вас есть доступ к радиоканалам всех отделов на станции, но по умолчанию \
+                     они отключены. Для получения большей информации осмотрите наушник.",
+                ));
+            }
+            Some(radio)
+        }
+        _ => None,
+    };
+    info.extend(radio);
+    if def.req_admin_notify {
+        info.push(vec![ChatSegment::new(
+            Span::Bold,
+            "Вы играете на роли, важной для игрового процесса. Если вы отключаетесь, \
+             пожалуйста, предупредите администрацию через F1 - Adminhelp.",
+        )]);
+    }
+    // `CONFIG_GET(number/minimal_access_threshold)` is set in BandaStation.
+    let staffed = if minimal_access {
+        "полным составом, вы будете снабжены только самым необходимым для работы"
+    } else {
+        "частично, то к вашей ID-карте может быть добавлен дополнительный доступ"
+    };
+    info.push(vec![ChatSegment::new(
+        Span::BoldNotice,
+        format!("Поскольку эта станция изначально была укомплектована {staffed}."),
+    )]);
+    // `jointext(info, "\n&bull; ")`.
+    let mut out = Vec::new();
+    for (i, part) in info.into_iter().enumerate() {
+        if i > 0 {
+            out.push(ChatSegment::new(Span::Plain, "\n• "));
+        }
+        out.extend(part);
+    }
+    out
+}
+
 /// `/datum/job/clown`'s `outfit`.
 const CLOWN_OUTFIT: &str = "/datum/outfit/job/clown";
 /// `/datum/job/scientist`'s `outfit`.
@@ -710,6 +922,32 @@ const HORRIBLE_TIE_PROB: f32 = 0.4;
 /// belong to the organ, so a transplanted liver keeps them.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct LiverTraits(pub Vec<String>);
+
+/// On an organ: tg `TRAIT_CLIENT_STARTING_ORGAN`, it started in a player's body
+/// (`/datum/job/proc/after_spawn`).
+// shortcut: no organ exports, so not their tenfold price (`/datum/export/organ`), the cargo
+// group's.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct ClientStartingOrgan;
+
+/// `/obj/item/organ/examine`: an entrails reader or a ghost sees a starting organ.
+pub fn examine_lines(
+    world: &World,
+    examiner: Entity,
+    target: Entity,
+    lines: &mut Vec<crate::examine::Line>,
+) {
+    if world.get::<ClientStartingOrgan>(target).is_some()
+        && (crate::mind::has_mind_trait(world, examiner, "entrails_reader")
+            || world.get::<crate::ghost::Ghost>(examiner).is_some())
+    {
+        lines.push((
+            Span::Info,
+            "Lived in and homely. Proven to work. This should fetch a high price on the market."
+                .to_owned(),
+        ));
+    }
+}
 
 /// `HAS_TRAIT(liver, trait)` for `mob`'s liver.
 pub fn liver_has_trait(world: &World, mob: Entity, name: &str) -> bool {
@@ -743,6 +981,14 @@ fn after_spawn(world: &mut World, client: Entity, mob: Entity, def: &Job) {
         // BYOND `clamp(desensitized_base, DESENSITIZED_MINIMUM, desensitized_level)`.
         let base = def.desensitized_base.unwrap_or(1.0);
         mind.desensitized_level = base.max(DESENSITIZED_MINIMUM).min(mind.desensitized_level);
+    }
+    // `TRAIT_CLIENT_STARTING_ORGAN` on every organ the player's body starts with.
+    let organs: Vec<Entity> = world
+        .get::<crate::medical::organs::Organs>(mob)
+        .map(|o| o.iter().collect())
+        .unwrap_or_default();
+    for organ in organs {
+        world.entity_mut(organ).insert(ClientStartingOrgan);
     }
     let liver = crate::medical::organs::organ(world, mob, crate::medical::organs::Slot::Liver);
     if let Some(liver) = liver.filter(|_| !def.liver_traits.is_empty()) {
@@ -1050,6 +1296,21 @@ fn validate_job_restrictions(
     }
 }
 
+/// `pick(GLOB.jobspawn_overrides[title])`.
+fn spawn_override(world: &mut World, title: &str) -> Option<TilePos> {
+    let tiles = world
+        .resource::<JobSpawns>()
+        .overrides
+        .get(title)
+        .filter(|t| !t.is_empty())?
+        .clone();
+    let i = world
+        .resource_mut::<Jobs>()
+        .rng
+        .range(0, tiles.len() as i64 - 1) as usize;
+    Some(tiles[i])
+}
+
 /// The next free start landmark of `title`, round robin (tg takes the first unused one).
 pub(crate) fn job_spawn(world: &mut World, title: &str) -> Option<TilePos> {
     let spawns = world.resource::<JobSpawns>();
@@ -1289,6 +1550,7 @@ mod tests {
         assert!(has_mind_trait(&world, mob, "morbid"));
         assert!(!has_mind_trait(&world, mob, "detect_storm"));
         assert!(liver_has_trait(&world, mob, "coroner_metabolism"));
+        assert!(world.get::<ClientStartingOrgan>(liver).is_some());
         let level = |world: &World| world.get::<MindData>(mob).unwrap().desensitized_level;
         assert_eq!(level(&world), DESENSITIZED_THRESHOLD);
         // A mind already more desensitized keeps its level; traits are not added twice.
@@ -1493,5 +1755,144 @@ mod tests {
             assert_eq!(jobs.random_name(&taken).as_deref(), Some("Абель Адамс"));
         }
         assert!(Jobs::new(fallback_jobs(), 0).random_name(&taken).is_none());
+    }
+
+    fn text(segments: &[ChatSegment]) -> String {
+        segments.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn spawn_message_lists_role_supervisors_radio_and_access() {
+        let mut captain = fallback_jobs().jobs[0].clone();
+        captain.path = "/datum/job/captain".into();
+        captain.title = CAPTAIN.into();
+        captain.supervisors = "официальными лицами Нанотрейзен".into();
+        captain.req_admin_notify = true;
+        captain.crew_member = true;
+        let message = spawn_message(&captain, false);
+        assert_eq!(message[0].span, Span::Bold);
+        assert_eq!(message[0].text, "Ваша роль на станции: Капитан.");
+        let all = text(&message);
+        let order = [
+            "Вы отвечаете непосредственно перед официальными лицами Нанотрейзен.",
+            "префикс :h",
+            "У вас есть доступ к радиоканалам всех отделов",
+            "F1 - Adminhelp",
+            "укомплектована частично",
+        ];
+        let at: Vec<usize> = order.iter().map(|p| all.find(p).expect(p)).collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{all}");
+        assert_eq!(all.matches("\n• ").count(), 4);
+        // Not crew, no supervisors: the role and the access line; a full station.
+        let mut ghost = captain.clone();
+        ghost.path = "/datum/job/ghost".into();
+        ghost.title = "Ghost".into();
+        ghost.supervisors.clear();
+        ghost.req_admin_notify = false;
+        ghost.crew_member = false;
+        let all = text(&spawn_message(&ghost, true));
+        assert!(!all.contains(":h") && !all.contains("Adminhelp"), "{all}");
+        assert!(all.contains("укомплектована полным составом"), "{all}");
+        assert_eq!(all.matches("\n• ").count(), 1);
+        // The AI's own radio line.
+        ghost.path = AI_JOB.into();
+        assert!(text(&spawn_message(&ghost, false)).contains("префикс :b"));
+    }
+
+    /// The assistant with its code positions (5) and an open clown and cook.
+    fn overflow_data() -> JobsData {
+        let mut data = fallback_jobs();
+        data.jobs[0].total_positions = 5;
+        data.jobs[0].spawn_positions = 5;
+        for (title, path) in [("Clown", "/datum/job/clown"), ("Cook", "/datum/job/cook")] {
+            let mut job = data.jobs[0].clone();
+            job.title = title.into();
+            job.path = path.into();
+            job.total_positions = 2;
+            job.spawn_positions = 2;
+            data.jobs.push(job);
+        }
+        data
+    }
+
+    #[test]
+    fn the_overflow_role_is_unlimited_and_gives_its_slots_back() {
+        let mut jobs = Jobs::new(overflow_data(), 1);
+        let assistant = &jobs.data.jobs[0];
+        assert_eq!(jobs.default_job, 0);
+        assert_eq!(
+            (assistant.total_positions, assistant.spawn_positions),
+            (-1, -1)
+        );
+        assert!(!assistant.slots_editable);
+        jobs.set_overflow_role(1);
+        assert_eq!(jobs.default_job, 1);
+        let (assistant, clown) = (&jobs.data.jobs[0], &jobs.data.jobs[1]);
+        assert_eq!((clown.total_positions, clown.spawn_positions), (-1, -1));
+        assert!(!clown.slots_editable);
+        assert_eq!(
+            (assistant.total_positions, assistant.spawn_positions),
+            (5, 5)
+        );
+        assert!(assistant.slots_editable);
+        // The new overflow role is no bureaucratic error candidate, the old one is.
+        assert_eq!(jobs.valid_overflow_jobs(), vec![0, 2]);
+        // A full assistant job stays open while no other job has a free slot.
+        jobs.positions[0] = 5;
+        assert_eq!(
+            jobs.unavailable(0).as_deref(),
+            Some("Роль Ассистент уже заполнена до максимума.")
+        );
+        jobs.positions[2] = 2;
+        assert_eq!(jobs.unavailable(0), None);
+    }
+
+    #[test]
+    fn april_fools_and_the_bureaucracy_trait_change_the_overflow_role() {
+        use crate::events::holidays::{HOLIDAYS, Holidays};
+        use crate::station_traits::{
+            OVERFLOW_BUREAUCRACY, OverflowBureaucracy, StationTraits, report_section, trait_def,
+        };
+        let mut world = World::new();
+        world.insert_resource(Jobs::new(overflow_data(), 1));
+        world.insert_resource(Holidays {
+            active: HOLIDAYS
+                .iter()
+                .filter(|h| h.name == crate::events::holidays::APRIL_FOOLS)
+                .collect(),
+            year: 2026,
+        });
+        change_overflow_role(&mut world);
+        assert_eq!(world.resource::<Jobs>().default_job, 1);
+        assert!(world.get_resource::<OverflowBureaucracy>().is_none());
+        world.insert_resource(StationTraits {
+            active: vec![trait_def(OVERFLOW_BUREAUCRACY).unwrap()],
+        });
+        change_overflow_role(&mut world);
+        // The clown is the overflow now, so the pick is the assistant or the cook.
+        let jobs = world.resource::<Jobs>();
+        let picked = jobs.default_job;
+        assert!(picked == 0 || picked == 2, "{picked}");
+        assert_eq!(jobs.data.jobs[picked].total_positions, -1);
+        assert_eq!(jobs.data.jobs[1].total_positions, 2);
+        let chosen = jobs.data.jobs[picked].title.to_lowercase();
+        assert_eq!(world.resource::<OverflowBureaucracy>().0, chosen);
+        assert!(
+            report_section(&world).contains(&format!("I hope you like {chosen}s.")),
+            "{}",
+            report_section(&world)
+        );
+    }
+
+    #[test]
+    fn a_spawn_override_wins_for_its_job_only() {
+        let mut world = World::new();
+        world.insert_resource(Jobs::new(fallback_jobs(), 1));
+        let tile = TilePos::new(3, 4, 1);
+        let mut spawns = JobSpawns::default();
+        spawns.overrides.insert(ASSISTANT.into(), vec![tile]);
+        world.insert_resource(spawns);
+        assert_eq!(spawn_override(&mut world, ASSISTANT), Some(tile));
+        assert_eq!(spawn_override(&mut world, CAPTAIN), None);
     }
 }

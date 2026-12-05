@@ -11,7 +11,7 @@ use crate::jobs::Jobs;
 pub const NAME: &str = "Bureaucratic Error";
 /// The jobs with `allow_bureaucratic_error = FALSE` (the overflow role is excluded too, by
 /// `set_overflow_role`).
-const PROTECTED: [&str; 6] = [
+pub const PROTECTED: [&str; 6] = [
     "/datum/job/ai",
     "/datum/job/pun_pun",
     "/datum/job/bridge_assistant",

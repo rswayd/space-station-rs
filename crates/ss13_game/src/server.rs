@@ -201,6 +201,8 @@ const BLOBSTART_LANDMARK: &str = "/obj/effect/landmark/blobstart";
 const ERT_LANDMARK: &str = "/obj/effect/landmark/ert_spawn";
 /// `GLOB.generic_event_spawns`.
 const EVENT_SPAWN_LANDMARK: &str = "/obj/effect/landmark/event_spawn";
+/// The start landmark type with `jobspawn_override = TRUE` (`GLOB.jobspawn_overrides`).
+const JOBSPAWN_OVERRIDE_LANDMARK: &str = "/obj/effect/landmark/start/assistant/override";
 /// `GLOB.secequipment` (`crate::jobs::security::spawn_extra_lockers`).
 const SECEQUIPMENT_LANDMARK: &str = "/obj/effect/landmark/secequipment";
 /// tg `/obj/effect/landmark/start/ai` with `primary_ai = TRUE` (not its `/secondary`).
@@ -655,6 +657,21 @@ fn find_spawn_points(world: &mut World) {
                 edited.or_else(|| Some(protos?.get(&o.path)?.get::<DmName>()?.name.clone()))
             })
             .collect();
+        // `jobspawn_override`: the override type, or a map edit of the var.
+        let overrides: Vec<bool> = map
+            .prefabs
+            .iter()
+            .map(|p| {
+                p.objects.iter().any(|o| {
+                    is_under(&o.path, START_LANDMARK)
+                        && (is_under(&o.path, JOBSPAWN_OVERRIDE_LANDMARK)
+                            || o.vars.iter().any(|(k, v)| {
+                                k == "jobspawn_override"
+                                    && matches!(v, DmValue::Number(n) if *n != 0.0)
+                            }))
+                })
+            })
+            .collect();
         let primary_ai: Vec<bool> = map
             .prefabs
             .iter()
@@ -728,6 +745,9 @@ fn find_spawn_points(world: &mut World) {
                     }
                     if let Some(title) = &titles[i] {
                         jobs.by_title.entry(title.clone()).or_default().push(pos);
+                        if overrides[i] {
+                            jobs.overrides.entry(title.clone()).or_default().push(pos);
+                        }
                     }
                     if primary_ai[i] {
                         jobs.primary_ai.push(pos);

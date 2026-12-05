@@ -96,7 +96,9 @@ const SECURITY_OFFICER: &str = "Security Officer";
 ///   default): living players at which latejoiners queue (`crate::join_queue`);
 /// - `SS13_JOB_RESTRICTIONS` (job titles), `SS13_ALLOWED_SPECIES` (`/datum/species/*` paths),
 ///   comma separated (BandaStation `JOB_RESTRICTIONS`, `ALLOWED_SPECIES`, unset by default):
-///   only the allowed species may take the restricted jobs (`crate::jobs::species_restricted`).
+///   only the allowed species may take the restricted jobs (`crate::jobs::species_restricted`);
+/// - `SS13_ALLOW_AI=0` (tg `ALLOW_AI`, on in BandaStation): the AI job is not available
+///   (`/datum/job/ai/config_check`).
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct RoundConfig {
     pub lobby_secs: f64,
@@ -111,6 +113,8 @@ pub struct RoundConfig {
     pub job_restrictions: Vec<String>,
     /// BandaStation `allowed_species`: species paths; empty restricts nobody.
     pub allowed_species: Vec<String>,
+    /// tg `allow_ai`.
+    pub allow_ai: bool,
 }
 
 /// tg `reopen_roundstart_suicide_roles*` config: the jobs of the players who killed themselves
@@ -143,6 +147,7 @@ impl RoundConfig {
             extreme_popcap: None,
             job_restrictions: Vec::new(),
             allowed_species: Vec::new(),
+            allow_ai: true,
         }
     }
 
@@ -208,6 +213,7 @@ impl Default for RoundConfig {
             extreme_popcap: cap("SS13_EXTREME_POPCAP"),
             job_restrictions: list("SS13_JOB_RESTRICTIONS"),
             allowed_species: list("SS13_ALLOWED_SPECIES"),
+            allow_ai: std::env::var("SS13_ALLOW_AI").map_or(tg.allow_ai, |v| v != "0"),
         }
     }
 }
@@ -1064,6 +1070,8 @@ pub fn divide_occupations(jobs: &mut Jobs, players: &[&JobPreferences]) -> Vec<A
             job.spawn_positions = n;
         }
     }
+    // `MINIMAL_ACCESS_THRESHOLD`: a full station gets minimal access.
+    jobs.minimal_access = unassigned.len() >= crate::jobs::MINIMAL_ACCESS_THRESHOLD;
     shuffle(&mut unassigned, &mut jobs.rng);
     let count = jobs.data.jobs.len();
     let mut current: Vec<u32> = (0..count).map(|j| jobs.positions(j)).collect();
