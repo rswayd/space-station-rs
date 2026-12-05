@@ -91,8 +91,16 @@ fn check_fire_state(world: &mut World) {
         if inventory.slot(state.slot) != Some(suit) || !crate::fire::on_fire(world, owner) {
             continue;
         }
-        let sealed = crate::breath::Worn::read(world, inventory)
-            .atmos_sealed(PLASMAMAN_PREVENT_IGNITION, true);
+        let head_trait = crate::clothing::traits::has_trait(
+            world,
+            owner,
+            crate::clothing::traits::HEAD_ATMOS_SEALED,
+        );
+        let sealed = crate::breath::Worn::read(world, inventory).atmos_sealed(
+            PLASMAMAN_PREVENT_IGNITION,
+            true,
+            head_trait,
+        );
         if !sealed {
             continue;
         }

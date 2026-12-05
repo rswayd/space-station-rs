@@ -56,6 +56,12 @@ pub const NO_STAGGER: &str = "no_stagger";
 pub const NO_THROW_HITPUSH: &str = "no_throw_hitpush";
 /// `TRAIT_BATON_RESISTANCE`.
 pub const BATON_RESISTANCE: &str = "baton_resistance";
+/// `TRAIT_HEAD_ATMOS_SEALED`: the head counts as sealed against plasma self-ignition.
+pub const HEAD_ATMOS_SEALED: &str = "no_selfignition_head_only";
+/// `TRAIT_CAN_SIGN_ON_COMMS`.
+pub const CAN_SIGN_ON_COMMS: &str = "can_sign_on_comms";
+/// `TRAIT_MULTIZ_SUIT_SENSORS`.
+pub const MULTIZ_SUIT_SENSORS: &str = "multiz_suit_sensors";
 
 /// The items whose `clothing_traits` `mob` has: worn in a slot their `slot_flags` allow.
 pub fn trait_sources(world: &World, mob: Entity) -> impl Iterator<Item = Entity> + '_ {

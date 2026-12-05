@@ -1828,8 +1828,9 @@ impl Worn {
     }
 
     /// tg `is_atmos_sealed(additional_flags, check_hands)`: pressure-proof (or
-    /// `additional`-flagged) clothing over the chest and the head, and the hands covered.
-    pub fn atmos_sealed(&self, additional: u32, check_hands: bool) -> bool {
+    /// `additional`-flagged) clothing over the chest and the head (or `head_trait`,
+    /// `TRAIT_HEAD_ATMOS_SEALED`), and the hands covered.
+    pub fn atmos_sealed(&self, additional: u32, check_hands: bool, head_trait: bool) -> bool {
         let seals = |c: &&WornClothing| c.flags & (STOPSPRESSUREDAMAGE | additional) != 0;
         let chest = self
             .equipped
@@ -1842,7 +1843,7 @@ impl Worn {
             .filter(seals)
             .any(|c| c.covered & HEAD != 0);
         let hands = self.equipped.iter().any(|c| c.covered & HANDS != 0);
-        chest && head && (hands || !check_hands)
+        chest && (head || head_trait) && (hands || !check_hands)
     }
 
     /// tg `get_heat_protection`.

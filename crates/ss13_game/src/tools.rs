@@ -694,6 +694,9 @@ fn run_do_afters(world: &mut World) {
             if let Job::Interact(crate::drag::DragJob::Zipper { zip, .. }) = action.job {
                 crate::duffelbag::failed(world, mob, zip);
             }
+            if let Job::ModSuit(crate::modsuit::ModJob::JumpJet { module, .. }) = action.job {
+                crate::modsuit::general::interrupted(world, module);
+            }
             continue;
         }
         if now >= action.ends_at {

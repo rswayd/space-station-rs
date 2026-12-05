@@ -1907,7 +1907,15 @@ pub fn plasma_ignition(
 ) {
     if species_of(world, mob) != SpeciesId::Plasmaman
         || has_trait(world, mob, Trait::NoFire)
-        || worn.atmos_sealed(PLASMAMAN_PREVENT_IGNITION, true)
+        || worn.atmos_sealed(
+            PLASMAMAN_PREVENT_IGNITION,
+            true,
+            crate::clothing::traits::has_trait(
+                world,
+                mob,
+                crate::clothing::traits::HEAD_ATMOS_SEALED,
+            ),
+        )
         || environment.total_moles() == 0.0
     {
         return;

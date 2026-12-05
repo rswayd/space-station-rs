@@ -501,7 +501,7 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 584] = [
+    pub const GAME_CODE: [&str; 585] = [
         // A failed malfunctioning AI at round end (`ss13_game::silicon::malf`).
         "sound/ambience/misc/ambifailure.ogg",
         // Water bottle caps (`ss13_game::bar`).
@@ -1103,6 +1103,8 @@ pub mod files {
         "sound/effects/magic/pighead_curse.ogg",
         "sound/effects/magic/cowhead_curse.ogg",
         "sound/effects/magic/horsehead_curse.ogg",
+        // The MOD status readout's death sound (`ss13_game::modsuit::general`).
+        "sound/effects/flatline3.ogg",
     ];
     /// Admin verbs (`ss13_admin::verbs`): BandaStation's Man Up.
     pub const ADMIN: [&str; 1] = ["modular_bandastation/admin/sound/manup1.ogg"];
