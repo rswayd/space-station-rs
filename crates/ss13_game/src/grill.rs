@@ -629,6 +629,8 @@ fn grilled_item(world: &mut World, item: Entity, grill_time: f32) {
         dm.name = name;
         dm.desc = desc;
     }
+    // `COMSIG_ITEM_BARBEQUE_GRILLED`.
+    crate::fishing::edible::on_cooked(world, item, grill_time);
 }
 
 /// `grill/examine`.

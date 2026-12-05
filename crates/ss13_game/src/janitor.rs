@@ -694,6 +694,8 @@ pub fn expose_by(
     let Some(chem) = world.get_resource::<Chem>().map(|c| c.0.clone()) else {
         return;
     };
+    // `/obj/item/fish/expose_reagents`: strange reagent revives a dead fish.
+    crate::fishing::fish::expose_reagents(world, target, holder, modifier);
     // `basilisk_overheat/on_splashed`: chilling reagents cool an overheated basilisk.
     if methods & (TOUCH | VAPOR) != 0
         && holder.reagents.iter().any(|r| {

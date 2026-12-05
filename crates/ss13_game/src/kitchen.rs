@@ -20,7 +20,8 @@
 //!   empty-hand click grinds for `6 s / servo tier` (every ingredient's reagents into the beaker, then it is gone), a right click
 //!   takes the beaker out, or ejects the contents without a beaker.
 // shortcut: the grinder's radial is fixed clicks (grind / right click beaker or eject); no
-// juicing or mixing, `grind_results()` only of grown items (`crate::botany::produce`); the
+// juicing or mixing, `grind_results()` only of grown items (`crate::botany::produce`) and fish
+// (`crate::fishing::edible`); the
 // microwave has no PDA charging or failure, cells (the wireless one), shocks of mobs inside,
 // cursed chefs, light or emissive while it runs, or the ingredients drawn inside it; no
 // processor mob gibbing.
@@ -1400,7 +1401,10 @@ fn grinder_insert(
     let reagents = world
         .get::<Reagents>(held)
         .map_or(0.0, |r| r.0.total_volume);
-    if reagents <= 0.0 && !crate::botany::produce::has_grind_results(world, held) {
+    if reagents <= 0.0
+        && !crate::botany::produce::has_grind_results(world, held)
+        && !crate::fishing::edible::has_grind_results(world, held)
+    {
         return false;
     }
     if !crate::botany::produce::blend_requirements(world, client, held) {
@@ -1494,8 +1498,9 @@ fn grind(world: &mut World, client: Entity, e: Entity) {
         if item == beaker || full(world) {
             continue;
         }
-        // `grind_atom` of grown items: their `grind_results()`.
-        let extra = crate::botany::produce::grind_prepare(world, item);
+        // `grind_atom` of grown items and fish: their `grind_results()` (fish `on_grind` first).
+        let mut extra = crate::botany::produce::grind_prepare(world, item);
+        extra.extend(crate::fishing::edible::grind_prepare(world, item));
         if !extra.is_empty()
             && let Some(mut target) = world.get_mut::<Reagents>(beaker)
         {

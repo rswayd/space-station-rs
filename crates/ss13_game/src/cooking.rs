@@ -1609,6 +1609,8 @@ pub fn fry(world: &mut World, item: Entity, fry_time: f32) {
         }
     }
     world.entity_mut(item).insert(Fried);
+    // `COMSIG_ITEM_FRIED`.
+    crate::fishing::edible::on_cooked(world, item, fry_time);
 }
 
 /// tg `TRAIT_FOOD_FRIED`.

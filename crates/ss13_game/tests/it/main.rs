@@ -57,6 +57,7 @@ mod events3;
 mod explosions;
 mod fire;
 mod firelocks;
+mod fish_food;
 mod fishing;
 mod food;
 mod food_items;

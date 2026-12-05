@@ -197,6 +197,8 @@ pub fn convert<'a>(
             .chain(loot.iter().map(String::as_str)),
     );
     loot.extend(plants);
+    // Before the food closure: fish fillets are food that cooks into more.
+    loot.extend(crate::fishing::fish_closure(types));
     let food = crate::food::food_closure(
         types,
         needed
@@ -221,7 +223,6 @@ pub fn convert<'a>(
             .chain(loot.iter().map(String::as_str)),
     );
     loot.extend(machines);
-    loot.extend(crate::fishing::fish_closure(types));
     let mut closure = BTreeSet::new();
     let mut bad = Vec::new();
     for path in needed

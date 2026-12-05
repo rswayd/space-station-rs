@@ -12,9 +12,12 @@
 //!   away snaps the line; the rod used in hand stops fishing.
 //! - Spots: water turfs (river, ocean, beach, Tiziran sea, hot springs), aquariums (their own
 //!   live fish) and an active fish-porter (its dimension).
-//! - Fish ([`server::Fish`]) get a gaussian size and weight when caught (the type's average
-//!   otherwise) and a weight class from the size; they starve, and out of water or in a wrong
-//!   aquarium they lose health until they die. Examining one shows its size and weight.
+//! - Fish ([`fish::Fish`]) get a gaussian size and weight when caught (the type's average
+//!   otherwise) and a weight class from the size; they starve, and out of water (air breathers:
+//!   out of breathable air) or in a wrong aquarium they lose health until they die; the water
+//!   they come from keeps them and they swim off into it. They are eaten, fried, grilled,
+//!   ground, cut into fillets and slapped with ([`edible`]). Examining one shows its size and
+//!   weight.
 //! - Aquariums and fish tanks hold fish (a fish or fish feed used on them) with the `Aquarium`
 //!   window: fluid, temperature, mode (Assisted picks settings for its fish, Stasis pauses them)
 //!   and taking fish out.
@@ -42,6 +45,8 @@ pub mod catalog;
 pub mod catalog_client;
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "server")]
+pub mod edible;
 #[cfg(feature = "server")]
 pub mod fish;
 #[cfg(feature = "server")]
