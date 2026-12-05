@@ -294,6 +294,13 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // `traps`: the earth trap's rock, the cables strung between tripwire posts.
     "/obj/structure/flora/rock/style_random",
     "/obj/structure/tripwire/cable",
+    // `effects::glowshroom`: what glowshroom clusters plant and glowshrooms spread.
+    "/obj/structure/glowshroom",
+    "/obj/structure/glowshroom/brownshroom",
+    "/obj/structure/glowshroom/extreme",
+    "/obj/structure/glowshroom/glowcap",
+    "/obj/structure/glowshroom/medium",
+    "/obj/structure/glowshroom/shadowshroom",
     // `atmos_machinery::hfr`: the Hypertorus' machines its boxes deploy into.
     "/obj/machinery/atmospherics/components/unary/hypertorus/core",
     "/obj/machinery/atmospherics/components/unary/hypertorus/fuel_input",

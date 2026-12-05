@@ -496,6 +496,9 @@ pub fn attack_sound(
         return Some((SHATTERED, 70.0));
     } else if under(crate::holosign::HOLOSIGN) {
         return Some(("sound/items/weapons/egloves.ogg", 80.0));
+    } else if under(crate::effects::glowshroom::GLOWSHROOM) {
+        // `glowshroom/play_attack_sound`: only a burn that did damage.
+        return (!brute && damaged).then_some((WELD, 100.0));
     } else if under(crate::effects::webs::SPIDER_STRUCTURE) {
         // The stickiness mutes everything but fire.
         return (!brute).then_some((WELD, 100.0));

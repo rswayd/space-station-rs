@@ -315,6 +315,7 @@ pub fn examine_lines(world: &World, examiner: Entity, target: Entity) -> (String
     crate::effects::countdown::examine_lines(world, target, &mut lines);
     crate::effects::weakpoint::examine_lines(world, target, &mut lines);
     crate::jobs::examine_lines(world, examiner, target, &mut lines);
+    crate::effects::glowshroom::examine_lines(world, target, &mut lines);
     crate::medical::liver::examine_lines(world, examiner, target, &mut lines);
     crate::medical::brain::examine_lines(world, target, &mut lines);
     crate::events::meteors::examine_lines(world, examiner, target, &mut lines);

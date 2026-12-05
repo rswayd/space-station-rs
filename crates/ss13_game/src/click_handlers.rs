@@ -87,6 +87,7 @@
 //! | 2600 | `modpc::pda::attack_self` |
 //! | 2700 | `radio::attack_self` |
 //! | 2800 | `martial::attack_self` |
+//! | 2890 | `effects::glowshroom::plant` (a glowshroom cluster planted on the user's tile) |
 //! | 2900 | `botany::attack_self` |
 //! | 2973 | `duffelbag::attack_self` (a duffel bag zips or unzips) |
 //! | 2983 | `storage_quick::mass_empty` (a bag or belt with `allow_quick_empty` empties onto the tile) |

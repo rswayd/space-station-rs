@@ -21,7 +21,8 @@
 //!   [`countdown`]: `/obj/effect/countdown`, the observers' numbers over a nuke, a supermatter,
 //!   an anomaly or a doomsday device; [`seethrough`]: `/datum/component/seethrough`, big objects
 //!   fading for the player behind them; [`weakpoint`]: `/obj/effect/weakpoint`, round-start
-//!   cracks that explosions spread.
+//!   cracks that explosions spread; [`glowshroom`]: `/obj/structure/glowshroom`, glowing
+//!   mushrooms that decay and spread.
 //!
 //! Cost: each system runs only while its effects exist (`run_if(any_with_component)`), one
 //! pass over its live particles per tick.
@@ -36,6 +37,7 @@ pub mod foam;
 pub mod forcefields;
 pub mod frozen;
 pub mod gibs;
+pub mod glowshroom;
 pub mod mines;
 pub mod particles;
 pub(crate) mod reactions;
@@ -56,6 +58,7 @@ impl Plugin for EffectsPlugin {
         countdown::build(app);
         seethrough::build(app);
         weakpoint::build(app);
+        glowshroom::build(app);
         app.init_resource::<FluidGroups>()
             .add_systems(
                 Update,
@@ -102,6 +105,10 @@ impl Plugin for EffectsPlugin {
         });
         app.add_click_handler(ClickPhase::AttackSelf, 3406, |w, c| {
             mines::minespawner_attack_self(w, c.mob, c.target)
+        });
+        // Before `botany::attack_self` (squeezing): the cluster's own `attack_self`.
+        app.add_click_handler(ClickPhase::AttackSelf, 2890, |w, c| {
+            glowshroom::plant(w, c.mob, c.target)
         });
         thermite::build(app);
     }

@@ -902,6 +902,9 @@ fn acid_click(world: &mut World, click: InterceptedClick, x: &Xeno) {
         tell_mob(world, click.mob, Span::Warning, "Не действует на существ!");
         return;
     }
+    // Named first: a glowshroom melts away at once.
+    let user = name_of(world, click.mob);
+    let what = name_of(world, click.target);
     if !corrode(world, click.target) {
         tell_mob(
             world,
@@ -912,8 +915,6 @@ fn acid_click(world: &mut World, click: InterceptedClick, x: &Xeno) {
         return;
     }
     adjust_plasma(world, click.mob, -Ability::Acid.cost());
-    let user = name_of(world, click.mob);
-    let what = name_of(world, click.target);
     visible(
         world,
         click.mob,
@@ -945,6 +946,9 @@ pub(super) struct Corrosion {
 fn corrode(world: &mut World, target: Entity) -> bool {
     let t = now(world);
     if world.get::<Corrosion>(target).is_some() {
+        return true;
+    }
+    if crate::effects::glowshroom::acid_act(world, target) {
         return true;
     }
     if let Some(obj) = world.get::<ss13_mapload::DmObj>(target) {
