@@ -411,17 +411,20 @@ pub(crate) fn maintain(
     offhands: Query<(Entity, &Offhand)>,
     changed: Query<(Entity, &Inventory), Changed<Inventory>>,
     items: Query<&DmItem>,
+    // Items made two-handed at runtime (big fish, `crate::fishing::edible`).
+    own: Query<&TwoHanded>,
     mut commands: Commands,
 ) {
     let changed: Vec<(Entity, Entity)> = changed
         .iter()
         .flat_map(|(mob, inv)| inv.hands.iter().flatten().map(move |&h| (mob, h)))
         .filter(|&(_, h)| {
-            items
-                .get(h)
-                .ok()
-                .and_then(|d| spec_of(&d.path))
-                .is_some_and(|s| s.require_twohands)
+            own.get(h).is_ok_and(|t| t.spec.require_twohands)
+                || items
+                    .get(h)
+                    .ok()
+                    .and_then(|d| spec_of(&d.path))
+                    .is_some_and(|s| s.require_twohands)
         })
         .collect();
     let wielded: Vec<(Entity, Wielded)> = wielded.iter().map(|(e, w)| (e, *w)).collect();

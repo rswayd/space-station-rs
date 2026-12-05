@@ -56,6 +56,11 @@ pub mod carry;
 
 /// `PULL_PRONE_SLOWDOWN`, deciseconds; closets' `drag_slowdown` is the same.
 pub const PULL_PRONE_SLOWDOWN: f32 = 1.5;
+
+/// An item's live `drag_slowdown` (deciseconds) where it differs from 0 (heavy fish,
+/// `crate::fishing::edible`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DragSlowdown(pub f32);
 /// `CLICK_CD_GRABBING`, `CLICK_CD_RESIST`, seconds.
 pub const CLICK_CD_GRABBING: f64 = 1.0;
 pub const CLICK_CD_RESIST: f64 = 2.0;
@@ -1055,7 +1060,8 @@ fn move_resists(world: &mut World, mut resists: Local<MessageCursor<MoveResist>>
 }
 
 /// tg `update_pull_movespeed`: a passively pulled lying mob or a closet (not a crate) slows the
-/// puller; `setGrabState` adds `grab_slowdown`, a carried mob `human_carry` ([`carry`]).
+/// puller, an item by its [`DragSlowdown`]; `setGrabState` adds `grab_slowdown`, a carried mob
+/// `human_carry` ([`carry`]).
 // Cost: per tick, one pass over mobs that ever pulled or carried (they keep a `PullSlowdown`).
 fn pull_slowdown(
     mut mobs: Query<(
@@ -1066,6 +1072,7 @@ fn pull_slowdown(
     )>,
     bodies: Query<&BodyPosition>,
     closets: Query<&DmCloset>,
+    drags: Query<&DragSlowdown>,
     riders: Query<&carry::Carried>,
     mut carriers: Local<bevy::ecs::entity::EntityHashSet>,
 ) {
@@ -1084,7 +1091,7 @@ fn pull_slowdown(
                 } else if closets.get(pulled).is_ok_and(|c| !c.is_crate) {
                     PULL_PRONE_SLOWDOWN
                 } else {
-                    0.0
+                    drags.get(pulled).map_or(0.0, |d| d.0)
                 }
             }
             None => 0.0,

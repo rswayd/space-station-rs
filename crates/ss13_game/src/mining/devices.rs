@@ -125,6 +125,13 @@ pub fn item_interaction(world: &mut World, mob: Entity, held: Entity, target: En
     if !injector.loaded {
         return false;
     }
+    // `COMSIG_ATOM_ON_LAZARUS_INJECTOR`: a dead fish (`crate::fishing::fish::use_lazarus`).
+    if let Some(revived) = crate::fishing::fish::use_lazarus(world, mob, target) {
+        if revived {
+            expend(world, mob, held, target);
+        }
+        return true;
+    }
     let Some(sentience) = world.get::<BasicMob>(target).map(|b| b.def.sentience_type) else {
         return false;
     };
@@ -138,7 +145,12 @@ pub fn item_interaction(world: &mut World, mob: Entity, held: Entity, target: En
         return true;
     }
     lazarus_revive(world, target, mob, injector.malfunctioning);
-    // `expend`.
+    expend(world, mob, held, target);
+    true
+}
+
+/// `lazarus_injector/expend`.
+fn expend(world: &mut World, mob: Entity, held: Entity, target: Entity) {
     let user = crate::medical::name_of(world, mob);
     let name = crate::medical::name_of(world, target);
     let item = crate::medical::name_of(world, held);
@@ -156,7 +168,6 @@ pub fn item_interaction(world: &mut World, mob: Entity, held: Entity, target: En
         playsound(world, PlaySound::new(pos, REFILL_SOUND, 50.0, true));
     }
     crate::obj_damage::set_icon_state(world, held, "lazarus_empty");
-    true
 }
 
 /// `/mob/living/lazarus_revive`.

@@ -622,6 +622,8 @@ fn take_bite(world: &mut World, eater: Entity, feeder: Entity, food: Entity) {
     check_liked(world, eater, food, &dm);
     if left <= 0.0 {
         on_consume(world, eater, feeder, food, &dm);
+    } else {
+        crate::fishing::edible::after_eat(world, feeder, food);
     }
     // The eater's stomach's `after_eat`.
     crate::medical::stomach::after_eat(world, eater);
@@ -908,6 +910,8 @@ fn check_liked(world: &mut World, eater: Entity, food: Entity, dm: &DmFood) {
         LIKED_CHANGE
     } else if let Some(liked) = crate::food_items::check_liked(world, eater, food) {
         // `FOOD_ALLERGIC` -> `FOOD_QUALITY_DANGEROUS`, below the toxic threshold.
+        if liked { LIKED_CHANGE } else { TOXIC_QUALITY }
+    } else if let Some(liked) = crate::fishing::edible::check_liked(world, eater, food) {
         if liked { LIKED_CHANGE } else { TOXIC_QUALITY }
     } else {
         perceived_quality(dm, handmade, palate_of(world, eater))
@@ -1409,7 +1413,11 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
         let made_holder = world
             .get::<Reagents>(made)
             .map(|r| (r.0.flags, r.0.owner.clone()));
-        if let (Some(original), Some(chem), Some((flags, owner))) = (&original, &chem, made_holder)
+        // A fish passes its reagents its own way (`crate::fishing::edible::used_for_processing`).
+        let fish = world.get::<crate::fishing::fish::Fish>(food).is_some();
+        if !fish
+            && let (Some(original), Some(chem), Some((flags, owner))) =
+                (&original, &chem, made_holder)
         {
             let volume = (original.maximum_volume / amount as f32).ceil();
             let mut holder = Holder::new(volume, flags, owner);
@@ -1442,6 +1450,7 @@ fn finish_process(world: &mut World, actor: Actor, food: Entity, index: usize) {
     crate::food_items::created_from_processing(world, food, &results);
     if let Some(original) = &original {
         crate::botany::species::used_for_processing(world, food, pos, original);
+        crate::fishing::edible::used_for_processing(world, food, original, &results);
     }
     crate::food_storage::release(world, food);
     world.despawn(food);

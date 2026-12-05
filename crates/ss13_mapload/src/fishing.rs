@@ -67,6 +67,86 @@ pub struct DmFish {
     pub food: String,
     /// `random_case_rarity` (0: never in fish cases).
     pub random_case_rarity: u32,
+    /// `fillet_type`: what a knife cuts it into; empty: nothing.
+    pub fillet_type: String,
+    pub num_fillets: u32,
+    /// `safe_air_limits` (moles) out of water; empty: any air.
+    pub safe_air_limits: Vec<SafeGas>,
+    /// kPa.
+    pub min_pressure: f32,
+    pub max_pressure: f32,
+}
+
+/// One `safe_air_limits` entry: the gas may be present between `min` and `max` moles (a gas
+/// listed without bounds: 0 and DM `INFINITY`).
+#[derive(Reflect, Default, Clone, Debug, PartialEq, serde::Serialize)]
+pub struct SafeGas {
+    /// `/datum/gas/...`.
+    pub gas: String,
+    pub min: f32,
+    pub max: f32,
+}
+
+/// DM `INFINITY`.
+pub const DM_INFINITY: f32 = 1e31;
+/// `WARNING_LOW_PRESSURE`, `HAZARD_HIGH_PRESSURE` (kPa).
+const WARNING_LOW_PRESSURE: f64 = 50.0;
+const HAZARD_HIGH_PRESSURE: f64 = 550.0;
+/// `/obj/item/fish` `fillet_type`.
+pub const DEFAULT_FILLET: &str = "/obj/item/food/fishmeat";
+
+/// `/obj/item/fish` `safe_air_limits`.
+fn default_safe_air() -> Vec<SafeGas> {
+    let gas = |gas: &str, min: f32, max: f32| SafeGas {
+        gas: gas.to_owned(),
+        min,
+        max,
+    };
+    vec![
+        gas("/datum/gas/oxygen", 12.0, 100.0),
+        gas("/datum/gas/nitrogen", 0.0, DM_INFINITY),
+        gas("/datum/gas/carbon_dioxide", 0.0, 10.0),
+        gas("/datum/gas/water_vapor", 0.0, DM_INFINITY),
+    ]
+}
+
+/// `safe_air_limits`: `list(/datum/gas/x = list(min, max), /datum/gas/y, ...)`; `null` and
+/// `list()` are no limits.
+fn safe_air(v: Option<&Value>) -> Vec<SafeGas> {
+    let Some(v) = v else {
+        return default_safe_air();
+    };
+    let Some(items) = v.get("list").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            if let Some(pair) = item.get("assoc").and_then(Value::as_array) {
+                let gas = path_of(pair.first())?;
+                let bounds = pair
+                    .get(1)
+                    .and_then(|b| b.get("list"))
+                    .and_then(Value::as_array);
+                let at = |i: usize, default: f32| {
+                    bounds
+                        .and_then(|b| b.get(i))
+                        .and_then(Value::as_f64)
+                        .map_or(default, |n| n as f32)
+                };
+                return Some(SafeGas {
+                    gas,
+                    min: at(0, 0.0),
+                    max: at(1, DM_INFINITY),
+                });
+            }
+            Some(SafeGas {
+                gas: path_of(Some(item))?,
+                min: 0.0,
+                max: DM_INFINITY,
+            })
+        })
+        .collect()
 }
 
 /// `FISH_FLAG_SHOW_IN_CATALOG`.
@@ -144,6 +224,14 @@ pub fn fish(types: &DmTypes, path: &str) -> Option<DmFish> {
         fish_flags: number(get("fish_flags"), 11.0) as u32,
         food: path_of(get("food")).unwrap_or_else(|| FISH_DEFAULT_FOOD.to_owned()),
         random_case_rarity: number(get("random_case_rarity"), 1000.0) as u32,
+        fillet_type: match get("fillet_type") {
+            None => DEFAULT_FILLET.to_owned(),
+            v => path_of(v).unwrap_or_default(),
+        },
+        num_fillets: number(get("num_fillets"), 1.0).max(0.0) as u32,
+        safe_air_limits: safe_air(get("safe_air_limits")),
+        min_pressure: number(get("min_pressure"), WARNING_LOW_PRESSURE) as f32,
+        max_pressure: number(get("max_pressure"), HAZARD_HIGH_PRESSURE) as f32,
     })
 }
 
@@ -200,6 +288,11 @@ pub fn type_fields(types: &DmTypes, path: &str) -> Vec<Field> {
             ext(c, "fish_flags", ron(&f.fish_flags)),
             ext(c, "food", ron(&f.food)),
             ext(c, "random_case_rarity", ron(&f.random_case_rarity)),
+            ext(c, "fillet_type", ron(&f.fillet_type)),
+            ext(c, "num_fillets", ron(&f.num_fillets)),
+            ext(c, "safe_air_limits", ron(&f.safe_air_limits)),
+            ext(c, "min_pressure", ron(&f.min_pressure)),
+            ext(c, "max_pressure", ron(&f.max_pressure)),
         ];
     }
     if let Some(r) = rod(types, path) {
@@ -526,6 +619,72 @@ pub fn turf_source(path: &str) -> Option<&'static FishSourceDef> {
         .and_then(|(_, source)| fish_source((*source)?))
 }
 
+/// `associated_safe_turfs` (minus `safe_turfs_blacklist`) of the turf sources: the water that
+/// keeps their fish alive out of an aquarium (`SSfishing.fish_safe_turfs_by_type`).
+const SAFE_TURFS: &[(&str, &[&str], &[&str])] = &[
+    (
+        "/datum/fish_source/ocean",
+        &["/turf/open/water/deep_beach", "/turf/open/water/beach"],
+        &[],
+    ),
+    (
+        "/datum/fish_source/ocean/beach",
+        &["/turf/open/water/beach"],
+        &[],
+    ),
+    (
+        "/datum/fish_source/ice_fishing",
+        &["/turf/open/water"],
+        &["/turf/open/water/hot_spring", "/turf/open/water/beach"],
+    ),
+    (
+        "/datum/fish_source/river",
+        &["/turf/open/water"],
+        &["/turf/open/water/hot_spring", "/turf/open/water/beach"],
+    ),
+    (
+        "/datum/fish_source/hot_spring",
+        &["/turf/open/water/hot_spring"],
+        &[],
+    ),
+    (
+        "/datum/fish_source/tizira",
+        &["/turf/open/water/beach/tizira"],
+        &[],
+    ),
+];
+
+/// The safe turfs of the sources whose table has exactly `fish`.
+fn own_safe_turfs(
+    fish: &str,
+) -> impl Iterator<Item = (&'static [&'static str], &'static [&'static str])> {
+    SAFE_TURFS
+        .iter()
+        .filter(move |(source, ..)| {
+            fish_source(source).is_some_and(|s| s.table.iter().any(|(p, _)| *p == fish))
+        })
+        .map(|&(_, safe, blacklist)| (safe, blacklist))
+}
+
+/// `is_type_in_typecache(turf, SSfishing.fish_safe_turfs_by_type[fish])`: a fish type without
+/// safe turfs of its own takes its nearest parent's.
+pub fn safe_turf(fish: &str, turf: &str) -> bool {
+    let mut current = fish;
+    loop {
+        let mut own = own_safe_turfs(current).peekable();
+        if own.peek().is_some() {
+            return own.any(|(safe, blacklist)| {
+                safe.iter().any(|r| is_under(turf, r))
+                    && !blacklist.iter().any(|r| is_under(turf, r))
+            });
+        }
+        match current.rfind('/') {
+            Some(i) if is_under(&current[..i], FISH_ROOT) => current = &current[..i],
+            _ => return false,
+        }
+    }
+}
+
 /// `/obj/structure/aquarium/prefilled` `Initialize`: its fish.
 pub const PREFILLED_FISH: [&str; 3] = [
     "/obj/item/fish/goldfish",
@@ -543,14 +702,24 @@ pub fn runtime_types() -> impl Iterator<Item = &'static str> {
         .chain(RUNTIME_EXTRA)
 }
 
-/// Every fish type: the fish catalog lists them and a trophy mount's first fish is any of them.
+/// Every fish type (the fish catalog lists them and a trophy mount's first fish is any of
+/// them) and what a knife cuts them into.
 pub fn fish_closure(types: &DmTypes) -> Vec<String> {
-    types
+    let fish: Vec<String> = types
         .types
         .keys()
         .filter(|p| is_under(p, FISH_ROOT))
         .cloned()
-        .collect()
+        .collect();
+    let mut fillets: Vec<String> = fish
+        .iter()
+        .filter_map(|p| fish(types, p))
+        .map(|f| f.fillet_type)
+        .filter(|f| types.types.contains_key(f))
+        .collect();
+    fillets.sort();
+    fillets.dedup();
+    fish.into_iter().chain(fillets).collect()
 }
 
 /// The fish analyzer, the catalog and the trophy mount's frame (`ss13_game::fishing`).
@@ -605,7 +774,11 @@ mod tests {
         let bare = rod(&types, "/obj/item/fishing_rod/unslotted").unwrap();
         assert!(!bare.has_line && !bare.has_hook);
         assert!(type_fields(&types, "/obj/item").is_empty());
-        assert_eq!(type_fields(&types, "/obj/item/fish/pike").len(), 15);
+        assert_eq!(type_fields(&types, "/obj/item/fish/pike").len(), 20);
+        assert_eq!(pike.fillet_type, DEFAULT_FILLET);
+        assert_eq!(pike.num_fillets, 1);
+        assert_eq!(pike.safe_air_limits.len(), 4);
+        assert_eq!(pike.min_pressure, 50.0);
     }
 
     #[test]
@@ -625,5 +798,17 @@ mod tests {
             }
         }
         assert!(runtime_types().all(|p| p != DUD));
+        // River fish live in plain water, not in hot springs; subtypes take their parent's.
+        assert!(safe_turf("/obj/item/fish/pike", "/turf/open/water"));
+        assert!(safe_turf("/obj/item/fish/pike/armored", "/turf/open/water"));
+        assert!(!safe_turf(
+            "/obj/item/fish/pike",
+            "/turf/open/water/hot_spring"
+        ));
+        assert!(safe_turf(
+            "/obj/item/fish/clownfish",
+            "/turf/open/water/beach"
+        ));
+        assert!(!safe_turf("/obj/item/fish/clownfish", "/turf/open/floor"));
     }
 }

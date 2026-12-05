@@ -197,6 +197,26 @@ impl FishCounts {
         true
     }
 
+    /// `readd_fish`: a live limited fish released back counts again (one waiting regeneration
+    /// is dropped: `regen_count`).
+    pub fn readd(&mut self, source: &'static FishSourceDef, fish: &str) {
+        let Some(&(reward, count, _)) = source.counts.iter().find(|(p, ..)| *p == fish) else {
+            return;
+        };
+        if let Some(i) = self
+            .regen
+            .iter()
+            .position(|(_, s, r)| *s == source.path && *r == reward)
+        {
+            self.regen.remove(i);
+        }
+        let key = (source.path, reward);
+        match self.left.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += 1,
+            None => self.left.push((key, count + 1)),
+        }
+    }
+
     /// `regen_count` of the rewards whose time came.
     fn regenerate(&mut self, now: f64) {
         let (due, waiting): (Vec<_>, Vec<_>) = self.regen.drain(..).partition(|r| r.0 <= now);
@@ -1251,6 +1271,12 @@ mod tests {
         assert!(!counts.take(source, pike, 0.0));
         assert_eq!(counts.left(source, pike), Some(0));
         counts.regenerate(240.0);
+        assert_eq!(counts.left(source, pike), Some(3));
+        // A pike released back: one more, and one waiting regeneration fewer.
+        assert!(counts.take(source, pike, 300.0));
+        counts.readd(source, pike);
+        assert_eq!(counts.left(source, pike), Some(3));
+        counts.regenerate(1000.0);
         assert_eq!(counts.left(source, pike), Some(3));
         assert!(counts.take(source, "/obj/item/fish/goldfish", 0.0));
     }
