@@ -772,6 +772,10 @@ mod server {
         if world.get::<Cyborg>(mob).is_none() {
             store_items(world, mob, console, pos);
         }
+        // `handle_objectives`: `COMSIG_GLOB_MIND_ENTERED_CRYO` for a mob with a mind.
+        if world.get::<crate::mind::MindData>(mob).is_some() {
+            crate::antag::objectives::replace_unavailable_objectives(world, mob);
+        }
         let name = name_of(world, mob);
         let title = job_title(world, mob);
         if let Some(console) = console {
@@ -911,6 +915,9 @@ mod server {
         let Some(&pos) = world.get::<TilePos>(ai) else {
             return;
         };
+        if world.get::<crate::mind::MindData>(ai).is_some() {
+            crate::antag::objectives::replace_unavailable_objectives(world, ai);
+        }
         let Some(ghost) = ghostize_client(world, client) else {
             tell(world, client, Span::Warning, "Не удаётся выгрузить ядро.");
             return;

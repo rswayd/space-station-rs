@@ -1581,6 +1581,9 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/clothing/mask/chameleon",
     // `ss13_game::antag::contractor`: the extraction pod.
     "/obj/structure/closet/supplypod/extractionpod",
+    // Steal objectives' `special_equipment` (`ss13_game::antag::objectives::STEAL_EQUIPMENT`).
+    "/obj/item/storage/box/syndie_kit/nuke",
+    "/obj/item/paper/guides/antag/hdd_extraction",
 ];
 
 /// `ss13_game::species`: every species' organs (`mutant*`), meat (`meat`), the plasmaman

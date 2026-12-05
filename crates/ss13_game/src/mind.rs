@@ -141,9 +141,7 @@ fn move_component<T: Component>(world: &mut World, from: Entity, to: Entity) {
 
 fn retarget(objectives: &mut [Objective], from: Entity, to: Entity) {
     for o in objectives {
-        if let ObjectiveKind::Assassinate { target }
-        | ObjectiveKind::Maroon { target }
-        | ObjectiveKind::Destroy { target } = &mut o.kind
+        if let Some(target) = o.target_mut()
             && *target == Some(from)
         {
             *target = Some(to);
@@ -212,6 +210,19 @@ pub fn transfer(world: &mut World, from: Entity, to: Entity) {
     for mut team in world.query::<&mut BrotherTeam>().iter_mut(world) {
         retarget(&mut team.objectives, from, to);
         swap(&mut team.members, from, to);
+    }
+    for mut spy in world.query::<&mut crate::antag::spy::Spy>().iter_mut(world) {
+        retarget(&mut spy.objectives, from, to);
+    }
+    for mut malf in world
+        .query::<&mut crate::silicon::malf::MalfAi>()
+        .iter_mut(world)
+    {
+        for o in &mut malf.objectives {
+            if let crate::silicon::malf::MalfObjective::Kill(o) = o {
+                retarget(std::slice::from_mut(o), from, to);
+            }
+        }
     }
     for mut ling in world.query::<&mut Changeling>().iter_mut(world) {
         for o in &mut ling.objectives {

@@ -173,7 +173,7 @@ pub(super) fn maroon(target: Option<Entity>) -> ObjectiveKind {
 }
 
 /// `escape_with_identity/update_explanation_text` for `target`.
-pub(super) fn identity_theft(world: &World, target: Option<Entity>) -> LingObjective {
+pub(crate) fn identity_theft(world: &World, target: Option<Entity>) -> LingObjective {
     let Some(target) = target else {
         return LingObjective::EscapeIdentity {
             target: None,

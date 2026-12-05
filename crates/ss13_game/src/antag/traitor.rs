@@ -684,7 +684,7 @@ fn open_info(world: &mut World, mut acts: Local<MessageCursor<UiActed<AntagHudUi
 }
 
 /// tg `printplayer`: "<key> был <name>, <job>, и выжил/умер".
-pub(super) fn print_player(world: &World, mob: Entity, key: &str) -> ChatMessage {
+pub(crate) fn print_player(world: &World, mob: Entity, key: &str) -> ChatMessage {
     let name = world
         .get::<Name>(mob)
         .map(|n| n.to_string())
@@ -725,14 +725,16 @@ pub(super) fn print_player(world: &World, mob: Entity, key: &str) -> ChatMessage
     }
 }
 
-/// tg `antag_report` for traitors: the header, then each traitor's `roundend_report`.
+/// tg `antag_report` for traitors: the header, then each traitor's `roundend_report`, then the
+/// malfunctioning AIs' (their `roundend_category` is the traitors').
 pub fn roundend_report(world: &mut World, end: RoundEnd) -> Vec<ChatMessage> {
     let mut query = world.query::<(Entity, &Traitor, Option<&PurchaseLog>)>();
     let mut traitors: Vec<(Entity, Traitor, PurchaseLog)> = query
         .iter(world)
         .map(|(e, t, log)| (e, t.clone(), log.cloned().unwrap_or_default()))
         .collect();
-    if traitors.is_empty() {
+    let malfs = crate::silicon::malf::roundend_lines(world, end);
+    if traitors.is_empty() && malfs.is_empty() {
         return Vec::new();
     }
     traitors.sort_by_key(|(e, ..)| *e);
@@ -803,6 +805,7 @@ pub fn roundend_report(world: &mut World, end: RoundEnd) -> Vec<ChatMessage> {
             ChatSegment::new(Span::RedText, format!("{role} провалился!"))
         }]));
     }
+    out.extend(malfs);
     // `roundend_report_footer`.
     if let Some(words) = world.get_resource::<SyndicateCodewords>() {
         out.push(line(vec![
