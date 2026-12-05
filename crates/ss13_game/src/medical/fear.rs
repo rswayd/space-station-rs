@@ -234,7 +234,7 @@ pub fn tick(world: &mut World, mob: Entity, secs: f32, rng: &mut CombatRng) {
 }
 
 /// The tiles BYOND `view(range)` sees from `pos`.
-fn seen_tiles(world: &World, pos: TilePos, range: u32) -> HashSet<TilePos> {
+pub(crate) fn seen_tiles(world: &World, pos: TilePos, range: u32) -> HashSet<TilePos> {
     let Some(index) = world.get_resource::<SpatialIndex>() else {
         return HashSet::new();
     };

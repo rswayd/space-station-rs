@@ -301,3 +301,50 @@ fn a_phobia_hears_its_word() {
     }
     assert!(s.server.world().get::<Fearful>(a).is_none());
 }
+
+/// What traumas do to heard and said words (`ss13_chat::trauma_speech`): A, hypnotized with
+/// "obey" and triggered by "banana", hears the phrase highlighted and the trigger masked, and
+/// falls into a trance a second later; B hears its own words as said. Then A's expressive
+/// aphasia halves an uncommon word B hears.
+#[test]
+fn hypnotic_triggers_and_expressive_aphasia() {
+    use ss13_game::curses::Trance;
+    let mut s = Station::start("hypnotic_triggers_and_expressive_aphasia");
+    let a = s.players[0].mob;
+    {
+        let world = s.server.world_mut();
+        let brain = organs::organ(world, a, Slot::Brain).unwrap();
+        assert!(traumas::gain_hypnotic_trigger(
+            world,
+            brain,
+            Some("banana"),
+            None
+        ));
+        let mut rng = ss13_game::combat::CombatRng(3);
+        assert!(traumas::gain_hypnosis(world, brain, "obey", None, &mut rng));
+    }
+    s.run_until("A learns the phrase", |s| s.heard(0, "obey"));
+    // The trigger is not on the scanner.
+    let scan = traumas::scan_line(s.server.world(), a).unwrap();
+    assert!(!scan.contains("онирический"), "{scan}");
+
+    s.send(1, ClientIntent::Say("obey the banana now".into()));
+    s.run_until("B hears its own words", |s| {
+        s.heard(1, "Obey the banana now")
+    });
+    s.run_until("A hears the trigger masked", |s| {
+        s.heard(0, "the ********* now")
+    });
+    assert!(!s.heard(0, "banana"));
+    s.run_until("A slips into a trance", |s| {
+        s.server.world().get::<Trance>(a).is_some()
+    });
+    assert!(s.heard(0, "Эти слова затрагивают что-то глубоко внутри вас"));
+
+    // Expressive aphasia: B's speech is B's; A's own speech loses its uncommon words.
+    ss13_game::curses::remove_trance(s.server.world_mut(), a);
+    s.gain(0, Kind::ExpressiveAphasia);
+    s.send(0, ClientIntent::Say("go supermatter".into()));
+    s.run_until("B hears A", |s| s.heard(1, "Go "));
+    assert!(!s.heard(1, "supermatter"));
+}

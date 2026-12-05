@@ -199,6 +199,8 @@ pub enum AlertCategory {
     Penthrite,
     /// `/atom/movable/screen/alert/status_effect/temporary_xray` (`crate::antag::heretic`).
     TemporaryXray,
+    /// `ALERT_HYPNOSIS` (`crate::medical::traumas`): `/atom/movable/screen/alert/hypnosis`.
+    Hypnosis,
 }
 
 /// One thrown alert: its type's base `icon_state` and `severity` (0: none).
@@ -293,6 +295,13 @@ impl Alert {
                 return (
                     "Дискоординация",
                     "Кажется, вы ничем не можете толком пользоваться...",
+                );
+            }
+            // The hypnotized one's desc names the phrase ([`sync_alert_hud`]).
+            AlertCategory::Hypnosis => {
+                return (
+                    "Гипноз",
+                    "Что-то гипнотизирует вас, но вы не уверены, что именно.",
                 );
             }
             _ => {}
@@ -2338,6 +2347,7 @@ fn live(world: &mut World, mob: Entity, fired: u64, now: f64) {
 fn sync_alert_hud(
     mut mobs: Query<(Entity, &Alerts, &mut AlertHudData, Option<&PlayerMob>), Changed<Alerts>>,
     offers: Query<&crate::buffs::Offering>,
+    phrases: Query<&ss13_chat::trauma_speech::TraumaSpeech>,
     icons: Option<Res<IconIndex>>,
     mut open: MessageWriter<OpenUi>,
 ) {
@@ -2353,6 +2363,24 @@ fn sync_alert_hud(
                             |_| (a.text().0.to_owned(), String::new()),
                             |o| (o.alert_name.clone(), o.alert_desc.clone()),
                         ),
+                        // `/datum/brain_trauma/hypnosis/on_gain`: `hypno_alert.desc`.
+                        AlertCategory::Hypnosis => {
+                            let (name, desc) = a.text();
+                            let desc = phrases
+                                .get(mob)
+                                .ok()
+                                .and_then(|s| s.hypnophrase.as_deref())
+                                .map_or_else(
+                                    || desc.to_owned(),
+                                    |p| {
+                                        format!(
+                                            "\"{p}\"... кажется, ваш разум зациклился на этой \
+                                             концепции."
+                                        )
+                                    },
+                                );
+                            (name.to_owned(), desc)
+                        }
                         _ => {
                             let (name, desc) = a.text();
                             (name.to_owned(), desc.to_owned())

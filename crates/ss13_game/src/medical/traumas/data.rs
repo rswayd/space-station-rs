@@ -205,6 +205,50 @@ impl Kind {
                 (Warning, "У вас проблемы с чтением или письмом..."),
                 (Notice, "Вы вдруг вспоминаете, как читать и писать."),
             ),
+            Self::Discoordination => severe(
+                "/datum/brain_trauma/severe/discoordination",
+                "Нарушение координации",
+                "крайняя дискоординация",
+                (Warning, "Вы едва можете контролировать свои руки!"),
+                (Notice, "Вы снова чувствуете контроль над своими руками."),
+            ),
+            Self::HypnoticStupor => severe(
+                "/datum/brain_trauma/severe/hypnotic_stupor",
+                "Гипнотический ступор",
+                "онирический контур обратной связи",
+                (Warning, "Вы чувствуете себя несколько ошеломленным."),
+                (
+                    Notice,
+                    "Вы чувствуете, как туман рассеивается в вашем сознании.",
+                ),
+            ),
+            Self::HypnoticTrigger => severe(
+                "/datum/brain_trauma/severe/hypnotic_trigger",
+                "Гипнотический триггер",
+                "онирический контур обратной связи",
+                (
+                    Warning,
+                    "Вы чувствуете себя странно, как будто только что забыли что-то важное.",
+                ),
+                (Notice, "Вы чувствуете, как тяжесть свалилась с ваших плеч."),
+            ),
+            Self::ExpressiveAphasia => mild(
+                "/datum/brain_trauma/mild/expressive_aphasia",
+                "Экспрессивная афазия",
+                "неспособность составлять сложные предложения",
+                (Warning, "Вы теряете способность понимать сложные слова."),
+                (
+                    Notice,
+                    "Вы чувствуете, что ваш словарный запас снова возвращается к норме.",
+                ),
+            ),
+            Self::MindEcho => mild(
+                "/datum/brain_trauma/mild/mind_echo",
+                "Мысленное эхо",
+                "циклическая нейронная структура",
+                (Warning, "Вы чувствуете слабое эхо своих мыслей..."),
+                (Notice, "Слабое эхо затихает вдали."),
+            ),
             Self::SplitPersonality => severe(
                 "/datum/brain_trauma/severe/split_personality",
                 "Split Personality",
@@ -485,7 +529,7 @@ pub const TG_POOL: [(&str, Option<Kind>, Category, Resilience); 41] = {
         ),
         (
             "/datum/brain_trauma/mild/expressive_aphasia",
-            None,
+            Some(Kind::ExpressiveAphasia),
             Mild,
             Basic,
         ),
@@ -501,7 +545,12 @@ pub const TG_POOL: [(&str, Option<Kind>, Category, Resilience); 41] = {
             Mild,
             Basic,
         ),
-        ("/datum/brain_trauma/mild/mind_echo", None, Mild, Basic),
+        (
+            "/datum/brain_trauma/mild/mind_echo",
+            Some(Kind::MindEcho),
+            Mild,
+            Basic,
+        ),
         ("/datum/brain_trauma/mild/muscle_spasms", None, Mild, Basic),
         (
             "/datum/brain_trauma/mild/muscle_weakness",
@@ -553,7 +602,7 @@ pub const TG_POOL: [(&str, Option<Kind>, Category, Resilience); 41] = {
         ),
         (
             "/datum/brain_trauma/severe/discoordination",
-            None,
+            Some(Kind::Discoordination),
             Severe,
             Surgery,
         ),
@@ -565,7 +614,7 @@ pub const TG_POOL: [(&str, Option<Kind>, Category, Resilience); 41] = {
         ),
         (
             "/datum/brain_trauma/severe/hypnotic_stupor",
-            None,
+            Some(Kind::HypnoticStupor),
             Severe,
             Surgery,
         ),

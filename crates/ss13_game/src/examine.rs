@@ -422,6 +422,8 @@ fn carbon_lines(world: &World, examiner: Entity, mob: Entity, lines: &mut Vec<Li
             ));
         } else if stat == Stat::SoftCrit {
             lines.push((Span::Notice, format!("{he} едва находится в сознании.")));
+        } else if crate::medical::traumas::dumb(world, mob) {
+            lines.push((Span::Plain, format!("У {them} глупое выражение лица.")));
         }
         crate::status_effects::examine_lines(world, mob, lines);
         // A body without its player (tg: no `client`) stares blankly.

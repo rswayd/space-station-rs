@@ -842,6 +842,19 @@ fn try_fire(
     if crate::genetics::effects::chunky_fingers(world, mob) {
         return true;
     }
+    // `can_use_guns`: `!ISADVANCEDTOOLUSER` (`TRAIT_DISCOORDINATED_TOOL_USER`).
+    // shortcut: only the discoordinated half of `ISADVANCEDTOOLUSER`: the port has no check of
+    // `TRAIT_ADVANCEDTOOLUSER` or `TRAIT_GUN_NATURAL` yet.
+    if crate::curses::discoordinated(world, mob) {
+        let name = name_of(world, gun_entity);
+        tell(
+            world,
+            client,
+            Span::Warning,
+            format!("Вы пытаетесь выстрелить из {name}, но не можете нажать на курок!"),
+        );
+        return true;
+    }
     let auth = pin_auth(world, gun_entity, &dm, &gun, mob);
     // The pin's honk or screech, a DNA pin keying itself, a self-destructing one.
     if !dm.pinless

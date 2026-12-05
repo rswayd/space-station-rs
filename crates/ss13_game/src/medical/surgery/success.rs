@@ -100,9 +100,11 @@ pub(super) fn lobotomy_trauma(
     brain: Entity,
     rng: &mut crate::combat::CombatRng,
 ) {
-    use super::super::traumas::{Category, Resilience, gain_type};
+    use super::super::traumas::{Category, Resilience, SpecialTraumaBoost, gain_type};
+    let boosted = world.get::<SpecialTraumaBoost>(brain).is_some();
     let category = match rng.range(1, 3) {
         1 => Category::Mild,
+        2 if boosted && rng.chance(50.0) => Category::Special,
         2 => Category::Severe,
         _ => Category::Special,
     };

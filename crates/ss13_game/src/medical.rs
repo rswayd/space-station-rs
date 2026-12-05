@@ -543,7 +543,7 @@ impl Plugin for MedicalServerPlugin {
         split_personality::build(app);
         imaginary_friend::build(app);
         special_traumas::build(app);
-        app.add_systems(Update, fear::hear_words);
+        app.add_systems(Update, (fear::hear_words, traumas::hear_triggers));
         stasis::build(app);
         pods::build(app);
         sleeper::build(app);

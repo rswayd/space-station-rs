@@ -6,7 +6,12 @@ use super::*;
 pub fn scan_line(world: &World, mob: Entity) -> Option<String> {
     let mut all = of_mob(world, mob);
     // `known_trauma = FALSE`: scanners do not show it.
-    all.retain(|t| t.kind != Kind::Beepsky && !matches!(t.kind, Kind::Voided { .. }));
+    all.retain(|t| {
+        !matches!(
+            t.kind,
+            Kind::Beepsky | Kind::HypnoticTrigger | Kind::Voided { .. }
+        )
+    });
     if all.is_empty() {
         return None;
     }
@@ -80,8 +85,18 @@ pub fn refresh(world: &mut World, mob: Entity) {
     let mut split = false;
     let mut friend = false;
     let mut tenacity = false;
+    let mut discoordinated = false;
+    let mut colorblind = false;
+    let mut heard = ss13_chat::trauma_speech::TraumaSpeech::default();
+    let mut echo = false;
     for trauma in of_mob(world, mob) {
         match trauma.kind {
+            Kind::Discoordination => discoordinated = true,
+            Kind::ColorBlindness => colorblind = true,
+            Kind::ExpressiveAphasia => heard.expressive_aphasia = true,
+            Kind::MindEcho => echo = true,
+            Kind::Hypnosis => heard.hypnophrase = Some(trauma.phrase.clone()),
+            Kind::HypnoticTrigger => heard.triggers.push(trauma.phrase.clone()),
             Kind::Aphasia => aphasia = true,
             Kind::Hallucinations => gibbering |= !trauma.suppressed,
             Kind::Phobia(i) => phobias.push(i),
@@ -118,6 +133,7 @@ pub fn refresh(world: &mut World, mob: Entity) {
         speech.mute |= quirks.has(crate::quirks::Quirk::Mute);
         speech.force_whisper |= quirks.has(crate::quirks::Quirk::SoftSpoken);
         pacifist |= quirks.has(crate::quirks::Quirk::Pacifist);
+        colorblind |= quirks.has(crate::quirks::Quirk::Monochromacy);
     }
     // The heretic's void prison (`TRAIT_FORCE_WHISPER`).
     speech.force_whisper |= crate::antag::heretic::server::imprisoned(world, mob);
@@ -145,6 +161,11 @@ pub fn refresh(world: &mut World, mob: Entity) {
     speech.unintelligible |=
         crate::genetics::has_effect(world, mob, crate::genetics::Effect::Unintelligible);
     set_aphasia(world, mob, aphasia, gibbering);
+    // `/datum/status_effect/discoordinated` of the trauma (its only source in the port).
+    if crate::curses::discoordinated(world, mob) != discoordinated {
+        crate::curses::set_discoordinated(world, mob, discoordinated);
+    }
+    set_trauma_speech(world, mob, heard, echo);
     super::super::fear::set_sources(world, mob, &phobias, monophobia);
     super::super::split_personality::sync(world, mob, split);
     super::super::imaginary_friend::sync(world, mob, friend);
@@ -177,6 +198,11 @@ pub fn refresh(world: &mut World, mob: Entity) {
     } else {
         entity.remove::<Pacifist>();
     }
+    if colorblind {
+        entity.insert(Colorblind);
+    } else {
+        entity.remove::<Colorblind>();
+    }
     let Some(mut limbs) = world.get::<Limbs>(mob).cloned() else {
         return;
     };
@@ -201,6 +227,28 @@ pub fn refresh(world: &mut World, mob: Entity) {
             _ => continue,
         };
         drop_from_hand(world, mob, hand);
+    }
+}
+
+/// The speech side of the traumas ([`ss13_chat::trauma_speech::TraumaSpeech`]); a mind echo
+/// keeps what it remembers.
+fn set_trauma_speech(
+    world: &mut World,
+    mob: Entity,
+    mut speech: ss13_chat::trauma_speech::TraumaSpeech,
+    echo: bool,
+) {
+    use ss13_chat::trauma_speech::TraumaSpeech;
+    let current = world.get::<TraumaSpeech>(mob);
+    if echo {
+        speech.echo = Some(current.and_then(|c| c.echo.clone()).unwrap_or_default());
+    }
+    if speech.is_empty() {
+        if current.is_some() {
+            world.entity_mut(mob).remove::<TraumaSpeech>();
+        }
+    } else if current != Some(&speech) {
+        world.entity_mut(mob).insert(speech);
     }
 }
 
@@ -249,6 +297,7 @@ pub fn life(world: &mut World, mob: Entity, secs: f32) {
     let Some(brain) = organs::organ(world, mob, Slot::Brain) else {
         return;
     };
+    head_wound(world, mob, brain);
     let count = traumas(world, brain).len();
     if count == 0 {
         // A fear without traumas (`crate::afflictions` terrified) still ticks.
@@ -316,6 +365,20 @@ pub(super) fn on_life(
             if spt_prob(rng, 1.5, secs) {
                 // `/datum/emote/living/drool` (BandaStation's line).
                 crate::mobs::defense::emote(world, mob, "пускает слюни.");
+            } else if world.get::<Stat>(mob) == Some(&Stat::Conscious)
+                && conscious(world, mob)
+                && spt_prob(rng, 1.5, secs)
+            {
+                // `say(pick_list_replacements(BRAIN_DAMAGE_FILE, "brain_damage"), forced)`.
+                let line = super::super::brain::pick_damage_line(rng, "brain_damage");
+                super::super::liver::force_say(world, mob, &line);
+            }
+        }
+        Kind::HypnoticStupor => {
+            // `apply_status_effect(/datum/status_effect/trance, rand(100, 300), FALSE)`.
+            if spt_prob(rng, 0.5, secs) && world.get::<crate::curses::Trance>(mob).is_none() {
+                let secs = rng.range(10, 30) as f32;
+                crate::curses::apply_trance(world, mob, secs, false);
             }
         }
         Kind::Concussion => {
@@ -446,8 +509,8 @@ pub fn rds_suppressed(world: &World, mob: Entity) -> bool {
 }
 
 /// `/datum/brain_trauma/severe/narcolepsy/on_life`: drowsy first, then asleep; more often while
-/// running, while drowsy; never with modafinil or synaptizine in the blood.
-// shortcut: no `TRAIT_STIMULATED` (caffeine's halving), no source of it yet.
+/// running, while drowsy, half as often stimulated; never with modafinil or synaptizine in the
+/// blood.
 pub(super) fn narcolepsy(
     world: &mut World,
     mob: Entity,
@@ -488,6 +551,9 @@ pub(super) fn narcolepsy(
     if drowsy {
         chance += drowsy_add;
     }
+    if stimulated(world, mob) {
+        chance *= 0.5;
+    }
     if !spt_prob(rng, chance, secs) {
         return;
     }
@@ -511,6 +577,22 @@ pub(super) fn narcolepsy(
             crate::speech::run_emote(world, mob, "snore");
         }
     }
+}
+
+/// tg `TRAIT_STIMULATED`: the `metabolized_traits` of the stimulant reagents in the blood.
+pub fn stimulated(world: &World, mob: Entity) -> bool {
+    [
+        "/datum/reagent/drug/methamphetamine",
+        "/datum/reagent/drug/bath_salts",
+        "/datum/reagent/drug/aranesp",
+        "/datum/reagent/drug/pumpup",
+        "/datum/reagent/drug/blastoff",
+        "/datum/reagent/drug/kronkaine",
+        "/datum/reagent/medicine/ephedrine",
+        "/datum/reagent/medicine/stimulants",
+    ]
+    .iter()
+    .any(|path| crate::chem::blood_amount(world, mob, path) > 0.0)
 }
 
 /// `/datum/brain_trauma/mild/possessive/on_life`, `relax`, `clear_trait`.
@@ -617,4 +699,165 @@ pub(super) fn kleptomania(
         crate::inventory::pick_up(world, mob, item, hand);
     }
     trauma.steal_at = now + 8.0;
+}
+
+/// `/datum/brain_trauma/severe/hypnotic_trigger/handle_hearing`: a trigger phrase heard (not
+/// one's own words, not deaf; the words as said, understood or not) puts the hearer in a trance
+/// a second later (`hypnotrigger`). What it hears of the phrase is masked in
+/// `ss13_chat::trauma_speech`.
+// Cost: per message, the bodies with a trigger (rare), and one view of the speaker's tile if
+// one is in range.
+// shortcut: words heard over the radio do not trigger, until radio hearing reaches the game.
+pub(crate) fn hear_triggers(
+    world: &mut World,
+    mut cursor: Local<bevy::ecs::message::MessageCursor<ss13_chat::server::Spoke>>,
+    mut pending: Local<Vec<(Entity, f64)>>,
+) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    if !pending.is_empty() {
+        let (due, later): (Vec<_>, Vec<_>) = pending.drain(..).partition(|&(_, at)| now >= at);
+        *pending = later;
+        for (mob, _) in due {
+            if world.get_entity(mob).is_err() || !has(world, mob, Kind::HypnoticTrigger) {
+                continue;
+            }
+            say_to(
+                world,
+                mob,
+                Span::Warning,
+                "Эти слова затрагивают что-то глубоко внутри вас, и вы чувствуете, как ваше сознание ускользает...",
+            );
+            let secs = super::super::fork_rng(world).range(10, 30) as f32;
+            crate::curses::apply_trance(world, mob, secs, false);
+        }
+    }
+    let Some(messages) = world.get_resource::<Messages<ss13_chat::server::Spoke>>() else {
+        return;
+    };
+    let spoken: Vec<ss13_chat::server::Spoke> = cursor.read(messages).cloned().collect();
+    if spoken.is_empty() {
+        return;
+    }
+    let triggered: Vec<(Entity, TilePos, Vec<String>)> = world
+        .query::<(Entity, &ss13_chat::trauma_speech::TraumaSpeech, &TilePos)>()
+        .iter(world)
+        .filter(|(_, s, _)| !s.triggers.is_empty())
+        .map(|(e, s, &p)| (e, p, s.triggers.clone()))
+        .collect();
+    if triggered.is_empty() {
+        return;
+    }
+    for said in spoken {
+        let range = if said.heard_whisper { 1 } else { 7 };
+        let mut view: Option<std::collections::HashSet<TilePos>> = None;
+        for (mob, pos, triggers) in &triggered {
+            if *mob == said.speaker
+                || pos.chebyshev(said.pos).is_none_or(|d| d > range)
+                || pending.iter().any(|(m, _)| m == mob)
+                || !triggers
+                    .iter()
+                    .any(|t| !ss13_chat::trauma_speech::find_phrase(&said.text, t).is_empty())
+            {
+                continue;
+            }
+            let seen =
+                view.get_or_insert_with(|| super::super::fear::seen_tiles(world, said.pos, range));
+            if seen.contains(pos) && crate::sound::can_hear(world, *mob) {
+                pending.push((*mob, now + 1.0));
+            }
+        }
+    }
+}
+
+/// The brain trauma of a skull fracture (`/datum/wound/blunt/bone` of the head: `active_trauma`,
+/// `next_trauma_cycle`), on the mob.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct HeadWoundTrauma {
+    pub(super) wound: super::super::wounds::WoundKind,
+    pub(super) active: Option<Kind>,
+    pub(super) next_cycle: f64,
+}
+
+/// `brain_trauma_group` and `trauma_cycle_cooldown` of a head bone wound.
+fn head_wound_group(kind: super::super::wounds::WoundKind) -> Option<(Category, f64)> {
+    use super::super::wounds::WoundKind;
+    match kind {
+        WoundKind::Hairline => Some((Category::Mild, 90.0)),
+        WoundKind::Compound => Some((Category::Severe, 150.0)),
+        _ => None,
+    }
+}
+
+/// A head bone wound's `wound_injury` and `handle_process`: it gives a trauma of its group
+/// (`TRAUMA_RESILIENCE_WOUND`), which then comes and goes every cooldown (±20%), not in stasis;
+/// the wound healed or replaced (`remove_wound`) takes it away.
+pub(super) fn head_wound(world: &mut World, mob: Entity, brain: Entity) {
+    let wound = world.get::<Limbs>(mob).and_then(|l| {
+        l.limb(BodyZone::Head)
+            .wounds
+            .iter()
+            .map(|w| w.kind)
+            .find(|&k| head_wound_group(k).is_some())
+    });
+    let state = world.get::<HeadWoundTrauma>(mob).copied();
+    if wound.is_none() && state.is_none() {
+        return;
+    }
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let mut rng = super::super::fork_rng(world);
+    let lose_active = |world: &mut World, active: Option<Kind>| {
+        if let Some(index) = active.and_then(|k| {
+            traumas(world, brain)
+                .iter()
+                .position(|t| t.kind == k && t.resilience == Resilience::Wound)
+        }) {
+            lose(world, brain, index);
+        }
+    };
+    let Some((kind, (category, cooldown))) = wound.and_then(|k| Some((k, head_wound_group(k)?)))
+    else {
+        lose_active(world, state.and_then(|s| s.active));
+        world.entity_mut(mob).remove::<HeadWoundTrauma>();
+        return;
+    };
+    // `WOUND_BONE_HEAD_TIME_VARIANCE`: 80% to 120% of the cooldown.
+    let next = |rng: &mut CombatRng| now + f64::from(rng.range(80, 120)) * 0.01 * cooldown;
+    let mut state = match state {
+        Some(s) if s.wound == kind => s,
+        old => {
+            lose_active(world, old.and_then(|s| s.active));
+            let active = gain_type(
+                world,
+                brain,
+                category,
+                Some(Resilience::Wound),
+                false,
+                &mut rng,
+            );
+            let state = HeadWoundTrauma {
+                wound: kind,
+                active,
+                next_cycle: next(&mut rng),
+            };
+            world.entity_mut(mob).insert(state);
+            return;
+        }
+    };
+    if now <= state.next_cycle || super::super::stasis::in_stasis(world, mob) {
+        return;
+    }
+    if state.active.is_some() {
+        lose_active(world, state.active.take());
+    } else {
+        state.active = gain_type(
+            world,
+            brain,
+            category,
+            Some(Resilience::Wound),
+            false,
+            &mut rng,
+        );
+    }
+    state.next_cycle = next(&mut rng);
+    world.entity_mut(mob).insert(state);
 }

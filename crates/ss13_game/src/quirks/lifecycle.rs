@@ -354,7 +354,9 @@ pub fn add_quirk(
                 mood.unstable = true;
             }
         }
-        Quirk::Mute | Quirk::Pacifist | Quirk::SoftSpoken => traumas::refresh(world, mob),
+        Quirk::Mute | Quirk::Pacifist | Quirk::SoftSpoken | Quirk::Monochromacy => {
+            traumas::refresh(world, mob)
+        }
         Quirk::Bilingual => bilingual(world, mob),
         Quirk::Csl => csl(world, mob, true),
         Quirk::Foreigner => foreigner(world, mob, true),
@@ -680,7 +682,9 @@ pub fn remove_quirk(world: &mut World, mob: Entity, quirk: Quirk) -> bool {
         Quirk::Erratic => erratic_remove(world, mob),
         Quirk::Depression => mood::clear_event(world, mob, "depression"),
         Quirk::BadBack => mood::clear_event(world, mob, "back_pain"),
-        Quirk::Mute | Quirk::Pacifist | Quirk::SoftSpoken => traumas::refresh(world, mob),
+        Quirk::Mute | Quirk::Pacifist | Quirk::SoftSpoken | Quirk::Monochromacy => {
+            traumas::refresh(world, mob)
+        }
         Quirk::Csl => csl(world, mob, false),
         Quirk::Foreigner => foreigner(world, mob, false),
         Quirk::Phobia => cure_type(world, mob, Kind::Phobia(0)),

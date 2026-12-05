@@ -60,11 +60,10 @@ fn random_severe_gains_come_as_often_as_in_tg() {
         }
         world.entity_mut(brain).remove::<Traumas>();
     }
-    // 1/13 each (1000 expected); nothing from the 2 of 13 unported (discoordination,
-    // hypnotic stupor). A bare brain takes a split personality (it needs a player only in a
-    // body).
+    // 1/13 each (1000 expected); every severe type is ported. A bare brain takes a split
+    // personality (it needs a player only in a body).
     assert!((850..1150).contains(&paralysis), "{paralysis}");
-    assert!((1_700..2_300).contains(&none), "{none}");
+    assert_eq!(none, 0);
 }
 
 #[test]

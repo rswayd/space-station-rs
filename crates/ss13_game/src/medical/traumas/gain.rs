@@ -36,6 +36,34 @@ pub fn can_gain(
 /// tg `brain_gain_trauma(type, resilience)`: the trauma goes into `brain`, its owner (if any)
 /// gets its effects and the gain line. False if it cannot be gained.
 pub fn gain(world: &mut World, brain: Entity, kind: Kind, resilience: Option<Resilience>) -> bool {
+    gain_phrased(world, brain, kind, resilience, String::new())
+}
+
+/// `gain_trauma(new /datum/brain_trauma/severe/hypnotic_trigger(phrase), resilience)`: the
+/// trigger phrase, "Nanotrasen" if none is given.
+pub fn gain_hypnotic_trigger(
+    world: &mut World,
+    brain: Entity,
+    phrase: Option<&str>,
+    resilience: Option<Resilience>,
+) -> bool {
+    let phrase = phrase.map_or("", str::trim).to_owned();
+    gain_phrased(world, brain, Kind::HypnoticTrigger, resilience, phrase)
+}
+
+/// `/datum/brain_trauma/severe/hypnotic_trigger` `trigger_phrase`.
+const DEFAULT_TRIGGER: &str = "Nanotrasen";
+
+fn gain_phrased(
+    world: &mut World,
+    brain: Entity,
+    kind: Kind,
+    resilience: Option<Resilience>,
+    mut phrase: String,
+) -> bool {
+    if kind == Kind::HypnoticTrigger && phrase.is_empty() {
+        phrase = DEFAULT_TRIGGER.to_owned();
+    }
     if !can_gain(traumas(world, brain), kind, resilience, false) {
         return false;
     }
@@ -74,13 +102,13 @@ pub fn gain(world: &mut World, brain: Entity, kind: Kind, resilience: Option<Res
         possessed: Vec::new(),
         steal_at: 0.0,
         suppressed: false,
-        phrase: String::new(),
+        phrase,
         obsession: None,
         extra: Extra::default(),
     };
     if let Some(mob) = owner(world, brain) {
         let mut rng = super::super::fork_rng(world);
-        super::super::special_traumas::on_gain(world, mob, &mut trauma, &mut rng);
+        on_gain_effects(world, mob, &mut trauma, &mut rng);
     }
     let mut all = world.get::<Traumas>(brain).cloned().unwrap_or_default();
     all.0.push(trauma);
@@ -150,8 +178,8 @@ pub(super) const HYPNOSIS_LINES: [&str; 5] = [
 /// `gain_trauma(/datum/brain_trauma/hypnosis, resilience, phrase)`: `brain` is hypnotized with
 /// `phrase` (trimmed; nothing for an empty one, as `New` deletes itself). False if not gained.
 // shortcut: no `/datum/antagonist/hypnotized` (its objective and antag HUD: the antagonists
-// group), no hypnosis alert, no highlight of the phrase in what the owner hears (no
-// per-hearer speech rewriting; `handle_hearing`).
+// group), no hypnosis alert (alerts have fixed texts; tg's names the phrase). The phrase is
+// highlighted in what the owner hears ([`refresh`], `ss13_chat::trauma_speech`).
 pub fn gain_hypnosis(
     world: &mut World,
     brain: Entity,
@@ -186,12 +214,34 @@ pub fn gain_hypnosis(
         return true;
     };
     info!("{mob} was hypnotized with the phrase '{phrase}'");
+    for line in hypnosis_gain_lines(phrase, rng) {
+        tell_owner(world, brain, line);
+    }
+    hypnosis_alert(world, mob, true);
+    refresh(world, mob);
+    true
+}
+
+/// `throw_alert`/`clear_alert(ALERT_HYPNOSIS)`.
+fn hypnosis_alert(world: &mut World, mob: Entity, on: bool) {
+    use crate::breath::{AlertCategory, Alerts};
+    let Some(mut alerts) = world.get_mut::<Alerts>(mob) else {
+        return;
+    };
+    if on {
+        alerts.throw(AlertCategory::Hypnosis, "hypnosis", 0);
+    } else if alerts.get(AlertCategory::Hypnosis).is_some() {
+        alerts.clear(AlertCategory::Hypnosis);
+    }
+}
+
+/// `/datum/brain_trauma/hypnosis/on_gain`'s lines: the phrase, one of [`HYPNOSIS_LINES`], the
+/// warning.
+fn hypnosis_gain_lines(phrase: &str, rng: &mut CombatRng) -> [(Span, String); 3] {
     let line = HYPNOSIS_LINES[rng.range(0, HYPNOSIS_LINES.len() as u32 - 1) as usize];
-    tell_owner(world, brain, (Span::Hypnophrase, phrase.to_owned()));
-    tell_owner(world, brain, (Span::Notice, line.to_owned()));
-    tell_owner(
-        world,
-        brain,
+    [
+        (Span::Hypnophrase, phrase.to_owned()),
+        (Span::Notice, line.to_owned()),
         (
             Span::BoldWarning,
             "Вы были загипнотизированы этим предложением. Вы должны следовать этим словам. \
@@ -199,9 +249,77 @@ pub fn gain_hypnosis(
              главное — вести себя так, будто эти слова являются для вас наивысшим приоритетом."
                 .to_owned(),
         ),
-    );
-    refresh(world, mob);
-    true
+    ]
+}
+
+/// `/datum/mood_event/oblivious` (dumbness' `"dumb"` moodlet).
+const OBLIVIOUS: crate::mood::MoodEvent = crate::mood::MoodEvent {
+    id: "oblivious",
+    description: "Какой прекрасный день.",
+    mood_change: 3.0,
+    timeout: 0.0,
+    hidden: false,
+};
+
+/// A trauma's `on_gain` past the shared part (the line), in `mob`.
+fn on_gain_effects(world: &mut World, mob: Entity, trauma: &mut Trauma, rng: &mut CombatRng) {
+    match trauma.kind {
+        Kind::Dumbness => crate::mood::add_event(world, mob, "dumb", &OBLIVIOUS),
+        // `/datum/status_effect/grouped/screwy_hud/fake_healthy`.
+        Kind::Healthy => crate::hallucination::screwy(world, mob, |hud| {
+            hud.healthy = hud.healthy.saturating_add(1);
+        }),
+        _ => {}
+    }
+    super::super::special_traumas::on_gain(world, mob, trauma, rng);
+}
+
+/// A trauma's `on_lose` past the shared part (the line), in `mob`.
+fn on_lose_effects(world: &mut World, mob: Entity, trauma: &Trauma) {
+    match trauma.kind {
+        // `/datum/brain_trauma/mild/hallucinations/on_lose`.
+        Kind::Hallucinations => crate::hallucination::set_hallucinations(world, mob, 0.0, false),
+        Kind::Obsessed => crate::mood::clear_event(world, mob, super::super::obsession::CATEGORY),
+        Kind::Dumbness => crate::mood::clear_event(world, mob, "dumb"),
+        Kind::Healthy => crate::hallucination::screwy(world, mob, |hud| {
+            hud.healthy = hud.healthy.saturating_sub(1);
+        }),
+        Kind::HypnoticStupor | Kind::HypnoticTrigger => crate::curses::remove_trance(world, mob),
+        Kind::Hypnosis => hypnosis_alert(world, mob, false),
+        _ => {}
+    }
+    super::super::special_traumas::on_lose(world, Some(mob), trauma);
+}
+
+/// The brain's `on_mob_insert`: each trauma's `on_gain`, with its line, in the new owner (its
+/// derived effects come with [`refresh`]).
+pub fn inserted(world: &mut World, brain: Entity, mob: Entity) {
+    let Some(mut all) = world.get::<Traumas>(brain).cloned() else {
+        return;
+    };
+    let mut rng = super::super::fork_rng(world);
+    for trauma in &mut all.0 {
+        on_gain_effects(world, mob, trauma, &mut rng);
+    }
+    world.entity_mut(brain).insert(all.clone());
+    for trauma in &all.0 {
+        match trauma.kind {
+            Kind::Hypnosis => {
+                for line in hypnosis_gain_lines(&trauma.phrase, &mut rng) {
+                    tell_owner(world, brain, line);
+                }
+                hypnosis_alert(world, mob, true);
+            }
+            kind => tell_owner(world, brain, kind.gain_text()),
+        }
+    }
+}
+
+/// The brain's `on_mob_remove`: each trauma's silent `on_lose` in the old owner.
+pub fn removed(world: &mut World, brain: Entity, mob: Entity) {
+    for trauma in traumas(world, brain).to_vec() {
+        on_lose_effects(world, mob, &trauma);
+    }
 }
 
 /// `gain_trauma(/datum/brain_trauma/special/obsessed, resilience, obsession)`: `brain` becomes
@@ -309,38 +427,30 @@ pub(super) fn lose(world: &mut World, brain: Entity, index: usize) {
     for (item, _) in &trauma.possessed {
         release(world, *item);
     }
-    // `/datum/brain_trauma/mild/hallucinations/on_lose`.
-    if trauma.kind == Kind::Hallucinations
-        && let Some(mob) = owner(world, brain)
-    {
-        crate::hallucination::set_hallucinations(world, mob, 0.0, false);
-    }
-    if let Some(mob) = owner(world, brain) {
-        info!("{mob} lost the brain trauma {}", trauma.kind.def().path);
-        if trauma.kind == Kind::Obsessed {
-            crate::mood::clear_event(world, mob, super::super::obsession::CATEGORY);
-        }
-        super::super::special_traumas::on_lose(world, Some(mob), &trauma);
-        if trauma.kind == Kind::Hypnosis {
-            info!(
-                "{mob} is no longer hypnotized with the phrase '{}'",
-                trauma.phrase
-            );
-            tell_owner(
-                world,
-                brain,
-                (
-                    Span::UserDanger,
-                    format!(
-                        "Вы внезапно выходите из состояния гипноза. Фраза '{}' больше не кажется вам важной.",
-                        trauma.phrase
-                    ),
+    let Some(mob) = owner(world, brain) else {
+        return;
+    };
+    info!("{mob} lost the brain trauma {}", trauma.kind.def().path);
+    on_lose_effects(world, mob, &trauma);
+    if trauma.kind == Kind::Hypnosis {
+        info!(
+            "{mob} is no longer hypnotized with the phrase '{}'",
+            trauma.phrase
+        );
+        tell_owner(
+            world,
+            brain,
+            (
+                Span::UserDanger,
+                format!(
+                    "Вы внезапно выходите из состояния гипноза. Фраза '{}' больше не кажется вам важной.",
+                    trauma.phrase
                 ),
-            );
-        }
-        tell_owner(world, brain, trauma.kind.lose_text());
-        refresh(world, mob);
+            ),
+        );
     }
+    tell_owner(world, brain, trauma.kind.lose_text());
+    refresh(world, mob);
 }
 
 /// `qdel` of `brain`'s trauma of `kind`'s type (whatever its resilience), if any.
@@ -351,6 +461,11 @@ pub fn remove_kind(world: &mut World, brain: Entity, kind: Kind) {
     {
         lose(world, brain, index);
     }
+}
+
+/// tg `TRAIT_DUMB`: dumbness.
+pub fn dumb(world: &World, mob: Entity) -> bool {
+    has(world, mob, Kind::Dumbness)
 }
 
 /// tg `!is_literate()`: `TRAIT_ILLITERATE` (the Illiterate quirk or dyslexia), or a carbon
@@ -404,15 +519,22 @@ pub fn roll(world: &mut World, brain: Entity, delta: f32, damage: f32) {
     if damage < severe {
         return;
     }
+    // `TRAIT_SPECIAL_TRAUMA_BOOST` of a brain in a body: special ones more often, surgery-deep.
+    let boosted = owner(world, brain).is_some() && world.get::<SpecialTraumaBoost>(brain).is_some();
     if rng.chance(delta * (1.0 + ((damage - severe) / 100.0).max(0.0))) {
-        let category = if rng.chance(20.0) {
-            Category::Special
+        if rng.chance(if boosted { 50.0 } else { 20.0 }) {
+            let resilience = boosted.then_some(Resilience::Surgery);
+            gain_type(world, brain, Category::Special, resilience, true, &mut rng);
         } else {
-            Category::Severe
-        };
-        gain_type(world, brain, category, None, true, &mut rng);
+            gain_type(world, brain, Category::Severe, None, true, &mut rng);
+        }
     }
 }
+
+/// tg `TRAIT_SPECIAL_TRAUMA_BOOST` on a brain (cortex folding): more special traumas from brain
+/// damage ([`roll`]) and lobotomies.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct SpecialTraumaBoost;
 
 /// `/datum/reagent/medicine/mannitol`, `/datum/reagent/medicine/neurine`.
 pub const MANNITOL: &str = "/datum/reagent/medicine/mannitol";

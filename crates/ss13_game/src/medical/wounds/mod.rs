@@ -24,7 +24,7 @@
 //!   `WOUND_DISMEMBER_OUTRIGHT_THRESH` takes it off outright by the limb's damage share
 //!   (`super::bodyparts::apply_dismember`, tg `/datum/wound/loss`).
 // shortcut: no cranial fissure, no eye puncture, no
-// bruises (scars: [`scars`]), brain traumas from skull fractures, wound status effects, actionspeed
+// bruises (scars: [`scars`]), wound status effects, actionspeed
 // penalties, grasping wounds, embedded objects, blood sprays or splatters; clothing has no
 // `wound` armor (the exposed bonus always applies off the head and chest); `determination` from
 // `second_wind` is not added; disinfecting reagents (`on_burn_wound_processing`) do nothing.
