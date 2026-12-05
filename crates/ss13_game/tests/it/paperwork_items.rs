@@ -542,6 +542,8 @@ fn labels_bins_planes_and_fire() {
         s.try_get::<Paper>(paper).is_some()
     });
     s.put_in_hand(stamp);
+    // `item` may pick the sheet just taken from the bin, which `put_in_hand` dropped.
+    s.run_until("the paper is seen", |s| s.net_id(0, paper).is_some());
     s.click(0, paper);
     s.run_until("the paper is stamped", |s| {
         !s.get::<Paper>(paper).stamp_cache.is_empty()
