@@ -62,7 +62,7 @@ const BODYPARTS_DMI: &str = "icons/mob/human/bodyparts_greyscale.dmi";
 /// `/obj/item/organ/eyes::eye_icon`.
 const EYES_DMI: &str = "icons/mob/human/human_eyes.dmi";
 /// `/datum/sprite_accessory/hair::icon`.
-const HAIR_DMI: &str = "icons/mob/human/human_face.dmi";
+pub(crate) const HAIR_DMI: &str = "icons/mob/human/human_face.dmi";
 /// `/obj/item/bodypart::icon_husk`: the husk's blood over each limb (`[husk_type]_husk_[zone]`).
 const HUSK_DMI: &str = "icons/mob/human/bodyparts.dmi";
 /// tg `/obj/item/bodypart/*/robot` `icon_static` (also in `crate::species::LIMB_DMIS`).

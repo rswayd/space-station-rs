@@ -334,7 +334,7 @@ pub fn hsl_gradient(t: f64, a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
 }
 
 /// Hue in degrees, saturation and lightness in 0..=1.
-fn rgb_to_hsl([r, g, b]: [u8; 3]) -> (f64, f64, f64) {
+pub(crate) fn rgb_to_hsl([r, g, b]: [u8; 3]) -> (f64, f64, f64) {
     let (r, g, b) = (
         f64::from(r) / 255.0,
         f64::from(g) / 255.0,
@@ -361,7 +361,7 @@ fn rgb_to_hsl([r, g, b]: [u8; 3]) -> (f64, f64, f64) {
     (h * 60.0, s, l)
 }
 
-fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
+pub(crate) fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let hp = (h.rem_euclid(360.0)) / 60.0;
     let x = c * (1.0 - (hp.rem_euclid(2.0) - 1.0).abs());

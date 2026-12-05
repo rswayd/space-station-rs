@@ -27,8 +27,9 @@ pub const DISGUST_LEVEL_MAXEDOUT: f32 = 150.0;
 const NUTRIMENT: &str = "/datum/reagent/consumable/nutriment";
 const FLY_STOMACH: &str = "/obj/item/organ/stomach/fly";
 /// The stomach's `food_reagents`: its own lining is not food to throw up.
-const STOMACH_LINING: &str = "/datum/reagent/consumable/nutriment/organ_tissue/stomach_lining";
-const STOMACH_LINING_UNITS: f32 = 5.0;
+pub(crate) const STOMACH_LINING: &str =
+    "/datum/reagent/consumable/nutriment/organ_tissue/stomach_lining";
+pub(crate) const STOMACH_LINING_UNITS: f32 = 5.0;
 
 /// tg carbon `disgust` and `old_disgust` (the value the alert and moodlet were last set for).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]

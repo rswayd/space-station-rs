@@ -1747,6 +1747,7 @@ fn make_observer(world: &mut World, client: Entity) {
         Name::new(name),
         MoveQueue::default(),
     );
+    crate::ghost::set_ghost_appearance(world, ghost);
     info!("client {client} observes as {ghost} at {pos:?}");
 }
 

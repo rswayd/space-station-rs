@@ -7,19 +7,22 @@
 //!   ([`Orbiting`]); with `auto_observe` it also observes it ([`Observing`]: tg `do_observe`):
 //!   the client sees the observed mob's HUD (alerts, hunger, mood, fullscreen overlays), which
 //!   it cannot work. The ghost's own step ends both.
-//! - The ghost menu ([`GhostMenuUi`]): re-enter corpse, DNR, darkness (tg `ghost_lightings`,
-//!   the client's lighting cutoff), ghost vision (`GHOST_VISION`: other ghosts and ghost-only
-//!   things), the health scan on click (`GHOST_HEALTH`), a T-ray scan, and with tg `fun_verbs` ([`FunVerbs`]) Boo (a light within a tile flickers, once a
-//!   minute) and Possess (a living mob without a mind, not megafauna).
+//! - The ghost menu ([`GhostMenuUi`]): re-enter corpse, DNR, restore the character's look
+//!   (`crate::ghost::set_ghost_appearance`), darkness (tg `ghost_lightings`, the client's
+//!   lighting cutoff, kept for the connection as tg's `ghost_lighting` preference:
+//!   [`GhostLightingPref`]), the HUD flags ([`HudFlag`]: data HUDs, ghost vision, and the
+//!   health, chemical and gas scans on click), a T-ray scan, and with tg `fun_verbs`
+//!   ([`FunVerbs`]) Boo (a light within a tile flickers, once a minute) and Possess (a living
+//!   mob without a mind, not megafauna).
 //! - Spawners ([`SpawnersMenuUi`]): the ghost roles other modules place ([`GhostRoleSpawner`]);
 //!   taking one gives the client a new human at it.
 //! - Minigames ([`HUD_MINIGAMES`]): the minigames menu (`crate::minigames`).
 //! - Respawn ([`HUD_RESPAWN`]): back to the lobby when [`RespawnConfig`] allows it, after its
 //!   delay since death.
-// shortcut: no view range, data HUDs or chem/gas scans in the ghost menu, no
-// notification (poll ignore) list, no pAI sign-up, no crew manifest button; settings do not
-// outlive the ghost (tg keeps darkness in the preferences). Spawners hold no outfit and the map's
-// `/obj/effect/mob_spawn/ghost_role` objects are not converted into them yet.
+// shortcut: no view range in the ghost menu (the client's map is drawn at an integer zoom; a
+// wider view needs a fractional one), no notification (poll ignore) list, no pAI sign-up, no
+// crew manifest button. Spawners hold no outfit and the map's `/obj/effect/mob_spawn/ghost_role`
+// objects are not converted into them yet.
 
 use std::collections::HashSet;
 
@@ -47,14 +50,21 @@ pub const BOO_COOLDOWN_SECS: f64 = 60.0;
 /// How often the Orbit and possess lists are rebuilt while one is open (tgui autoupdate).
 const POI_REFRESH_SECS: f64 = 1.0;
 
-/// On a ghost: its settings (tg `lighting_cutoff`, `ghost_hud_flags & GHOST_VISION`, `bootime`).
+/// On a ghost: its settings (tg `lighting_cutoff`, `ghost_hud_flags`, `bootime`).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct GhostSettings {
     /// Index into [`GHOST_LIGHTINGS`].
     pub darkness: u8,
+    /// `ghost_hud_flags & GHOST_DATA_HUDS`: the security and medical HUDs
+    /// (`crate::records::hud`).
+    pub data_huds: bool,
     pub vision: bool,
     /// `ghost_hud_flags & GHOST_HEALTH`.
     pub health_scan: bool,
+    /// `ghost_hud_flags & GHOST_CHEM`.
+    pub chem_scan: bool,
+    /// `ghost_hud_flags & GHOST_GAS`.
+    pub gas_scan: bool,
     pub boo_ready_at: f64,
     /// tg `persistent_client.time_of_death`: the body's death, 0 for a lobby observer.
     pub died_at: f64,
@@ -62,14 +72,34 @@ pub struct GhostSettings {
 
 impl Default for GhostSettings {
     fn default() -> Self {
+        // tg observer `Initialize`: `toggle_ghost_hud_flag(GHOST_VISION | GHOST_DATA_HUDS)`.
         Self {
             darkness: 0,
+            data_huds: true,
             vision: true,
             health_scan: false,
+            chem_scan: false,
+            gas_scan: false,
             boo_ready_at: 0.0,
             died_at: 0.0,
         }
     }
+}
+
+/// On a client: tg's `ghost_lighting` preference, an index into [`GHOST_LIGHTINGS`]; every
+/// new ghost of the client starts with it.
+// shortcut: kept for the connection only, like the other preferences (no preferences database).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GhostLightingPref(pub u8);
+
+/// A `ghost_hud_flags` bit the ghost menu toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudFlag {
+    DataHuds,
+    Vision,
+    Health,
+    Chem,
+    Gas,
 }
 
 /// On a ghost: tg `fun_verbs` (Boo and Possess), given by the wizard's "Possessing G-G-G-Ghosts!"
@@ -171,6 +201,7 @@ fn setup_ghost(
     add: On<Add<Ghost>>,
     ghosts: Query<(&Ghost, Option<&PlayerMob>)>,
     deaths: Query<&crate::death::TimeOfDeath>,
+    lighting: Query<&GhostLightingPref>,
     mut open: MessageWriter<OpenUi>,
     mut commands: Commands,
 ) {
@@ -179,9 +210,13 @@ fn setup_ghost(
         return;
     };
     let died_at = g.body.and_then(|b| deaths.get(b).ok()).map_or(0.0, |t| t.0);
+    let darkness = player
+        .and_then(|p| lighting.get(p.client).ok())
+        .map_or(0, |l| l.0);
     commands.entity(ghost).try_insert((
         GhostSettings {
             died_at,
+            darkness,
             ..default()
         },
         VisibleToMobs(vec![ghost]),
@@ -396,7 +431,18 @@ pub fn set_darkness(world: &mut World, ghost: Entity, level: &str) -> bool {
         return false;
     }
     settings.darkness = i as u8;
+    // `write_preference(ghost_lighting)`.
+    if let Some(client) = world.get::<PlayerMob>(ghost).map(|p| p.client)
+        && let Ok(mut c) = world.get_entity_mut(client)
+    {
+        c.insert(GhostLightingPref(i as u8));
+    }
     true
+}
+
+/// tg `GHOST_DATA_HUDS` of `mob`, a ghost: it sees the data HUDs.
+pub fn data_huds(world: &World, mob: Entity) -> bool {
+    world.get::<GhostSettings>(mob).is_some_and(|s| s.data_huds)
 }
 
 /// tg `toggle_ghostsee` -> `update_sight`: without ghost vision the client sees only what the
@@ -423,22 +469,31 @@ pub fn toggle_vision(world: &mut World, ghost: Entity) -> Option<bool> {
     Some(vision)
 }
 
-/// tg `toggle_health_scan`.
-pub fn toggle_health_scan(world: &mut World, ghost: Entity) -> Option<bool> {
+/// tg `toggle_ghost_hud_flag` with the message of its verb (`toggle_data_huds`,
+/// `toggle_health_scan`, `toggle_chem_scan`, `toggle_gas_scan`); ghost vision is
+/// [`toggle_vision`].
+pub fn toggle_hud_flag(world: &mut World, ghost: Entity, flag: HudFlag) -> Option<bool> {
+    if flag == HudFlag::Vision {
+        return toggle_vision(world, ghost);
+    }
     let client = world.get::<PlayerMob>(ghost)?.client;
     let mut settings = world.get_mut::<GhostSettings>(ghost)?;
-    settings.health_scan = !settings.health_scan;
-    let on = settings.health_scan;
-    let text = if on {
-        "Health scan enabled."
-    } else {
-        "Health scan disabled."
+    let (bit, name) = match flag {
+        HudFlag::DataHuds => (&mut settings.data_huds, "Data HUDs"),
+        HudFlag::Health => (&mut settings.health_scan, "Health scan"),
+        HudFlag::Chem => (&mut settings.chem_scan, "Chem scan"),
+        HudFlag::Gas | HudFlag::Vision => (&mut settings.gas_scan, "Gas scan"),
     };
-    chat(world, client, Span::Notice, text);
+    *bit = !*bit;
+    let on = *bit;
+    let state = if on { "enabled" } else { "disabled" };
+    chat(world, client, Span::Notice, format!("{name} {state}."));
     Some(on)
 }
 
-/// `/mob/living/attack_ghost` with `GHOST_HEALTH`: the clicked mob's health scan to the ghost.
+/// `attack_ghost` with the scan flags: `GHOST_GAS` reads whatever holds gas (a turf, a canister,
+/// a pipe), then on a living mob `GHOST_HEALTH` its health scan and `GHOST_CHEM` its chemical
+/// scan, to the ghost.
 // shortcut: tg scans with `SCANPOWER_SUPER`; this is the basic analyzer's readout.
 fn ghost_scans(world: &mut World, mut clicks: Local<MessageCursor<crate::multiz::GhostClick>>) {
     let Some(messages) = world.get_resource::<Messages<crate::multiz::GhostClick>>() else {
@@ -458,20 +513,42 @@ fn ghost_scans(world: &mut World, mut clicks: Local<MessageCursor<crate::multiz:
             ));
             continue;
         }
-        let scanning = world
-            .get::<GhostSettings>(click.ghost)
-            .is_some_and(|s| s.health_scan)
-            && world.get::<PlayerMob>(click.ghost).map(|p| p.client) == Some(click.client);
-        if !scanning {
+        let Some(settings) = world.get::<GhostSettings>(click.ghost).copied() else {
+            continue;
+        };
+        if world.get::<PlayerMob>(click.ghost).map(|p| p.client) != Some(click.client) {
             continue;
         }
-        if let Some(message) = crate::health_scan::healthscan(world, click.target) {
+        if settings.gas_scan
+            && crate::atmos::atmos_scan(world, click.client, click.target).is_some()
+        {
+            continue;
+        }
+        let health = settings
+            .health_scan
+            .then(|| crate::health_scan::healthscan(world, click.target))
+            .flatten();
+        let chem = settings
+            .chem_scan
+            .then(|| crate::health_scan::chemscan(world, click.target))
+            .flatten();
+        for message in health.into_iter().chain(chem) {
             world.write_message(SendChat {
                 clients: vec![click.client],
                 message,
             });
         }
     }
+}
+
+/// tg `restore_ghost_appearance`: the look and the name of the client's character.
+pub fn restore_ghost_appearance(world: &mut World, client: Entity, ghost: Entity) -> bool {
+    if !crate::ghost::set_ghost_appearance(world, ghost) {
+        return false;
+    }
+    let name = crate::jobs::character_name(world, client);
+    world.entity_mut(ghost).insert(Name::new(name));
+    true
 }
 
 /// tg `boo`: with fun verbs and the cooldown over, a light fixture within a tile flickers once;
@@ -857,9 +934,9 @@ impl ServerUi for OrbitUi {
 pub enum MenuAct {
     Dnr,
     Return,
+    Restore,
     Darkness(String),
-    ToggleVision,
-    ToggleHealth,
+    Toggle(HudFlag),
     TRay,
     Boo,
     Possess(Entity),
@@ -889,8 +966,11 @@ impl ServerUi for GhostMenuUi {
                 .and_then(|b| names.get(b).ok())
                 .map(|n| n.to_string()),
             current_darkness: settings.darkness,
+            data_huds: settings.data_huds,
             ghost_vision: settings.vision,
             health_scan: settings.health_scan,
+            chem_scan: settings.chem_scan,
+            gas_scan: settings.gas_scan,
             possessable: if fun {
                 pois.possessable.clone()
             } else {
@@ -903,14 +983,18 @@ impl ServerUi for GhostMenuUi {
         match action {
             MENU_DNR => Ok(MenuAct::Dnr),
             MENU_RETURN => Ok(MenuAct::Return),
+            MENU_RESTORE => Ok(MenuAct::Restore),
             MENU_DARKNESS => params
                 .get(MENU_DARKNESS_LEVEL)
                 .map(|l| MenuAct::Darkness(l.to_owned()))
                 .ok_or_else(|| UiReject::BadParams("darkness_level: missing".into())),
             MENU_TRAY => Ok(MenuAct::TRay),
             MENU_TOGGLE => match params.get(MENU_TOGGLING) {
-                Some(GHOST_VISION) => Ok(MenuAct::ToggleVision),
-                Some(GHOST_HEALTH) => Ok(MenuAct::ToggleHealth),
+                Some(GHOST_DATA_HUDS) => Ok(MenuAct::Toggle(HudFlag::DataHuds)),
+                Some(GHOST_VISION) => Ok(MenuAct::Toggle(HudFlag::Vision)),
+                Some(GHOST_HEALTH) => Ok(MenuAct::Toggle(HudFlag::Health)),
+                Some(GHOST_CHEM) => Ok(MenuAct::Toggle(HudFlag::Chem)),
+                Some(GHOST_GAS) => Ok(MenuAct::Toggle(HudFlag::Gas)),
                 _ => Err(UiReject::BadParams("toggling: unknown flag".into())),
             },
             MENU_BOO => Ok(MenuAct::Boo),
@@ -1042,14 +1126,14 @@ fn ghost_acts(
             MenuAct::Return => {
                 reenter_corpse(world, ghost);
             }
+            MenuAct::Restore => {
+                restore_ghost_appearance(world, client, ghost);
+            }
             MenuAct::Darkness(level) => {
                 set_darkness(world, ghost, &level);
             }
-            MenuAct::ToggleVision => {
-                toggle_vision(world, ghost);
-            }
-            MenuAct::ToggleHealth => {
-                toggle_health_scan(world, ghost);
+            MenuAct::Toggle(flag) => {
+                toggle_hud_flag(world, ghost, flag);
             }
             // `tray_view` -> `t_ray_scan(src)` on the next pulse.
             MenuAct::TRay => {
@@ -1168,12 +1252,55 @@ mod tests {
             Some(&SeeInvisible(SEE_INVISIBLE_LIVING))
         );
         assert!(world.get::<VisibleToMobs>(g).is_some_and(|v| v.0 == [g]));
-        assert_eq!(toggle_health_scan(&mut world, g), Some(true));
+        assert_eq!(toggle_hud_flag(&mut world, g, HudFlag::Health), Some(true));
+        assert_eq!(toggle_hud_flag(&mut world, g, HudFlag::Chem), Some(true));
+        assert_eq!(toggle_hud_flag(&mut world, g, HudFlag::Gas), Some(true));
+        assert!(data_huds(&world, g), "data HUDs are on by default");
+        assert_eq!(
+            toggle_hud_flag(&mut world, g, HudFlag::DataHuds),
+            Some(false)
+        );
+        assert!(!data_huds(&world, g));
+        let s = *world.get::<GhostSettings>(g).unwrap();
+        assert!(s.health_scan && s.chem_scan && s.gas_scan);
         assert_eq!(toggle_vision(&mut world, g), Some(true));
         assert_eq!(
             world.get::<SeeInvisible>(client),
             Some(&SeeInvisible(SEE_INVISIBLE_OBSERVER))
         );
+    }
+
+    /// tg's `ghost_lighting` preference: the next ghost of the client starts with it.
+    #[test]
+    fn darkness_is_kept_for_the_clients_next_ghost() {
+        let mut world = world();
+        let (client, g) = ghost(&mut world, TilePos::new(1, 1, 1));
+        assert!(set_darkness(&mut world, g, "Ночное зрение"));
+        assert_eq!(
+            world.get::<GhostLightingPref>(client),
+            Some(&GhostLightingPref(2))
+        );
+        let next = crate::ghost::spawn_ghost(
+            &mut world,
+            client,
+            None,
+            TilePos::new(2, 2, 1),
+            Facing::default(),
+            Name::new("ghost"),
+            MoveQueue::default(),
+        );
+        world.flush();
+        assert_eq!(world.get::<GhostSettings>(next).unwrap().darkness, 2);
+    }
+
+    /// tg `ghostify_color`: saturation -15 (not below 30 unless it was), lightness +15 (not
+    /// above 80 unless it was).
+    #[test]
+    fn ghost_hair_colors_are_ghostified() {
+        use crate::ghost::ghostify_color;
+        assert_eq!(ghostify_color([0, 0, 0]), [38, 38, 38]);
+        assert_eq!(ghostify_color([255, 0, 0]), [242, 90, 90]);
+        assert_eq!(ghostify_color([255, 255, 255]), [255, 255, 255]);
     }
 
     #[test]

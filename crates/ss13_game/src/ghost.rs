@@ -29,7 +29,7 @@ use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, Span};
 use ss13_shared::protocol::SoundEvent;
 use ss13_shared::protocol::TICK_DURATION;
 use ss13_shared::ui::UiStatus;
-use ss13_shared::{Appearance, Dir, Facing, IconStateId, Layer, TilePos};
+use ss13_shared::{Appearance, Dir, Facing, IconStateId, Layer, Overlay, TilePos};
 use ss13_tgui::prompt::{Ask, PromptAnswer, PromptAnswered, PromptKind, PromptSystems, ask_world};
 use ss13_tgui::server::{OpenUi, UiSystems, UiWindow};
 use ss13_world::{SpatialIndex, WorldSystems};
@@ -220,6 +220,68 @@ fn ghost_confirmations(world: &mut World, mut cursor: Local<MessageCursor<Prompt
     }
 }
 
+/// tg `ghostify_color`: brighter and a little greyer, still coloured (HSL in BYOND's 0..100).
+pub fn ghostify_color(rgb: [u8; 3]) -> [u8; 3] {
+    use crate::events::aurora_caelus::{hsl_to_rgb, rgb_to_hsl};
+    let (h, s, l) = rgb_to_hsl(rgb);
+    let (s, l) = (s * 100.0, l * 100.0);
+    let mut sat = s - 15.0;
+    if sat < 30.0 {
+        sat = s.min(30.0);
+    }
+    let mut lum = l + 15.0;
+    if lum > 80.0 {
+        lum = l.max(80.0);
+    }
+    hsl_to_rgb(h, sat / 100.0, lum / 100.0)
+}
+
+/// tg observer `update_icon` of the `ghost` form with `GHOST_ACCS_FULL`: the facial hair, then
+/// the hair of `look` at alpha 200 in [`ghostify_color`]s, when its species has hair
+/// (`HEAD_HAIR`).
+// shortcut: no `ghost_form`, `ghost_accs` or `ghost_others` preferences: the form is BYOND
+// members only (`unlock_content`, which the port has no notion of); the other two need a
+// preferences page.
+pub fn ghost_hair(world: &World, look: &crate::human::HumanLook) -> Vec<Overlay> {
+    if !look.species.def().limbs.hair {
+        return Vec::new();
+    }
+    let Some(icons) = world.get_resource::<IconIndex>() else {
+        return Vec::new();
+    };
+    [
+        (&look.facial_hair_style, look.facial_hair_color),
+        (&look.hair_style, look.hair_color),
+    ]
+    .into_iter()
+    .filter_map(|(style, color)| {
+        let id = icons.get(crate::human::HAIR_DMI, style.as_deref()?)?;
+        let [r, g, b] = ghostify_color(color);
+        Some(Overlay {
+            color: Some([r, g, b, 200]),
+            ..Overlay::new(id)
+        })
+    })
+    .collect()
+}
+
+/// tg `set_ghost_appearance`: the hair of the client's character preferences. False without
+/// them.
+pub fn set_ghost_appearance(world: &mut World, ghost: Entity) -> bool {
+    let Some(client) = world.get::<PlayerMob>(ghost).map(|p| p.client) else {
+        return false;
+    };
+    let Some(prefs) = world.get::<crate::human::AppearancePrefs>(client).copied() else {
+        return false;
+    };
+    let overlays = ghost_hair(world, &prefs.body());
+    let Some(mut appearance) = world.get_mut::<Appearance>(ghost) else {
+        return false;
+    };
+    appearance.overlays = overlays;
+    true
+}
+
 /// tg `ghostize(can_reenter_corpse = FALSE)`: the ghost keeps no tie to the body (its mind is
 /// `null`), so nothing brings it back; its time of death is now.
 pub fn abandon_body(world: &mut World, client: Entity) -> Option<Entity> {
@@ -306,6 +368,11 @@ pub(crate) fn spawn_ghost(
     let invisibility = world
         .get_resource::<ObserverInvisibility>()
         .map_or(INVISIBILITY_OBSERVER, |i| i.0);
+    // tg observer `Initialize`: the hair of a human body.
+    let overlays = body
+        .and_then(|b| world.get::<crate::human::HumanLook>(b))
+        .map(|look| ghost_hair(world, look))
+        .unwrap_or_default();
     let ghost = world
         .spawn((
             Ghost { body },
@@ -320,7 +387,7 @@ pub(crate) fn spawn_ghost(
                 rotation: 0,
                 mouse_opacity: Default::default(),
                 glide: 0,
-                overlays: vec![],
+                overlays,
                 scale: [1.0, 1.0],
                 filters: Vec::new(),
                 maptext: None,

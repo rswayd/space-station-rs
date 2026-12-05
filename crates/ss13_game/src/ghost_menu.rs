@@ -99,25 +99,36 @@ pub struct GhostMenuData {
     pub body_name: Option<String>,
     /// Index into [`GHOST_LIGHTINGS`].
     pub current_darkness: u8,
+    /// `ghost_hud_flags & GHOST_DATA_HUDS`: the security and medical HUDs.
+    pub data_huds: bool,
     /// `ghost_hud_flags & GHOST_VISION`.
     pub ghost_vision: bool,
     /// `ghost_hud_flags & GHOST_HEALTH`: a click on a mob prints its health scan.
     pub health_scan: bool,
+    /// `ghost_hud_flags & GHOST_CHEM`: a click on a mob prints its chemical scan.
+    pub chem_scan: bool,
+    /// `ghost_hud_flags & GHOST_GAS`: a click on what holds gas prints its gas scan.
+    pub gas_scan: bool,
     /// tg `possess`'s list (only with `has_fun`): living mobs without a player.
     pub possessable: Vec<OrbitEntry>,
 }
 
 pub const MENU_DNR: &str = "DNR";
 pub const MENU_RETURN: &str = "return_to_body";
+/// `act('restore_appearance')`: the character's look and name.
+pub const MENU_RESTORE: &str = "restore_appearance";
 /// `act('darkness', { darkness_level })`: a name of [`GHOST_LIGHTINGS`].
 pub const MENU_DARKNESS: &str = "darkness";
 pub const MENU_DARKNESS_LEVEL: &str = "darkness_level";
 /// `act('toggle_visibility', { toggling })`.
 pub const MENU_TOGGLE: &str = "toggle_visibility";
 pub const MENU_TOGGLING: &str = "toggling";
-/// tg `GHOST_VISION` and `GHOST_HEALTH` flag names.
+/// tg `ALL_GHOST_FLAGS` names.
+pub const GHOST_DATA_HUDS: &str = "data_huds";
 pub const GHOST_VISION: &str = "ghost_vision";
 pub const GHOST_HEALTH: &str = "health_scan";
+pub const GHOST_CHEM: &str = "chem_scan";
+pub const GHOST_GAS: &str = "gas_scan";
 /// `act('tray_scan')`: one T-ray pulse around the ghost.
 pub const MENU_TRAY: &str = "tray_scan";
 pub const MENU_BOO: &str = "boo";

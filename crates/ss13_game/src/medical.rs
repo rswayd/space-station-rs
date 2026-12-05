@@ -772,8 +772,15 @@ pub fn item_interaction(
         return true;
     }
     if is_under(&path, ANALYZER_ROOT) {
-        // shortcut: the right click chemical scan (`chemscan`) is not ported and does nothing.
-        if !modifiers.right {
+        if modifiers.right {
+            // `interact_with_atom_secondary`: the chemical scan.
+            if let Some(message) = crate::health_scan::chemscan(world, target) {
+                world.write_message(SendChat {
+                    clients: vec![actor.client],
+                    message,
+                });
+            }
+        } else {
             analyze(world, actor, target, is_under(&path, WOUND_ANALYZER));
         }
         return true;
