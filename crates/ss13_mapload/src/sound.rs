@@ -501,7 +501,7 @@ pub mod files {
     ];
     /// Sounds the game code plays by a constant path (checked by the real-asset test
     /// `runtime_types::game_sound_literals_are_converted` in ss13_game).
-    pub const GAME_CODE: [&str; 585] = [
+    pub const GAME_CODE: [&str; 588] = [
         // A failed malfunctioning AI at round end (`ss13_game::silicon::malf`).
         "sound/ambience/misc/ambifailure.ogg",
         // Water bottle caps (`ss13_game::bar`).
@@ -1105,6 +1105,11 @@ pub mod files {
         "sound/effects/magic/horsehead_curse.ogg",
         // The MOD status readout's death sound (`ss13_game::modsuit::general`).
         "sound/effects/flatline3.ogg",
+        // The demonic frost miner's enraged landing (`ss13_game::mobs::megafauna::icemoon`).
+        "sound/effects/explosion/explosion3.ogg",
+        // The hierophant's and the frost miner's boss music (`boss_music`).
+        "sound/music/boss/hiero_boss.ogg",
+        "sound/music/boss/bdm_boss.ogg",
     ];
     /// Admin verbs (`ss13_admin::verbs`): BandaStation's Man Up.
     pub const ADMIN: [&str; 1] = ["modular_bandastation/admin/sound/manup1.ogg"];

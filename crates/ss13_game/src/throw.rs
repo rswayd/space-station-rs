@@ -459,10 +459,18 @@ pub fn impact_damage(crash: Crash, extra_speed: f32) -> ((f32, f32), Option<(f32
     }
 }
 
+/// On a mob in flight: a `gentle` throw (`hurt = !gentle` of `carbon/throw_impact`): it
+/// crashes into nothing.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GentleThrow;
+
 /// tg `carbon/throw_impact` of a thrown mob that hit `hit` (`None`: it landed).
 fn mob_impact(world: &mut World, mob: Entity, hit: Option<Entity>) {
     let extra = world.get::<ThrownMob>(mob).map_or(0.0, |t| t.extra_speed);
     world.entity_mut(mob).remove::<ThrownMob>();
+    if world.entity_mut(mob).take::<GentleThrow>().is_some() {
+        return;
+    }
     let Some(hit) = hit else {
         return;
     };

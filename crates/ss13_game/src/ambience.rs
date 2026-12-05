@@ -133,7 +133,7 @@ fn load_lengths(plugin: Option<Res<MapLoadPlugin>>, mut lengths: ResMut<SoundLen
     }
 }
 
-fn sound_length(world: &mut World, file: &str) -> f64 {
+pub fn sound_length(world: &mut World, file: &str) -> f64 {
     if let Some(&secs) = world.resource::<SoundLengths>().0.get(file) {
         return secs;
     }

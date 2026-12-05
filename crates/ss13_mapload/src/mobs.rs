@@ -138,7 +138,7 @@ pub const ELITE_RUNTIME_TYPES: [&str; 9] = [
 /// What `ss13_game::mobs::megafauna` spawns: the ported bosses (placed on the mining level),
 /// the colossus' death bolt, the necropolis chests and what their `PopulateContents` makes
 /// (tg `necropolis_chests.dm`).
-pub const MEGAFAUNA_RUNTIME_TYPES: [&str; 37] = [
+pub const MEGAFAUNA_RUNTIME_TYPES: [&str; 57] = [
     "/mob/living/simple_animal/hostile/megafauna/bubblegum",
     "/obj/structure/closet/crate/necropolis/bubblegum",
     "/obj/item/clothing/suit/hooded/hostile_environment",
@@ -178,6 +178,29 @@ pub const MEGAFAUNA_RUNTIME_TYPES: [&str; 37] = [
     "/mob/living/simple_animal/hostile/megafauna/hierophant",
     "/obj/effect/hierophant",
     "/obj/item/hierophant_club",
+    // The icemoon bosses (`ss13_game::mobs::megafauna::icemoon`): their shots, the wendigo's
+    // exit portal, the frost miner's drops.
+    "/mob/living/simple_animal/hostile/megafauna/wendigo",
+    "/mob/living/simple_animal/hostile/megafauna/demonic_frost_miner",
+    "/obj/projectile/colossus/wendigo_shockwave",
+    "/obj/projectile/colossus/wendigo_shockwave/spiral",
+    "/obj/projectile/colossus/wendigo_shockwave/wave",
+    "/obj/projectile/colossus/wendigo_shockwave/wave/alternate",
+    "/obj/projectile/colossus/frost_orb",
+    "/obj/projectile/colossus/snowball",
+    "/obj/projectile/colossus/ice_blast",
+    "/obj/projectile/kinetic/miner",
+    "/obj/effect/portal/permanent/one_way",
+    "/obj/effect/decal/remains/plasma",
+    "/obj/item/ice_energy_crystal",
+    "/obj/item/resurrection_crystal",
+    "/obj/item/clothing/shoes/winterboots/ice_boots/ice_trail",
+    "/obj/item/pickaxe/drill/jackhammer/demonic",
+    // The crusher chests and the trophies their bosses drop (`crusher_loot`).
+    "/obj/structure/closet/crate/necropolis/bubblegum/crusher",
+    "/obj/structure/closet/crate/necropolis/colossus/crusher",
+    "/obj/structure/closet/crate/necropolis/dragon/crusher",
+    "/obj/item/crusher_trophy/ice_block_talisman",
 ];
 
 /// The DM type of a basic mob (prototype data): the key into [`MobsData::mobs`].
