@@ -305,10 +305,16 @@ fn can_consume(world: &mut World, actor: Actor, eater: Entity) -> bool {
 }
 
 /// The food a held item eats with: itself, what tongs hold, a plate's first food
-/// (`crate::kitchen_ware`) or a pancake stack's top one (`crate::food_items`).
+/// (`crate::kitchen_ware`), a pancake stack's top one (`crate::food_items`) or clothing's moth
+/// snack (`crate::species::moth`).
 fn food_of(world: &World, item: Entity) -> Entity {
     crate::kitchen_ware::held_food(world, item)
         .or_else(|| crate::food_items::pancake_top(world, item))
+        .or_else(|| {
+            world
+                .get::<crate::species::moth::MothSnack>(item)
+                .map(|s| s.0)
+        })
         .unwrap_or(item)
 }
 
@@ -625,6 +631,7 @@ fn take_bite(world: &mut World, eater: Entity, feeder: Entity, food: Entity) {
     } else {
         crate::fishing::edible::after_eat(world, feeder, food);
     }
+    crate::species::moth::after_eat(world, food);
     // The eater's stomach's `after_eat`.
     crate::medical::stomach::after_eat(world, eater);
 }

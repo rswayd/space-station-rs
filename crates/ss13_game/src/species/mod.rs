@@ -21,18 +21,21 @@
 //! (`TRAIT_LIMBATTACHMENT`), `crate::janitor` (`TRAIT_NO_SLIP_ALL`, `TRAIT_WATER_HATER` sprays),
 //! `crate::plumbing` (water haters' showers), `crate::multiz` (`TRAIT_CATLIKE_INSTINCT`
 //! landings, `TRAIT_MOVE_FLYING`), `crate::botany::unique` (`TRAIT_PLANT_SAFE`). The species'
-//! own systems: [`snail`] (shell, slowdown, lube trail), [`pod`] (photosynthesis); the shadow
+//! own systems: [`snail`] (shell, slowdown, lube trail), [`pod`] (photosynthesis), [`moth`]
+//! (cloth eating), [`vampire`] (the Thirst); the shadow
 //! bodies' light is `crate::antag::nightmare`'s.
 // shortcut: no sprite accessories of species (ears, horns, snouts, wings, antennae, frills,
 // markings: their mutant organs other than tails are not spawned), no species perks or
 // descriptions in the preferences menu, no species-specific procs beyond the ones named above
 // (jelly limb regrowth and body swapping, ethereal charge, golem minerals, dullahan heads,
-// vampire blood drinking, mush martial art, moth cloth eating); their traits are recorded for
+// vampire blood drinking, mush martial art); their traits are recorded for
 // the systems that will read them. Exotic blood is the blood reagent with the species type, not
 // the type's own reagent (liquid electricity, oil, lube...).
 
+pub mod moth;
 pub mod pod;
 pub mod snail;
+pub mod vampire;
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -54,13 +57,14 @@ const T20C: f64 = 293.15;
 /// `NUTRITION_LEVEL_FED`: what gaining `TRAIT_NOHUNGER` sets nutrition to.
 const NUTRITION_LEVEL_FED: f32 = 350.0;
 
-/// The species' own systems: snail livers ([`snail`]), pod photosynthesis ([`pod`]).
+/// The species' own systems: snail livers ([`snail`]), pod photosynthesis ([`pod`]), cloth
+/// eating ([`moth`]), the vampires' Thirst ([`vampire`]).
 pub struct SpeciesPlugin;
 
 impl Plugin for SpeciesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(snail::SnailPlugin)
-            .add_systems(Update, pod::photosynthesis);
+        app.add_plugins((snail::SnailPlugin, moth::MothPlugin))
+            .add_systems(Update, (pod::photosynthesis, vampire::vampire_life));
     }
 }
 
