@@ -65,6 +65,7 @@ mod forensics;
 mod furniture;
 mod genetics;
 mod ghost_roles;
+mod glowshrooms;
 mod grabs;
 mod gravity;
 mod grenades;

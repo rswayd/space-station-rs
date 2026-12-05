@@ -157,6 +157,21 @@ pub fn parse_color(text: &str) -> Option<[u8; 3]> {
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
+/// The light of the seed's glow gene (`glow_range`, `glow_power`, `glow_color`); `None`
+/// without one.
+pub fn seed_glow(seed: &Seed, plants: Option<&Plants>) -> Option<LightSource> {
+    let (path, rate) = gene_rate(seed, GLOW)?;
+    let color = plants
+        .and_then(|p| p.trait_def(path).and_then(|t| parse_color(&t.glow_color)))
+        .unwrap_or([0xc3, 0xe3, 0x81]);
+    Some(glow_light(
+        seed.potency,
+        rate,
+        is_under(path, GLOW_SHADOW),
+        color,
+    ))
+}
+
 /// `glow_range`/`glow_power` of a glow gene: `1.4 + potency * rate` tiles and
 /// `max(potency * (rate + 0.01), 0.1)`; shadow emission `-max(potency * rate * 0.2, 0.2)`.
 pub fn glow_light(potency: f32, rate: f32, shadow: bool, color: [u8; 3]) -> LightSource {
@@ -275,13 +290,8 @@ fn on_new_plant(
             commands.entity(e).try_remove::<ProduceSlip>();
         }
     }
-    match gene_rate(seed, GLOW) {
-        Some((path, rate)) => {
-            let color = botany
-                .as_ref()
-                .and_then(|b| b.0.trait_def(path).and_then(|t| parse_color(&t.glow_color)))
-                .unwrap_or([0xc3, 0xe3, 0x81]);
-            let light = glow_light(seed.potency, rate, is_under(path, GLOW_SHADOW), color);
+    match seed_glow(seed, botany.as_ref().map(|b| &*b.0)) {
+        Some(light) => {
             commands.entity(e).insert(ProduceGlow(light));
         }
         None => {

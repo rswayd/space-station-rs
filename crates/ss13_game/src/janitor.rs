@@ -120,6 +120,7 @@ const FUEL: &str = "/datum/reagent/fuel";
 const URANIUM: &str = "/datum/reagent/uranium";
 const CAPSAICIN: &str = "/datum/reagent/consumable/condensedcapsaicin";
 const ACID: &str = "/datum/reagent/toxin/acid";
+const PLANTBGONE: &str = "/datum/reagent/toxin/plantbgone";
 /// The exposure `methods`.
 pub const TOUCH: u32 = 1 << 0;
 pub const INGEST: u32 = 1 << 1;
@@ -680,7 +681,7 @@ pub fn expose_cooled(world: &mut World, target: Entity, holder: &Holder, modifie
 /// `reagents.expose(target, methods, volume_modifier)` for the reagents whose `expose_*` is
 /// ported here (water, firefighting foam, space cleaner, welding fuel, uranium, capsaicin,
 /// romerol, acids swallowed or injected, the pyrotechnics in `crate::pyrotechnics`, the c2
-/// medicines in `crate::medical::c2`), and
+/// medicines in `crate::medical::c2`, plant-b-gone on glowshrooms), and
 /// `penetrates_skin` into the blood of a mob.
 // shortcut: no `acid_act` (acid on skin, objects and turfs melts nothing).
 pub fn expose_by(
@@ -819,6 +820,13 @@ pub fn expose_by(
                     },
                 );
             }
+        } else if chem.is_type(r.id, PLANTBGONE)
+            && turf.is_none()
+            && crate::effects::glowshroom::is_glowshroom(world, target)
+        {
+            // `/datum/reagent/toxin/plantbgone/expose_obj`: even a little kills a glowshroom.
+            world.despawn(target);
+            return;
         } else if chem.is_type(r.id, crate::cooking::PANCAKE_BATTER) {
             // `griddle/on_expose_reagent` (`COMSIG_ATOM_EXPOSE_REAGENT`).
             crate::cooking::batter_exposed(world, target, &chem.def(r.id).name, volume);
