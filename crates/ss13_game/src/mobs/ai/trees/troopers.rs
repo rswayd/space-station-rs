@@ -1,7 +1,7 @@
 //! The trooper controllers' trees (`code/modules/mob/living/basic/trooper/*.bt.json`):
 //! `trooper.bt.json` (melee), `trooper_ranged.bt.json` with each controller's bindings
 //! (`ranged`, `burst`, `shotgunner`) and the retaliating `peaceful`/`peaceful_burst`.
-// Left out: escape captivity, attacking obstructions, `call_reinforcements` and
+// Left out: attacking obstructions, `call_reinforcements` and
 // `move_to_reinforce` (only `calls_reinforcements` and the peaceful troopers call; the branch
 // falls through as tg's does without friends in view).
 

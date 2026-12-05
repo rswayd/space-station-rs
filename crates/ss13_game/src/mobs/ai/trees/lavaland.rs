@@ -1,5 +1,5 @@
 //! The lavaland controllers' trees (`code/modules/mob/living/basic/lavaland/*/*.bt.json`), with
-//! the leaves of `crate::mobs::lavaland::ai`. Left out everywhere: escape captivity, attacking
+//! the leaves of `crate::mobs::lavaland::ai`. Left out everywhere: attacking
 //! obstructions, calling mining reinforcements (`call_reinforcements/mining`), the mining
 //! target priority strategy (the nearest valid target is taken).
 

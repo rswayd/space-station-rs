@@ -985,7 +985,7 @@ fn incapacitated_pawns_stop_planning_per_their_ai_traits() {
         traits: super::DEFAULT_AI_FLAGS,
         ..default()
     });
-    let near = [TilePos::new(6, 5, 1)];
+    let near = super::PlayerCells::new(&[TilePos::new(6, 5, 1)]);
     assert_eq!(expected_status(&w, pawn, &near), AiStatus::On);
     w.entity_mut(pawn).insert(Chokehold(GrabState::Aggressive));
     assert_eq!(
@@ -1001,4 +1001,137 @@ fn incapacitated_pawns_stop_planning_per_their_ai_traits() {
     effects.stun = 2.0;
     w.entity_mut(pawn).insert(effects);
     assert_eq!(expected_status(&w, pawn, &near), AiStatus::Off, "stunned");
+}
+
+#[test]
+fn escape_captivity_follows_tgs_trees() {
+    use super::captivity::escape_kind;
+    for (sub, kind) in [
+        ("simple/simple_hostile", Some(false)),
+        ("simple/simple_fearful", None),
+        ("bot", Some(true)),
+        ("bot/medbot", Some(true)),
+        ("bot/dedbot", Some(false)),
+        ("bot/mulebot", None),
+        ("carp", Some(false)),
+        ("carp/passive", None),
+        ("trooper/ranged", Some(false)),
+        ("dog/corgi", None),
+        ("cat", None),
+        ("cat/cake", Some(true)),
+        ("giant_spider/weak", Some(true)),
+        ("fox/docile", None),
+    ] {
+        assert_eq!(escape_kind(&format!("{BASIC}/{sub}")), kind, "{sub}");
+    }
+    let def = ss13_mapload::mobs::MobDef::default();
+    // A single root selector takes it as its first child; other roots go under a new selector.
+    for sub in ["simple/simple_hostile", "goose", "fox"] {
+        let built = super::trees::build(&format!("{BASIC}/{sub}"), &def).unwrap();
+        assert_eq!(built.roots.len(), 1, "{sub}");
+        assert!(Tree::new(built.roots).escapes, "{sub}");
+    }
+    let cat = super::trees::build(&format!("{BASIC}/cat"), &def).unwrap();
+    assert!(!Tree::new(cat.roots).escapes);
+    // The fox's own target search: `of_size/ours_or_smaller`.
+    let fox = super::trees::build(&format!("{BASIC}/fox"), &def).unwrap();
+    assert_eq!(
+        fox.roots
+            .iter()
+            .rev()
+            .find_map(super::captivity::targeting_strategy),
+        Some(Strategy::OursOrSmaller)
+    );
+}
+
+#[test]
+fn captivity_conditions_name_what_holds_the_pawn() {
+    use super::captivity::CaptivityCond as C;
+    let mut w = world();
+    let pawn = basic_mob(&mut w, 5, 5, "carp", "/mob/living/basic/carp");
+    let spike = w
+        .spawn((
+            ss13_mapload::DmObj {
+                path: "/obj/structure/kitchenspike".into(),
+                damage_deflection: 10.0,
+                ..Default::default()
+            },
+            TilePos::new(5, 5, 1),
+        ))
+        .id();
+    let grabber = mob(&mut w, 6, 5, "neutral");
+    let mut bb = Blackboard::default();
+    let mut movement = AiMovement::default();
+    let mut check = |w: &mut World, bb: &mut Blackboard, cond: C| {
+        let mut ctx = AiCtx {
+            world: &mut *w,
+            pawn,
+            bb,
+            movement: &mut movement,
+            now: 1.0,
+            spt: 0.25,
+            rng: CombatRng(7),
+            active: 0,
+            cancelled: false,
+        };
+        cond.check(&mut ctx)
+    };
+    assert!(!check(&mut w, &mut bb, C::BuckledToObj));
+    w.entity_mut(pawn)
+        .insert(crate::medical::surgery::Buckled(spike));
+    assert!(check(&mut w, &mut bb, C::BuckledToObj));
+    assert_eq!(bb.entity(Key::EscapeTarget), Some(spike));
+    assert!(check(&mut w, &mut bb, C::BuckleDangerous));
+    // `obj_damage` must beat the `damage_deflection`.
+    assert!(!check(&mut w, &mut bb, C::ContainerAttackable));
+    let mut basic = w.get::<crate::mobs::BasicMob>(pawn).unwrap().clone();
+    std::sync::Arc::make_mut(&mut basic.def).obj_damage = 11.0;
+    w.entity_mut(pawn).insert(basic);
+    assert!(check(&mut w, &mut bb, C::ContainerAttackable));
+    // A passive pull is no grab; an aggressive one by an enemy is, by a friend it is not.
+    let grabbed = C::GrabbedByEnemy(Strategy::Basic);
+    w.entity_mut(grabber).insert(crate::pull::Pulling(pawn));
+    assert!(!check(&mut w, &mut bb, grabbed));
+    w.entity_mut(pawn)
+        .insert(crate::pull::Chokehold(crate::pull::GrabState::Aggressive));
+    assert!(check(&mut w, &mut bb, grabbed));
+    w.entity_mut(pawn)
+        .insert(crate::mobs::pets::Friends(vec![grabber]));
+    assert!(!check(&mut w, &mut bb, grabbed));
+    // Shut in a closet: the closet is the target, and only a tree that can get out runs.
+    w.entity_mut(pawn)
+        .remove::<(crate::medical::surgery::Buckled, crate::pull::Chokehold)>();
+    let closet = w
+        .spawn((
+            ss13_mapload::DmObj {
+                path: "/obj/structure/closet".into(),
+                ..Default::default()
+            },
+            TilePos::new(5, 5, 1),
+        ))
+        .id();
+    crate::closets::put_mob_inside(&mut w, pawn, closet);
+    assert!(check(&mut w, &mut bb, C::ContainedInObj));
+    assert_eq!(bb.entity(Key::EscapeTarget), Some(closet));
+    use super::{AiController, AiStatus, expected_status};
+    let near = super::PlayerCells::new(&[TilePos::new(6, 5, 1)]);
+    w.entity_mut(pawn).insert(AiController::default());
+    assert_eq!(expected_status(&w, pawn, &near), AiStatus::Off);
+    w.get_mut::<AiController>(pawn).unwrap().tree =
+        Tree::new(vec![super::captivity::escape_captivity(
+            false,
+            Strategy::Basic,
+        )]);
+    assert_eq!(expected_status(&w, pawn, &near), AiStatus::On);
+}
+
+#[test]
+fn nearby_players_are_found_across_spatial_cells() {
+    let cells = super::PlayerCells::new(&[TilePos::new(19, 5, 1), TilePos::new(3, 3, 2)]);
+    // `INTERESTING_DIST` 10 across a cell border, not 11, never on another level.
+    assert!(cells.near(TilePos::new(29, 5, 1)));
+    assert!(cells.near(TilePos::new(9, 15, 1)));
+    assert!(!cells.near(TilePos::new(30, 5, 1)));
+    assert!(!cells.near(TilePos::new(19, 5, 3)));
+    assert!(cells.near(TilePos::new(1, 1, 2)));
 }

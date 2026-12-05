@@ -499,6 +499,70 @@ pub fn melee_attack(world: &mut World, attacker: Entity, target: Entity) -> bool
     true
 }
 
+/// tg `melee_attack` on an object (`/obj/attack_animal` -> `attack_generic`): `obj_damage`, or
+/// a roll of the melee damage without it, of `melee_damage_type` through the object's melee
+/// armor, the hit sound when the mob smashes things (`environment_smash`), then
+/// `melee_attack_cooldown` when it dealt damage. A harmless mob only nuzzles it. Returns whether
+/// damage was dealt.
+pub fn attack_obj(world: &mut World, attacker: Entity, target: Entity) -> bool {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Some(basic) = world.get::<BasicMob>(attacker).cloned() else {
+        return false;
+    };
+    let ready = world.get::<NextMove>(attacker).is_none_or(|n| now >= n.0);
+    if !ready || world.get::<Stat>(attacker) != Some(&Stat::Conscious) {
+        return false;
+    }
+    let def = &basic.def;
+    if def.melee_damage_upper == 0.0 && def.obj_damage == 0.0 {
+        let what = name_of(world, target);
+        emote(
+            world,
+            attacker,
+            &format!("{} {what}.", def.friendly_verb_continuous),
+        );
+        return false;
+    }
+    let damage = if def.obj_damage > 0.0 {
+        def.obj_damage
+    } else {
+        let mut rng = CombatRng(world.resource::<CombatRng>().0);
+        let roll = rng.range(def.melee_damage_lower as u32, def.melee_damage_upper as u32) as f32;
+        world.resource_mut::<CombatRng>().0 = rng.0;
+        roll
+    };
+    let kind = DamageType::from_dm(&def.melee_damage_type).unwrap_or(DamageType::Brute);
+    let pos = world.get::<TilePos>(target).copied();
+    crate::animation::do_attack_animation(world, attacker, target);
+    world
+        .entity_mut(attacker)
+        .insert(NextMove(now + CLICK_CD_MELEE));
+    let smash = def.environment_smash != 0;
+    if smash {
+        crate::obj_damage::play_attack_sound(world, target, damage, kind);
+    }
+    let hit = crate::obj_damage::take_damage_penetrating(
+        world,
+        target,
+        damage,
+        kind,
+        def.armour_penetration,
+    );
+    if hit.damage <= 0.0 {
+        return false;
+    }
+    if smash && let Some(pos) = pos {
+        crate::sound::playsound(
+            world,
+            crate::sound::PlaySound::new(pos, "sound/effects/meteorimpact.ogg", 100.0, true),
+        );
+    }
+    if let Ok(mut e) = world.get_entity_mut(attacker) {
+        e.insert(NextMove(now + f64::from(def.melee_attack_cooldown) / 10.0));
+    }
+    true
+}
+
 /// tg mouse `on_entered` ("Сквик!" to a human walking over a conscious mouse; BandaStation's
 /// hamster pup is crushed instead). The cockroaches' `squashable` is `crate::mobs::vermin`'s.
 pub(super) fn squeak_on_cross(

@@ -62,6 +62,8 @@ pub enum Cond {
     Monkey(super::monkey::MonkeyCond),
     /// Object decorators ([`super::objects`]).
     Object(super::objects::ObjectCond),
+    /// `escape_captivity` decorators ([`super::captivity`]).
+    Captivity(super::captivity::CaptivityCond),
 }
 
 impl Cond {
@@ -82,6 +84,7 @@ impl Cond {
             Self::Fauna(cond) => cond.check(ctx),
             Self::Monkey(cond) => cond.check(ctx),
             Self::Object(cond) => cond.check(ctx),
+            Self::Captivity(cond) => cond.check(ctx),
         }
     }
 }
@@ -225,12 +228,15 @@ fn node(kind: Kind) -> Node {
 #[derive(Debug, Default)]
 pub struct Tree {
     pub roots: Vec<Node>,
+    /// It has `escape_captivity`: the controller keeps running inside a container.
+    pub escapes: bool,
 }
 
 impl Tree {
     /// tg `finalize_tree`: pre-order indices from 1.
     pub fn new(roots: Vec<Node>) -> Self {
-        let mut tree = Self { roots };
+        let escapes = roots.iter().any(Node::escapes);
+        let mut tree = Self { roots, escapes };
         let mut counter = 1;
         for root in &mut tree.roots {
             counter = root.assign(counter);
@@ -267,6 +273,21 @@ impl Tree {
 }
 
 impl Node {
+    /// A `pawn_contained_in_obj` decorator under this node.
+    fn escapes(&self) -> bool {
+        use super::captivity::CaptivityCond;
+        match &self.kind {
+            Kind::Selector { children, .. }
+            | Kind::Sequence { children, .. }
+            | Kind::Parallel { children, .. } => children.iter().any(Self::escapes),
+            Kind::Decorator { cond, child, .. } => {
+                *cond == Cond::Captivity(CaptivityCond::ContainedInObj) || child.escapes()
+            }
+            Kind::Subplan { child, .. } | Kind::TimeLimit { child, .. } => child.escapes(),
+            Kind::Leaf { .. } => false,
+        }
+    }
+
     fn assign(&mut self, counter: u32) -> u32 {
         self.index = counter;
         let mut next = counter + 1;

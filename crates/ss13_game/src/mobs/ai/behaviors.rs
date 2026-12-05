@@ -352,6 +352,8 @@ pub enum Behavior {
     Monkey(super::monkey::MonkeyLeaf),
     /// Object leaves ([`super::objects`]).
     Object(super::objects::ObjectLeaf),
+    /// `escape_captivity` leaves ([`super::captivity`]).
+    Captivity(super::captivity::CaptivityLeaf),
 }
 
 impl Behavior {
@@ -362,6 +364,7 @@ impl Behavior {
             Self::PlayWithMouse { .. } => 10.0,
             Self::Bot(leaf) => leaf.cooldown(),
             Self::Fauna(leaf) => leaf.cooldown(),
+            Self::Captivity(leaf) => leaf.cooldown(),
             _ => 0.0,
         }
     }
@@ -379,6 +382,7 @@ impl Behavior {
             Self::MeleeAttack { key, .. } | Self::PlayWithMouse { key } => ctx.truthy(key),
             Self::Fauna(ref mut leaf) => leaf.setup(ctx),
             Self::Monkey(ref mut leaf) => leaf.setup(ctx),
+            Self::Captivity(ref mut leaf) => leaf.setup(ctx),
             _ => true,
         }
     }
@@ -539,6 +543,7 @@ impl Behavior {
             Self::Fauna(ref mut leaf) => leaf.perform(ctx),
             Self::Monkey(ref mut leaf) => leaf.perform(ctx),
             Self::Object(ref mut leaf) => leaf.perform(ctx),
+            Self::Captivity(ref mut leaf) => leaf.perform(ctx),
         }
     }
 

@@ -1,7 +1,7 @@
 //! The gorilla (`farm_animals/gorilla/gorilla.bt.json`), statue and mannequin
 //! (`space_fauna/statue/*.bt.json`), faithless (`space_fauna/faithless.bt.json`), regal rat (`regal_rat/regal_rat.bt.json`), headslug and bee
 //! (`farm_animals/bee/*.bt.json`) controllers, with the leaves of `crate::mobs::space_fauna`,
-//! `crate::mobs::gorilla` and `crate::mobs::bees`. Left out everywhere: escape captivity,
+//! `crate::mobs::gorilla` and `crate::mobs::bees`. Left out everywhere:
 //! attacking obstructions; the bees' pet commands.
 
 use super::super::behaviors::{Behavior, FIND_TARGET_RATE, Strategy};
