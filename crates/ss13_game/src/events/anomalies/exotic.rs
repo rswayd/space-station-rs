@@ -11,7 +11,8 @@
 //!   flora), then relocates to a new area with an announcement, 1-4 times, and is gone.
 //! - Ectoplasm (`anomalies_ectoplasm.dm`): never drifts; its power is the share of the dead
 //!   players that "orbit" it; detonating at 10% defiles the tiles within `orbiters + 3`
-//!   (blood, ectoplasm and dust decals, broken floor tiles, damaged windows), at 50% opens a
+//!   (blood, ectoplasm and dust decals, broken floor tiles, damaged windows, the revenant's
+//!   blight on humans), at 35% haunts loose items around (`haunt_outburst`), at 50% opens a
 //!   ghost portal for 2 minutes with an announcement.
 //
 // shortcut: bioscrambling swaps organs only among the modelled slots of the ported species
@@ -23,8 +24,7 @@
 // objects instead of setting their custom materials; the fancy carpet is picked per area, the
 // disco floor gets no light color.
 // shortcut: ghosts have no orbit verb here, so the ectoplasm anomaly counts the observers on its
-// tile as its orbiters; no deadchat control, haunting outburst (35%) or revblight; the portal
-// polls no ghost swarm.
+// tile as its orbiters; no deadchat control; the portal polls no ghost swarm.
 
 use bevy::prelude::*;
 use ss13_mapload::{DmObj, Turf};
@@ -991,6 +991,9 @@ pub(super) fn ectoplasm_detonate(world: &mut World, e: Entity, pos: TilePos) {
     }
     let range = orbiting + 3;
     defile(world, pos, range);
+    if power >= 35.0 {
+        haunt_outburst(world, pos, range, 45.0, 120.0);
+    }
     if power >= 50.0 {
         spawn_portal(world, pos);
         crate::events::priority_announce(
@@ -998,6 +1001,53 @@ pub(super) fn ectoplasm_detonate(world: &mut World, e: Entity, pos: TilePos) {
             "Обнаружена аномалия",
             "Аномалия достигла критической массы. Обнаружен всплеск эктоплазмы.",
         );
+    }
+}
+
+/// `/proc/haunt_outburst(epicenter, range, haunt_chance, duration)`: each loose item within
+/// `range` is haunted (`/datum/component/haunted_item`, aggro radius `range`) at `chance`%
+/// for `secs`.
+// shortcut: the haunting ends with the revenant's message, not the outburst's own.
+pub(crate) fn haunt_outburst(
+    world: &mut World,
+    center: TilePos,
+    range: u32,
+    chance: f32,
+    secs: f64,
+) {
+    use crate::antag::revenant::{HAUNT_TICK, Haunted};
+    let now = crate::tools::now(world);
+    let items: Vec<(Entity, TilePos)> = world
+        .resource::<SpatialIndex>()
+        .in_radius(center, range)
+        .filter(|&e| {
+            world.get::<ss13_mapload::DmItem>(e).is_some()
+                && world.get::<crate::inventory::CarriedBy>(e).is_none()
+        })
+        .filter_map(|e| world.get::<TilePos>(e).map(|&p| (e, p)))
+        .collect();
+    for (item, pos) in items {
+        if !world.resource_mut::<EventRng>().0.prob(chance) {
+            continue;
+        }
+        world.entity_mut(item).insert(Haunted {
+            until: now + secs,
+            next: now + HAUNT_TICK,
+            aggro: range as i32,
+        });
+        let name = ss13_shared::capitalize(&crate::chem::name_of(world, item));
+        for m in crate::pull::visible_message(
+            world,
+            pos,
+            ss13_shared::chat::ChatChannel::Warning,
+            (
+                Span::Warning,
+                format!("{name} slowly rises upward, hanging menacingly in the air..."),
+            ),
+            &[],
+        ) {
+            world.write_message(m);
+        }
     }
 }
 
@@ -1057,6 +1107,29 @@ fn defile(world: &mut World, center: TilePos, range: u32) {
             for w in windows {
                 let damage = world.resource_mut::<EventRng>().0.range(60, 90) as f32;
                 crate::obj_damage::take_damage(world, w, damage, DamageType::Brute);
+            }
+            // `ishuman(impacted_thing)`: the revenant's blight.
+            let humans: Vec<Entity> = world
+                .resource::<SpatialIndex>()
+                .on_tile(pos)
+                .iter()
+                .copied()
+                .filter(|&m| world.get::<crate::human::HumanLook>(m).is_some())
+                .collect();
+            for mob in humans {
+                use crate::medical::diseases::{Disease, Kind};
+                crate::medical::diseases::force_contract(
+                    world,
+                    mob,
+                    &Disease::new(Kind::Revblight),
+                );
+                tell_mob(
+                    world,
+                    mob,
+                    Span::Warning,
+                    "A cacophony of ghostly wailing floods your ears for a moment. The noise \
+                     subsides, but a distant whispering continues echoing inside of your head...",
+                );
             }
         }
     }

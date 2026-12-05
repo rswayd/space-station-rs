@@ -995,11 +995,17 @@ pub fn activate(world: &mut World, a: Entity) -> bool {
     if !asm.secured || t < asm.next_activate {
         return false;
     }
+    // An anomaly core's `activation_cooldown` and its own `signal()`.
+    let core = path_of(world, a).and_then(crate::events::anomalies::AnomalyKind::of_core);
+    let cooldown = core.map_or(
+        ACTIVATION_COOLDOWN,
+        crate::events::anomalies::cores::activation_cooldown,
+    );
     let mut ignite = None;
     let mut send = false;
     let mut toggle_trap = None;
     if let Some(mut asm) = world.get_mut::<Assembly>(a) {
-        asm.next_activate = t + ACTIVATION_COOLDOWN;
+        asm.next_activate = t + cooldown;
         match &mut asm.device {
             Device::Signaler { .. } => send = true,
             Device::Timer { timing, .. } => *timing = !*timing,
@@ -1028,7 +1034,10 @@ pub fn activate(world: &mut World, a: Entity) -> bool {
         set_armed(world, a, armed);
     }
     if send {
-        signal(world, a);
+        match core {
+            Some(kind) => crate::events::anomalies::cores::signal(world, a, kind),
+            None => signal(world, a),
+        }
     }
     if let Some(condenser) = ignite {
         igniter_activate(world, a, condenser);
@@ -1141,6 +1150,10 @@ fn receive_signal(world: &mut World, r: Entity, code: i32) {
         world.get::<Assembly>(r).map(|a| &a.device),
         Some(Device::Signaler { code: c, .. }) if *c == code
     ) {
+        return;
+    }
+    // An anomaly core's own `receive_signal` (`crate::events::anomalies`).
+    if crate::events::anomalies::core_received(world, r) {
         return;
     }
     pulse(world, r);

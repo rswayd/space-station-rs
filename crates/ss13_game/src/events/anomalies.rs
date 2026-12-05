@@ -7,13 +7,16 @@
 //! - Hyper-Energetic Flux (dense): shocks the first living thing touching it after each
 //!   process (20 burn, no gloves); detonates in an EMP (4/16) and an explosion (0/1/4, flash 6).
 //! - Gravitational: pulls loose objects and mobs within 4 tiles a step towards it, knocks down
-//!   whoever steps on it, throws the loose items on it at someone within 4 tiles 20% of the
-//!   time.
+//!   and throws away whoever touches it, throws the loose items on it at someone within 4
+//!   tiles 20% of the time; magbooted mobs are left alone. The high intensity one also forces a
+//!   random gravity (0-3) within 7 tiles of itself and, detonating, blacks out the station's
+//!   gravity generators.
 //! - Bluespace (dense): teleports the living within 1 tile up to 4 tiles away, a bumper up to
 //!   8; detonates by moving everything loose within 12 tiles of a random tile of its area to
-//!   the same offsets around a random teleport beacon on a station level.
+//!   the same offsets around a random teleport beacon on a station level, with the bluespace
+//!   sparkle over the eyes of those who see the beacon or are moved.
 //! - Pyroclastic: 5 mol of oxygen and plasma at 1000 K every 10 s; detonates in 500 mol of
-//!   each.
+//!   each and an enraged adult red or orange slime, which a ghost polled for takes.
 //! - Vortex (`bhole`): pulls what is on a random ring around it (radius 0-3) a step closer
 //!   half the time and blasts a quarter of those tiles (heavy or devastating), throws the loose
 //!   objects within 2 at someone within 4 and blasts the anchored ones.
@@ -21,11 +24,13 @@
 //!   radius 15 when it detonates; it comes with core-less decoys on 35% of the tiles around it,
 //!   which only drift and mislead analyzers.
 //!
-//! Every anomaly but a decoy holds an anomaly core (`anomaly_core`): a signaller on a random
-//! free frequency and code, which an analyzer reads off the anomaly. A signal on that
-//! frequency and code neutralizes it (`anomalyNeutralize`): the core drops (a typed
+//! Every anomaly glows (`light_range = 3`). Every anomaly but a decoy holds an anomaly core
+//! (`anomaly_core`): a signaller on a random free frequency and code, which an analyzer reads
+//! off the anomaly. A signal on that frequency and code neutralizes it and every anomaly on its
+//! tile (`anomalyNeutralize`): a puff of bad smoke, the core drops (a typed
 //! `/obj/item/assembly/signaler/anomaly/*` on the same frequency and code) while the round's
-//! cap of that type (`MAX_CORES_*`) is not reached, an inert core otherwise.
+//! cap of that type (`MAX_CORES_*`) is not reached, an inert core otherwise. A devastating
+//! explosion deletes an anomaly. The cores' own effects are in [`cores`].
 //!
 //! Cost: one anomaly at a time in practice; a process looks at the tiles within 4 (the
 //! gravitational one) every 2 s; a signal looks at the anomalies (a handful).
@@ -33,12 +38,11 @@
 // The anomaly neutralizer (`/obj/item/anomaly_neutralizer`, its `effect_remover`) neutralizes
 // an anomaly on hit and burns out; the anomaly releaser (`/obj/item/anomaly_releaser`) turns a
 // core back into a stable (immortal) anomaly of its type after 3 s, once.
-// shortcut: no countdown, light or emissive overlay; no neutralization smoke;
-// explosions do not destroy anomalies; the cores' own `signal()` effects are not ported; the
-// gravitational one does not throw mobs (knockdown only) or check magboots; the pyroclastic
-// slime does not pick its colour's sprite variant; the bluespace one has no sparkle flash; the
-// hallucination pulse ignores line of sight (tg `visible_hallucination_pulse`).
+// shortcut: no `circle_wave` visuals and no `/obj/effect/gravity_fluff_field`; the `big`
+// admin variants are not ported; the hallucination pulse ignores line of sight (tg
+// `visible_hallucination_pulse`).
 
+pub mod cores;
 pub mod exotic;
 
 use std::collections::HashMap;
@@ -60,6 +64,7 @@ use crate::obj_damage::is_under;
 pub const FLUX: &str = "Anomaly: Hyper-Energetic Flux";
 pub const BLUESPACE: &str = "Anomaly: Bluespace";
 pub const GRAV: &str = "Anomaly: Gravitational";
+pub const GRAV_HIGH: &str = "Anomaly: Gravitational (High Intensity)";
 pub const PYRO: &str = "Anomaly: Pyroclastic";
 pub const VORTEX: &str = "Anomaly: Vortex";
 pub const HALLUCINATION: &str = "Anomaly: Hallucination";
@@ -89,7 +94,14 @@ const EFFECT: &str = "/obj/effect";
 const MIN_FREE_FREQ: i64 = 1201;
 const MAX_FREE_FREQ: i64 = 1599;
 const INERT_CORE: &str = "/obj/item/inert_anomaly";
-const CORE: &str = "/obj/item/assembly/signaler/anomaly";
+pub(crate) const CORE: &str = "/obj/item/assembly/signaler/anomaly";
+const GRAV_HIGH_PATH: &str = "/obj/effect/anomaly/grav/high";
+/// `/obj/effect/anomaly/grav/high` `setup_grav_field`: `new(src, 7, TRUE, rand(0, 3))`.
+const GRAV_FIELD_RANGE: u32 = 7;
+/// `light_range`.
+const LIGHT_RANGE: f32 = 3.0;
+/// `/atom/movable/screen/fullscreen/bluespace_sparkle`'s `length`.
+const SPARKLE_SECS: f32 = 2.0;
 const NEUTRALIZER: &str = "/obj/item/anomaly_neutralizer";
 const RELEASER: &str = "/obj/item/anomaly_releaser";
 /// The releaser's `used_icon_state`.
@@ -313,6 +325,8 @@ pub struct Anomaly {
     /// The pyroclastic one's `already_polling` and `chosen_one`.
     polling: bool,
     chosen: Option<crate::ghost_poll::Candidate>,
+    /// `/obj/effect/anomaly/grav/high`: the gravity its field forces.
+    pub grav_field: Option<f32>,
 }
 
 /// On a pyroclastic anomaly's slime spawned before its poll ended: the poll's winner takes it.
@@ -339,8 +353,9 @@ pub struct CoresMade(pub HashMap<AnomalyKind, u32>);
 
 struct AnomalyEvent {
     kind: AnomalyKind,
-    /// `/obj/effect/anomaly/weather/thundering`.
+    /// `/obj/effect/anomaly/weather/thundering`, `/obj/effect/anomaly/grav/high`.
     thundering: bool,
+    high: bool,
     /// `impact_area` and its tiles.
     area: Option<(Entity, Vec<TilePos>)>,
 }
@@ -349,6 +364,7 @@ fn event(kind: AnomalyKind) -> Box<dyn RoundEvent> {
     Box::new(AnomalyEvent {
         kind,
         thundering: false,
+        high: false,
         area: None,
     })
 }
@@ -361,6 +377,7 @@ pub fn make_weather_thundering(_: &mut World) -> Box<dyn RoundEvent> {
     Box::new(AnomalyEvent {
         kind: AnomalyKind::Weather,
         thundering: true,
+        high: false,
         area: None,
     })
 }
@@ -382,6 +399,15 @@ pub fn make_bluespace(_: &mut World) -> Box<dyn RoundEvent> {
 
 pub fn make_grav(_: &mut World) -> Box<dyn RoundEvent> {
     event(AnomalyKind::Grav)
+}
+
+pub fn make_grav_high(_: &mut World) -> Box<dyn RoundEvent> {
+    Box::new(AnomalyEvent {
+        kind: AnomalyKind::Grav,
+        thundering: false,
+        high: true,
+        area: None,
+    })
 }
 
 pub fn make_pyro(_: &mut World) -> Box<dyn RoundEvent> {
@@ -507,6 +533,8 @@ impl RoundEvent for AnomalyEvent {
         };
         if self.kind == AnomalyKind::Weather {
             spawn_weather(world, pos, Some(area), self.thundering);
+        } else if self.high {
+            spawn_grav_high(world, pos, Some(area));
         } else {
             spawn_anomaly(world, self.kind, pos, Some(area));
         }
@@ -596,6 +624,41 @@ pub fn spawn_weather(
     e
 }
 
+/// `new /obj/effect/anomaly/grav/high(pos)`: a gravitational anomaly with its field of a
+/// random gravity (`setup_grav_field`).
+pub fn spawn_grav_high(world: &mut World, pos: TilePos, area: Option<Entity>) -> Entity {
+    let e = spawn_one(world, AnomalyKind::Grav, pos, area, false);
+    let gravity = world.resource_mut::<EventRng>().0.range(0, 3) as f32;
+    world.entity_mut(e).insert(Name::new(GRAV_HIGH_PATH));
+    if let Some(mut a) = world.get_mut::<Anomaly>(e) {
+        a.grav_field = Some(gravity);
+    }
+    sync_grav_field(world, e);
+    e
+}
+
+/// The high gravitational anomaly's field follows it (a proximity monitor on its host); the
+/// field goes with the anomaly (`crate::gravity`'s stale fields).
+fn sync_grav_field(world: &mut World, e: Entity) {
+    let (Some(gravity), Some(&center)) = (
+        world.get::<Anomaly>(e).and_then(|a| a.grav_field),
+        world.get::<TilePos>(e),
+    ) else {
+        return;
+    };
+    if let Some(mut fields) = world.get_resource_mut::<crate::gravity::GravityFields>() {
+        fields.set(
+            e,
+            Some(crate::gravity::GravityField {
+                source: e,
+                center,
+                range: GRAV_FIELD_RANGE,
+                gravity,
+            }),
+        );
+    }
+}
+
 /// tg `anomaly_core.code = rand(1, 100)` and `sanitize_frequency(rand(MIN_FREE_FREQ,
 /// MAX_FREE_FREQ), free = TRUE)` (odd, so never the even syndicate frequency).
 fn roll_core(world: &mut World) -> CoreSignal {
@@ -660,6 +723,19 @@ fn spawn_one(
             decoy,
             polling: false,
             chosen: None,
+            grav_field: None,
+        },
+        ss13_shared::Optics {
+            light: Some(ss13_shared::LightSource {
+                range: LIGHT_RANGE,
+                power: 1.0,
+                color: [255, 255, 255],
+                height: 1.0,
+                angle: 360,
+                dir: ss13_shared::Dir::South,
+                offset: [0, 0],
+            }),
+            ..default()
         },
     ));
     if kind.dense() {
@@ -931,6 +1007,7 @@ fn drift(world: &mut World, e: Entity, kind: AnomalyKind) {
         return;
     }
     world.entity_mut(e).insert(next);
+    sync_grav_field(world, e);
 }
 
 fn arm(world: &mut World, e: Entity) {
@@ -982,10 +1059,13 @@ fn grav_effect(world: &mut World, e: Entity, pos: TilePos) {
     for mob in living_on(world, pos) {
         grav_shock(world, e, mob);
     }
-    // `for(var/mob/living/M in orange(4, src))`.
+    // `for(var/mob/living/M in orange(4, src))`, unless `mob_negates_gravity()`.
     for &t in &near {
         let at = world.get::<TilePos>(t).copied();
-        if at.is_some_and(|p| p != pos) && world.get::<Health>(t).is_some() {
+        if at.is_some_and(|p| p != pos)
+            && world.get::<Health>(t).is_some()
+            && !crate::spacemove::negates_gravity(world, t)
+        {
             step_towards(world, t, pos);
         }
     }
@@ -1021,16 +1101,29 @@ fn grav_effect(world: &mut World, e: Entity, pos: TilePos) {
     }
 }
 
-/// Gravitational `gravShock(M)`: a conscious mob is knocked down 4 s, once per arming.
-// shortcut: the mob is not thrown away (mobs are not thrown yet).
+/// Gravitational `gravShock(M)`: a conscious mob without magboots is knocked down 4 s and
+/// thrown 5 tiles away from the anomaly (`get_edge_target_turf`, speed 1), once per arming.
+/// One standing on it has no direction to fly (tg `get_dir` of the same turf is 0).
 fn grav_shock(world: &mut World, anomaly: Entity, mob: Entity) {
     let conscious = world
         .get::<Stat>(mob)
         .is_some_and(|s| *s == Stat::Conscious);
-    if !conscious || world.get::<Health>(mob).is_none() || !disarm(world, anomaly) {
+    if !conscious
+        || world.get::<Health>(mob).is_none()
+        || crate::spacemove::negates_gravity(world, mob)
+        || !disarm(world, anomaly)
+    {
         return;
     }
     crate::status_effects::knockdown(world, mob, 4.0, 0.0);
+    let (Some(&from), Some(&at)) = (world.get::<TilePos>(anomaly), world.get::<TilePos>(mob))
+    else {
+        return;
+    };
+    if let Some(dir) = crate::pull::dir_between(from, at) {
+        let edge = (0..5).fold(at, |p, _| p.step(dir));
+        crate::throw::throw_at(world, mob, edge, 5, 1.0);
+    }
 }
 
 /// An unanchored object or item on the map, not an effect.
@@ -1145,7 +1238,7 @@ fn detonate(world: &mut World, e: Entity) {
     let (Some(&pos), Some(a)) = (world.get::<TilePos>(e), world.get::<Anomaly>(e)) else {
         return;
     };
-    let (kind, area) = (a.kind, a.area);
+    let (kind, area, high) = (a.kind, a.area, a.grav_field.is_some());
     if a.decoy {
         return;
     }
@@ -1164,7 +1257,12 @@ fn detonate(world: &mut World, e: Entity) {
                     .cause("flux anomaly"),
             );
         }
-        AnomalyKind::Grav => cosmic_sound(world, pos),
+        AnomalyKind::Grav => {
+            cosmic_sound(world, pos);
+            if high {
+                grav_high_blackout(world);
+            }
+        }
         AnomalyKind::Bluespace => {
             cosmic_sound(world, pos);
             bluespace_mass_teleport(world, area);
@@ -1197,6 +1295,37 @@ fn detonate(world: &mut World, e: Entity) {
     }
 }
 
+/// The high gravitational `detonate()`: every gravity generator on a station level blacks out.
+fn grav_high_blackout(world: &mut World) {
+    use crate::power::gravity_generator::GravityGenerator;
+    let levels = station_levels(world);
+    let generators: Vec<Entity> = world
+        .query_filtered::<(Entity, &TilePos), With<GravityGenerator>>()
+        .iter(world)
+        .filter(|(_, p)| levels.contains(&p.z))
+        .map(|(e, _)| e)
+        .collect();
+    for generator in generators {
+        crate::power::gravity_generator::blackout(world, generator);
+    }
+}
+
+/// `/obj/effect/anomaly/ex_act`: a devastating blast deletes the anomaly (its core with it).
+/// True when `thing` is an anomaly.
+pub fn ex_act(
+    world: &mut World,
+    thing: Entity,
+    severity: crate::explosions::wave::Severity,
+) -> bool {
+    if world.get::<Anomaly>(thing).is_none() {
+        return false;
+    }
+    if severity == crate::explosions::wave::Severity::Devastate {
+        world.despawn(thing);
+    }
+    true
+}
+
 // --- Neutralization -----------------------------------------------------------------------
 
 /// A signaller sent `code` on `frequency` (`post_signal`): every anomaly whose core listens
@@ -1208,18 +1337,46 @@ pub fn signal_received(
     code: i32,
     range: Option<(TilePos, u32)>,
 ) {
-    let mut q = world.query::<(Entity, &Anomaly, &TilePos)>();
-    let hit: Vec<Entity> = q
+    let mut q = world.query::<(&Anomaly, &TilePos)>();
+    let tiles: Vec<TilePos> = q
         .iter(world)
-        .filter(|(_, a, pos)| {
+        .filter(|(a, pos)| {
             a.core == Some(CoreSignal { frequency, code })
                 && range.is_none_or(|(from, r)| from.chebyshev(**pos).is_some_and(|d| d <= r))
         })
-        .map(|(e, ..)| e)
+        .map(|(_, &pos)| pos)
         .collect();
-    for e in hit {
+    for pos in tiles {
+        neutralize_on(world, pos);
+    }
+}
+
+/// The core's `receive_signal`: `for(var/obj/effect/anomaly/A in get_turf(src))
+/// A.anomalyNeutralize()`.
+fn neutralize_on(world: &mut World, pos: TilePos) {
+    let here: Vec<Entity> = world
+        .resource::<SpatialIndex>()
+        .on_tile(pos)
+        .iter()
+        .copied()
+        .filter(|&a| world.get::<Anomaly>(a).is_some())
+        .collect();
+    for e in here {
         neutralize(world, e);
     }
+}
+
+/// `/obj/item/assembly/signaler/anomaly/receive_signal` of a core item that heard its code:
+/// the anomalies on its tile are neutralized; it does not pulse or beep like a signaller.
+/// True when `core` is an anomaly core.
+pub fn core_received(world: &mut World, core: Entity) -> bool {
+    if !path_of(world, core).is_some_and(|p| is_under(&p, CORE)) {
+        return false;
+    }
+    if let Some(pos) = crate::explosions::turf_of(world, core) {
+        neutralize_on(world, pos);
+    }
+    true
 }
 
 /// `anomalyNeutralize()`: the core drops while the round's cap of its type allows, an inert
@@ -1234,6 +1391,14 @@ pub fn neutralize(world: &mut World, e: Entity) {
         crate::weather::wind_down_from(world, e);
     }
     world.despawn(e);
+    // `new /obj/effect/particle_effect/fluid/smoke/bad(loc)`: a single node.
+    crate::effects::smoke::do_smoke(
+        world,
+        0,
+        pos,
+        Some(1),
+        crate::effects::smoke::SmokeKind::Bad,
+    );
     let Some(core) = core else {
         return;
     };
@@ -1482,7 +1647,8 @@ fn cosmic_sound(world: &mut World, pos: TilePos) {
 /// The bluespace `detonate()`: everything loose within 12 tiles of a random tile of its area
 /// goes to the same offset from a random beacon (or a random tile within 12 of it off the
 /// map).
-// shortcut: beacons count on station levels only (tg: anywhere but CentCom and away levels).
+// shortcut: beacons count on station levels only (tg: anywhere but CentCom and away levels);
+// `viewers` are the living mobs in sight within 7 tiles.
 fn bluespace_mass_teleport(world: &mut World, area: Option<Entity>) {
     let tiles: Vec<TilePos> = super::station_tiles(world)
         .into_iter()
@@ -1515,6 +1681,13 @@ fn bluespace_mass_teleport(world: &mut World, area: Option<Entity>) {
         "Обнаружена аномалия",
         "Зафиксирован массивный выброс блюспейс энергии.",
     );
+    // `viewers(beacon_turf, null)`.
+    let mut flashers = Vec::new();
+    for mob in crate::grenades::hearers(world, beacon, 7) {
+        if crate::vision::bluespace_sparkle(world, mob, SPARKLE_SECS) {
+            flashers.push(mob);
+        }
+    }
     let (dx, dy) = (beacon.x - impact.x, beacon.y - impact.y);
     let movables: Vec<Entity> = world
         .resource::<SpatialIndex>()
@@ -1547,6 +1720,9 @@ fn bluespace_mass_teleport(world: &mut World, area: Option<Entity>) {
         };
         if world.resource::<SpatialIndex>().in_bounds(dest) {
             world.entity_mut(m).insert(dest);
+        }
+        if world.get::<Health>(m).is_some() && !flashers.contains(&m) {
+            crate::vision::bluespace_sparkle(world, m, SPARKLE_SECS);
         }
     }
 }
