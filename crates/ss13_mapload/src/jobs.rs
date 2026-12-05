@@ -22,6 +22,8 @@ use serde_json::Value;
 use crate::convert::DmTypes;
 use crate::fidelity::is_under;
 
+/// Jobs whose body is a silicon, spawned without an outfit.
+const SILICON_JOBS: [&str; 2] = ["/datum/job/ai", "/datum/job/cyborg"];
 pub const JOB_ROOT: &str = "/datum/job";
 /// File name under the assets dir.
 pub const JOBS_FILE: &str = "jobs.ron";
@@ -602,7 +604,8 @@ pub fn resolve(types: &DmTypes) -> JobsData {
         let outfit = path_value(types.resolved(path, "outfit"))
             .filter(|o| types.types.contains_key(o))
             .map(|o| outfit(types, &o));
-        if outfit.is_none() {
+        // The AI and cyborg bodies come from `ss13_game::silicon::join`, not an outfit.
+        if outfit.is_none() && !SILICON_JOBS.contains(&path) {
             unresolved.push("no outfit (not a human job)".to_owned());
         }
         let trim = outfit
@@ -957,7 +960,12 @@ mod tests {
         );
         assert_eq!(data.departments[1].color, "#d46a78");
         let ai = &data.jobs[data.job("AI").unwrap()];
-        assert!(ai.outfit.is_none() && !ai.unresolved.is_empty());
+        // No outfit: `ss13_game::silicon::join` makes its body, so it stays joinable.
+        assert!(
+            ai.outfit.is_none() && ai.unresolved.is_empty(),
+            "{:?}",
+            ai.unresolved
+        );
     }
 
     #[test]
