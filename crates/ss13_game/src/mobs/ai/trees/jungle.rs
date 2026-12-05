@@ -1,6 +1,6 @@
 //! The jungle controllers' trees (`code/modules/mob/living/basic/jungle/**/*.bt.json` and the
 //! suicide frog's `vermin/suicide_frog.bt.json`), with the leaves of `crate::mobs::jungle`.
-//! Left out everywhere: escape captivity, pet commands, climbing trees (`climb_tree`), the
+//! Left out everywhere: pet commands, climbing trees (`climb_tree`), the
 //! seedling's watering can errands (fetching a can, filling it, watering and weeding trays).
 
 use super::super::Key;

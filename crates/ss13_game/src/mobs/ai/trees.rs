@@ -1,7 +1,7 @@
 //! The ported controllers' trees, node for node after their tg `*.bt.json` (the file named on
 //! each builder) or BandaStation's `behavior_nodes` (`modular_bandastation/mobs/code/
 //! ai_controller.dm`). Branches whose leaves need systems ss13-rs lacks are left out and named
-//! (escape captivity, instruments, carp rifts and magic, cat homes and food, climbing trees,
+//! (instruments, carp rifts and magic, cat homes and food, climbing trees,
 //! attacking obstructions, most mob abilities); a selector then falls
 //! through to the next branch as tg's does when those fail. A parallel that keeps one child
 //! is that child.
@@ -66,8 +66,26 @@ fn under(path: &str, root: &str) -> bool {
     ss13_mapload::fidelity::is_under(path, root)
 }
 
-/// The tree of tg controller `path`; `None` without a controller.
+/// The tree of tg controller `path`; `None` without a controller. Controllers whose tg tree
+/// starts with `escape_captivity` get it in front ([`super::captivity`]).
 pub fn build(path: &str, def: &MobDef) -> Option<Built> {
+    let mut built = build_tree(path, def)?;
+    if let Some(pacifist) = super::captivity::escape_kind(path) {
+        // `BB_TARGETING_STRATEGY`: what the tree's own target search uses (the pet command
+        // root comes first, so the search runs from the back).
+        let strategy = built
+            .roots
+            .iter()
+            .rev()
+            .find_map(super::captivity::targeting_strategy)
+            .unwrap_or(Strategy::Basic);
+        let escape = super::captivity::escape_captivity(pacifist, strategy);
+        built.roots = super::captivity::prepend(escape, std::mem::take(&mut built.roots));
+    }
+    Some(built)
+}
+
+fn build_tree(path: &str, def: &MobDef) -> Option<Built> {
     if path.is_empty() {
         return None;
     }
@@ -230,8 +248,7 @@ fn generic(path: &str) -> Option<Built> {
             1.0,
         )
     } else if is("cow/moonicorn") {
-        // `farm_animals/cow/cow_moonicorn.bt.json`; `escape_captivity` is left out as for the
-        // goose.
+        // `farm_animals/cow/cow_moonicorn.bt.json`.
         selector(vec![
             tip_reaction(),
             par(
@@ -309,7 +326,7 @@ fn generic(path: &str) -> Option<Built> {
             1.0,
         )
     } else if is("goose") {
-        // `farm_animals/goose/goose.bt.json`; left out: escape captivity (`mob-ai.md`).
+        // `farm_animals/goose/goose.bt.json`.
         retaliates = true;
         selector(vec![par(
             vec![
@@ -392,7 +409,7 @@ fn generic(path: &str) -> Option<Built> {
             ),
         ])
     } else if is("snake") {
-        // `space_fauna/snake/snake.bt.json` (and `banded.bt.json`); left out: escape captivity.
+        // `space_fauna/snake/snake.bt.json` (and `banded.bt.json`).
         selector(vec![par(
             vec![
                 selector(vec![
@@ -415,7 +432,7 @@ fn generic(path: &str) -> Option<Built> {
             FIND_TARGET_RATE,
         )])
     } else if is("bear") {
-        // `space_fauna/bear/bear.bt.json`; left out: escape captivity, climbing trees,
+        // `space_fauna/bear/bear.bt.json`; left out: climbing trees,
         // raiding beehives and dragging honeycombs.
         retaliates = true;
         selector(vec![par(
@@ -440,7 +457,7 @@ fn generic(path: &str) -> Option<Built> {
         )])
     } else if is("frog/trash") {
         // `vermin/trash.bt.json` (crazy frogs): everyone in sight is fought (a scary
-        // fisherman fled). Left out: escape captivity.
+        // fisherman fled).
         retaliates = true;
         selector(vec![par(
             vec![
@@ -530,8 +547,7 @@ fn generic(path: &str) -> Option<Built> {
     } else if is("gondola") {
         random_walk(10.0)
     } else if is("crab") {
-        // `vermin/crab.bt.json`: hunts smaller mobs, flees whoever hurt it while hurt, swims;
-        // left out: escape captivity.
+        // `vermin/crab.bt.json`: hunts smaller mobs, flees whoever hurt it while hurt, swims.
         retaliates = true;
         flees_injured = true;
         par(
@@ -573,7 +589,7 @@ fn generic(path: &str) -> Option<Built> {
     } else if is("turtle") {
         turtle()
     } else if is("parrot") {
-        // `pets/parrot/parrot_ai/parrot.bt.json`; left out: escape captivity, perching, hoarding.
+        // `pets/parrot/parrot_ai/parrot.bt.json`; left out: perching, hoarding.
         retaliates = true;
         selector(vec![par(
             vec![
@@ -703,7 +719,7 @@ fn generic(path: &str) -> Option<Built> {
             FIND_TARGET_RATE,
         )
     } else if is("garden_gnome") {
-        // `garden_gnome.bt.json`: fights back; left out: escape captivity.
+        // `garden_gnome.bt.json`: fights back.
         retaliates = true;
         retaliate_combat()
     } else if is("vatbeast") {
@@ -1127,7 +1143,7 @@ fn want_cable() -> Node {
 }
 
 /// `vermin/mouse_rat.bt.json`: rats fight what is not a rat, eat cheese and cables. Left out:
-/// escape captivity, smashing obstacles (`attack_obstructions`, `crate::mobs::ai`); pet
+/// smashing obstacles (`attack_obstructions`, `crate::mobs::ai`); pet
 /// commands come with a regal rat (`crate::mobs::space_fauna`). tg puts the cable wish after the speech loop in a
 /// selector, where the loop never ends and the wish never comes; here both run (as in
 /// `mouse.bt.json`).
@@ -1359,7 +1375,7 @@ fn ranged_combat(targeting: Node) -> Node {
 /// `hivebot.bt.json` (melee, `None`) and `hivebot_ranged*.bt.json`/`hivebot_mechanic.bt.json`
 /// (`Some((time_between_perform, avoid_friendly_fire))`): they close in to one tile either way;
 /// the mechanic repairs damaged machines it sees; all now and then relay to a hive partner
-/// (`relay_to_hive_partner.bt.json`, `crate::mobs::hivebots`). Left out: escape captivity,
+/// (`relay_to_hive_partner.bt.json`, `crate::mobs::hivebots`). Left out:
 /// attacking obstructions (shared subtrees not ported).
 fn hivebot(ranged: Option<(f64, bool)>, mechanic: bool) -> Node {
     use crate::mobs::hivebots::HiveLeaf;
@@ -1532,8 +1548,8 @@ fn par(children: Vec<Node>, repeat_delay: f64) -> Node {
     )
 }
 
-/// `pets/pet_cult/pet_cult.bt.json` (the pet command subtree is its first root, see [`build`]);
-/// left out: escape captivity. The walks before an interaction finish on arrival so the sequence
+/// `pets/pet_cult/pet_cult.bt.json` (the pet command subtree is its first root, see [`build`]).
+/// The walks before an interaction finish on arrival so the sequence
 /// goes on.
 fn pet_cult() -> Node {
     use crate::mobs::cult_pets::CultLeaf;
@@ -1662,7 +1678,7 @@ fn melee_combat(strategy: Strategy) -> Node {
 
 /// `carp/basic_carp_tree.bt.json` with `carp_target_selection` (or, for passive carp,
 /// `carp_retaliate_selection`), `carp_flee`, `carp_combat` and `carp_migration`.
-// Left out: escape captivity, magicarp spells, rifts, attacking obstacles.
+// Left out: magicarp spells, rifts, attacking obstacles.
 fn carp(passive: bool) -> Node {
     let flee = decorator(
         Cond::CarpShouldFlee(Key::CurrentTarget),
@@ -1904,7 +1920,7 @@ fn vermin(l: crate::mobs::vermin::VerminLeaf) -> Node {
 /// `vermin/cockroach/cockroach.bt.json` (controller `path`), `cockroach_aggro.bt.json` (sewer
 /// roaches, hauberoaches: melee) and `cockroach_glockroach.bt.json` /
 /// `cockroach_mobroach.bt.json` (shooting every 1 s / 2 s while keeping their distance); all
-/// hunt ants within 2 tiles (5 s apart). Left out: escape captivity.
+/// hunt ants within 2 tiles (5 s apart).
 fn cockroach(path: &str) -> Node {
     use crate::mobs::vermin::VerminLeaf;
     let hunt_ants = decorator(
@@ -2141,7 +2157,6 @@ fn docile_fox() -> Node {
 }
 
 /// `pets/fox.bt.json`.
-// Left out: escape captivity.
 fn fox() -> Node {
     selector(vec![
         decorator(
@@ -2233,6 +2248,7 @@ pub fn monkey() -> Node {
     par(
         vec![
             selector(vec![
+                super::captivity::escape_captivity(false, Strategy::IgnoreFaction),
                 combat,
                 pick_up(),
                 // `monkey_idle`: `SPT_PROB(25)` a random step.

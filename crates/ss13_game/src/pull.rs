@@ -951,64 +951,72 @@ fn resist_grab(world: &mut World, mob: Entity, moving: bool, now: f64) -> bool {
     escaped
 }
 
-/// tg `execute_resist`: off the click cooldown, `CLICK_CD_RESIST`, then `resist_grab` if pulled.
+/// The resist key of a player's own mob: [`execute_resist`].
 fn resist_intents(world: &mut World, mut intents: Local<MessageCursor<IntentReceived>>) {
     let clients: Vec<Entity> = intents
         .read(world.resource::<Messages<IntentReceived>>())
         .filter(|i| matches!(i.intent, ClientIntent::Resist))
         .map(|i| i.client)
         .collect();
-    let now = world.resource::<Time>().elapsed_secs_f64();
     for client in clients {
         let Some(mob) = world.resource::<Players>().mob(client) else {
             continue;
         };
-        let Ok(entity) = world.get_entity(mob) else {
-            continue;
-        };
-        let traits = entity.get::<Incapacitation>().copied().unwrap_or_default();
-        // `can_resist`: off cooldown, not incapacitated.
-        if entity.get::<PlayerMob>().map(|p| p.client) != Some(client)
-            || entity.get::<NextMove>().is_none_or(|n| now < n.0)
-            || entity.get::<Stat>().is_none_or(|s| *s >= Stat::SoftCrit)
-            || traits.incapacitated
-        {
+        if world.get::<PlayerMob>(mob).map(|p| p.client) != Some(client) {
             continue;
         }
-        world
-            .entity_mut(mob)
-            .insert(NextMove(now + CLICK_CD_RESIST));
-        // `COMSIG_LIVING_RESIST`: the ice cube's `owner_resist` (it does not block the rest).
-        crate::freon::resist(world, client, mob);
-        if !traits.restrained && world.get::<PulledBy>(mob).is_some() {
-            resist_grab(world, mob, false, now);
-        } else if world.get::<crate::medical::surgery::Buckled>(mob).is_some() {
-            // `resist_buckle`: at once, or a `buckle_cd` `do_after` when restrained.
-            if traits.restrained {
-                crate::restraints::resist_buckle(world, client, mob);
-            } else {
-                let actor = crate::tools::Actor {
-                    client,
-                    mob,
-                    item: None,
-                };
-                crate::medical::surgery::unbuckle(world, actor, mob);
-            }
-        } else if world.get::<crate::closets::InCloset>(mob).is_some() {
-            // `loc.container_resist_act(src)`.
-            crate::closets::container_resist(world, client, mob);
-            // A gelatinous cube's victim struggles out (`crate::mobs::oozes`).
-            crate::mobs::oozes::container_resist(world, mob);
-            crate::transit_tubes::container_resist(world, mob);
-        } else if !traits.immobilized && crate::fire::on_fire(world, mob) {
-            // tg `execute_resist`: able to move and on fire -> stop, drop and roll.
-            crate::fire::resist_fire(world, mob);
-        } else if (traits.restrained || world.get::<crate::legcuffs::Legcuffed>(mob).is_some())
-            && !traits.immobilized
-        {
-            // `mobility_flags & MOBILITY_MOVE` -> `resist_restraints`.
-            crate::restraints::resist_restraints(world, client, mob);
+        execute_resist(world, client, mob);
+    }
+}
+
+/// tg `execute_resist`: off the click cooldown, `CLICK_CD_RESIST`, then `resist_grab` if pulled.
+/// `client` is `Entity::PLACEHOLDER` for an AI's pawn (`crate::mobs::ai::captivity`).
+pub fn execute_resist(world: &mut World, client: Entity, mob: Entity) {
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let Ok(entity) = world.get_entity(mob) else {
+        return;
+    };
+    let traits = entity.get::<Incapacitation>().copied().unwrap_or_default();
+    // `can_resist`: off cooldown, not incapacitated.
+    if entity.get::<NextMove>().is_some_and(|n| now < n.0)
+        || entity.get::<Stat>().is_none_or(|s| *s >= Stat::SoftCrit)
+        || traits.incapacitated
+    {
+        return;
+    }
+    world
+        .entity_mut(mob)
+        .insert(NextMove(now + CLICK_CD_RESIST));
+    // `COMSIG_LIVING_RESIST`: the ice cube's `owner_resist` (it does not block the rest).
+    crate::freon::resist(world, client, mob);
+    if !traits.restrained && world.get::<PulledBy>(mob).is_some() {
+        resist_grab(world, mob, false, now);
+    } else if world.get::<crate::medical::surgery::Buckled>(mob).is_some() {
+        // `resist_buckle`: at once, or a `buckle_cd` `do_after` when restrained.
+        if traits.restrained {
+            crate::restraints::resist_buckle(world, client, mob);
+        } else {
+            let actor = crate::tools::Actor {
+                client,
+                mob,
+                item: None,
+            };
+            crate::medical::surgery::unbuckle(world, actor, mob);
         }
+    } else if world.get::<crate::closets::InCloset>(mob).is_some() {
+        // `loc.container_resist_act(src)`.
+        crate::closets::container_resist(world, client, mob);
+        // A gelatinous cube's victim struggles out (`crate::mobs::oozes`).
+        crate::mobs::oozes::container_resist(world, mob);
+        crate::transit_tubes::container_resist(world, mob);
+    } else if !traits.immobilized && crate::fire::on_fire(world, mob) {
+        // tg `execute_resist`: able to move and on fire -> stop, drop and roll.
+        crate::fire::resist_fire(world, mob);
+    } else if (traits.restrained || world.get::<crate::legcuffs::Legcuffed>(mob).is_some())
+        && !traits.immobilized
+    {
+        // `mobility_flags & MOBILITY_MOVE` -> `resist_restraints`.
+        crate::restraints::resist_restraints(world, client, mob);
     }
 }
 

@@ -287,6 +287,13 @@ pub struct MobDef {
     /// Its controller's `ai_traits` (DM bits: `STOP_MOVING_WHEN_PULLED` 1, ...).
     #[serde(default)]
     pub ai_traits: u32,
+    /// `environment_smash` (`ENVIRONMENT_SMASH_STRUCTURES` 1, ...): a blow on an object makes
+    /// the meteor impact sound when set.
+    #[serde(default)]
+    pub environment_smash: u32,
+    /// `armour_penetration` of its melee blows.
+    #[serde(default)]
+    pub armour_penetration: f32,
     /// `AddElement(/datum/element/can_be_held)` in its `Initialize` (or an ancestor's): picked
     /// up into a hand as a `/obj/item/mob_holder`.
     #[serde(default)]
@@ -735,6 +742,8 @@ fn mob_def(
             .flatten()
             .and_then(Value::as_f64)
             .unwrap_or(0.0) as u32,
+        environment_smash: num("environment_smash", 0.0) as u32,
+        armour_penetration: num("armour_penetration", 0.0),
         ai_controller,
         speak_emote,
         body_icon_state: s("body_icon_state"),

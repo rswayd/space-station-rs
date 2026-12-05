@@ -12,11 +12,13 @@
 //! whoever is around; on with a living player within [`INTERESTING_DIST`] (tg
 //! `has_nearby_client` over the spatial grid cells of `interesting_dist`); otherwise on-low with
 //! `RUN_WHILE_UNWATCHED` (on with `ALWAYS_HIGH_PRIORITY`), else off. On-low controllers plan at
-//! the same rate (tg's low-priority ticker has the same `wait`, only a lower MC priority).
+//! the same rate after the others, within a wall-time budget per fire (tg's low-priority
+//! background ticker).
 
 pub mod admin;
 pub mod behaviors;
 pub mod bt;
+pub mod captivity;
 pub mod fauna;
 pub mod monkey;
 pub mod movement;
@@ -160,6 +162,8 @@ pub enum Key {
     CheeseHuntCooldown,
     SwimTurf,
     SwimCooldown,
+    /// `BB_BASIC_MOB_ESCAPE_TARGET`: what holds the pawn ([`captivity`]).
+    EscapeTarget,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -412,6 +416,7 @@ pub struct AiStats {
 pub(super) fn build(app: &mut App) {
     app.init_resource::<AiClock>()
         .init_resource::<AiStats>()
+        .init_resource::<LowPriorityRun>()
         .add_systems(
             Update,
             // After the tick's damage and moves: steps are taken at the next `Movement`.
@@ -421,10 +426,14 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-/// `SSai_controllers` `fire`: statuses, then a planning tick of every controller that is on.
-// Cost: every 0.25 s, per controller one status check (a few component reads, a scan of the
-// players for distance) and, when on, one tree walk (tens of nodes, a vision scan of ~19x19
-// tiles at most once a second per targeting leaf). Off controllers cost the status check only.
+/// `SSai_controllers` `fire`: statuses, then a planning tick of every controller that is on;
+/// then `SSlow_priority_ai_controllers` (`SS_BACKGROUND`): the on-low ones within
+/// [`LOW_PRIORITY_BUDGET`] of wall time, the rest of the pass resumed at the next fire (tg
+/// `currentrun` with `MC_TICK_CHECK`).
+// Cost: every 0.25 s, per controller one status check (a few component reads and a look at the
+// players in its 3x3 spatial cells) and, when on, one tree walk (tens of nodes, a vision scan of
+// ~19x19 tiles at most once a second per targeting leaf). Off controllers cost the status
+// check only.
 fn plan(world: &mut World) {
     let delta = world.resource::<Time>().delta_secs_f64();
     {
@@ -437,13 +446,14 @@ fn plan(world: &mut World) {
     }
     let started = bevy::platform::time::Instant::now();
     let now = world.resource::<Time>().elapsed_secs_f64();
-    // Living players by level, for the status rules.
+    // Living players by spatial cell, for the status rules.
     let players: Vec<TilePos> = world
         .query_filtered::<(&TilePos, Option<&Stat>), (With<PlayerMob>, Without<Ghost>)>()
         .iter(world)
         .filter(|(_, s)| s.is_none_or(|s| *s != Stat::Dead))
         .map(|(p, _)| *p)
         .collect();
+    let players = PlayerCells::new(&players);
     let mobs: Vec<Entity> = world
         .query_filtered::<Entity, With<AiController>>()
         .iter(world)
@@ -455,6 +465,7 @@ fn plan(world: &mut World) {
         passes: previous.passes + 1,
         ..default()
     };
+    let mut on_low = Vec::new();
     for mob in mobs {
         // Eaten or gone earlier in this pass.
         if world.get_entity(mob).is_err() {
@@ -467,18 +478,7 @@ fn plan(world: &mut World) {
         if status == AiStatus::Off && current == AiStatus::Off {
             continue;
         }
-        // The tree and blackboard move out of the component while it plans, so behaviors get
-        // the world (no archetype move: the component stays).
-        let mut controller = {
-            let mut c = world.get_mut::<AiController>(mob).expect("checked above");
-            AiController {
-                kind: std::mem::take(&mut c.kind),
-                tree: std::mem::take(&mut c.tree),
-                bb: std::mem::take(&mut c.bb),
-                movement: std::mem::take(&mut c.movement),
-                ..*c
-            }
-        };
+        let mut controller = take_controller(world, mob);
         if status != controller.status {
             controller.status = status;
             controller.last_tick = 0.0;
@@ -495,38 +495,131 @@ fn plan(world: &mut World) {
                 tree.reset(ctx)
             });
         }
-        // tg pauses a controller while its pawn is in a `do_after` (a bot's task), keeping its
-        // plan (`AI_PREVENT_CANCEL_ACTIONS`). Lavaland mobs' abilities hold them still the same
-        // way (`PAUSE_DURING_DO_AFTER`).
-        let in_do_after = controller.traits & PAUSE_DURING_DO_AFTER != 0
-            && world.get::<crate::tools::DoAfter>(mob).is_some();
-        if controller.status != AiStatus::Off
-            && !in_do_after
-            && !crate::bots::busy(world, mob)
-            && !crate::mobs::lavaland::busy(world, mob)
-            && !crate::mobs::jungle::busy(world, mob)
-        {
-            stats.on += 1;
-            stats.ticked += 1;
-            let spt = if controller.last_tick > 0.0 {
-                now - controller.last_tick
-            } else {
-                AI_TICK_SECS
-            };
-            controller.last_tick = now;
-            with_ctx(world, mob, &mut controller, now, spt, |tree, ctx| {
-                tree.tick(ctx)
-            });
+        match controller.status {
+            AiStatus::On => tick_controller(world, mob, &mut controller, now, &mut stats),
+            AiStatus::OnLow => on_low.push(mob),
+            AiStatus::Off => {}
         }
-        if let Some(mut c) = world.get_mut::<AiController>(mob) {
-            // Traits may change while planning only through the blackboard owner (events set
-            // them between passes), so the component's own are kept.
-            controller.traits = c.traits;
-            *c = controller;
+        put_controller(world, mob, controller);
+    }
+    // The low-priority ticker: a new pass copies the on-low list, an unfinished one goes on.
+    let mut run = std::mem::take(&mut world.resource_mut::<LowPriorityRun>().0);
+    if run.is_empty() {
+        run = on_low;
+        run.reverse();
+    }
+    let low_started = bevy::platform::time::Instant::now();
+    while let Some(mob) = run.pop() {
+        let still_low = world
+            .get::<AiController>(mob)
+            .is_some_and(|c| c.status == AiStatus::OnLow);
+        if !still_low {
+            continue;
+        }
+        let mut controller = take_controller(world, mob);
+        tick_controller(world, mob, &mut controller, now, &mut stats);
+        put_controller(world, mob, controller);
+        if low_started.elapsed() >= LOW_PRIORITY_BUDGET {
+            break;
         }
     }
+    world.resource_mut::<LowPriorityRun>().0 = run;
     stats.pass_nanos = previous.pass_nanos + started.elapsed().as_nanos() as u64;
     world.insert_resource(stats);
+}
+
+/// Wall time per fire of the low-priority ticker (tg's background subsystems run in what the
+/// tick has left).
+const LOW_PRIORITY_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// The low-priority ticker's `currentrun`, popped from the back.
+#[derive(Resource, Default)]
+struct LowPriorityRun(Vec<Entity>);
+
+/// The tree and blackboard move out of the component while it plans, so behaviors get the
+/// world (no archetype move: the component stays).
+fn take_controller(world: &mut World, mob: Entity) -> AiController {
+    let mut c = world
+        .get_mut::<AiController>(mob)
+        .expect("checked by the caller");
+    AiController {
+        kind: std::mem::take(&mut c.kind),
+        tree: std::mem::take(&mut c.tree),
+        bb: std::mem::take(&mut c.bb),
+        movement: std::mem::take(&mut c.movement),
+        ..*c
+    }
+}
+
+fn put_controller(world: &mut World, mob: Entity, mut controller: AiController) {
+    if let Some(mut c) = world.get_mut::<AiController>(mob) {
+        // Traits may change while planning only through the blackboard owner (events set
+        // them between passes), so the component's own are kept.
+        controller.traits = c.traits;
+        *c = controller;
+    }
+}
+
+/// tg `SelectBehaviors` with the real time since the controller's last tick.
+fn tick_controller(
+    world: &mut World,
+    mob: Entity,
+    controller: &mut AiController,
+    now: f64,
+    stats: &mut AiStats,
+) {
+    // tg pauses a controller while its pawn is in a `do_after` (a bot's task), keeping its
+    // plan (`AI_PREVENT_CANCEL_ACTIONS`). Lavaland mobs' abilities hold them still the same
+    // way (`PAUSE_DURING_DO_AFTER`).
+    let in_do_after = controller.traits & PAUSE_DURING_DO_AFTER != 0
+        && world.get::<crate::tools::DoAfter>(mob).is_some();
+    if in_do_after
+        || crate::bots::busy(world, mob)
+        || crate::mobs::lavaland::busy(world, mob)
+        || crate::mobs::jungle::busy(world, mob)
+    {
+        return;
+    }
+    stats.on += 1;
+    stats.ticked += 1;
+    let spt = if controller.last_tick > 0.0 {
+        now - controller.last_tick
+    } else {
+        AI_TICK_SECS
+    };
+    controller.last_tick = now;
+    with_ctx(world, mob, controller, now, spt, |tree, ctx| tree.tick(ctx));
+}
+
+/// Living players by spatial cell of [`INTERESTING_DIST`] tiles (tg `has_nearby_client` over
+/// the spatial grid cells): a controller looks at its own cell and the eight around it.
+pub struct PlayerCells(HashMap<(u16, i32, i32), Vec<TilePos>>);
+
+impl PlayerCells {
+    pub fn new(players: &[TilePos]) -> Self {
+        let mut cells: HashMap<(u16, i32, i32), Vec<TilePos>> = HashMap::new();
+        for &p in players {
+            cells.entry(Self::cell(p)).or_default().push(p);
+        }
+        Self(cells)
+    }
+
+    fn cell(p: TilePos) -> (u16, i32, i32) {
+        let size = INTERESTING_DIST as i32;
+        (p.z, p.x.div_euclid(size), p.y.div_euclid(size))
+    }
+
+    fn near(&self, pos: TilePos) -> bool {
+        let (z, cx, cy) = Self::cell(pos);
+        (-1..=1).any(|dx| {
+            (-1..=1).any(|dy| {
+                self.0.get(&(z, cx + dx, cy + dy)).is_some_and(|ps| {
+                    ps.iter()
+                        .any(|p| p.chebyshev(pos).is_some_and(|d| d <= INTERESTING_DIST))
+                })
+            })
+        })
+    }
 }
 
 fn with_ctx(
@@ -579,23 +672,33 @@ fn incapacitated(e: EntityRef<'_>, traits: u32) -> bool {
         || (traits & CAN_ACT_WHILE_GRABBED == 0
             && e.get::<crate::pull::Chokehold>()
                 .is_some_and(|c| c.0 >= crate::pull::GrabState::Aggressive))
-        || (traits & CAN_ACT_IN_STASIS == 0 && e.contains::<crate::medical::stasis::InStasis>())
+        || (traits & CAN_ACT_IN_STASIS == 0 && in_stasis(e))
+}
+
+/// `TRAIT_STASIS`: a stasis bed, or a slime's stasis (in a xenobiology console's storage or
+/// BZ).
+fn in_stasis(e: EntityRef<'_>) -> bool {
+    e.contains::<crate::medical::stasis::InStasis>()
+        || e.get::<crate::science::xenobio::Slime>()
+            .is_some_and(|s| s.stasis)
 }
 
 /// tg `get_expected_ai_status` (see the module docs).
-fn expected_status(world: &World, mob: Entity, players: &[TilePos]) -> AiStatus {
+fn expected_status(world: &World, mob: Entity, players: &PlayerCells) -> AiStatus {
     let e = world.entity(mob);
     let Some(&pos) = e.get::<TilePos>() else {
         return AiStatus::Off;
     };
     let traits = e.get::<AiController>().map_or(0, |c| c.traits);
     let dead = e.get::<Stat>().is_some_and(|s| *s != Stat::Conscious);
-    // A closet is not a turf: tg `get_turf` still finds one, but the mob cannot act inside.
+    // Inside a container only `escape_captivity` acts: a tree without it would walk and fight
+    // from in there, where tg's sees and reaches nothing.
     // A bot that is off cannot run (`/datum/ai_controller/basic_controller/bot/get_able_to_run`).
+    let escapes = e.get::<AiController>().is_some_and(|c| c.tree.escapes);
     if e.contains::<PlayerMob>()
         || e.contains::<AiPaused>()
         || (dead && traits & CAN_ACT_WHILE_DEAD == 0)
-        || e.contains::<crate::closets::InCloset>()
+        || (e.contains::<crate::closets::InCloset>() && !escapes)
         || e.get::<crate::bots::Bot>().is_some_and(|b| !b.on())
         || incapacitated(e, traits)
     {
@@ -609,11 +712,7 @@ fn expected_status(world: &World, mob: Entity, players: &[TilePos]) -> AiStatus 
             ss13_mapload::fidelity::is_under(&p.path, "/area/station")
                 || ss13_mapload::fidelity::is_under(&p.path, "/area/shuttle")
         });
-    if station
-        || players
-            .iter()
-            .any(|p| p.chebyshev(pos).is_some_and(|d| d <= INTERESTING_DIST))
-    {
+    if station || players.near(pos) {
         return AiStatus::On;
     }
     if traits & RUN_WHILE_UNWATCHED != 0 {
