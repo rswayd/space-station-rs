@@ -4,7 +4,8 @@
 //! and leaving foamed metal, a foam reaction in a container making foam, sleeping smoke putting
 //! a mob to sleep, the floor is lava burning a player on the floor but not one on a table (two
 //! clients), the radiation storm sparing maintenance, a wizard's forcefield standing 30 s and
-//! a frozen table thawing on a warm tile, thermite burning through the wall.
+//! a frozen table thawing on a warm tile, thermite burning through the wall, a blast on a
+//! weakpoint cracking the floor and opening new cracks.
 
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,9 @@ const TYPES: &str = r##"{
     "/obj/effect/forcefield": { "parent": "/obj/effect", "declared_vars": { "anchored": 1,
         "density": 1 } },
     "/obj/effect/forcefield/wizard": { "parent": "/obj/effect/forcefield" },
+    "/obj/effect/weakpoint": { "parent": "/obj/effect", "declared_vars": {
+        "name": "weakpoint crack", "icon": { "resource": "i.dmi" }, "icon_state": "toy",
+        "anchored": 1 } },
     "/obj/effect/landmark": { "parent": "/obj/effect", "declared_vars": {
         "icon": { "resource": "l.dmi" }, "icon_state": "x2", "invisibility": 101 } },
     "/obj/effect/landmark/start": { "parent": "/obj/effect/landmark" },
@@ -139,7 +143,10 @@ const TYPES: &str = r##"{
     "/area/station": { "parent": "/area" },
     "/area/station/hallway": { "parent": "/area/station" },
     "/area/station/maintenance": { "parent": "/area/station" }
-  }
+  },
+  "element_calls": { "/datum/element/undertile": [
+    { "type": "/obj/effect/weakpoint", "proc": "Initialize", "call": "AddElement", "line": "" }
+  ] }
 }"##;
 
 const STATES: [(&str, &str); 6] = [
@@ -202,6 +209,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/effect/landmark/start/assistant",
         "/obj/effect/particle_effect/sparks",
         "/obj/effect/forcefield/wizard",
+        "/obj/effect/weakpoint",
         "/obj/effect/particle_effect/fluid/smoke/sleeping",
         "/obj/effect/particle_effect/fluid/foam",
         "/obj/effect/particle_effect/fluid/foam/metal",
@@ -550,4 +558,37 @@ fn thermite_burns_through_a_wall() {
     assert_eq!(path(&app).as_deref(), Some("/turf/closed/wall"));
     run(&mut app, 2.0);
     assert_eq!(path(&app).as_deref(), Some("/turf/open/floor/plating"));
+}
+
+#[test]
+fn a_blast_on_a_weakpoint_opens_new_cracks() {
+    use ss13_game::effects::weakpoint::{WEAKPOINT, Weakpoint, spawn_weakpoint};
+    use ss13_game::explosions::Severity;
+    let mut app = server("a_blast_on_a_weakpoint_opens_new_cracks");
+    let crack = spawn_weakpoint(app.world_mut(), WEAKPOINT, at(10, 6)).expect("weakpoint");
+    assert_eq!(
+        app.world().get::<Weakpoint>(crack).map(|w| w.crack_length),
+        Some(8)
+    );
+    assert!(
+        app.world()
+            .get::<ss13_mapload::HiddenUnderTile>(crack)
+            .is_some(),
+        "under the floor tile"
+    );
+    ss13_game::explosions::ex_act::ex_act_movable(app.world_mut(), crack, Severity::Light);
+    assert!(
+        app.world().get_entity(crack).is_err(),
+        "it spreads and goes"
+    );
+    // The chain is at most 8 + 2 * 4 tiles, 0.1 s apart at the most.
+    run(&mut app, 3.0);
+    let world = app.world_mut();
+    let cracks: Vec<TilePos> = world
+        .query_filtered::<&TilePos, With<Weakpoint>>()
+        .iter(world)
+        .copied()
+        .collect();
+    assert_eq!(cracks.len(), 2, "two new cracks: {cracks:?}");
+    assert_ne!(cracks[0], cracks[1]);
 }

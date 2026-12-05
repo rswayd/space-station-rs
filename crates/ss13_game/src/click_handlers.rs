@@ -618,6 +618,7 @@
 //! | 3450 | `decor::item_interaction` |
 //! | 3455 | `clothing::item_interaction` |
 //! | 3465 | `effects::teleporters::portal_click` (permanent portals) |
+//! | 3471 | `effects::weakpoint::item_interaction` (a welder or duct tape seals a weakpoint crack) |
 //! | 3475 | `mining::crusher::item_interaction` (crusher trophies on and off) |
 //! | 3485 | `curses::cut_strand` (wirecutters on a strangled mob) |
 //! | 3487 | `hazard_decals::ignite_click` (a hot item on a fuel pool) |
