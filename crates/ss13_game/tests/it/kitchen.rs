@@ -1011,7 +1011,7 @@ fn water_bottle_cap_and_coffee_lid() {
             .any(|o| o.icon_state == cap)
     };
     assert!(sealed(&s));
-    s.run_until("the cap is drawn", capped);
+    s.run_until("the cap is drawn", |s| capped(s));
 
     // Alt-click on it in hand unscrews the cap, then screws it back on.
     s.take(bottle);
