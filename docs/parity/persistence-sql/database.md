@@ -36,7 +36,7 @@
 Учёт времени по ролям/отделам/призраку (`role_time`), используется для требований профессий и наград (плащ ветерана).
 
 - **Код:** [`/client/proc/set_exp_from_db()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/jobs/job_exp.dm#L82), [`/client/proc/update_exp_list()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/jobs/job_exp.dm#L146)
-- **Статус в ss13-rs:** ❌ нет — БД нет
+- **Статус в ss13-rs:** ❌ нет — БД нет; перенесено из ../round/jobs-system.md: требования профессий по часам и возрасту аккаунта (`required_playtime_remaining`, `player_old_enough`, `JOB_UNAVAILABLE_PLAYTIME`/`ACCOUNTAGE` в `check_job_eligibility`, `crates/ss13_game/src/jobs.rs` `Jobs::unavailable`), окно `TrackedPlaytime`, «новичкам (`player_age <= 14`) всегда можно ассистентом» в `IsJobUnavailable`
 
 ### Blackbox и feedback
 `SSblackbox`: статистика раунда (тэги, счётчики, вложенные списки) в таблицу `feedback`; запись смертей (`death`), манифеста, популяции.

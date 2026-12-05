@@ -17,7 +17,7 @@
 Проверка бана на роль при выборе профессии/антага, кэш банов клиента.
 
 - **Код:** [`build_ban_cache()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/sql_ban_system.dm#L151), [`retrieve_ban_cache()`](https://github.com/ss220club/BandaStation/blob/ce5b1f159748db35281bd3b673551598807f4a0b/code/modules/admin/sql_ban_system.dm#L125)
-- **Статус в ss13-rs:** ❌ нет — админ-системы нет. Сюда же (из ../silicon/ai.md) — `is_banned_from(ckey, JOB_AI)` при установке активного мозга в ядро ИИ (`install_mmi`, `crates/ss13_game/src/silicon/ai_core.rs`)
+- **Статус в ss13-rs:** ❌ нет — админ-системы нет. Сюда же (из ../silicon/ai.md) — `is_banned_from(ckey, JOB_AI)` при установке активного мозга в ядро ИИ (`install_mmi`, `crates/ss13_game/src/silicon/ai_core.rs`); из ../round/jobs-system.md — `JOB_UNAVAILABLE_BANNED` в `check_job_eligibility` (выбор профессии в лобби и латджойне, `crates/ss13_game/src/jobs.rs` `Jobs::unavailable`, распределение `crates/ss13_game/src/round.rs`)
 
 ### Стикибаны
 Бан, «прилипающий» к новым аккаунтам с тех же IP/CID; панель стикибанов (исключения, сопоставления).

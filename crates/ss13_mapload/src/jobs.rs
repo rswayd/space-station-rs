@@ -10,8 +10,8 @@
 //!   which a card adds to its access); the config-gated additions of `refresh_trim_access`
 //!   overrides (`ASSISTANTS_HAVE_MAINT_ACCESS`, `SECURITY_HAS_MAINT_ACCESS`, ...) are off by
 //!   default and not applied;
-//! - no `LOAD_JOBS_FROM_TXT` and no map `job_changes`: positions are the code defaults, except
-//!   the overflow role (`/datum/job/assistant`), which `SSjob.set_overflow_role` makes unlimited.
+//! - no `LOAD_JOBS_FROM_TXT` and no map `job_changes`: positions are the code defaults; the
+//!   game makes the overflow role unlimited (`SSjob.set_overflow_role`, `ss13_game::jobs`).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -300,6 +300,16 @@ pub struct Job {
     /// the HR app may open and close its slots.
     #[serde(default)]
     pub slots_editable: bool,
+    /// `supervisors`: who the job answers to, in the spawn message.
+    #[serde(default)]
+    pub supervisors: String,
+    /// `req_admin_notify`: a gameplay-critical job (the spawn message asks to adminhelp before
+    /// leaving).
+    #[serde(default)]
+    pub req_admin_notify: bool,
+    /// `JOB_CREW_MEMBER`: the spawn message tells about the department radio.
+    #[serde(default)]
+    pub crew_member: bool,
 }
 
 /// `STAFFING_PRIORITY_NEGLIGIBLE`, the `/datum/job` default.
@@ -592,14 +602,7 @@ pub fn resolve(types: &DmTypes) -> JobsData {
         }
         let title = text_value(types.resolved(path, "title"));
         let job_flags = int_value(types.resolved(path, "job_flags")).unwrap_or(0);
-        let unlimited = path == OVERFLOW_JOB;
-        let positions = |var| {
-            if unlimited {
-                -1
-            } else {
-                int_value(types.resolved(path, var)).unwrap_or(0) as i32
-            }
-        };
+        let positions = |var| int_value(types.resolved(path, var)).unwrap_or(0) as i32;
         let mut unresolved = Vec::new();
         let outfit = path_value(types.resolved(path, "outfit"))
             .filter(|o| types.types.contains_key(o))
@@ -688,6 +691,9 @@ pub fn resolve(types: &DmTypes) -> JobsData {
             rpg_title: text_value(types.resolved(path, "rpg_title")),
             slots_editable: job_flags & JOB_CREW_MEMBER != 0
                 && job_flags & JOB_CANNOT_OPEN_SLOTS == 0,
+            supervisors: text_value(types.resolved(path, "supervisors")),
+            req_admin_notify: int_value(types.resolved(path, "req_admin_notify")).unwrap_or(0) != 0,
+            crew_member: job_flags & JOB_CREW_MEMBER != 0,
         });
     }
 
@@ -816,6 +822,7 @@ mod tests {
             "departments_list": null } },
         "/datum/job/assistant": { "parent": "/datum/job", "declared_vars": {
             "title": "Assistant", "job_flags": 479, "total_positions": 5, "spawn_positions": 5,
+            "supervisors": "абсолютно всеми",
             "outfit": { "path": "/datum/outfit/job/assistant" }, "display_order": 1 } },
         "/datum/job/security_officer": { "parent": "/datum/job", "declared_vars": {
             "title": "Security Officer", "job_flags": 16863, "total_positions": 5,
@@ -828,7 +835,7 @@ mod tests {
             "departments_list": { "list": [{ "path": "/datum/job_department/security" }] } } },
         "/datum/job/head_of_security": { "parent": "/datum/job", "declared_vars": {
             "title": "Head of Security", "job_flags": 16863, "total_positions": 1,
-            "display_order": 4, "outfit": { "path": "/datum/outfit/job/hos" },
+            "req_admin_notify": 1, "display_order": 4, "outfit": { "path": "/datum/outfit/job/hos" },
             "departments_list": { "list": [{ "path": "/datum/job_department/security" },
                 { "path": "/datum/job_department/command" }] } } },
         "/datum/job/ai": { "parent": "/datum/job", "declared_vars": {
@@ -919,11 +926,17 @@ mod tests {
             titles,
             ["AI", "Assistant", "Head of Security", "Security Officer"]
         );
+        // The overflow role is made unlimited by the game, not here.
         let assistant = &data.jobs[data.job("Assistant").unwrap()];
         assert_eq!(
             (assistant.total_positions, assistant.spawn_positions),
-            (-1, -1)
+            (5, 5)
         );
+        assert_eq!(assistant.supervisors, "абсолютно всеми");
+        assert!(assistant.crew_member && !assistant.req_admin_notify);
+        let hos = &data.jobs[data.job("Head of Security").unwrap()];
+        assert!(hos.req_admin_notify && hos.supervisors.is_empty());
+        assert!(!data.jobs[data.job("AI").unwrap()].crew_member);
         let officer = &data.jobs[data.job("Security Officer").unwrap()];
         assert_eq!(officer.total_positions, 5);
         assert!(!officer.command);

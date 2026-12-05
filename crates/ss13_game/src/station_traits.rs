@@ -21,7 +21,7 @@
 // shortcut: not in the pool (their systems are not ported): lucky winner, bountiful bounties,
 // glowsticks, premium internals, deathrattle departments, cybernetic revolution, luxury and cramped
 // pods, advanced medbots, shuttle loans, wise cows, ion storms, shuttle sale, missing wallet,
-// assistant gimmicks, hangover, overflow bureaucracy, bot and machine languages, Pun Pun's revenge,
+// assistant gimmicks, hangover, bot and machine languages, Pun Pun's revenge,
 // revolutionary trashing, nebulae, every neutral trait but the announcers,
 // the bananium shipment and two job traits; planetary-only ones (bright day, forested, eternal
 // storm) never apply to the space maps here. No admin traits panel (forcing is
@@ -56,6 +56,7 @@ pub const SPIKED_DRINKS: &str = "/datum/station_trait/spiked_drinks";
 pub const STRUCTURAL_WEAKNESS: &str = "/datum/station_trait/structural_weakness";
 pub const VENDING_SHORTAGE: &str = "/datum/station_trait/vending_shortage";
 pub const XENOBUREAUCRACY_ERROR: &str = "/datum/station_trait/xenobureaucracy_error";
+pub const OVERFLOW_BUREAUCRACY: &str = "/datum/station_trait/overflow_job_bureaucracy";
 pub const BANANIUM_SHIPMENT: &str = "/datum/station_trait/bananium_shipment";
 pub const BRIDGE_ASSISTANT: &str = "/datum/station_trait/job/bridge_assistant";
 pub const VETERAN_ADVISOR: &str = "/datum/station_trait/job/veteran_advisor";
@@ -153,7 +154,7 @@ const fn def(
 use TraitKind::{Negative, Neutral, Positive};
 
 /// The ported traits with tg's (BandaStation's) vars, in tg's file order.
-pub static TRAITS: [TraitDef; 22] = [
+pub static TRAITS: [TraitDef; 23] = [
     def(
         GALACTIC_GRANT,
         "Галактический грант",
@@ -267,6 +268,17 @@ pub static TRAITS: [TraitDef; 22] = [
         COST_LOW,
         "Наши рабочие убрали большую часть мусора в зонах технических тоннелей.",
         &[FILLED_MAINT],
+    ),
+    // BandaStation weight 0: only forced. `get_report` names the job `crate::jobs` picked
+    // ([`OverflowBureaucracy`]), so the report text is built in [`report_section`].
+    def(
+        OVERFLOW_BUREAUCRACY,
+        "Overflow bureaucracy mistake",
+        Negative,
+        0,
+        COST_FULL,
+        "",
+        &[],
     ),
     def(
         SLOW_SHUTTLE,
@@ -452,6 +464,11 @@ impl StationTraits {
     }
 }
 
+/// `/datum/station_trait/overflow_job_bureaucracy` `chosen_job_name`: the overflow role's
+/// title in lower case, set by `crate::jobs` when the jobs load.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct OverflowBureaucracy(pub String);
+
 /// The traits' own rolls (round start effects, spiked drinks).
 #[derive(Resource)]
 pub struct TraitRng(pub Rng);
@@ -607,7 +624,19 @@ pub fn report_section(world: &World) -> String {
         .active
         .iter()
         .filter(|t| t.show_in_report)
-        .map(|t| format!("- {} - {}", t.name, t.report))
+        .map(|t| match t.path {
+            OVERFLOW_BUREAUCRACY => {
+                let job = world
+                    .get_resource::<OverflowBureaucracy>()
+                    .map_or("", |o| o.0.as_str());
+                format!(
+                    "- {} - It seems for some reason we put out the wrong job-listing for the \
+                     overflow role this shift...I hope you like {job}s.",
+                    t.name
+                )
+            }
+            _ => format!("- {} - {}", t.name, t.report),
+        })
         .collect();
     if lines.is_empty() {
         return String::new();
