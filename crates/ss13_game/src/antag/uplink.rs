@@ -107,6 +107,8 @@ pub const RADIO_TOKEN_UPLINK: &str = ":z";
 pub const FAILSAFE_ITEM: &str = "/datum/uplink_item/device_tools/failsafe";
 /// `/obj/item/stack/telecrystal`.
 pub const TELECRYSTAL: &str = "/obj/item/stack/telecrystal";
+/// `/datum/uplink_item/badass/balloon`: the ghosts hear of its purchase.
+const BALLOON_ITEM: &str = "/datum/uplink_item/badass/balloon";
 /// The raw telecrystal's uplink item: not logged (`log_purchase` returns).
 const TELECRYSTAL_ITEM: &str = "/datum/uplink_item/bundles_tc/telecrystal";
 /// The id of a sale copy of an item: its path and this (tg `REF(item)` of the copy).
@@ -150,6 +152,18 @@ impl UplinkCatalog {
     pub fn item(&self, path: &str) -> Option<&UplinkItemDef> {
         self.data.uplink_items.iter().find(|i| i.path == path)
     }
+
+    /// Whether the catalog can spawn the item type `item` (it has a prototype).
+    pub fn has_template(&self, item: &str) -> bool {
+        self.templates.contains_key(item)
+    }
+}
+
+/// A fresh `item` (an uplink item's type) from the catalog's templates, out of the world.
+pub fn spawn_template(world: &mut World, item: &str) -> Option<Entity> {
+    world.resource_scope(|world, catalog: Mut<UplinkCatalog>| {
+        catalog.templates.get(item).map(|t| t.spawn(world, None))
+    })
 }
 
 /// tg `/datum/component/uplink` with its `/datum/uplink_handler`, on the device it hides in.
@@ -163,7 +177,7 @@ pub struct Uplink {
     pub lockable: bool,
     pub telecrystals: u32,
     pub uplink_flag: u32,
-    /// `item_stock`: limited items' stock left, by item path.
+    /// `item_stock`: stock left by stock key ([`stock_key`]: the shared key, else the item path).
     pub item_stock: HashMap<String, i32>,
     /// Distinct purchases (`length(purchase_log.purchase_log)`).
     pub purchases: Vec<String>,
@@ -200,7 +214,10 @@ impl Uplink {
             lockable: true,
             telecrystals,
             uplink_flag,
-            item_stock: HashMap::new(),
+            item_stock: HashMap::from([
+                (SHARED_STOCK_KITS.to_owned(), 1),
+                (SHARED_STOCK_SURPLUS.to_owned(), 1),
+            ]),
             purchases: Vec::new(),
             shop_locked: false,
             assigned_role: role.to_owned(),
@@ -296,6 +313,11 @@ impl Plugin for UplinkPlugin {
             c.held.is_some_and(|h| {
                 crate::antag::uplink::item_interaction(w, c.client, c.mob, h, c.target)
             })
+        });
+        // A syndicrate key into a united surplus crate, before the closets' own tools.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 4451, |w, c| {
+            c.held
+                .is_some_and(|h| crate::antag::surplus::use_key(w, c.mob, h, c.target))
         });
         app.register_ui::<UplinkUi>()
             .init_resource::<UplinkCatalog>()
@@ -406,6 +428,22 @@ fn record(item: &UplinkItemDef, templates: &HashMap<String, Template>) -> Uplink
         limited_stock: item.limited_stock,
         lock_other_purchases: item.lock_other_purchases,
         population_minimum: item.population_minimum,
+        stock_key: stock_key(item).to_owned(),
+        cost_override: item.cost_override.clone(),
+    }
+}
+
+/// tg `UPLINK_SHARED_STOCK_KITS`, `UPLINK_SHARED_STOCK_SURPLUS`: one of each per uplink
+/// handler (`item_stock`'s initial value).
+pub const SHARED_STOCK_KITS: &str = "uplink_shared_stock_kits";
+pub const SHARED_STOCK_SURPLUS: &str = "uplink_shared_stock_surplus";
+
+/// The item's `stock_key`: the shared one, else its own path (`stock_key = type`).
+pub fn stock_key(item: &UplinkItemDef) -> &str {
+    if item.stock_key.is_empty() {
+        &item.path
+    } else {
+        &item.stock_key
     }
 }
 
@@ -485,6 +523,8 @@ pub fn create_sales(
         let off = ((initial - sale.cost.min(initial)) as f32 / initial.max(1) as f32 * 100.0)
             .floor() as u32;
         sale.path = format!("{}{SALE_SUFFIX}", taken.path);
+        // `stock_key = WEAKREF(uplink_item)`: a sale has a stock of its own.
+        sale.stock_key.clear();
         sale.category = category.to_owned();
         sale.name = format!("{} ({off}% off!)", taken.name);
         let disclaimer = DISCLAIMERS[rng.range(0, DISCLAIMERS.len() as i64 - 1) as usize];
@@ -1432,24 +1472,14 @@ pub enum BuyReject {
 }
 
 /// `can_purchase_item` against the live world.
-fn can_purchase(
-    world: &mut World,
-    uplink: &Uplink,
-    item: &UplinkItemDef,
-    path: &str,
-) -> Result<(), BuyReject> {
+fn can_purchase(world: &mut World, uplink: &Uplink, item: &UplinkItemDef) -> Result<(), BuyReject> {
     if uplink.shop_locked {
         return Err(BuyReject::ShopLocked);
     }
     if item.lock_other_purchases && !uplink.purchases.is_empty() {
         return Err(BuyReject::LocksOtherPurchases);
     }
-    // `check_if_restricted`.
-    let restricted = (!item.restricted_roles.is_empty()
-        && !item.restricted_roles.contains(&uplink.assigned_role))
-        || (!item.restricted_species.is_empty()
-            && !item.restricted_species.contains(&uplink.assigned_species));
-    if item.purchasable_from & uplink.uplink_flag == 0 || restricted {
+    if !check_if_restricted(uplink, item) {
         return Err(BuyReject::NotSold);
     }
     let joined = world
@@ -1462,10 +1492,29 @@ fn can_purchase(
     if uplink.telecrystals < item.cost {
         return Err(BuyReject::Telecrystals);
     }
-    if uplink.item_stock.get(path).is_some_and(|&n| n <= 0) {
+    if uplink
+        .item_stock
+        .get(stock_key(item))
+        .is_some_and(|&n| n <= 0)
+    {
         return Err(BuyReject::OutOfStock);
     }
     Ok(())
+}
+
+/// tg `check_if_restricted` without `can_be_bought`: sold to the uplink's flag, role and
+/// species.
+pub fn check_if_restricted(uplink: &Uplink, item: &UplinkItemDef) -> bool {
+    let restricted = (!item.restricted_roles.is_empty()
+        && !item.restricted_roles.contains(&uplink.assigned_role))
+        || (!item.restricted_species.is_empty()
+            && !item.restricted_species.contains(&uplink.assigned_species));
+    item.purchasable_from & uplink.uplink_flag != 0 && !restricted
+}
+
+/// `can_purchase_item` of `uplink` for the catalog item `item` (`debug_mode` passes all).
+pub fn can_purchase_item(world: &mut World, uplink: &Uplink, item: &UplinkItemDef) -> bool {
+    uplink.debug || can_purchase(world, uplink, item).is_ok()
 }
 
 /// `uplink_handler.purchase_item` with every check against the live world. Returns the item.
@@ -1491,7 +1540,7 @@ pub fn purchase(
         .ok_or(BuyReject::UnknownItem)?;
     // `can_purchase_item` (`debug_mode` skips it).
     if !uplink.debug {
-        can_purchase(world, &uplink, &item, path)?;
+        can_purchase(world, &uplink, &item)?;
     }
     if item.path == FAILSAFE_ITEM {
         return buy_failsafe(world, user, device, &item);
@@ -1507,19 +1556,28 @@ pub fn purchase(
     if item.path == super::contractor::REROLL_ITEM {
         return buy_reroll(world, user, device, &item);
     }
-    let spawned = world.resource_scope(|world, catalog: Mut<UplinkCatalog>| {
-        catalog
-            .templates
-            .get(&item.item)
-            .map(|t| t.spawn(world, None))
-    });
+    // `bundles_tc/random/purchase`: another item bought instead.
+    if item.path == super::surplus::RANDOM_ITEM {
+        return super::surplus::buy_random(world, user, device);
+    }
+    // `bundles_tc/surplus/spawn_item`: a filled crate sent by pod.
+    let surplus = is_under(&item.path, super::surplus::SURPLUS_ITEM);
+    let spawned = if surplus {
+        super::surplus::spawn_crate(world, user, &uplink, &item)
+    } else {
+        spawn_template(world, &item.item)
+    };
     let spawned = spawned.ok_or(BuyReject::NoPrototype)?;
     let mut uplink = world.get_mut::<Uplink>(device).expect("checked above");
+    // A shared key's stock exists from the start (`item_stock`'s initial value).
+    let key = stock_key(&item).to_owned();
     if item.limited_stock != -1 {
-        let left = uplink
+        uplink
             .item_stock
-            .entry(path.to_owned())
+            .entry(key.clone())
             .or_insert(item.limited_stock);
+    }
+    if let Some(left) = uplink.item_stock.get_mut(&key) {
         *left -= 1;
     }
     uplink.telecrystals = uplink.telecrystals.saturating_sub(item.cost);
@@ -1534,9 +1592,32 @@ pub fn purchase(
     if item.path == super::contractor::CONTRACT_KIT_ITEM {
         add_extra_items(world, device, &super::contractor::SHOP_ITEMS);
     }
+    if surplus {
+        if let Some(mut log) = world.get_mut::<PurchaseLog>(owner) {
+            log.log(&item.name, item.cost);
+        }
+        super::surplus::log_loot(world, owner, spawned);
+        info!(
+            "uplink: {user} bought {} for {} TC ({} left)",
+            item.name,
+            item.cost,
+            world.get::<Uplink>(device).map_or(0, |u| u.telecrystals)
+        );
+        return Ok(spawned);
+    }
     let Some(in_hand) = hand_or_floor(world, user, spawned, &item.item) else {
         return Err(BuyReject::NotHeld);
     };
+    // `badass/balloon/spawn_item`: `notify_ghosts`, as a line to every ghost.
+    if item.path == BALLOON_ITEM {
+        let text = format!(
+            "{} has purchased a BADASS Syndicate Balloon!",
+            crate::security::name_of(world, user)
+        );
+        for ghost in crate::ghost_poll::ghosts(world) {
+            crate::tools::tell_mob(world, ghost, Span::GhostAlert, &text);
+        }
+    }
     if item.path != TELECRYSTAL_ITEM
         && let Some(mut log) = world.get_mut::<PurchaseLog>(owner)
     {
@@ -1591,7 +1672,11 @@ pub fn hand_or_floor(world: &mut World, user: Entity, spawned: Entity, item: &st
         }
         (None, Some(pos)) => {
             world.entity_mut(spawned).insert((Networked, pos));
-            // tg `new spawn_path(get_turf(user))` runs the mech's `Initialize`.
+            // tg `new spawn_path(get_turf(user))` runs a crate's (the hats crate) and the
+            // mech's `Initialize`.
+            if !is_item {
+                crate::closets::kinds::make_closet(world, spawned);
+            }
             if !is_item
                 && world
                     .get_resource::<crate::mecha::core::MechaDb>()
@@ -1686,7 +1771,7 @@ fn buy_reroll(
     if item.limited_stock != -1 {
         *uplink
             .item_stock
-            .entry(item.path.clone())
+            .entry(stock_key(item).to_owned())
             .or_insert(item.limited_stock) -= 1;
     }
     uplink.telecrystals = uplink.telecrystals.saturating_sub(item.cost);
@@ -2023,6 +2108,76 @@ mod tests {
         uplink.active = true;
         world.entity_mut(device).insert(uplink);
         (world, user, device)
+    }
+
+    /// The syndi-kits share one stock per uplink; a sale keeps a stock of its own.
+    #[test]
+    fn shared_stock_keys_limit_every_item_of_the_key() {
+        let (mut world, user, device) = world(50);
+        let kit = |path: &str| UplinkItemDef {
+            stock_key: SHARED_STOCK_KITS.into(),
+            ..def(path, 20)
+        };
+        world.insert_resource(catalog(vec![
+            kit("/datum/uplink_item/bundles_tc/bundle_a"),
+            kit("/datum/uplink_item/bundles_tc/bundle_b"),
+            def("/datum/uplink_item/a", 1),
+        ]));
+        let buy = |world: &mut World, path: &str| purchase(world, user, device, path).err();
+        // One kit left at the start: past every check, only the prototype is missing here.
+        assert_eq!(
+            world.get::<Uplink>(device).unwrap().item_stock[SHARED_STOCK_KITS],
+            1
+        );
+        assert_eq!(
+            buy(&mut world, "/datum/uplink_item/bundles_tc/bundle_b"),
+            Some(BuyReject::NoPrototype)
+        );
+        world
+            .get_mut::<Uplink>(device)
+            .unwrap()
+            .item_stock
+            .insert(SHARED_STOCK_KITS.into(), 0);
+        for path in [
+            "/datum/uplink_item/bundles_tc/bundle_a",
+            "/datum/uplink_item/bundles_tc/bundle_b",
+        ] {
+            assert_eq!(buy(&mut world, path), Some(BuyReject::OutOfStock));
+        }
+        assert_eq!(
+            buy(&mut world, "/datum/uplink_item/a"),
+            Some(BuyReject::NoPrototype)
+        );
+        let sales = create_sales(
+            1,
+            "Discounts",
+            &[kit("/datum/uplink_item/bundles_tc/bundle_a")],
+            &mut Rng::new(1),
+        );
+        let sale = &sales[0];
+        assert_eq!(
+            stock_key(sale),
+            "/datum/uplink_item/bundles_tc/bundle_a?sale"
+        );
+        let record = record(
+            &kit("/datum/uplink_item/bundles_tc/bundle_a"),
+            &HashMap::new(),
+        );
+        assert_eq!(record.stock_key, SHARED_STOCK_KITS);
+    }
+
+    /// The random item buys nothing (and spends nothing) when no item can be bought.
+    #[test]
+    fn a_random_item_with_nothing_to_pick_spends_nothing() {
+        let (mut world, user, device) = world(20);
+        world.insert_resource(catalog(vec![def(super::super::surplus::RANDOM_ITEM, 0)]));
+        assert_eq!(
+            purchase(&mut world, user, device, super::super::surplus::RANDOM_ITEM),
+            Ok(device)
+        );
+        let uplink = world.get::<Uplink>(device).unwrap();
+        assert_eq!(uplink.telecrystals, 20);
+        assert!(uplink.purchases.is_empty());
     }
 
     /// Items restricted to other roles are not listed; the role's own are.

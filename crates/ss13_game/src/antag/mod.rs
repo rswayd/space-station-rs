@@ -75,6 +75,8 @@ pub mod spiders;
 #[cfg(feature = "server")]
 pub mod spy;
 #[cfg(feature = "server")]
+pub mod surplus;
+#[cfg(feature = "server")]
 pub mod survivalist;
 #[cfg(feature = "server")]
 pub mod syndie_items;
@@ -328,6 +330,13 @@ pub struct UplinkItemRecord {
     pub limited_stock: i32,
     pub lock_other_purchases: bool,
     pub population_minimum: u32,
+    /// `stock_key`: the key of its stock in `current_stock` (shared by the syndi-kits, by the
+    /// surplus crates and their key).
+    #[serde(default)]
+    pub stock_key: String,
+    /// `cost_override_string`: shown instead of the price.
+    #[serde(default)]
+    pub cost_override: String,
 }
 
 /// `ui_static_data` plus the catalog asset.
@@ -348,7 +357,7 @@ pub struct UplinkData {
     pub primary_objectives: Vec<(String, String)>,
     pub purchased_items: u32,
     pub shop_locked: bool,
-    /// `current_stock`: stock left of limited items, by item id.
+    /// `current_stock`: stock left of limited items, by stock key.
     pub current_stock: Vec<(String, i32)>,
     /// `can_renegotiate`: the owner may replace the objectives with a custom one.
     #[serde(default)]
@@ -361,7 +370,7 @@ impl UplinkData {
         let stock = self
             .current_stock
             .iter()
-            .find(|(id, _)| *id == item.id)
+            .find(|(key, _)| *key == item.stock_key || *key == item.id)
             .map(|(_, n)| *n);
         let enough_pop =
             self.joined_population == 0 || self.joined_population >= item.population_minimum;

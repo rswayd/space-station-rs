@@ -480,12 +480,15 @@ fn show_attempts(world: &mut World, client: Entity, crate_: Entity) {
     tell(world, client, Span::Notice, text);
 }
 
-/// `loot/togglelock`: the armed anti-tamper keeps an ID from unlocking the crate.
+/// `loot/togglelock`: the armed anti-tamper keeps an ID from unlocking the crate;
+/// `syndicrate/togglelock`: nothing toggles a syndicrate before its key
+/// (`crate::antag::surplus`).
 pub fn lock_blocked(world: &World, closet: Entity) -> bool {
-    world.get::<Closet>(closet).is_some_and(|c| c.locked)
+    (world.get::<Closet>(closet).is_some_and(|c| c.locked)
         && world
             .get::<CodeLock>(closet)
-            .is_some_and(|l| l.tamperproof > 0.0)
+            .is_some_and(|l| l.tamperproof > 0.0))
+        || crate::antag::surplus::locks_shut(world, closet)
 }
 
 /// `loot/togglelock` after locking: the anti-tamper, attempts and their record reset.

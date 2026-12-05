@@ -16,9 +16,11 @@
 //! `POD_TRANSIT` the pod appears at the edge of the smoke circle above (`begin_launch`, every
 //! pod made indestructible); the teleporter does not fall and is put back on its tile when it
 //! lands (BandaStation `end_launch`), the stray pod falls onto it in `POD_FALLING`.
-// shortcut: the stray pod has no smoke trail, engine glow or rubble; no syndicate portal
-// (`teleporter/syndicate`, uplink bundles and battle royale), reverse pods or mobs in pods
-// (the admin pod launcher and its styles are their own entry).
+//!
+//! [`launch_syndicate`]: BandaStation's syndicate portal (`supplypod/teleporter/syndicate`,
+//! `portal1`) that brings the uplink's surplus crates.
+// shortcut: the stray pod has no smoke trail, engine glow or rubble; no reverse pods or mobs in
+// pods (the admin pod launcher and its styles are their own entry).
 
 use bevy::prelude::*;
 use ss13_mapload::IconIndex;
@@ -34,6 +36,8 @@ pub const OPENING_SECS: f64 = 3.0;
 pub const LEAVING_SECS: f64 = 3.0;
 /// The teleporter pod's look (`set_style`).
 const PORTAL: (&str, &str) = ("icons/obj/anomaly.dmi", "portal");
+/// `teleporter/syndicate/set_style`'s `icon_state` (same icon).
+const SYNDICATE_PORTAL: &str = "portal1";
 /// The teleporter pod's `landingSound`, `openingSound`, `leavingSound`.
 const SFX_PORTAL_CREATED: &str = "portal_created";
 const SFX_PORTAL_ENTER: &str = "portal_enter";
@@ -81,6 +85,8 @@ struct Pod {
     stray: bool,
     /// `end_launch` ran: the pod is down on its tile.
     landed: bool,
+    /// The portal's `icon_state` in [`PORTAL`]'s icon.
+    portal: &'static str,
 }
 
 /// BandaStation's stray pod `explosionSize` (devastation, heavy, light, flame).
@@ -111,10 +117,16 @@ impl Plugin for SupplyPodPlugin {
 
 /// `new /obj/effect/pod_landingzone(turf, pod, order)`.
 pub fn launch(world: &mut World, pos: TilePos, cargo: PodCargo) {
-    start(world, pos, cargo, false);
+    start(world, pos, cargo, false, PORTAL.1);
 }
 
-fn start(world: &mut World, pos: TilePos, cargo: PodCargo, stray: bool) {
+/// `podspawn(list("target" = turf, "path" = /obj/structure/closet/supplypod/teleporter/syndicate,
+/// "spawn" = ...))`: the syndicate portal.
+pub fn launch_syndicate(world: &mut World, pos: TilePos, cargo: PodCargo) {
+    start(world, pos, cargo, false, SYNDICATE_PORTAL);
+}
+
+fn start(world: &mut World, pos: TilePos, cargo: PodCargo, stray: bool, portal: &'static str) {
     let now = world.resource::<Time>().elapsed_secs_f64();
     landing_zone(world, pos);
     world.resource_mut::<SupplyPods>().0.push(Pod {
@@ -124,6 +136,7 @@ fn start(world: &mut World, pos: TilePos, cargo: PodCargo, stray: bool) {
         cargo: Some(cargo),
         stray,
         landed: false,
+        portal,
     });
 }
 
@@ -189,7 +202,7 @@ fn landing_zone(world: &mut World, pos: TilePos) {
 
 /// The Stray Cargo Pod's `new /obj/effect/pod_landingzone(turf, pod, container)`.
 pub fn launch_stray(world: &mut World, pos: TilePos, cargo: PodCargo) {
-    start(world, pos, cargo, true);
+    start(world, pos, cargo, true, PORTAL.1);
 }
 
 fn tick(world: &mut World) {
@@ -202,7 +215,8 @@ fn tick(world: &mut World) {
             let angle = world
                 .resource_mut::<crate::combat::CombatRng>()
                 .range(70, 110);
-            pod.pod = begin_launch(world, pod.pos, !pod.stray, angle as f64);
+            let portal = (!pod.stray).then_some(pod.portal);
+            pod.pod = begin_launch(world, pod.pos, portal, angle as f64);
         }
         if since < 0.0 {
             kept.push(pod);
@@ -262,17 +276,21 @@ fn portal_sound(world: &mut World, pod: &Pod, sound: &str) {
 /// `begin_launch`: the pod on its tile, drawn at the edge of the smoke circle at `angle`
 /// degrees, turned along its path (`get_pixel_angle`) above the game; the stray pod falls in
 /// `POD_FALLING` (the teleporter waits there, BandaStation).
-fn begin_launch(world: &mut World, pos: TilePos, portal: bool, angle: f64) -> Option<Entity> {
+fn begin_launch(
+    world: &mut World,
+    pos: TilePos,
+    portal: Option<&str>,
+    angle: f64,
+) -> Option<Entity> {
     use ss13_shared::animation::{Animation, AnimationStep, TransformAnimation};
     let pod = crate::construction::spawn_obj(world, SUPPLY_POD, pos)?;
     if let Some(mut dm) = world.get_mut::<ss13_mapload::DmObj>(pod) {
         dm.resistance_flags |= POD_RESISTANCE;
     }
-    if portal {
-        let state = world.get_resource::<IconIndex>().and_then(|i| {
-            i.0.get(&(PORTAL.0.to_owned(), PORTAL.1.to_owned()))
-                .copied()
-        });
+    if let Some(portal) = portal {
+        let state = world
+            .get_resource::<IconIndex>()
+            .and_then(|i| i.0.get(&(PORTAL.0.to_owned(), portal.to_owned())).copied());
         if let Some(state) = state
             && let Some(mut look) = world.get_mut::<ss13_shared::Appearance>(pod)
         {
@@ -291,7 +309,7 @@ fn begin_launch(world: &mut World, pos: TilePos, portal: bool, angle: f64) -> Op
     look.layer = ss13_shared::Layer(FLY_LAYER);
     look.plane = ABOVE_GAME_PLANE;
     look.rotation = (rotation.rem_euclid(360.0).round() as u16) % 360;
-    if portal {
+    if portal.is_some() {
         look.pixel_offset = [x.round() as i16, z.round() as i16];
         return Some(pod);
     }
