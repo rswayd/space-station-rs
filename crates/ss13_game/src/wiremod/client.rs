@@ -2,7 +2,8 @@
 // shortcut: a list instead of the draggable canvas with drawn wires: every component is a
 // section of its ports; an input wires to an output through a dropdown of the compatible
 // outputs (`add_connection` with `output`), typed values save on Enter, option ports are
-// dropdowns, signal ports a button. No variables panel, no component menu, no examine panel.
+// dropdowns, signal ports a button. Variables are a list with getter/setter buttons and one
+// name field per datatype (Enter adds). No component menu, no examine panel.
 
 use bevy::scene::{EntityScene, SceneList};
 use ss13_tgui::client::{ActOnSubmit, AppTguiClientExt, ClientUi};
@@ -266,6 +267,64 @@ fn component(c: usize, comp: &ComponentData, all: &[Output]) -> Part {
     }))
 }
 
+/// The variables panel (`VariableMenu`): each variable with its getter, setter and remove
+/// buttons, then a name field per datatype, list or not.
+fn variables(data: &CircuitData) -> Vec<Part> {
+    let mut parts: Vec<Part> = data
+        .variables
+        .iter()
+        .map(|v| {
+            let name = (acts::VARIABLE, v.name.clone());
+            row(vec![
+                label(format!("{} [{}]", v.name, v.datatype)),
+                button(
+                    "arrow-right",
+                    "Getter".to_owned(),
+                    acts::ADD_SETTER_OR_GETTER,
+                    params(&[name.clone(), (acts::IS_SETTER, "0".to_owned())]),
+                ),
+                button(
+                    "arrow-left",
+                    "Setter".to_owned(),
+                    acts::ADD_SETTER_OR_GETTER,
+                    params(&[name, (acts::IS_SETTER, "1".to_owned())]),
+                ),
+                button(
+                    "times",
+                    String::new(),
+                    acts::REMOVE_VARIABLE,
+                    params(&[(acts::VARIABLE_NAME, v.name.clone())]),
+                ),
+            ])
+        })
+        .collect();
+    for is_list in [false, true] {
+        let fields: Vec<Part> = BASIC_TYPES
+            .iter()
+            .map(|&datatype| {
+                let placeholder = if is_list {
+                    format!("{datatype} list")
+                } else {
+                    datatype.to_owned()
+                };
+                let action = acts::ADD_VARIABLE.to_owned();
+                let param = acts::VARIABLE_NAME.to_owned();
+                let extra = params(&[
+                    (acts::VARIABLE_DATATYPE, datatype.to_owned()),
+                    (acts::IS_LIST, if is_list { "1" } else { "0" }.to_owned()),
+                ]);
+                let field: Part = Box::new(EntityScene(bsn! {
+                    Input { placeholder: placeholder, max_length: {Some(49)}, self_clear: true }
+                    ActOnSubmit { action: action, param: param, params: extra }
+                }));
+                field
+            })
+            .collect();
+        parts.push(row(fields));
+    }
+    parts
+}
+
 impl ClientUi for IntegratedCircuitUi {
     const WIDTH: f32 = 640.0;
     const HEIGHT: f32 = 640.0;
@@ -285,6 +344,7 @@ impl ClientUi for IntegratedCircuitUi {
             }))]
         };
         let header = vec![row(name_input), label(format!("Charge: {charge}"))];
+        let vars = variables(data);
         let mut components: Vec<Part> = data
             .components
             .iter()
@@ -299,6 +359,9 @@ impl ClientUi for IntegratedCircuitUi {
             Children [
                 @Section { @title: "Circuit" }
                 Children [ {header} ]
+                --
+                @Section { @title: "Variables" }
+                Children [ {vars} ]
                 --
                 @Section { @title: "Components", @scrollable: true }
                 Children [ {components} ]

@@ -15,17 +15,23 @@
 //! - Components: arithmetic, comparison, logic, not, random, length; concatenate, to string,
 //!   to number, text case, string contains; list literal, index list; clock (0.9 s), delay;
 //!   speech, radio (the signaler band), voice activator; trigonometry, arctan2, toggle, string
-//!   replace; the shells' own (compact remote, controller, bot, airlock) and the USB components
-//!   of machines ([`super::devices`]: teleporter console, launchpad and its console, quantum pad).
+//!   replace; binary and decimal conversion, router, multiplexer, typecast, typecheck,
+//!   timepiece; concatenate list, split, element find, format list, for each; the shells' own
+//!   (compact remote, controller, bot, airlock) and the USB components of machines
+//!   ([`super::devices`]: teleporter console, launchpad and its console, quantum pad).
+//! - Variables (`circuit_variables`): named, typed values of the circuit, added from the
+//!   window; getters (listening: a set value runs them), setters, list add/remove/clear.
 //!
 //! What touches the world goes out as [`Effect`]s; [`super::server`] applies them.
-// shortcut: no variables, setters/getters, modules, tables, assoc lists or instant execution
-// (so no `Airlock Access Event`); no admin circuits; a radio's `private` mode is `public` (no owner IDs); list literals do not
-// count nested lists (`max_list_count`).
+// shortcut: no modules, tables, assoc lists or instant execution (so no filter and no
+// `Airlock Access Event`); no admin circuits; a radio's `private` mode is `public` (no owner
+// IDs); list literals do not count nested lists (`max_list_count`). DM lists are shared by
+// reference: a list variable changed in place (list add/remove) reaches its getters and the
+// inputs wired to them, not values passed further on.
 
 use bevy::prelude::Entity;
 
-use super::{BASIC_TYPES, ComponentData, InputPortData, OutputPortData, Ty};
+use super::{BASIC_TYPES, ComponentData, InputPortData, OutputPortData, Ty, VariableData};
 use crate::combat::CombatRng;
 
 /// `energy_usage_per_input`: `0.001 * STANDARD_CELL_CHARGE`, joules.
@@ -69,6 +75,22 @@ pub const COMPARISON: [&str; 6] = ["=", "!=", ">", "<", ">=", "<="];
 pub const LOGIC: [&str; 3] = ["AND", "OR", "XOR"];
 pub const TEXT_CASE: [&str; 2] = ["To Lower", "To Upper"];
 pub const RADIO_PUBLICITY: [&str; 2] = ["public", "private"];
+pub const TIMEPIECE_FORMAT: [&str; 2] = ["24-Hour", "12-Hour"];
+pub const TIMEPIECE_UNIT: [&str; 3] = ["Hours", "Minutes", "Seconds"];
+/// `PORT_TYPE_STRING`, `PORT_TYPE_NUMBER`, `PORT_COMPOSITE_TYPE_LIST`, `PORT_TYPE_ATOM`.
+pub const TYPECAST: [&str; 4] = ["string", "number", "list", "entity"];
+/// [`TYPECAST`] and `COMP_TYPECHECK_MOB`, `COMP_TYPECHECK_HUMAN`.
+pub const TYPECHECK: [&str; 6] = ["string", "number", "list", "entity", "organism", "humanoid"];
+/// `MAX_BITFIELD_SIZE`: the conversion components' most bits.
+const MAX_BITS: usize = 24;
+/// The router's `input_port_amount` and `output_port_amount`.
+const ROUTER_PORTS: usize = 4;
+/// The list add component's `max_list_size`.
+pub const LIST_MAX: usize = 500;
+/// `PORT_MAX_NAME_LENGTH`: a variable name is at most one less.
+const NAME_MAX: usize = 50;
+/// The integrated circuit's `max_setters_and_getters`.
+pub const MAX_SETTERS_GETTERS: usize = 30;
 
 /// A port value (a DM value of the port's type).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -299,6 +321,25 @@ pub enum Kind {
     WirenetSend,
     WirenetSendLiteral,
     WirenetReceive,
+    BinaryConversion,
+    DecimalConversion,
+    Router,
+    Multiplexer,
+    Typecast,
+    Typecheck,
+    Timepiece,
+    ConcatList,
+    Split,
+    ListFind,
+    Format,
+    Foreach,
+    // `wiremod/components/variables/` and the list variable components.
+    Getter,
+    Setter,
+    TriggerSetter,
+    ListAdd,
+    ListRemove,
+    ListClear,
 }
 
 pub struct KindDef {
@@ -326,7 +367,7 @@ const fn def(
     }
 }
 
-pub static KINDS: [KindDef; 42] = [
+pub static KINDS: [KindDef; 60] = [
     def(
         Kind::Arithmetic,
         "/obj/item/circuit_component/arithmetic",
@@ -621,6 +662,132 @@ pub static KINDS: [KindDef; 42] = [
         "Utility",
         "Receives data packets through the connected cable network. If Encryption Key is set then only signals with the same Encryption Key will be received.",
     ),
+    def(
+        Kind::BinaryConversion,
+        "/obj/item/circuit_component/binary_conversion",
+        "Binary Conversion",
+        "Math",
+        "Splits a decimal number into an array of binary digits, or bits, represented as 1 or 0 and often used in boolean or binary operations like AND, OR and XOR.",
+    ),
+    def(
+        Kind::DecimalConversion,
+        "/obj/item/circuit_component/decimal_conversion",
+        "Decimal Conversion",
+        "Math",
+        "Merges an array of binary digits, or bits, represented as 1 or 0 and often used in boolean or binary operations, into a decimal number.",
+    ),
+    def(
+        Kind::Router,
+        "/obj/item/circuit_component/router",
+        "Router",
+        "Utility",
+        "Copies the input chosen by \"Input Selector\" to the output chosen by \"Output Selector\".",
+    ),
+    def(
+        Kind::Multiplexer,
+        "/obj/item/circuit_component/router/multiplexer",
+        "Multiplexer",
+        "Utility",
+        "Copies the input chosen by \"Input Selector\" to the output.",
+    ),
+    def(
+        Kind::Typecast,
+        "/obj/item/circuit_component/typecast",
+        "Typecast",
+        "Utility",
+        "A component that casts a value to a type if it matches or outputs null.",
+    ),
+    def(
+        Kind::Typecheck,
+        "/obj/item/circuit_component/compare/typecheck",
+        "Typecheck",
+        "Utility",
+        "A component that checks the type of its input.",
+    ),
+    def(
+        Kind::Timepiece,
+        "/obj/item/circuit_component/timepiece",
+        "Timepiece",
+        "Utility",
+        "A component that outputs the current station time. The text output port is used for time formats while the numerical output port is used for units of time.",
+    ),
+    def(
+        Kind::ConcatList,
+        "/obj/item/circuit_component/concat_list",
+        "Concatenate List",
+        "List",
+        "A component that joins up a list with a separator into a single string.",
+    ),
+    def(
+        Kind::Split,
+        "/obj/item/circuit_component/split",
+        "Split",
+        "List",
+        "Splits a string by the separator, turning it into a list",
+    ),
+    def(
+        Kind::ListFind,
+        "/obj/item/circuit_component/listin",
+        "Element Find",
+        "List",
+        "Checks if an element is in a list and returns the index it is as if it is. Index is set to 0 on failure.",
+    ),
+    def(
+        Kind::Format,
+        "/obj/item/circuit_component/format",
+        "Format List",
+        "List",
+        "A component that formats lists, replacing %n in the format string with corresponding nth list item.",
+    ),
+    def(
+        Kind::Foreach,
+        "/obj/item/circuit_component/foreach",
+        "For Each",
+        "List",
+        "A component that loops through each element in a list.",
+    ),
+    def(
+        Kind::Getter,
+        "/obj/item/circuit_component/variable/getter",
+        "Variable Getter",
+        "Unassigned",
+        "A component that gets a variable globally on the circuit.",
+    ),
+    def(
+        Kind::Setter,
+        "/obj/item/circuit_component/variable/setter",
+        "Variable Setter",
+        "Unassigned",
+        "A component that sets a variable globally on the circuit.",
+    ),
+    def(
+        Kind::TriggerSetter,
+        "/obj/item/circuit_component/variable/setter/trigger",
+        "Trigger Variable Setter",
+        "Unassigned",
+        "A component that sets a variable globally on the circuit. This one requires input signals and also provides an output signal",
+    ),
+    def(
+        Kind::ListAdd,
+        "/obj/item/circuit_component/variable/list/listadd",
+        "List Add",
+        "List",
+        "Adds an element to a list variable.",
+    ),
+    def(
+        Kind::ListRemove,
+        "/obj/item/circuit_component/variable/list/listremove",
+        "List Remove",
+        "List",
+        "Removes an element from a list variable.",
+    ),
+    def(
+        Kind::ListClear,
+        "/obj/item/circuit_component/variable/list/listclear",
+        "List Clear",
+        "List",
+        "Clears a list variable.",
+    ),
 ];
 
 /// `CABLE_LAYER_*_NAME`: the wirenet components' layer buttons (`ui_buttons`), by layer bit.
@@ -661,9 +828,45 @@ impl Kind {
             Kind::ListLiteral | Kind::NtnetSendLiteral | Kind::WirenetSendLiteral => {
                 Some((1, 20, "Index"))
             }
+            Kind::DecimalConversion => Some((1, MAX_BITS, "Bit")),
             _ => None,
         }
     }
+
+    /// `circuit_size`: the variable components but the list ones take no space.
+    pub fn size(self) -> u32 {
+        match self {
+            Kind::Getter | Kind::Setter | Kind::TriggerSetter => 0,
+            _ => 1,
+        }
+    }
+
+    /// The variable components: (getter, setter) of `get_variable_list`.
+    fn variable_use(self) -> Option<VarUse> {
+        match self {
+            Kind::Getter => Some(VarUse::Any),
+            Kind::Setter | Kind::TriggerSetter => Some(VarUse::Modifiable),
+            Kind::ListAdd | Kind::ListRemove | Kind::ListClear => Some(VarUse::List),
+            _ => None,
+        }
+    }
+}
+
+/// Which of the circuit's variables a variable component offers: `circuit_variables`,
+/// `modifiable_circuit_variables` (not lists) or `list_variables`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VarUse {
+    Any,
+    Modifiable,
+    List,
+}
+
+/// tg `/datum/circuit_variable`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variable {
+    pub name: String,
+    pub ty: Ty,
+    pub value: Value,
 }
 
 /// Per-component state outside the ports.
@@ -681,6 +884,8 @@ pub struct NodeState {
     pub toggle: bool,
     /// A wirenet component's `cable_layer` bit.
     pub cable_layer: u8,
+    /// The for each component's `current_actual_index - 1`.
+    pub foreach: usize,
 }
 
 /// A component in a circuit.
@@ -1043,6 +1248,141 @@ impl Node {
             ),
             // Its ports come with the shell's wires ([`Circuit::set_bundle_ports`]).
             Kind::WireBundle => (Vec::new(), Vec::new(), 0),
+            Kind::BinaryConversion => (
+                vec![inp("Number", Ty::Number, Input)],
+                vec![out("Bit 1", Ty::Boolean)],
+                0,
+            ),
+            Kind::DecimalConversion => (
+                vec![extra("Bit", 1, Ty::Number)],
+                vec![out("Number", Ty::Number)],
+                0,
+            ),
+            Kind::Router | Kind::Multiplexer => {
+                let mut input_selector = inp("Input Selector", Ty::Number, Input);
+                input_selector.value = Value::Num(1.0);
+                let mut ports = vec![opt("Router Options", &BASIC_TYPES), input_selector];
+                let outs = if kind == Kind::Router {
+                    let mut output_selector = inp("Output Selector", Ty::Number, Input);
+                    output_selector.value = Value::Num(1.0);
+                    ports.push(output_selector);
+                    (1..=ROUTER_PORTS)
+                        .map(|i| out(&format!("Output {i}"), Ty::Any))
+                        .collect()
+                } else {
+                    vec![out("Output", Ty::Any)]
+                };
+                ports
+                    .extend((1..=ROUTER_PORTS).map(|i| inp(&format!("Input {i}"), Ty::Any, Input)));
+                (ports, outs, both)
+            }
+            Kind::Typecast => (
+                vec![
+                    opt("Typecast Options", &TYPECAST),
+                    inp("Input", Ty::Any, Input),
+                ],
+                vec![out("Output", Ty::String)],
+                both,
+            ),
+            Kind::Typecheck => (
+                vec![
+                    opt("Typecheck Options", &TYPECHECK),
+                    inp("Value", Ty::Any, Input),
+                    sig("Compare"),
+                ],
+                compare_outs(),
+                0,
+            ),
+            Kind::Timepiece => (
+                vec![
+                    opt("Time Format", &TIMEPIECE_FORMAT),
+                    opt("Unit of Time", &TIMEPIECE_UNIT),
+                ],
+                vec![
+                    out("Time Format", Ty::String),
+                    out("Unit of Time", Ty::Number),
+                ],
+                both,
+            ),
+            Kind::ConcatList => (
+                vec![
+                    inp("List", Ty::List(Box::new(Ty::Any)), Input),
+                    inp("Seperator", Ty::String, Input),
+                ],
+                vec![out("Output", Ty::String)],
+                both,
+            ),
+            Kind::Split => (
+                vec![
+                    inp("Input", Ty::String, Input),
+                    inp("Seperator", Ty::String, Input),
+                ],
+                vec![out("Output", Ty::List(Box::new(Ty::String)))],
+                both,
+            ),
+            Kind::ListFind => (
+                vec![
+                    opt("List Type", &BASIC_TYPES),
+                    inp("List", Ty::List(Box::new(Ty::Any)), Input),
+                    inp("To Check", Ty::Any, Input),
+                ],
+                vec![
+                    out("Succeeded", Ty::Signal),
+                    out("Failed", Ty::Signal),
+                    out("Result", Ty::Number),
+                    out("Index", Ty::Number),
+                ],
+                IN_SIGNAL,
+            ),
+            Kind::Format => (
+                vec![
+                    inp("Format", Ty::String, Input),
+                    inp("Params", Ty::List(Box::new(Ty::Any)), Input),
+                ],
+                vec![out("Output", Ty::String)],
+                both,
+            ),
+            Kind::Foreach => (
+                vec![
+                    opt("List Type", &BASIC_TYPES),
+                    inp("List Input", Ty::List(Box::new(Ty::Any)), Input),
+                    sig("Next Index"),
+                    sig("Reset And Trigger"),
+                ],
+                vec![
+                    out("Element", Ty::Any),
+                    out("Index", Ty::Number),
+                    out("Next Index", Ty::Signal),
+                    out("On Finished", Ty::Signal),
+                ],
+                0,
+            ),
+            // The `Variable` options are the circuit's ([`Circuit::refresh_variable_options`]).
+            Kind::Getter => (vec![opt("Variable", &[])], vec![out("Value", Ty::Any)], 0),
+            Kind::Setter | Kind::TriggerSetter => (
+                vec![opt("Variable", &[]), inp("Input", Ty::Any, Input)],
+                Vec::new(),
+                if kind == Kind::TriggerSetter { both } else { 0 },
+            ),
+            Kind::ListAdd => {
+                let mut duplicates = inp("Allow Duplicate", Ty::Number, Input);
+                duplicates.value = Value::Num(0.0);
+                (
+                    vec![
+                        opt("Variable", &[]),
+                        inp("To Add", Ty::Any, Input),
+                        duplicates,
+                    ],
+                    vec![out("Failed", Ty::Signal)],
+                    both,
+                )
+            }
+            Kind::ListRemove => (
+                vec![opt("Variable", &[]), inp("To Remove", Ty::Any, Input)],
+                Vec::new(),
+                both,
+            ),
+            Kind::ListClear => (vec![opt("Variable", &[])], Vec::new(), both),
             Kind::Controller => (
                 Vec::new(),
                 vec![
@@ -1178,6 +1518,10 @@ pub struct Ctx<'a> {
     pub id_card: &'a dyn Fn(Entity) -> Option<IdInfo>,
     /// `find_functional_ntnet_relay()`.
     pub ntnet: bool,
+    /// `STATION_TIME_PASSED()`, seconds.
+    pub round_time: f64,
+    /// `ismob`: `Some(ishuman)` of a mob, `None` of anything else.
+    pub mob_kind: &'a dyn Fn(Entity) -> Option<bool>,
     pub effects: Vec<Effect>,
 }
 
@@ -1197,6 +1541,11 @@ pub fn no_id(_: Entity, _: bool) -> Option<Entity> {
 }
 
 pub fn no_card(_: Entity) -> Option<IdInfo> {
+    None
+}
+
+/// No world (tests): nothing is a mob.
+pub fn no_mob(_: Entity) -> Option<bool> {
     None
 }
 
@@ -1223,6 +1572,8 @@ pub struct Circuit {
     pub signal_ready: f64,
     /// `COOLDOWN_CIRCUIT_SPEECH` on the shell.
     pub speech_ready: f64,
+    /// `circuit_variables`, in the order they were added.
+    pub variables: Vec<Variable>,
 }
 
 impl Circuit {
@@ -1253,12 +1604,159 @@ impl Circuit {
         let mut node = Node::new(kind, id);
         node.item = item;
         node.removable = removable;
-        node.size = u32::from(removable);
+        node.size = if removable { kind.size() } else { 0 };
         node.x = rng.range(RANDOM_POS.0, RANDOM_POS.1) as i32;
         node.y = rng.range(RANDOM_POS.0, RANDOM_POS.1) as i32;
         self.size += node.size;
         self.nodes.push(node);
+        if kind.variable_use().is_some() {
+            self.refresh_variable_options();
+        }
         id
+    }
+
+    /// `variable_name.possible_options = get_variable_list(parent)` of every variable
+    /// component (tg shares the circuit's live list, so it follows added and removed
+    /// variables).
+    fn refresh_variable_options(&mut self) {
+        let vars = &self.variables;
+        for n in &mut self.nodes {
+            let Some(usage) = n.kind.variable_use() else {
+                continue;
+            };
+            n.inputs[0].options = vars
+                .iter()
+                .filter(|v| match usage {
+                    VarUse::Any => true,
+                    VarUse::Modifiable => !matches!(v.ty, Ty::List(_)),
+                    VarUse::List => matches!(v.ty, Ty::List(_)),
+                })
+                .map(|v| v.name.clone())
+                .collect();
+        }
+    }
+
+    /// `ui_act("add_variable")`: false when refused (`return` without `TRUE`).
+    // shortcut: no associative list variables (no assoc list datatype), refused.
+    pub fn add_variable(
+        &mut self,
+        name: &str,
+        datatype: &str,
+        is_list: bool,
+        is_assoc: bool,
+    ) -> bool {
+        let name: String = name.chars().take(NAME_MAX - 1).collect();
+        let name = name.trim();
+        if name.is_empty() || self.variables.iter().any(|v| v.name == name) {
+            return true;
+        }
+        if !BASIC_TYPES.contains(&datatype) || is_assoc {
+            return false;
+        }
+        let Some(ty) = Ty::parse(datatype) else {
+            return false;
+        };
+        let (ty, value) = if is_list {
+            (Ty::List(Box::new(ty)), Value::List(Vec::new()))
+        } else {
+            (ty, Value::Null)
+        };
+        self.variables.push(Variable {
+            name: name.to_owned(),
+            ty,
+            value,
+        });
+        self.refresh_variable_options();
+        true
+    }
+
+    /// `ui_act("remove_variable")`.
+    pub fn remove_variable(&mut self, name: &str) -> bool {
+        let before = self.variables.len();
+        self.variables.retain(|v| v.name != name);
+        if self.variables.len() == before {
+            return false;
+        }
+        self.refresh_variable_options();
+        true
+    }
+
+    /// `ui_act("add_setter_or_getter")`: a getter or setter of `variable` at (x, y); the
+    /// balloon when the circuit has its most.
+    pub fn add_setter_or_getter(
+        &mut self,
+        variable: &str,
+        is_setter: bool,
+        (x, y): (f64, f64),
+        ctx: &mut Ctx,
+    ) -> Result<(), &'static str> {
+        let count = self
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, Kind::Getter | Kind::Setter) && n.item.is_none())
+            .count();
+        if count >= MAX_SETTERS_GETTERS {
+            return Err("setter and getter count at maximum capacity");
+        }
+        let kind = if is_setter {
+            Kind::Setter
+        } else {
+            Kind::Getter
+        };
+        let id = self.add(kind, None, true, ctx.rng);
+        self.set_input(id, 0, Value::Str(variable.to_owned()), ctx);
+        if let Some(i) = self.index_of(id) {
+            self.set_coordinates(i, x, y);
+        }
+        Ok(())
+    }
+
+    /// `/datum/circuit_variable/set_value`: the new value, and every getter of it runs.
+    fn set_variable(&mut self, name: &str, value: Value, ctx: &mut Ctx) {
+        let Some(v) = self.variables.iter_mut().find(|v| v.name == name) else {
+            return;
+        };
+        v.value = value;
+        for id in self.getters_of(name) {
+            self.trigger(id, None, ctx);
+        }
+    }
+
+    /// The listeners of a variable: getters bound to it (`set_current_variable` runs on their
+    /// first trigger, which setting the `Variable` port is).
+    fn getters_of(&self, name: &str) -> Vec<u32> {
+        self.nodes
+            .iter()
+            .filter(|n| n.kind == Kind::Getter && matches!(n.value(0), Value::Str(s) if s == name))
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// A list variable changed in place: what holds the same DM list sees it, here the
+    /// getters' outputs and the inputs wired to them, without running anything.
+    fn share_list(&mut self, name: &str) {
+        let Some(value) = self
+            .variables
+            .iter()
+            .find(|v| v.name == name)
+            .map(|v| v.value.clone())
+        else {
+            return;
+        };
+        for id in self.getters_of(name) {
+            let Some(i) = self.index_of(id) else {
+                continue;
+            };
+            let ty = self.nodes[i].outputs[0].ty.clone();
+            self.nodes[i].outputs[0].value = convert(&ty, value.clone(), &[]);
+            for n in &mut self.nodes {
+                for p in &mut n.inputs {
+                    if p.links.contains(&(id, 0)) {
+                        p.value = convert(&p.ty, value.clone(), &p.options);
+                    }
+                }
+            }
+        }
     }
 
     /// `attach_circuit_components` of a USB port: the machine's component joins; it goes with
@@ -1501,6 +1999,49 @@ impl Circuit {
                 self.set_input_type(i, 2, Ty::List(Box::new(ty.clone())));
                 self.set_output_type(i, 0, ty);
             }
+            Kind::Router | Kind::Multiplexer => {
+                let ty = Ty::parse(&n.option(0)).unwrap_or(Ty::Any);
+                let first = if kind == Kind::Router { 3 } else { 2 };
+                let (ins, outs) = (n.inputs.len(), n.outputs.len());
+                for p in first..ins.min(first + ROUTER_PORTS) {
+                    self.set_input_type(i, p, ty.clone());
+                }
+                for p in 0..outs.min(ROUTER_PORTS) {
+                    self.set_output_type(i, p, ty.clone());
+                }
+            }
+            // A `list` cast has no datatype of that name: `set_datatype` falls back to any.
+            Kind::Typecast => {
+                let ty = Ty::parse(&n.option(0)).unwrap_or(Ty::Any);
+                self.set_output_type(i, 0, ty);
+            }
+            Kind::ListFind => {
+                let ty = Ty::parse(&n.option(0)).unwrap_or(Ty::Any);
+                self.set_input_type(i, 1, Ty::List(Box::new(ty.clone())));
+                self.set_input_type(i, 2, ty);
+            }
+            Kind::Foreach if port == Some(0) => {
+                let ty = Ty::parse(&n.option(0)).unwrap_or(Ty::Any);
+                self.set_input_type(i, 1, Ty::List(Box::new(ty.clone())));
+                self.set_output_type(i, 0, ty);
+            }
+            Kind::Getter => {
+                let var = self.variable(&n.option(0)).cloned();
+                if let Some(var) = var {
+                    self.set_output_type(i, 0, var.ty);
+                    self.set_output(id, 0, var.value);
+                }
+            }
+            Kind::Setter | Kind::TriggerSetter if port == Some(0) => {
+                if let Some(ty) = self.variable(&n.option(0)).map(|v| v.ty.clone()) {
+                    self.set_input_type(i, 1, ty);
+                }
+            }
+            Kind::ListAdd | Kind::ListRemove => {
+                if let Some(Ty::List(inner)) = self.variable(&n.option(0)).map(|v| v.ty.clone()) {
+                    self.set_input_type(i, 1, *inner);
+                }
+            }
             Kind::Radio => {
                 let freq = n.value(1).num().unwrap_or(0.0);
                 let freq = ss13_chat::radio::sanitize_frequency(freq, true, false);
@@ -1508,6 +2049,11 @@ impl Circuit {
             }
             _ => {}
         }
+    }
+
+    /// `parent.circuit_variables[variable_name.value]`.
+    fn variable(&self, name: &str) -> Option<&Variable> {
+        self.variables.iter().find(|v| v.name == name)
     }
 
     /// `set_datatype` of an input: its value goes, wires it cannot take break.
@@ -1826,7 +2372,173 @@ impl Circuit {
                     ctx.effects.push(Effect::Device { node: id, port });
                 }
             }
-            Kind::Delay
+            Kind::BinaryConversion => {
+                let number = n.value(0).num().unwrap_or(0.0);
+                let negative = number < 0.0;
+                // DM `&` works on the integer part.
+                let bits = number.abs().trunc() as i64;
+                let len = n.outputs.len();
+                for k in 0..len {
+                    let bit = (k == 0 && negative) || (bits >> (len - 1 - k)) & 1 == 1;
+                    outs.push((k, boolean(bit)));
+                }
+            }
+            Kind::DecimalConversion => {
+                let result: f64 = n
+                    .extras()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| v.truthy())
+                    .map(|(k, _)| 2f64.powi(k as i32))
+                    .sum();
+                outs.push((0, Value::Num(result)));
+            }
+            Kind::Router | Kind::Multiplexer => {
+                // `WRAPACCESS`: a selector out of range wraps around, 0 is 1.
+                let wrap = |selector: &Value, len: usize| -> usize {
+                    let s = selector.num().unwrap_or(0.0).trunc() as i64;
+                    let s = if s == 0 { 1 } else { s };
+                    (s - 1).rem_euclid(len as i64) as usize
+                };
+                let first = if kind == Kind::Router { 3 } else { 2 };
+                let input = first + wrap(n.value(1), ROUTER_PORTS);
+                let output = if kind == Kind::Router {
+                    wrap(n.value(2), ROUTER_PORTS)
+                } else {
+                    0
+                };
+                outs.push((output, n.value(input).clone()));
+            }
+            Kind::Typecast => {
+                let v = n.value(1);
+                let keep = match n.option(0).as_str() {
+                    "string" => matches!(v, Value::Str(_)),
+                    "number" => matches!(v, Value::Num(_)),
+                    "list" => matches!(v, Value::List(_)),
+                    "entity" => matches!(v, Value::Entity(_)),
+                    _ => false,
+                };
+                outs.push((0, if keep { v.clone() } else { Value::Null }));
+            }
+            Kind::Typecheck => {
+                let v = n.value(1);
+                let mob = match v {
+                    Value::Entity(e) => (ctx.mob_kind)(*e),
+                    _ => None,
+                };
+                let result = match n.option(0).as_str() {
+                    "string" => matches!(v, Value::Str(_)),
+                    "number" => matches!(v, Value::Num(_)),
+                    "list" => matches!(v, Value::List(_)),
+                    "entity" => matches!(v, Value::Entity(_)),
+                    "organism" => mob.is_some(),
+                    "humanoid" => mob == Some(true),
+                    _ => false,
+                };
+                let compare_port = n.compare_port();
+                if port == Some(compare_port) && n.value(compare_port).truthy() {
+                    outs.push((if result { 0 } else { 1 }, signal(ctx.now)));
+                }
+                outs.push((2, boolean(result)));
+            }
+            Kind::Timepiece => {
+                let (text, unit) = timepiece(ctx.round_time, &n.option(0), &n.option(1));
+                outs.push((0, Value::Str(text)));
+                outs.push((1, Value::Num(unit)));
+            }
+            Kind::ConcatList => {
+                let separator = n.value(1).text();
+                if let (false, Value::List(list)) = (separator.is_empty(), n.value(0)) {
+                    let text: Vec<String> = list.iter().map(Value::text).collect();
+                    outs.push((0, Value::Str(text.join(&separator))));
+                }
+            }
+            Kind::Split => {
+                if let (Value::Str(text), Value::Str(separator)) = (n.value(0), n.value(1)) {
+                    outs.push((0, Value::List(splittext(text, separator))));
+                }
+            }
+            Kind::ListFind => {
+                if let Value::List(list) = n.value(1) {
+                    let index = list
+                        .iter()
+                        .position(|v| v == n.value(2))
+                        .map_or(0, |k| k + 1);
+                    outs.push((3, Value::Num(index as f64)));
+                    outs.push((2, boolean(index != 0)));
+                    outs.push((if index != 0 { 0 } else { 1 }, signal(ctx.now)));
+                }
+            }
+            Kind::Format => {
+                let result = match n.value(0) {
+                    Value::Str(format) => Value::Str(format_list(format, n.value(1), ctx.name_of)),
+                    _ => Value::Null,
+                };
+                outs.push((0, result));
+            }
+            Kind::Foreach => {
+                if port == Some(3) {
+                    self.nodes[i].state.foreach = 0;
+                }
+                if matches!(port, Some(2 | 3)) {
+                    let n = &self.nodes[i];
+                    let next = n.state.foreach;
+                    let element = match n.value(1) {
+                        Value::List(list) => Some(list.get(next).cloned()),
+                        _ => None,
+                    };
+                    match element {
+                        Some(Some(v)) => {
+                            outs.push((0, v));
+                            outs.push((1, Value::Num((next + 1) as f64)));
+                            outs.push((2, signal(ctx.now)));
+                            self.nodes[i].state.foreach = next + 1;
+                        }
+                        Some(None) => outs.push((3, signal(ctx.now))),
+                        None => {}
+                    }
+                }
+            }
+            Kind::Setter | Kind::TriggerSetter => {
+                let name = n.option(0);
+                let value = n.value(1).clone();
+                if self.variable(&name).is_some() {
+                    self.set_variable(&name, value, ctx);
+                }
+            }
+            Kind::ListAdd | Kind::ListRemove | Kind::ListClear => {
+                let name = n.option(0);
+                let item = n.value(1).clone();
+                let duplicates = kind == Kind::ListAdd && n.value(2).truthy();
+                if kind == Kind::ListClear {
+                    if self.variable(&name).is_some() {
+                        self.set_variable(&name, Value::List(Vec::new()), ctx);
+                    }
+                    return Outcome { outs, stop: false };
+                }
+                let Some(Value::List(list)) = self
+                    .variables
+                    .iter_mut()
+                    .find(|v| v.name == name)
+                    .map(|v| &mut v.value)
+                else {
+                    return Outcome { outs, stop: false };
+                };
+                if kind == Kind::ListRemove {
+                    // DM `-=` drops the last match.
+                    if let Some(k) = list.iter().rposition(|v| *v == item) {
+                        list.remove(k);
+                    }
+                } else if list.len() >= LIST_MAX {
+                    outs.push((0, signal(ctx.now)));
+                    return Outcome { outs, stop: false };
+                } else if duplicates || !list.contains(&item) {
+                    list.push(item);
+                }
+                self.share_list(&name);
+            }
+            Kind::Getter
+            | Kind::Delay
             | Kind::NtnetReceive
             | Kind::WirenetReceive
             | Kind::Hear
@@ -2107,6 +2819,26 @@ impl Circuit {
             n.state.cable_layer = layer;
             return true;
         }
+        // Its bits are outputs (`is_output`), all of them.
+        if n.kind == Kind::BinaryConversion {
+            let (id, len) = (n.id, n.outputs.len());
+            match action {
+                "add" if len < MAX_BITS => {
+                    n.outputs
+                        .push(out(&format!("Bit {}", len + 1), Ty::Boolean));
+                }
+                "remove" if len > 1 => {
+                    n.outputs.pop();
+                    for m in &mut self.nodes {
+                        for p in &mut m.inputs {
+                            p.links.retain(|&l| l != (id, len - 1));
+                        }
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
         let Some((min, max, prefix)) = n.kind.extra_ports() else {
             return false;
         };
@@ -2165,6 +2897,19 @@ impl Circuit {
         self.display_name = name.chars().take(LABEL_MAX - 1).collect();
     }
 
+    /// `ui_data`'s variables.
+    pub fn variables_ui(&self) -> Vec<VariableData> {
+        self.variables
+            .iter()
+            .map(|v| VariableData {
+                name: v.name.clone(),
+                datatype: v.ty.name(),
+                color: v.ty.color().to_owned(),
+                is_list: matches!(v.value, Value::List(_)),
+            })
+            .collect()
+    }
+
     /// `ui_data`'s components.
     pub fn ui_data(&self) -> Vec<ComponentData> {
         self.nodes
@@ -2221,7 +2966,7 @@ impl Circuit {
                                     .map(|&(_, icon, name)| (icon.to_owned(), name.to_owned())),
                             );
                         }
-                        if n.kind.extra_ports().is_some() {
+                        if n.kind.extra_ports().is_some() || n.kind == Kind::BinaryConversion {
                             buttons.push(("plus".to_owned(), "add".to_owned()));
                             buttons.push(("minus".to_owned(), "remove".to_owned()));
                         }
@@ -2325,6 +3070,83 @@ fn logic(op: &str, ports: &[Value]) -> bool {
     }
 }
 
+/// The timepiece's outputs: `round_timestamp()` or `time_to_twelve_hour()`, and the hours,
+/// minutes or seconds of it.
+fn timepiece(round_time: f64, format: &str, unit: &str) -> (String, f64) {
+    const HOUR: u64 = 3600;
+    // `time2text` wraps at midnight.
+    let secs = round_time.max(0.0) as u64 % (24 * HOUR);
+    let hms = |t: u64| format!("{:02}:{:02}:{:02}", t / HOUR, t / 60 % 60, t % 60);
+    let text = if format == TIMEPIECE_FORMAT[1] {
+        let mut t = secs;
+        let mut am_pm = "AM";
+        if t > 12 * HOUR {
+            am_pm = "PM";
+            if t > 13 * HOUR {
+                t -= 12 * HOUR;
+            }
+        } else if t < HOUR {
+            t += 12 * HOUR;
+        }
+        format!("{} {am_pm}", hms(t))
+    } else {
+        hms(secs)
+    };
+    let unit = match unit {
+        "Minutes" => secs / 60 % 60,
+        "Seconds" => secs % 60,
+        _ => secs / HOUR,
+    };
+    (text, unit as f64)
+}
+
+/// DM `splittext` (case-sensitive); an empty separator splits nothing.
+fn splittext(text: &str, separator: &str) -> Vec<Value> {
+    if separator.is_empty() {
+        return vec![Value::Str(text.to_owned())];
+    }
+    text.split(separator)
+        .map(|s| Value::Str(s.to_owned()))
+        .collect()
+}
+
+/// The format list component: `%n` becomes the n-th parameter (`[BAD INDEX]` past the list or
+/// on null, `[OUT OF RANGE]` for an entity farther than 7 tiles).
+fn format_list(format: &str, params: &Value, name_of: &dyn Fn(Entity) -> Option<String>) -> String {
+    // The port makes anything a list, so tg's `[NO LIST]` never shows.
+    let params: &[Value] = match params {
+        Value::List(l) => l,
+        _ => &[],
+    };
+    let mut out = String::with_capacity(format.len());
+    let mut rest = format;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let digits = after
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(after.len());
+        if digits == 0 {
+            out.push('%');
+            rest = after;
+            continue;
+        }
+        let index = after[..digits].parse::<usize>().unwrap_or(0);
+        let value = index.checked_sub(1).and_then(|k| params.get(k));
+        match value {
+            None | Some(Value::Null) => out.push_str("[BAD INDEX]"),
+            Some(Value::Entity(e)) => match name_of(*e) {
+                Some(name) => out.push_str(&name),
+                None => out.push_str("[OUT OF RANGE]"),
+            },
+            Some(v) => out.push_str(&v.text()),
+        }
+        rest = &after[digits..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `replacetext` (case-insensitive).
 fn replacetext(haystack: &str, needle: &str, replacement: &str) -> String {
     let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -2400,6 +3222,8 @@ mod tests {
                 id_of: &no_id,
                 id_card: &no_card,
                 ntnet: true,
+                round_time: self.now,
+                mob_kind: &no_mob,
                 effects: Vec::new(),
             };
             let r = f(&mut self.circuit, &mut ctx);
@@ -2817,6 +3641,224 @@ mod tests {
         b.input(rep, 2, "dog");
         b.input(rep, 3, "");
         assert_eq!(*b.out(rep, 2), Value::Str("a dog, a dog".into()));
+    }
+
+    fn strs(items: &[&str]) -> Value {
+        Value::List(items.iter().map(|s| Value::Str((*s).into())).collect())
+    }
+
+    impl Bench {
+        /// `set_input` of a value the window cannot type (lists).
+        fn set(&mut self, c: usize, p: usize, value: Value) {
+            let id = self.circuit.nodes[c].id;
+            self.with(|circuit, ctx| circuit.set_input(id, p, value, ctx));
+        }
+    }
+
+    #[test]
+    fn bits_and_routing() {
+        let mut b = Bench::new();
+        let bin = b.add(Kind::BinaryConversion);
+        assert!(b.circuit.perform_action(bin, "add"));
+        assert!(b.circuit.perform_action(bin, "add"));
+        b.input(bin, 0, "5");
+        let bits: Vec<Value> = (0..3).map(|k| b.out(bin, k).clone()).collect();
+        assert_eq!(
+            bits,
+            [boolean(true), boolean(false), boolean(true)],
+            "MSB first"
+        );
+        b.input(bin, 0, "-1");
+        assert_eq!(*b.out(bin, 0), boolean(true), "the sign bit");
+        assert!(b.circuit.perform_action(bin, "remove"));
+        assert_eq!(b.circuit.nodes[bin].outputs.len(), 2);
+
+        let dec = b.add(Kind::DecimalConversion);
+        assert!(b.circuit.perform_action(dec, "add"));
+        assert!(b.circuit.perform_action(dec, "add"));
+        b.input(dec, 0, "1");
+        b.input(dec, 2, "1");
+        assert_eq!(*b.out(dec, 0), Value::Num(5.0), "bit 1 is the lowest");
+
+        let router = b.add(Kind::Router);
+        b.input(router, 4, "two");
+        b.input(router, 1, "6"); // wraps to input 2
+        b.input(router, 2, "0"); // 0 is 1
+        b.input(router, 7, "");
+        assert_eq!(*b.out(router, 0), Value::Str("two".into()));
+        b.input(router, 0, "number");
+        assert_eq!(b.circuit.nodes[router].inputs[3].ty, Ty::Number);
+        assert_eq!(b.circuit.nodes[router].outputs[3].ty, Ty::Number);
+        let mux = b.add(Kind::Multiplexer);
+        b.input(mux, 2, "first");
+        b.input(mux, 6, "");
+        assert_eq!(*b.out(mux, 0), Value::Str("first".into()));
+    }
+
+    #[test]
+    fn types_and_time() {
+        let mut b = Bench::new();
+        let cast = b.add(Kind::Typecast);
+        b.input(cast, 0, "number");
+        assert_eq!(b.circuit.nodes[cast].outputs[0].ty, Ty::Number);
+        b.input(cast, 1, "12");
+        b.input(cast, 2, "");
+        assert_eq!(*b.out(cast, 0), Value::Num(12.0));
+        b.input(cast, 1, "abc");
+        b.input(cast, 2, "");
+        assert_eq!(*b.out(cast, 0), Value::Null);
+        b.input(cast, 0, "list");
+        assert_eq!(b.circuit.nodes[cast].outputs[0].ty, Ty::Any);
+
+        let check = b.add(Kind::Typecheck);
+        b.input(check, 1, "word");
+        b.input(check, 2, "");
+        assert_eq!(*b.out(check, 2), boolean(true), "a string");
+        assert!(b.out(check, 0).truthy());
+        b.input(check, 0, "organism");
+        b.input(check, 2, "");
+        assert_eq!(*b.out(check, 2), boolean(false));
+
+        assert_eq!(
+            timepiece(3725.0, "24-Hour", "Minutes"),
+            ("01:02:05".into(), 2.0)
+        );
+        assert_eq!(
+            timepiece(600.0, "12-Hour", "Hours"),
+            ("12:10:00 AM".into(), 0.0)
+        );
+        assert_eq!(
+            timepiece(14.0 * 3600.0, "12-Hour", "Seconds"),
+            ("02:00:00 PM".into(), 0.0)
+        );
+        let clock = b.add(Kind::Timepiece);
+        b.input(clock, 2, "");
+        assert_eq!(*b.out(clock, 0), Value::Str("00:00:10".into()));
+        assert_eq!(*b.out(clock, 1), Value::Num(0.0));
+    }
+
+    #[test]
+    fn list_components() {
+        let mut b = Bench::new();
+        let concat = b.add(Kind::ConcatList);
+        b.set(
+            concat,
+            0,
+            Value::List(vec![Value::Num(1.0), Value::Str("b".into()), Value::Null]),
+        );
+        b.input(concat, 1, ", ");
+        b.input(concat, 2, "");
+        assert_eq!(*b.out(concat, 0), Value::Str("1, b, ".into()));
+
+        let split = b.add(Kind::Split);
+        b.input(split, 0, "a;b;;c");
+        b.input(split, 1, ";");
+        b.input(split, 2, "");
+        assert_eq!(*b.out(split, 0), strs(&["a", "b", "", "c"]));
+
+        let find = b.add(Kind::ListFind);
+        b.input(find, 0, "string");
+        b.set(find, 1, strs(&["x", "y"]));
+        b.input(find, 2, "y");
+        b.input(find, 3, "");
+        assert_eq!(*b.out(find, 3), Value::Num(2.0));
+        assert!(b.out(find, 0).truthy());
+        b.input(find, 2, "z");
+        b.input(find, 3, "");
+        assert_eq!(*b.out(find, 3), Value::Num(0.0));
+        assert!(b.out(find, 1).truthy());
+
+        let format = b.add(Kind::Format);
+        b.input(format, 0, "%2 and %1, %3%");
+        b.set(format, 1, strs(&["a", "b"]));
+        b.input(format, 2, "");
+        assert_eq!(
+            *b.out(format, 0),
+            Value::Str("b and a, [BAD INDEX]%".into())
+        );
+
+        let each = b.add(Kind::Foreach);
+        b.set(each, 1, strs(&["p", "q"]));
+        b.input(each, 3, "");
+        assert_eq!(*b.out(each, 0), Value::Str("p".into()));
+        b.input(each, 2, "");
+        assert_eq!(*b.out(each, 0), Value::Str("q".into()));
+        assert_eq!(*b.out(each, 1), Value::Num(2.0));
+        assert_eq!(*b.out(each, 3), Value::Null);
+        b.input(each, 2, "");
+        assert!(b.out(each, 3).truthy(), "finished");
+        b.input(each, 3, "");
+        assert_eq!(*b.out(each, 1), Value::Num(1.0), "reset");
+    }
+
+    #[test]
+    fn variables_with_getters_and_setters() {
+        let mut b = Bench::new();
+        assert!(b.circuit.add_variable("count", "number", false, false));
+        assert!(b.circuit.add_variable("  names ", "string", true, false));
+        assert!(!b.circuit.add_variable("bad", "table", false, false));
+        assert!(!b.circuit.add_variable("assoc", "string", false, true));
+        assert_eq!(b.circuit.variables.len(), 2);
+        assert_eq!(b.circuit.variables[1].name, "names");
+        assert_eq!(b.circuit.variables_ui()[1].datatype, "string list");
+
+        b.with(|c, ctx| c.add_setter_or_getter("count", false, (5.0, 6.0), ctx))
+            .unwrap();
+        b.with(|c, ctx| c.add_setter_or_getter("count", true, (0.0, 0.0), ctx))
+            .unwrap();
+        let (getter, setter) = (0, 1);
+        assert_eq!(b.circuit.size, 0, "setters and getters take no space");
+        assert_eq!(b.circuit.nodes[getter].outputs[0].ty, Ty::Number);
+        assert_eq!(b.circuit.nodes[setter].inputs[1].ty, Ty::Number);
+        assert_eq!(
+            b.circuit.nodes[setter].inputs[0].options,
+            ["count"],
+            "lists are not set"
+        );
+        b.input(setter, 1, "42");
+        assert_eq!(b.circuit.variables[0].value, Value::Num(42.0));
+        assert_eq!(*b.out(getter, 0), Value::Num(42.0), "the getter listens");
+
+        let add = b.add(Kind::ListAdd);
+        assert_eq!(b.circuit.nodes[add].inputs[0].options, ["names"]);
+        b.input(add, 0, "names");
+        assert_eq!(b.circuit.nodes[add].inputs[1].ty, Ty::String);
+        for name in ["a", "a", "b"] {
+            b.input(add, 1, name);
+            b.input(add, 3, "");
+        }
+        assert_eq!(
+            b.circuit.variables[1].value,
+            strs(&["a", "b"]),
+            "no duplicates"
+        );
+        b.input(add, 2, "1");
+        b.input(add, 1, "a");
+        b.input(add, 3, "");
+        let remove = b.add(Kind::ListRemove);
+        b.input(remove, 0, "names");
+        b.input(remove, 1, "a");
+        b.input(remove, 2, "");
+        assert_eq!(
+            b.circuit.variables[1].value,
+            strs(&["a", "b"]),
+            "the last match goes"
+        );
+        let clear = b.add(Kind::ListClear);
+        b.input(clear, 0, "names");
+        b.input(clear, 1, "");
+        assert_eq!(b.circuit.variables[1].value, Value::List(Vec::new()));
+
+        assert!(b.circuit.remove_variable("names"));
+        assert!(b.circuit.nodes[add].inputs[0].options.is_empty());
+        for _ in 2..MAX_SETTERS_GETTERS {
+            b.with(|c, ctx| c.add_setter_or_getter("count", false, (0.0, 0.0), ctx))
+                .unwrap();
+        }
+        assert!(
+            b.with(|c, ctx| c.add_setter_or_getter("count", false, (0.0, 0.0), ctx))
+                .is_err()
+        );
     }
 
     #[test]

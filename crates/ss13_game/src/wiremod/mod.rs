@@ -4,6 +4,7 @@
 //!
 //! The window data (tgui `IntegratedCircuit`) and the port datatypes live here, shared by both
 //! halves; [`circuit`] is the simulation, [`server`] its world side, [`client`] the window.
+//! Circuit variables, with their getters and setters, are added from the window.
 
 #[cfg(feature = "server")]
 pub mod circuit;
@@ -124,6 +125,17 @@ pub struct CircuitData {
     pub display_name: String,
     /// The cell's charge in percent (`examine`'s charge meter); `None` without a cell.
     pub charge: Option<u32>,
+    pub variables: Vec<VariableData>,
+}
+
+/// `ui_data`'s `variables`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct VariableData {
+    pub name: String,
+    /// [`Ty::name`].
+    pub datatype: String,
+    pub color: String,
+    pub is_list: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -176,6 +188,9 @@ pub mod acts {
     pub const GET_VALUE: &str = "get_component_value";
     pub const SET_DISPLAY_NAME: &str = "set_display_name";
     pub const PERFORM_ACTION: &str = "perform_action";
+    pub const ADD_VARIABLE: &str = "add_variable";
+    pub const REMOVE_VARIABLE: &str = "remove_variable";
+    pub const ADD_SETTER_OR_GETTER: &str = "add_setter_or_getter";
 
     pub const INPUT_COMPONENT_ID: &str = "input_component_id";
     pub const OUTPUT_COMPONENT_ID: &str = "output_component_id";
@@ -193,6 +208,13 @@ pub mod acts {
     pub const REL_Y: &str = "rel_y";
     pub const DISPLAY_NAME: &str = "display_name";
     pub const ACTION_NAME: &str = "action_name";
+    pub const VARIABLE_NAME: &str = "variable_name";
+    pub const VARIABLE_DATATYPE: &str = "variable_datatype";
+    pub const IS_LIST: &str = "is_list";
+    pub const IS_ASSOC_LIST: &str = "is_assoc_list";
+    /// Of [`ADD_SETTER_OR_GETTER`].
+    pub const VARIABLE: &str = "variable";
+    pub const IS_SETTER: &str = "is_setter";
 }
 
 /// The `"<component>.<port>"` prefix of an output dropdown entry.
