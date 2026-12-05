@@ -28,9 +28,9 @@
 // spells get a button that says it is not ported, recipes spawn their results when the
 // prototype exists, and passives do nothing. Side knowledge has no effects beyond its ritual's
 // results and what [`items`], [`paintings`] and [`summon`] give them (curses: [`curses`]);
-// the knowledge ritual, the heretic aura, dreams, x-ray near influences, rust healing and spell
-// recharge by holy water/passive are not ported. Ash Passage (jaunt) is not ported. No shadow realm:
-// see [`begin_sacrifice`].
+// the knowledge ritual, the heretic aura, dreams, x-ray near influences and spell recharge by
+// holy water/passive are not ported. Heretic rust and the Path of Rust are in [`rust`]. Ash
+// Passage (jaunt) is not ported. No shadow realm: see [`begin_sacrifice`].
 // The radials are list windows; balloon alerts are chat warnings.
 
 use bevy::ecs::message::MessageCursor;
@@ -80,6 +80,7 @@ mod items;
 mod lantern;
 mod paintings;
 mod rune;
+mod rust;
 mod sacrifice;
 mod summon;
 mod tick;
@@ -99,6 +100,11 @@ pub use lantern::{BurningLantern, HERETIC_LANTERN};
 use paintings::painting_recipe;
 pub use paintings::{EldritchPainting, PaintingCurse, PaintingExamined, PaintingKind};
 pub use rune::*;
+pub use rust::{
+    RUST_FINAL, RUST_START, RustHealing, RustSpread, Rustbringer, damage_robotic_limbs,
+    do_rust_heretic_act, is_touching_rust, rust_ascend, rust_grasp, rust_heretic_act, rust_immune,
+    rust_strength, rust_turf_act,
+};
 pub use sacrifice::*;
 use summon::begin_summon;
 pub use summon::{
@@ -552,6 +558,12 @@ impl Plugin for HereticPlugin {
                 crate::antag::heretic::server::item_interaction(w, c.client, c.mob, h, c.target)
             })
         });
+        // A Rust heretic's grasp right-clicked on something not living rusts it.
+        app.add_click_handler(ClickPhase::HeldOnTarget, 31, |w, c| {
+            c.modifiers.right
+                && c.held
+                    .is_some_and(|h| rust::grasp_secondary(w, c.mob, h, c.target))
+        });
         // The Codex Morbus right-clicked on a rune casts a curse (before the codex's own clicks).
         app.add_click_handler(ClickPhase::HeldOnTarget, 1393, |w, c| {
             c.modifiers.right
@@ -567,6 +579,14 @@ impl Plugin for HereticPlugin {
             .init_resource::<RealityTracker>()
             .init_resource::<SacrificeBlacklist>()
             .init_resource::<PendingBladeHits>()
+            .init_resource::<RustSpread>()
+            .add_systems(
+                Update,
+                (
+                    rust::rust_steps.before(crate::health::HealthSystems),
+                    rust::rust_spread.run_if(|s: Res<RustSpread>| !s.0.is_empty()),
+                ),
+            )
             .add_systems(
                 Update,
                 heretic_clicks

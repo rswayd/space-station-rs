@@ -152,6 +152,10 @@ pub struct DmTurfBuild {
     /// `explosive_resistance`: how much the turf weakens a blast passing it (walls 1,
     /// reinforced 2; `INFINITY` is dumped as 1e31).
     pub explosive_resistance: f32,
+    /// `rust_resistance` (`RUST_RESISTANCE_*`): the heretic rust strength it takes to rust it.
+    pub rust_resistance: f32,
+    /// `turf_flags` (`NO_RUST`, ...).
+    pub turf_flags: u32,
 }
 
 /// `rad_insulation` of a turf or object whose value is not `RAD_NO_INSULATION` (1): what a
@@ -345,7 +349,7 @@ pub fn table_runtime_types(types: &DmTypes) -> Vec<String> {
     out
 }
 
-const TURF_VARS: [(&str, &str, Kind); 8] = [
+const TURF_VARS: [(&str, &str, Kind); 10] = [
     ("baseturfs", "baseturf", Kind::Path),
     ("floor_tile", "floor_tile", Kind::Path),
     ("overfloor_placed", "overfloor_placed", Kind::Bool),
@@ -354,6 +358,8 @@ const TURF_VARS: [(&str, &str, Kind); 8] = [
     ("girder_type", "girder_type", Kind::Path),
     ("slicing_duration", "slicing_duration", Kind::Num),
     ("explosive_resistance", "explosive_resistance", Kind::Num),
+    ("rust_resistance", "rust_resistance", Kind::Num),
+    ("turf_flags", "turf_flags", Kind::Count),
 ];
 
 const OBJ_VARS: [(&str, &str, Kind); 28] = [

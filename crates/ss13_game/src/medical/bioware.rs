@@ -141,6 +141,8 @@ pub fn shock_immune(world: &World, mob: Entity) -> bool {
     has(world, mob, Bioware::NerveGrounding)
         // An electric abductor gland (`crate::antag::abductor`).
         || crate::antag::abductor::server::gland_shock_immune(world, mob)
+        // The Rustbringer on rust (`crate::antag::heretic`).
+        || crate::antag::heretic::server::rust_immune(world, mob)
 }
 
 /// The species traits the ligament bioware adds (`crate::species::has_trait`).

@@ -296,6 +296,7 @@ pub(super) fn blade_attack(world: &mut World, mob: Entity, target: Entity) {
         crate::fire::ignite_mob(world, target);
     }
     crate::antag::heretic::paths::on_blade(world, mob, target);
+    super::rust::rust_blade(world, mob, target);
 }
 
 /// `/datum/status_effect/eldritch/ash/on_effect`: stamina and burn by repetitions, the mark
@@ -423,6 +424,12 @@ pub(super) fn grasp_hit(world: &mut World, mob: Entity, hand: Entity, target: En
             crate::status_effects::adjust_stamina(world, target, 80.0);
         }
     }
+    grasp_used(world, mob, hand);
+}
+
+/// `remove_hand`: the hand gone, a charge spent, the cooldown started.
+pub(super) fn grasp_used(world: &mut World, mob: Entity, hand: Entity) {
+    let t = now(world);
     despawn_held(world, mob, hand);
     spend_charge(world, mob, BASIC);
     if let Some(mut h) = world.get_mut::<Heretic>(mob) {

@@ -350,7 +350,7 @@ pub(super) fn disembowel(world: &mut World, victim: Entity) {
 /// spells.
 // shortcut: no physiology (brute/burn halved), no achievement. The paths' traits are
 // [`crate::antag::heretic::paths::grants`].
-pub(super) fn ascend(world: &mut World, mob: Entity, def: &'static KnowledgeDef) {
+pub(super) fn ascend(world: &mut World, mob: Entity, def: &'static KnowledgeDef, loc: TilePos) {
     if let Some(mut h) = world.get_mut::<Heretic>(mob) {
         h.ascended = true;
         if def.path == ASH_FINAL {
@@ -384,7 +384,7 @@ pub(super) fn ascend(world: &mut World, mob: Entity, def: &'static KnowledgeDef)
     if let Some(mut shuttle) = world.get_resource_mut::<crate::shuttle::EmergencyShuttle>() {
         shuttle.state.no_recall = true;
     }
-    crate::antag::heretic::paths::on_ascend(world, mob, def);
+    crate::antag::heretic::paths::on_ascend(world, mob, def, loc);
     refresh(world, mob);
 }
 

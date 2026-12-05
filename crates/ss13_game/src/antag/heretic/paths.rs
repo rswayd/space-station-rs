@@ -7,12 +7,12 @@
 //! button ([`cast`]), the ascension ([`on_ascend`]) and its tick ([`tick`]).
 // shortcut: no mark underlays or chill overlays; the Blade mark does not lock its target in the
 // area and the Lock mark does not deny access (no move/access hooks); the Moon mark's pacifism
-// is not lifted by 15 damage; no disgust (Rust mark and blade); no ghouls (Flesh grasp), robotic
-// limb rust (Rust grasp), jumpsuit unzipping (Lock grasp), star marks and cosmic fields (Cosmic),
-// protective blades (Blade), offhand follow-ups (Blade upgrade) or Cosmic combos. Void Pull
-// takes the range, not `view()`. The Void ascension's storm chills, silences and blurs the
-// crew around here; doors, glass, air, the weather and the projectile deflection are
-// `super::server::void`'s. Other ascensions only announce.
+// is not lifted by 15 damage; no ghouls (Flesh grasp), jumpsuit unzipping (Lock grasp), star
+// marks and cosmic fields (Cosmic), protective blades (Blade), offhand follow-ups (Blade
+// upgrade) or Cosmic combos. Void Pull takes the range, not `view()`. The Void ascension's storm
+// chills, silences and blurs the crew around here; doors, glass, air, the weather and the
+// projectile deflection are `super::server::void`'s. The Rust grasp, blade and ascension are
+// `super::server::rust`'s. Other ascensions only announce.
 
 use bevy::prelude::*;
 use ss13_shared::chat::Span;
@@ -44,6 +44,20 @@ const COSMIC_UPGRADE: &str = "/datum/heretic_knowledge/blade_upgrade/cosmic";
 const BLADE_FINAL: &str = "/datum/heretic_knowledge/ultimate/blade_final";
 pub const VOID_FINAL: &str = "/datum/heretic_knowledge/ultimate/void_final";
 const ASH_FINAL: &str = "/datum/heretic_knowledge/ultimate/ash_final";
+
+/// `rust_final` `conditional_immunities` that are traits here; the stun, shock and push
+/// immunities are [`super::server::rust_immune`]'s.
+const RUST_FINAL_TRAITS: [Trait; 9] = [
+    Trait::BombImmune,
+    Trait::NoSlipAll,
+    Trait::NoBreath,
+    Trait::PierceImmune,
+    Trait::RadImmune,
+    Trait::ResistCold,
+    Trait::ResistHeat,
+    Trait::ResistHighPressure,
+    Trait::ResistLowPressure,
+];
 
 /// `ash_final` `traits_to_apply`.
 const ASH_FINAL_TRAITS: [Trait; 7] = [
@@ -141,7 +155,8 @@ fn mark_kind(h: &Heretic) -> Option<MarkKind> {
 }
 
 /// The traits of the ascensions (`ash_final` `traits_to_apply`, `void_final`'s
-/// `TRAIT_RESISTLOWPRESSURE` and `TRAIT_MOVE_FLYING`) and of the Void conduit's buff
+/// `TRAIT_RESISTLOWPRESSURE` and `TRAIT_MOVE_FLYING`, `rust_final`'s on rust) and of the Void
+/// conduit's buff
 /// (`/datum/status_effect/void_conduit`). Read by [`crate::species::has_trait`].
 pub fn grants(world: &World, mob: Entity, t: Trait) -> bool {
     if t == Trait::ResistLowPressure
@@ -149,6 +164,9 @@ pub fn grants(world: &World, mob: Entity, t: Trait) -> bool {
             .get::<super::server::VoidConduitBuff>(mob)
             .is_some_and(|b| b.until > now(world))
     {
+        return true;
+    }
+    if RUST_FINAL_TRAITS.contains(&t) && super::server::rust_immune(world, mob) {
         return true;
     }
     let Some(h) = world.get::<Heretic>(mob).filter(|h| h.ascended) else {
@@ -253,6 +271,7 @@ pub fn on_grasp(world: &mut World, mob: Entity, target: Entity) {
             hurt(world, target, DamageType::Brute, 10.0);
             chat_to(world, mob, Span::Warning, "Удар в спину!");
         }
+        MarkKind::Rust => super::server::rust_grasp(world, mob, target),
         // shortcut: no `MAGIC_RESISTANCE_MOON` items, no `moon_grasp_hide` on the caster.
         MarkKind::Moon if carbon => {
             chat_to(
@@ -298,8 +317,8 @@ pub fn trigger_path_mark(world: &mut World, target: Entity) -> bool {
     world.entity_mut(target).remove::<PathMark>();
     match mark.kind {
         MarkKind::Flesh => wound_random_limb(world, target, false),
-        // shortcut: no disgust (`adjust_disgust(100)`).
         MarkKind::Rust => {
+            crate::medical::stomach::adjust_disgust(world, target, 100.0);
             status_effects::adjust_timed(world, target, Timed::Confusion, 10.0, None);
         }
         MarkKind::Void => {
@@ -565,8 +584,9 @@ fn cast_realignment(world: &mut World, client: Entity, mob: Entity) {
 }
 
 /// The ascension's own effects (after [`super::server`]'s announcement).
-pub fn on_ascend(world: &mut World, mob: Entity, def: &'static KnowledgeDef) {
+pub fn on_ascend(world: &mut World, mob: Entity, def: &'static KnowledgeDef, loc: TilePos) {
     match def.path {
+        super::server::RUST_FINAL => super::server::rust_ascend(world, mob, loc),
         BLADE_FINAL => {
             let mut absorber = status_effects::StunAbsorber::new("Серебряный Вихрь");
             absorber.message = Some("%EFFECT_OWNER стряхивает оглушение!".into());

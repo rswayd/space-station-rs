@@ -53,6 +53,7 @@ pub(super) fn heretic_tick(world: &mut World) {
     tick_fire_rings(world, t);
     tick_cascades(world, t);
     crate::antag::heretic::paths::tick(world, t);
+    super::rust::tick(world, t);
 }
 
 pub(super) fn tick_fire_blasts(world: &mut World, t: f64) {

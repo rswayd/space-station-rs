@@ -129,6 +129,8 @@ const TYPES: &str = r##"{
     "/turf": { "parent": "/atom", "declared_vars": { "icon": { "resource": "t.dmi" } } },
     "/turf/open": { "parent": "/turf" },
     "/turf/open/floor": { "parent": "/turf/open", "declared_vars": { "icon_state": "floor" } },
+    "/turf/open/floor/plating": { "parent": "/turf/open/floor", "declared_vars": {
+        "icon_state": "plating" } },
     "/turf/open/space": { "parent": "/turf/open" },
     "/turf/open/space/basic": { "parent": "/turf/open/space" },
     "/turf/closed": { "parent": "/turf", "declared_vars": { "density": 1, "opacity": 1 } },
@@ -163,8 +165,9 @@ wwwwwwwwwwwwww
 "}
 "##;
 
-const STATES: [(&str, &str); 10] = [
+const STATES: [(&str, &str); 11] = [
     ("t.dmi", "floor"),
+    ("t.dmi", "plating"),
     ("t.dmi", "wall"),
     ("l.dmi", "x2"),
     ("h.dmi", "human_basic"),
@@ -232,6 +235,7 @@ fn fixture_assets(test: &str) -> PathBuf {
         "/obj/item/void_prison",
         "/obj/structure/void_conduit",
         "/turf/open/floor",
+        "/turf/open/floor/plating",
         "/turf/closed/wall",
         "/turf/open/space/basic",
         "/area/space",
@@ -860,4 +864,134 @@ fn void_prison_holds_and_conduit_pulses() {
             .until = t;
     }
     s.run_until("the conduit closes", |s| !s.exists(conduit));
+}
+
+/// The Path of Rust: the grasp right-clicked on a floor rusts it by magic and is used up; a
+/// crewman stepping on it is corrupted (disgust) until he steps off, the heretic is not; the
+/// rust mark disgusts; the Oath rusts the station outward and the Rustbringer on rust has its
+/// immunities and heals.
+#[test]
+fn rust_grasp_rusts_and_the_oath_spreads() {
+    use ss13_game::antag::heretic::paths::{MarkKind, PathMark, trigger_path_mark};
+    use ss13_game::antag::heretic::server::{RUST_START, rust_ascend, rust_immune};
+    use ss13_game::curses::RustCorruption;
+    use ss13_game::medical::stomach::Disgust;
+    use ss13_game::species::{Trait, has_trait};
+    use ss13_game::wall_damage::{HereticRust, Rusty};
+    let mut s = Station::start("rust");
+    let players: Vec<usize> = (0..3).map(|_| s.connect()).collect();
+    let h = players[0];
+    start_round(&mut s, &players, h);
+    let (m, victim) = (s.mob(h), s.mob(players[1]));
+    s.wait_window(h, AntagInfoHereticUi::NAME);
+    s.research(h, RUST_START, "start");
+    s.run_until("the path is taken", |s| {
+        s.heretic(m).route == Some("Путь Ржавчины")
+    });
+    let z = s.get::<TilePos>(m).z;
+    let at = |x, y| TilePos::new(x, y, z);
+    s.put(m, at(5, 5));
+    s.put(victim, at(9, 5));
+    s.wait_window(h, ActionButtonsUi::NAME);
+    s.trigger(h, "heretic_spell:/datum/heretic_knowledge/spell/basic");
+    s.run_until("the grasp is in hand", |s| {
+        let world = s.server.world();
+        world
+            .get::<Inventory>(m)
+            .unwrap()
+            .hands
+            .iter()
+            .flatten()
+            .any(|&e| world.get::<MansusFist>(e).is_some())
+    });
+    let floor = ss13_game::construction::turf_at(s.server.world(), at(6, 5)).unwrap();
+    s.sees(h, floor);
+    s.click_with(
+        h,
+        floor,
+        ClickModifiers {
+            right: true,
+            ..Default::default()
+        },
+    );
+    let rusted = |s: &mut Station| {
+        let world = s.server.world();
+        ss13_game::construction::turf_at(world, at(6, 5)).is_some_and(|t| {
+            world.get::<Rusty>(t).is_some() && world.get::<HereticRust>(t).is_some()
+        })
+    };
+    s.run_until("the floor rusts", |s| rusted(s));
+    {
+        let world = s.server.world();
+        let t = ss13_game::construction::turf_at(world, at(6, 5)).unwrap();
+        assert_eq!(
+            world
+                .get::<ss13_mapload::construct::DmTurfBuild>(t)
+                .unwrap()
+                .path,
+            "/turf/open/floor/plating"
+        );
+        assert!(
+            !world
+                .get::<Inventory>(m)
+                .unwrap()
+                .hands
+                .iter()
+                .flatten()
+                .any(|&e| world.get::<MansusFist>(e).is_some()),
+            "the hand is used"
+        );
+    }
+
+    // A crewman steps on it: corrupted, disgusted within a tick of 2 s; stepping off ends it.
+    s.put(victim, at(6, 5));
+    s.run_until("corrupted", |s| {
+        s.try_get::<RustCorruption>(victim).is_some()
+    });
+    s.run_until_for(3.0, "disgusted", |s| {
+        s.try_get::<Disgust>(victim).is_some_and(|d| d.value > 0.0)
+    });
+    s.put(victim, at(9, 5));
+    s.run_until("no longer corrupted", |s| {
+        s.try_get::<RustCorruption>(victim).is_none()
+    });
+    s.put(m, at(6, 5));
+    s.tick();
+    s.tick();
+    assert!(
+        s.try_get::<RustCorruption>(m).is_none(),
+        "heretics are spared"
+    );
+
+    // The rust mark's trigger disgusts.
+    {
+        let t = s.now();
+        s.server.world_mut().entity_mut(victim).insert(PathMark {
+            kind: MarkKind::Rust,
+            until: t + 10.0,
+            origin: None,
+        });
+    }
+    let before = s.try_get::<Disgust>(victim).map_or(0.0, |d| d.value);
+    assert!(trigger_path_mark(s.server.world_mut(), victim));
+    assert!(s.get::<Disgust>(victim).value >= before + 99.0);
+
+    // The Oath: the station rusts outward from the rune, a tile away within 7 s.
+    s.heretic_mut(m).ascended = true;
+    rust_ascend(s.server.world_mut(), m, at(5, 5));
+    s.run_until_for(8.0, "the floor next to the rune rusts", |s| {
+        let world = s.server.world();
+        ss13_game::construction::turf_at(world, at(5, 6))
+            .is_some_and(|t| world.get::<Rusty>(t).is_some())
+    });
+    // On rust the Rustbringer is immune and heals.
+    s.run_until("the immunities", |s| rust_immune(s.server.world(), m));
+    assert!(has_trait(s.server.world(), m, Trait::NoBreath));
+    assert!(
+        s.try_get::<ss13_game::status_effects::StunImmunity>(m)
+            .is_some()
+    );
+    s.crit(m, 20.0);
+    let brute = s.get::<Health>(m).brute;
+    s.run_until_for(3.0, "healing on rust", |s| s.get::<Health>(m).brute < brute);
 }
