@@ -19,23 +19,22 @@
 //! Ported traumas: mild — stuttering, dumbness, speech impediment, concussion, anosognosia
 //! (`healthy`), muscle weakness, nervous cough, possessiveness, achromatopsia, hallucinations
 //! (`crate::hallucination`, Gibbering; mindbreaker holds them off), phobias
-//! ([`super::fear`]); severe — mute, paralysis, pacifism, kleptomania, aphasia
-//! (`ss13_chat::language`), cortical blindness (both read by `crate::vision`), narcolepsy (and
-//! its permanent kind), monophobia ([`super::fear`]), dyslexia ([`illiterate`], papers), split
-//! personality ([`super::split_personality`]); special — imaginary friend
-//! ([`super::imaginary_friend`]), obsession ([`super::obsession`], [`gain_obsessed`]); hypnosis
-//! ([`gain_hypnosis`]); the other special and the magic ones in [`super::special_traumas`].
-//! Random gains pick among all of tg's types
-//! ([`TG_POOL`]): an unported pick gives nothing, so each ported trauma comes as often as in tg.
-// shortcut: no muscle spasms (no `/datum/status_effect/spasms`), expressive aphasia (needs the
-// common words list), mind echo (needs per-hearer speech rewriting), hypnotic stupor and
-// triggers (no trance), discoordination (no `TRAIT_DISCOORDINATED_TOOL_USER` gates),
-// achromatopsia's `TRAIT_COLORBLIND` (wire colours), psychotic brawling, primal instincts and
-// fire-axe adoration; no forced brain damage lines of dumbness (`traumas.json` is not converted), no
-// fake health HUD, mood events or `TRAIT_DUMB`; kleptomania ignores the damage cooldown; an
-// inserted brain applies its traumas without their gain messages; no head-wound
-// (`TRAUMA_RESILIENCE_WOUND`) traumas, no `TRAIT_SPECIAL_TRAUMA_BOOST`; no admin-only phobia
-// subtypes or uncapped hallucinations. Add each with the system it needs.
+//! ([`super::fear`]), expressive aphasia and mind echo (`ss13_chat::trauma_speech`); severe —
+//! mute, paralysis, pacifism, kleptomania, aphasia (`ss13_chat::language`), cortical blindness
+//! (both read by `crate::vision`), narcolepsy (and its permanent kind), monophobia
+//! ([`super::fear`]), dyslexia ([`illiterate`], papers), discoordination
+//! (`crate::curses::Discoordinated`), hypnotic stupor and triggers (`crate::curses::Trance`,
+//! `hear_triggers`), split personality ([`super::split_personality`]); special — imaginary
+//! friend ([`super::imaginary_friend`]), obsession ([`super::obsession`], [`gain_obsessed`]);
+//! hypnosis ([`gain_hypnosis`]); the other special and the magic ones in
+//! [`super::special_traumas`]. Random gains pick among all of tg's types ([`TG_POOL`]): an
+//! unported pick gives nothing, so each ported trauma comes as often as in tg. A head bone
+//! wound gives and takes away its own trauma (`head_wound`, `TRAUMA_RESILIENCE_WOUND`). What
+//! traumas do to speech and hearing is `ss13_chat::trauma_speech::TraumaSpeech`, kept by
+//! [`refresh`].
+// shortcut: no muscle spasms (no `/datum/status_effect/spasms`), psychotic brawling, primal
+// instincts or fire-axe adoration; kleptomania ignores the damage cooldown (no damage signal);
+// no admin-only phobia subtypes or uncapped hallucinations. Add each with the system it needs.
 
 use bevy::prelude::*;
 use ss13_mapload::{DmItem, DmWeight};
@@ -193,6 +192,17 @@ pub enum Kind {
     },
     Monophobia,
     Dyslexia,
+    /// `/datum/brain_trauma/severe/discoordination` (`crate::curses::set_discoordinated`).
+    Discoordination,
+    /// `/datum/brain_trauma/severe/hypnotic_stupor`: trances now and then.
+    HypnoticStupor,
+    /// `/datum/brain_trauma/severe/hypnotic_trigger`: the phrase is the trauma's
+    /// ([`Trauma::phrase`], [`gain_hypnotic_trigger`]); never random, hidden from scanners.
+    HypnoticTrigger,
+    /// `/datum/brain_trauma/mild/expressive_aphasia` (`ss13_chat::trauma_speech`).
+    ExpressiveAphasia,
+    /// `/datum/brain_trauma/mild/mind_echo` (`ss13_chat::trauma_speech`).
+    MindEcho,
     /// `/datum/brain_trauma/severe/split_personality` ([`super::split_personality`]).
     SplitPersonality,
     /// `/datum/brain_trauma/special/imaginary_friend` ([`super::imaginary_friend`]).
@@ -273,7 +283,7 @@ pub struct Trauma {
     steal_at: f64,
     /// Hallucinations: held off by mindbreaker (`TRAIT_RDS_SUPPRESSED`), Gibbering taken away.
     suppressed: bool,
-    /// Hypnosis: `hypnotic_phrase`.
+    /// Hypnosis: `hypnotic_phrase`; a hypnotic trigger: `trigger_phrase`.
     pub phrase: String,
     /// Obsession: the obsession and its counters.
     pub obsession: Option<super::obsession::Obsession>,
@@ -288,6 +298,11 @@ pub struct Traumas(pub Vec<Trauma>);
 /// tg `TRAIT_PACIFISM` from a trauma: no harmful attacks or lethal shots.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Pacifist;
+
+/// tg `TRAIT_COLORBLIND` (the monochrome client colour of achromatopsia or the Monochromacy
+/// quirk): wires look grey.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Colorblind;
 
 fn owner(world: &World, brain: Entity) -> Option<Entity> {
     world.get::<OrganOf>(brain).map(|o| o.0)

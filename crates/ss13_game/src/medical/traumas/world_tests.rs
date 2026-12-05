@@ -281,3 +281,120 @@ fn healthy_and_weakness_act_on_life() {
     cure_all(&mut world, b, Resilience::Basic);
     assert!(world.get::<NoDrop>(item).is_none(), "the cure lets go");
 }
+
+#[test]
+fn discoordination_and_speech_traumas_reach_the_body() {
+    use ss13_chat::trauma_speech::TraumaSpeech;
+    let mut world = World::new();
+    let mob = human(&mut world);
+    let b = brain(&world, mob);
+    // Discoordination: `TRAIT_DISCOORDINATED_TOOL_USER` while it lasts.
+    assert!(gain(&mut world, b, Kind::Discoordination, None));
+    assert!(crate::curses::discoordinated(&world, mob));
+    remove_kind(&mut world, b, Kind::Discoordination);
+    assert!(!crate::curses::discoordinated(&world, mob));
+    // What the chat rewrites: aphasia, the echo, the hypnotic phrase and triggers.
+    assert!(gain(&mut world, b, Kind::ExpressiveAphasia, None));
+    assert!(gain(&mut world, b, Kind::MindEcho, None));
+    assert!(gain_hypnotic_trigger(&mut world, b, None, None));
+    let mut rng = CombatRng(1);
+    assert!(gain_hypnosis(&mut world, b, "obey", None, &mut rng));
+    let speech = world.get::<TraumaSpeech>(mob).unwrap();
+    assert!(speech.expressive_aphasia && speech.echo.is_some());
+    assert_eq!(speech.hypnophrase.as_deref(), Some("obey"));
+    assert_eq!(speech.triggers, vec!["Nanotrasen".to_owned()]);
+    // The echo keeps what it remembers across refreshes; the trigger is hidden from scanners.
+    world
+        .get_mut::<TraumaSpeech>(mob)
+        .unwrap()
+        .echo
+        .as_mut()
+        .unwrap()
+        .heard
+        .push("old".into());
+    refresh(&mut world, mob);
+    let echo = world
+        .get::<TraumaSpeech>(mob)
+        .unwrap()
+        .echo
+        .clone()
+        .unwrap();
+    assert_eq!(echo.heard, vec!["old".to_owned()]);
+    assert!(!scan_line(&world, mob).unwrap().contains("онирический"));
+    // Cured, nothing is left.
+    cure_all(&mut world, b, Resilience::Surgery);
+    assert!(world.get::<TraumaSpeech>(mob).is_none());
+    // Achromatopsia: `TRAIT_COLORBLIND`.
+    assert!(gain(&mut world, b, Kind::ColorBlindness, None));
+    assert!(world.get::<Colorblind>(mob).is_some());
+}
+
+#[test]
+fn a_skull_fracture_brings_and_takes_its_trauma() {
+    use super::super::wounds::{WoundKind, apply_wound};
+    let mut world = World::new();
+    let mob = human(&mut world);
+    let b = brain(&world, mob);
+    let wound_traumas = |w: &World| {
+        traumas(w, b)
+            .iter()
+            .filter(|t| t.resilience == Resilience::Wound)
+            .count()
+    };
+    let state = |w: &World| *w.get::<HeadWoundTrauma>(mob).unwrap();
+    let set_wound = |w: &mut World, kind: Option<WoundKind>| {
+        let mut limbs = w.get::<Limbs>(mob).unwrap().clone();
+        let head = limbs.limb_mut(BodyZone::Head);
+        head.wounds.clear();
+        if let Some(kind) = kind {
+            apply_wound(head, kind);
+        }
+        w.entity_mut(mob).insert(limbs);
+    };
+    set_wound(&mut world, Some(WoundKind::Compound));
+    head_wound(&mut world, mob, b);
+    let first = state(&world);
+    assert_eq!(first.wound, WoundKind::Compound);
+    assert_eq!(wound_traumas(&world), usize::from(first.active.is_some()));
+    // 2.5 minutes ±20%: nothing changes before, the trauma comes or goes after.
+    let wait = |w: &mut World, secs: f64| {
+        w.resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f64(secs));
+    };
+    wait(&mut world, 100.0);
+    head_wound(&mut world, mob, b);
+    assert_eq!(state(&world), first);
+    wait(&mut world, 100.0);
+    head_wound(&mut world, mob, b);
+    let second = state(&world);
+    assert!(second.next_cycle > first.next_cycle);
+    if first.active.is_some() {
+        assert!(second.active.is_none());
+    }
+    assert_eq!(wound_traumas(&world), usize::from(second.active.is_some()));
+    // Healed, the fracture takes its trauma along.
+    set_wound(&mut world, None);
+    head_wound(&mut world, mob, b);
+    assert!(world.get::<HeadWoundTrauma>(mob).is_none());
+    assert_eq!(wound_traumas(&world), 0);
+}
+
+#[test]
+fn a_transplanted_brain_brings_its_moodlets_and_huds() {
+    let mut world = World::new();
+    let mob = human(&mut world);
+    let b = brain(&world, mob);
+    assert!(gain(&mut world, b, Kind::Healthy, None));
+    let healthy = |w: &World| {
+        w.get::<crate::hallucination::ScrewyHud>(mob)
+            .map_or(0, |h| h.healthy)
+    };
+    assert_eq!(healthy(&world), 1);
+    // Out of the body, `on_lose` runs silently; back in, `on_gain` again.
+    remove(&mut world, b, true);
+    assert_eq!(healthy(&world), 0);
+    insert(&mut world, b, mob);
+    assert_eq!(healthy(&world), 1);
+    remove_kind(&mut world, b, Kind::Healthy);
+    assert_eq!(healthy(&world), 0);
+}

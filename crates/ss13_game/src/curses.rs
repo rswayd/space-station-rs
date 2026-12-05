@@ -22,7 +22,7 @@
 // shortcut: no curse fullscreen, wasting visual, grasping curse hands (the projectile is not
 // ported: the flag is kept), trance monochrome colour or deafness check, ants speech lines (the
 // scream only) or washing off by cleaning, midas overlays, flare light of
-// the designated target, `TRAIT_DISCOORDINATED_TOOL_USER` users, the
+// the designated target, most `TRAIT_DISCOORDINATED_TOOL_USER` users (guns and windows check it), the
 // `deletes_mob` fade; the rust's disgust (not ported) and robotic limb damage. Fake virus and
 // the tower of Babel live in `crate::events`.
 
@@ -184,6 +184,10 @@ impl Plugin for CursesPlugin {
                     .chain()
                     .after(StatusSystems)
                     .before(HealthSystems),
+            )
+            .add_systems(
+                Update,
+                discoordinated_windows.in_set(ss13_tgui::server::UiSystems::StatusHook),
             );
         // Wirecutters on a strangled mob.
         use crate::click_handlers::{AddClickHandler, ClickPhase};
@@ -695,6 +699,25 @@ pub fn set_discoordinated(world: &mut World, mob: Entity, on: bool) {
     } else if world.get::<Discoordinated>(mob).is_some() {
         world.entity_mut(mob).remove::<Discoordinated>();
         alert(world, mob, AlertCategory::Discoordinated, None);
+    }
+}
+
+/// tgui `/mob/living/default_can_use_topic`: an unhandy mob (`!ISADVANCEDTOOLUSER`, here
+/// `TRAIT_DISCOORDINATED_TOOL_USER`) can only look at a window, not touch it.
+// shortcut: caps every window but those of the mob itself or of another mob, standing in for
+// the windows of `default_state` (tg's other states skip the check).
+fn discoordinated_windows(
+    mut windows: Query<&mut ss13_tgui::server::UiWindow>,
+    discoordinated: Query<(), With<Discoordinated>>,
+    mobs: Query<(), With<Stat>>,
+) {
+    for mut window in &mut windows {
+        if discoordinated.contains(window.actor)
+            && window.source != window.actor
+            && !mobs.contains(window.source)
+        {
+            window.cap_status(ss13_tgui::UiStatus::Update);
+        }
     }
 }
 

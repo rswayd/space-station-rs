@@ -814,7 +814,7 @@ fn transmit_speech(
         understanding,
         mut server_logs,
         implant_radios,
-        (controls, codewords, mut overhead),
+        (controls, codewords, mut overhead, mut trauma_speech),
         mut talked,
         jammers,
         optics,
@@ -833,6 +833,7 @@ fn transmit_speech(
             Query<&ss13_net::server::ControlledEntity>,
             Query<&ss13_chat::server::Codewords>,
             MessageWriter<ss13_chat::server::Overhead>,
+            Query<&mut ss13_chat::trauma_speech::TraumaSpeech>,
         ),
         MessageWriter<RadioTalked>,
         Option<Res<crate::devices::jammer::JammerZones>>,
@@ -1235,6 +1236,18 @@ fn transmit_speech(
                         .get(client)
                         .ok()
                         .and_then(|body| codewords.get(body.0).ok())
+                },
+                |client, said| {
+                    ss13_chat::server::trauma_heard(
+                        &controls,
+                        &mut trauma_speech,
+                        // tg's radio speaker is the virtual speaker, never the hearer.
+                        Entity::PLACEHOLDER,
+                        client,
+                        said,
+                        &heard.text,
+                        || rng.range(0, 9999) as f32 / 100.0,
+                    )
                 },
             );
         }

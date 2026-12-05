@@ -21,7 +21,7 @@
 //! electrification countdowns, timed resets ([`WireResets`]), shooting vendors
 //! ([`ShootsInventory`]) and mobs waiting for their second shock ([`SecondaryShock`]).
 // shortcut: no wire revealing (blueprints, abductor multitool,
-// `TRAIT_KNOW_ENGI_WIRES`), no colorblindness, no silicon access (the AI wire
+// `TRAIT_KNOW_ENGI_WIRES`), no silicon access (the AI wire
 // only changes the stub state and its status light), no airlock security plating.
 
 use std::collections::HashMap;
@@ -344,13 +344,19 @@ pub struct WiresSource {
 
 impl ServerUi for WiresWindow {
     type Source = WiresSource;
-    type UserParam = ();
+    /// `TRAIT_COLORBLIND` users.
+    type UserParam = Query<'static, 'static, (), With<crate::medical::traumas::Colorblind>>;
     type Act = WireAct;
 
     fn static_data(_: WiresSourceItem<'_, '_>) {}
 
-    fn data(source: WiresSourceItem<'_, '_>, _: Entity, _: &()) -> WiresData {
+    fn data(
+        source: WiresSourceItem<'_, '_>,
+        user: Entity,
+        colorblind: &Query<(), With<crate::medical::traumas::Colorblind>>,
+    ) -> WiresData {
         let wires = source.wires;
+        let colorblind = colorblind.contains(user);
         WiresData {
             proper_name: (wires.proper_name != "Unknown").then(|| wires.proper_name.to_owned()),
             wires: wires
@@ -358,7 +364,12 @@ impl ServerUi for WiresWindow {
                 .iter()
                 .map(|(color, wire)| WireEntry {
                     color: (*color).to_owned(),
-                    shown_color: (*color).to_owned(),
+                    // `colorblind ? default_possible_colors[color] : color`.
+                    shown_color: POSSIBLE_COLORS
+                        .iter()
+                        .find(|(c, _)| colorblind && c == color)
+                        .map_or(*color, |(_, grey)| *grey)
+                        .to_owned(),
                     // `can_reveal_wires` is always false here (see the module shortcut);
                     // `always_reveal_wire` of the fire alarm (detection), the cyborg (model
                     // reset) and the wire bundle (every port).

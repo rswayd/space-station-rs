@@ -48,6 +48,7 @@ use crate::speech::{
     unintelligize, whisper_heard,
 };
 use crate::speech_filter::{NOTIFICATIONS as FILTER_NOTIFICATIONS, SpeechFilter, SpeechFiltered};
+use crate::trauma_speech::TraumaSpeech;
 
 /// tg `get_hearers_in_view(world.view)`: 7 tiles, Chebyshev, like BYOND `view()`.
 pub const HEARING_RANGE: u32 = 7;
@@ -403,7 +404,8 @@ fn match_ci(text: &str, word: &str) -> Option<usize> {
 
 /// Writes heard speech `message` (holding the heard `text` of the `said` words) to `clients`;
 /// a hearer whose body has [`Codewords`] and understood the words (tg `has_language`: the
-/// heard text is the said one) gets its own copy with them highlighted.
+/// heard text is the said one) gets its own copy with them highlighted, and one whose brain
+/// traumas hear it otherwise (`own_copy`: [`trauma_heard`]) its own copy too.
 pub fn write_heard<'a>(
     chat: &mut MessageWriter<SendChat>,
     mut clients: Vec<Entity>,
@@ -411,22 +413,44 @@ pub fn write_heard<'a>(
     text: &str,
     said: &str,
     codewords_of: impl Fn(Entity) -> Option<&'a Codewords>,
+    mut own_copy: impl FnMut(Entity, &ChatMessage) -> Option<ChatMessage>,
 ) {
-    if text == said {
-        clients.retain(|&client| match codewords_of(client) {
-            Some(words) => {
-                chat.write(SendChat {
-                    clients: vec![client],
-                    message: words.highlight(message.clone(), text),
-                });
-                false
-            }
-            None => true,
+    clients.retain(|&client| {
+        let own = own_copy(client, &message);
+        let words = codewords_of(client).filter(|_| text == said);
+        if own.is_none() && words.is_none() {
+            return true;
+        }
+        let mut copy = own.unwrap_or_else(|| message.clone());
+        if let Some(words) = words {
+            copy = words.highlight(copy, text);
+        }
+        chat.write(SendChat {
+            clients: vec![client],
+            message: copy,
         });
-    }
+        false
+    });
     if !clients.is_empty() {
         chat.write(SendChat { clients, message });
     }
+}
+
+/// [`TraumaSpeech::hear`] of the body `client` controls, not for the speaker's own words.
+pub fn trauma_heard(
+    controls: &Query<&ControlledEntity>,
+    speech: &mut Query<&mut TraumaSpeech>,
+    speaker: Entity,
+    client: Entity,
+    message: &ChatMessage,
+    text: &str,
+    roll: impl FnMut() -> f32,
+) -> Option<ChatMessage> {
+    let body = controls.get(client).ok()?.0;
+    if body == speaker {
+        return None;
+    }
+    speech.get_mut(body).ok()?.hear(message, text, roll)
 }
 
 /// How listening clients understand a language: the [`LanguageHolder`] of the body each
@@ -863,7 +887,7 @@ fn handle_say(
         emojis,
         accents,
         muffled,
-        codewords,
+        (codewords, mut trauma_speech),
         tongue_speech,
         speech_filter,
         tokens,
@@ -880,7 +904,7 @@ fn handle_say(
         Option<Res<Emojis>>,
         Query<&crate::accents::Accents>,
         Query<(), With<Muffled>>,
-        Query<&Codewords>,
+        (Query<&Codewords>, Query<&mut TraumaSpeech>),
         Query<&TongueSpeech>,
         Option<Res<SpeechFilter>>,
         Query<&ClientToken>,
@@ -1290,6 +1314,10 @@ fn handle_say(
                 message = ANXIOUS_FILLERS[i.min(ANXIOUS_FILLERS.len() - 1)].to_owned();
             }
         }
+        // `COMSIG_MOB_SAY`: the brain traumas' `handle_speech`.
+        if let Ok(mut speech) = trauma_speech.get_mut(speaker) {
+            message = speech.speak(message, || rng.percent());
+        }
         // `COMSIG_MOB_SAY`: a muzzle (`muffles_speech/muzzle_talk`).
         // shortcut: no `TRAIT_SIGN_LANG` exemption (no sign language).
         if muffled.contains(speaker) {
@@ -1455,6 +1483,17 @@ fn handle_say(
                     &heard.text,
                     &message,
                     codewords_of,
+                    |client, said| {
+                        trauma_heard(
+                            &controls,
+                            &mut trauma_speech,
+                            speaker,
+                            client,
+                            said,
+                            &heard.text,
+                            || rng.percent(),
+                        )
+                    },
                 );
             }
             continue;
@@ -1494,6 +1533,17 @@ fn handle_say(
                 &heard.text,
                 &message,
                 codewords_of,
+                |client, said| {
+                    trauma_heard(
+                        &controls,
+                        &mut trauma_speech,
+                        speaker,
+                        client,
+                        said,
+                        &heard.text,
+                        || rng.percent(),
+                    )
+                },
             );
         }
         // Eavesdroppers hear the translated words starred (`/mob/living/Hear`).
@@ -1509,10 +1559,25 @@ fn handle_say(
                     language: spoken_in,
                 });
             }
-            chat.write(SendChat {
-                clients: heard.clients,
-                message: tagged(whisper_message_verb(&name, whisper_verb, &text), heard.tag),
-            });
+            write_heard(
+                &mut chat,
+                heard.clients,
+                tagged(whisper_message_verb(&name, whisper_verb, &text), heard.tag),
+                &text,
+                &message,
+                codewords_of,
+                |client, said| {
+                    trauma_heard(
+                        &controls,
+                        &mut trauma_speech,
+                        speaker,
+                        client,
+                        said,
+                        &text,
+                        || rng.percent(),
+                    )
+                },
+            );
         }
         if !far.is_empty() {
             chat.write(SendChat {

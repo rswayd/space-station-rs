@@ -8,6 +8,8 @@ pub mod accents;
 pub mod badges;
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "server")]
+mod common_words;
 pub mod emoji;
 #[cfg(feature = "server")]
 pub mod emote;
@@ -21,6 +23,8 @@ pub mod server;
 pub mod speech;
 #[cfg(feature = "server")]
 pub mod speech_filter;
+#[cfg(feature = "server")]
+pub mod trauma_speech;
 
 pub use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment, MAX_MESSAGE_LEN, Span};
 

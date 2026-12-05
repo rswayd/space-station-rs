@@ -673,6 +673,7 @@ fn on_insert(world: &mut World, organ: Entity, mob: Entity, slot: Slot) {
     match slot {
         Slot::Brain => {
             super::brain::inserted(world, organ);
+            super::traumas::inserted(world, organ, mob);
             super::traumas::refresh(world, mob);
             super::brainmob::brain_inserted(world, organ, mob);
         }
@@ -795,6 +796,7 @@ pub fn remove(world: &mut World, organ: Entity, special: bool) {
         }
         Slot::Brain => {
             super::brain::removed(world, organ);
+            super::traumas::removed(world, organ, mob);
             super::traumas::refresh(world, mob);
             if !special {
                 super::brainmob::brain_removed(world, organ, mob);
