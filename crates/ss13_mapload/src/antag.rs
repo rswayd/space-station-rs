@@ -574,7 +574,7 @@ pub const ABDUCTOR_RUNTIME_TYPES: [&str; 38] = [
 /// The uplink items sold here: the ones whose item exists in this codebase. The rest of tg's
 /// catalog needs mechanics that are not modelled yet (see `docs/parity/antagonists/uplink.md`).
 // shortcut: a curated list; grow it as the items' mechanics land.
-pub const UPLINK_ITEMS: [&str; 133] = [
+pub const UPLINK_ITEMS: [&str; 176] = [
     // Guns that fire (`ss13_game::guns`): the traitors' Makarov case and .357 revolver, the
     // operatives' C-20r case, and their ammunition.
     "/datum/uplink_item/dangerous/pistol",
@@ -756,6 +756,68 @@ pub const UPLINK_ITEMS: [&str; 133] = [
     "/datum/uplink_item/spy_unique/nunchaku",
     "/datum/uplink_item/spy_unique/cameraflash",
     "/datum/uplink_item/spy_unique/monster_cube_box",
+    "/datum/uplink_item/spy_unique/kudzu",
+    // Badassery (`ss13_game::service::cards`, `ss13_game::fancy`, `ss13_game::stickers`,
+    // `ss13_game::decor`, `ss13_game::syndie_spraycan`, the nuclear pinpointer of
+    // `ss13_game::antag::nukeop`); the kits fill from their contents programs.
+    "/datum/uplink_item/badass/syndiecards",
+    "/datum/uplink_item/badass/syndiecigs",
+    "/datum/uplink_item/badass/syndiecash",
+    "/datum/uplink_item/badass/costumes/clown",
+    "/datum/uplink_item/badass/costumes/tactical_naptime",
+    "/datum/uplink_item/badass/costumes/obvious_chameleon",
+    "/datum/uplink_item/badass/costumes/centcom_official",
+    "/datum/uplink_item/badass/stickers",
+    "/datum/uplink_item/badass/demotivational_posters",
+    "/datum/uplink_item/badass/syndie_spraycan",
+    "/datum/uplink_item/badass/pinpointer",
+    "/datum/uplink_item/badass/hats",
+    // Bundles: the random item, the syndi-kits, the surplus crates and the key
+    // (`ss13_game::antag::surplus`).
+    "/datum/uplink_item/bundles_tc/random",
+    "/datum/uplink_item/bundles_tc/bundle_a",
+    "/datum/uplink_item/bundles_tc/bundle_b",
+    "/datum/uplink_item/bundles_tc/surplus",
+    "/datum/uplink_item/bundles_tc/surplus/united",
+    "/datum/uplink_item/bundles_tc/surplus_key",
+    // Items whose mechanics landed in their own modules: thermal glasses (`ss13_game::vision`),
+    // the fake disk (`ss13_game::antag::nukeop::bomb`), the hacked AI module
+    // (`ss13_game::silicon::law_rack`), the hypnotic flash (`ss13_game::security`), the
+    // syndicate soap (`ss13_game::janitor`), the syndicate tome (`ss13_game::service::religion`),
+    // the codespeak manual (`ss13_game::language_manuals`), the jammer
+    // (`ss13_game::devices::jammer`), the mail counterfeit device (`ss13_game::cargo::mail`),
+    // the dart pistol (`ss13_game::guns_special`), the suppressor
+    // (`ss13_game::gun_attachments`), the chameleon holster (`ss13_game::clothing::holsters`),
+    // the contractor baton (`ss13_game::security`), the double-bladed energy sword
+    // (`ss13_game::weapons::energy`), the holoparasite injector (`ss13_game::mobs::guardian`),
+    // the power-fist (`ss13_game::weapons::special`), the bee smoker
+    // (`ss13_game::botany::beekeeping`), the clown car (`ss13_game::cars`), the clown pins
+    // (`ss13_game::gun_pins`), the old toolbox (`ss13_game::toolbox`), the Reticence
+    // (`ss13_game::mecha`), the MOD thermal visor and holster (`ss13_game::modsuit::modules`).
+    "/datum/uplink_item/device_tools/thermal",
+    "/datum/uplink_item/device_tools/fakenucleardisk",
+    "/datum/uplink_item/device_tools/hacked_module",
+    "/datum/uplink_item/device_tools/hypnotic_flash",
+    "/datum/uplink_item/device_tools/soap",
+    "/datum/uplink_item/device_tools/syndietome",
+    "/datum/uplink_item/stealthy_tools/codespeak_manual",
+    "/datum/uplink_item/stealthy_tools/jammer",
+    "/datum/uplink_item/stealthy_tools/mail_counterfeit",
+    "/datum/uplink_item/stealthy_weapons/dart_pistol",
+    "/datum/uplink_item/stealthy_weapons/suppressor",
+    "/datum/uplink_item/stealthy_weapons/holster_uniform",
+    "/datum/uplink_item/stealthy_weapons/contrabaton",
+    "/datum/uplink_item/dangerous/doublesword",
+    "/datum/uplink_item/dangerous/guardian",
+    "/datum/uplink_item/dangerous/powerfist",
+    "/datum/uplink_item/role_restricted/bee_smoker",
+    "/datum/uplink_item/role_restricted/clowncar",
+    "/datum/uplink_item/role_restricted/clownpin",
+    "/datum/uplink_item/role_restricted/clownsuperpin",
+    "/datum/uplink_item/role_restricted/oldtoolboxclean",
+    "/datum/uplink_item/role_restricted/reticence",
+    "/datum/uplink_item/suits/thermal",
+    "/datum/uplink_item/suits/holster",
 ];
 
 /// tg `/datum/uplink_category/discounts`: the category of an uplink's sales.
@@ -793,6 +855,24 @@ pub struct UplinkItemDef {
     /// one is rewarded.
     #[serde(default)]
     pub relevant_child_items: Vec<String>,
+    /// `surplus`: the percent chance a surplus crate's pick of this item is kept.
+    #[serde(default = "default_surplus")]
+    pub surplus: u32,
+    /// `stock_key` when shared with other items (`UPLINK_SHARED_STOCK_KITS`, `_SURPLUS`);
+    /// empty: the item's own stock (`UPLINK_SHARED_STOCK_UNIQUE`, keyed by its path).
+    #[serde(default)]
+    pub stock_key: String,
+    /// `cost_override_string`: shown instead of the price ("Varies").
+    #[serde(default)]
+    pub cost_override: String,
+}
+
+/// tg `UPLINK_SHARED_STOCK_UNIQUE`: an item's own stock.
+const UPLINK_SHARED_STOCK_UNIQUE: &str = "uplink_shared_stock_unique";
+
+/// `/datum/uplink_item` `surplus`.
+fn default_surplus() -> u32 {
+    100
 }
 
 /// `SYNDIE_TRIPS_CONTRABAND`: the item counts as contraband (`is_contraband`).
@@ -1064,10 +1144,16 @@ pub fn resolve(types: &DmTypes) -> AntagData {
             let category = path(types.resolved(p, "category"))
                 .map(|c| text(types.resolved(&c, "name")))
                 .unwrap_or_default();
+            // `/datum/uplink_item/bundles_tc/surplus/New`: the crate's worth into the text.
+            let desc = text(types.resolved(p, "desc")).replace(
+                "%TC_VALUE_SURPLUS%",
+                &int(types.resolved(p, "crate_tc_value")).to_string(),
+            );
+            let stock_key = text(types.resolved(p, "stock_key"));
             Some(UplinkItemDef {
                 path: p.to_owned(),
                 name: text(types.resolved(p, "name")),
-                desc: text(types.resolved(p, "desc")),
+                desc,
                 item,
                 cost: int(types.resolved(p, "cost")).max(0) as u32,
                 category,
@@ -1085,6 +1171,15 @@ pub fn resolve(types: &DmTypes) -> AntagData {
                     .resolved(p, "uplink_item_flags")
                     .map_or_else(default_uplink_flags, |v| int(Some(v)) as u32),
                 relevant_child_items: strings(types.resolved(p, "relevant_child_items")),
+                surplus: types
+                    .resolved(p, "surplus")
+                    .map_or_else(default_surplus, |v| int(Some(v)).max(0) as u32),
+                stock_key: if stock_key == UPLINK_SHARED_STOCK_UNIQUE {
+                    String::new()
+                } else {
+                    stock_key
+                },
+                cost_override: text(types.resolved(p, "cost_override_string")),
             })
         })
         .collect();

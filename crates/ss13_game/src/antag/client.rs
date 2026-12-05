@@ -619,7 +619,12 @@ fn item_row(item: &UplinkItemRecord, data: &UplinkData, compact: bool) -> impl S
         "This item is not cleared for operations performed against stations crewed by fewer than {} people.",
         item.population_minimum
     );
-    let cost = format!("{} TC", item.cost);
+    // `cost_override_string || `${item.cost} ${currency}``.
+    let cost = if item.cost_override.is_empty() {
+        format!("{} TC", item.cost)
+    } else {
+        item.cost_override.clone()
+    };
     let name = item.name.clone();
     let mut desc = item.desc.clone();
     let lock_notice = item.lock_other_purchases.then(|| {

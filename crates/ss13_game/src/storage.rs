@@ -661,6 +661,7 @@ fn populate_storage(world: &mut World, storage: Entity, depth: u32) {
     spawn_contents(world, storage, &contents.immediate, depth);
     spawn_contents(world, storage, &contents.populate, depth);
     id_sticker_box(world, storage);
+    syndie_sticker_box(world, storage);
     crate::coffee::populated(world, storage);
     crate::clothing::collar_bomb::populated(world, storage);
 }
@@ -678,6 +679,34 @@ fn id_sticker_box(world: &mut World, storage: Entity) {
     }
     let stickers = &ss13_mapload::runtime::ID_STICKERS;
     for _ in 0..3 {
+        let roll = world
+            .get_resource_mut::<ContentsRng>()
+            .map_or(0.0, |mut rng| rng.unit());
+        let path = stickers[((roll * stickers.len() as f64) as usize).min(stickers.len() - 1)];
+        let Some(sticker) = crate::construction::spawn_detached(world, path) else {
+            continue;
+        };
+        world
+            .entity_mut(sticker)
+            .insert((Networked, StoredIn(storage)));
+    }
+}
+
+const SYNDIE_STICKER_BOX: &str = "/obj/item/storage/box/stickers/syndie_kit";
+/// `/datum/storage/box/stickers` `max_slots`.
+const STICKER_BOX_SLOTS: usize = 8;
+
+/// `/obj/item/storage/box/stickers/syndie_kit/PopulateContents`: `atom_storage.max_slots` picks
+/// of `subtypesof(/obj/item/sticker/syndicate)` (the converter cannot lower `subtypesof`).
+fn syndie_sticker_box(world: &mut World, storage: Entity) {
+    let is_box = world
+        .get::<DmItem>(storage)
+        .is_some_and(|i| ss13_mapload::fidelity::is_under(&i.path, SYNDIE_STICKER_BOX));
+    if !is_box {
+        return;
+    }
+    let stickers = &ss13_mapload::runtime::SYNDIE_STICKERS;
+    for _ in 0..STICKER_BOX_SLOTS {
         let roll = world
             .get_resource_mut::<ContentsRng>()
             .map_or(0.0, |mut rng| rng.unit());

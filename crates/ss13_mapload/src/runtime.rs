@@ -2254,6 +2254,19 @@ pub const CARGO_FLORA_RUNTIME_TYPES: &[&str] = &[
     "/obj/item/food/grown/drake_beet",
 ];
 
+/// `subtypesof(/obj/item/sticker/syndicate)`: what the syndicate sticker pack picks its stickers
+/// from (`ss13_game::storage`).
+pub const SYNDIE_STICKERS: [&str; 8] = [
+    "/obj/item/sticker/syndicate/apc",
+    "/obj/item/sticker/syndicate/bomb",
+    "/obj/item/sticker/syndicate/c4",
+    "/obj/item/sticker/syndicate/cult",
+    "/obj/item/sticker/syndicate/flash",
+    "/obj/item/sticker/syndicate/larva",
+    "/obj/item/sticker/syndicate/op",
+    "/obj/item/sticker/syndicate/trap",
+];
+
 /// `subtypesof(/obj/item/id_sticker)`: what BandaStation's ID sticker box picks its three
 /// stickers from (`ss13_game::storage`).
 pub const ID_STICKERS: [&str; 24] = [
@@ -2346,6 +2359,7 @@ pub fn runtime_types() -> BTreeSet<&'static str> {
     out.extend(crate::jobs::JOB_RUNTIME_TYPES);
     out.extend(crate::jobs::HOLIDAY_HATS.iter().map(|&(_, hat)| hat));
     out.extend(ID_STICKERS);
+    out.extend(SYNDIE_STICKERS);
     out.extend(MECH_PART_RUNTIME_TYPES);
     // What a bullet or a fragment leaves in a body (`ss13_game::embedding`).
     out.extend(crate::embed::SHRAPNEL_RUNTIME_TYPES);

@@ -592,7 +592,9 @@ fn apply_damage(
     amount: f32,
     damtype: DamageType,
 ) -> Hit {
-    if crate::wallmount::cabinets::ignores_damage(world, target) {
+    if crate::wallmount::cabinets::ignores_damage(world, target)
+        || crate::antag::surplus::anti_tamper(world, target, amount)
+    {
         return Hit {
             damage: 0.0,
             broke: false,

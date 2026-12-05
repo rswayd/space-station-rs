@@ -656,6 +656,7 @@
 //! | 4300 | `tables::item_interaction` |
 //! | 4313 | `devices::table_clock::attackby` (a heavy item smashes the clock) |
 //! | 4400 | `science::experi_scanner::pre_attack` (not on living mobs) |
+//! | 4451 | `antag::surplus::use_key` (a syndicrate key opens a united surplus crate) |
 //! | 4460 | `closets::kinds::held_on_target` (large crates, multitools on abandoned crates) |
 //! | 4469 | `closets::tools::item_interaction` (tools, electronics, card readers and IDs on closets; items onto an open closet's tile) |
 //! | 4491 | `weapons::rip_and_tear::pre_attack` (a wielded sledgehammer on a wall) |
