@@ -59,7 +59,7 @@ const TYPES: &str = r##"{
         "icon": { "resource": "g.dmi" }, "icon_state": "table" } },
     "/obj/structure/table/abductor": { "parent": "/obj/structure/table" },
     "/obj/structure/table/abductor/wabbajack": { "parent": "/obj/structure/table/abductor",
-        "declared_vars": { "name": "wabbajack altar" } },
+        "vars": { "name": "wabbajack altar" }, "declared_vars": { "name": "wabbajack altar" } },
     "/mob": { "parent": "/atom/movable", "declared_vars": { "layer": 4, "density": 1 } },
     "/mob/living": { "parent": "/mob" },
     "/mob/living/carbon": { "parent": "/mob/living" },

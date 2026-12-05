@@ -194,6 +194,8 @@ pub const GAME_RUNTIME_TYPES: &[&str] = &[
     // `modsuit::paint`, `bots::construction` (Vim) and the rest of the latest wave.
     "/obj/item/mod/module/waddle",
     "/obj/vehicle/sealed/mecha/vim",
+    // `modsuit::general`: the Donk recycler's riot dart box.
+    "/obj/item/ammo_box/foambox/riot/mini",
     // `modsuit::modules` devices of active modules, `modsuit::service` balloons.
     "/obj/item/stamp/mod",
     "/obj/item/sensor_device",
