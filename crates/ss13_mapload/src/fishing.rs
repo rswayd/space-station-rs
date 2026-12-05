@@ -713,7 +713,7 @@ pub fn fish_closure(types: &DmTypes) -> Vec<String> {
         .collect();
     let mut fillets: Vec<String> = fish
         .iter()
-        .filter_map(|p| fish(types, p))
+        .filter_map(|p| self::fish(types, p))
         .map(|f| f.fillet_type)
         .filter(|f| types.types.contains_key(f))
         .collect();

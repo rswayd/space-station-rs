@@ -321,7 +321,7 @@ mod tests {
                 .iter()
                 .map(|p| possible.iter().find(|(i, ..)| i == p).unwrap().1)
                 .sum();
-            assert!(cost <= 40 && cost >= 38, "seed {seed}: {cost}");
+            assert!((38..=40).contains(&cost), "seed {seed}: {cost}");
             assert!(
                 !picks
                     .iter()

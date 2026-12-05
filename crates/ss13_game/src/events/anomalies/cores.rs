@@ -252,12 +252,7 @@ fn strike(world: &mut World, core: Entity, target: TilePos) {
         world,
         crate::sound::PlaySound::new(target, "sound/effects/magic/lightningbolt.ogg", 66.0, true),
     );
-    let here: Vec<Entity> = world
-        .resource::<SpatialIndex>()
-        .on_tile(target)
-        .iter()
-        .copied()
-        .collect();
+    let here: Vec<Entity> = world.resource::<SpatialIndex>().on_tile(target).to_vec();
     for &mob in &here {
         if world.get::<Health>(mob).is_none() {
             continue;

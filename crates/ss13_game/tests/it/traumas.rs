@@ -339,7 +339,9 @@ fn hypnotic_triggers_and_expressive_aphasia() {
     s.run_until("A slips into a trance", |s| {
         s.server.world().get::<Trance>(a).is_some()
     });
-    assert!(s.heard(0, "Эти слова затрагивают что-то глубоко внутри вас"));
+    s.run_until("A is told of the trance", |s| {
+        s.heard(0, "Эти слова затрагивают что-то глубоко внутри вас")
+    });
 
     // Expressive aphasia: B's speech is B's; A's own speech loses its uncommon words.
     ss13_game::curses::remove_trance(s.server.world_mut(), a);

@@ -200,9 +200,7 @@ pub fn expressive_aphasia(message: &str, roll: &mut impl FnMut() -> f32) -> Stri
     let mut said: Vec<String> = Vec::with_capacity(words.len());
     for word in &words {
         let (word, suffix) = match word.char_indices().last() {
-            Some((i, c)) if matches!(c, '.' | ',' | ';' | '!' | ':' | '?') => {
-                (&word[..i], &word[i..])
-            }
+            Some((i, '.' | ',' | ';' | '!' | ':' | '?')) => (&word[..i], &word[i..]),
             _ => (*word, ""),
         };
         if COMMON_WORDS
