@@ -26,14 +26,15 @@ pub const CORE_ROOT: &str = "/obj/item/mod/core";
 pub const PLATING_ROOT: &str = "/obj/item/mod/construction/plating";
 /// Spawned by constant path: the repaired and wired cores of MOD construction, the AI mini-card
 /// a destroyed unit leaves, the waddle module of the honkerative skin applier, the loaded
-/// MODlink scryer's cell.
-pub const RUNTIME_TYPES: [&str; 6] = [
+/// MODlink scryer's cell, the Donk recycler's riot dart box.
+pub const RUNTIME_TYPES: [&str; 7] = [
     "/obj/item/mod/core/standard",
     "/obj/item/stock_parts/power_store/cell/high",
     "/obj/item/mod/core/plasma/lavaland",
     "/obj/item/mod/ai_minicard",
     "/obj/item/mod/module/waddle",
     CONTROL_ROOT,
+    "/obj/item/ammo_box/foambox/riot/mini",
 ];
 /// The control unit's sounds: refusals, the part hiss, activation, installs.
 pub const SOUNDS: [&str; 5] = [

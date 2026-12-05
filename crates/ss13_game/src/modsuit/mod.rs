@@ -17,6 +17,8 @@ pub mod client;
 #[cfg(feature = "server")]
 pub mod construction;
 #[cfg(feature = "server")]
+pub mod general;
+#[cfg(feature = "server")]
 pub mod link;
 #[cfg(feature = "server")]
 pub mod modules;
@@ -91,6 +93,11 @@ pub enum ModJob {
         control: bevy::prelude::Entity,
         module: bevy::prelude::Entity,
     },
+    /// The jump jet's launch `do_after` (`jump_jet/on_use`).
+    JumpJet {
+        control: bevy::prelude::Entity,
+        module: bevy::prelude::Entity,
+    },
 }
 
 /// The end of a [`ModJob`]'s `do_after`.
@@ -118,6 +125,7 @@ pub fn complete(
         ModJob::Balloon { .. } | ModJob::PaperDispense { .. } => {
             service::complete(world, mob, action, job)
         }
+        ModJob::JumpJet { .. } => general::complete(world, mob, action, job),
     }
 }
 

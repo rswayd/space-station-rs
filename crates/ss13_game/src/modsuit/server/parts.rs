@@ -259,6 +259,12 @@ pub fn install(world: &mut World, control: Entity, module: Entity, user: Option<
         }
         return false;
     }
+    if !crate::modsuit::general::can_install(world, control, module) {
+        if user.is_some() {
+            refuse(world, control, user, "невозможно установить!");
+        }
+        return false;
+    }
     // `finish_install`.
     if let Some(u) = user {
         let inventory = world.get::<Inventory>(u).cloned();

@@ -35,7 +35,7 @@
 //!   `TRAIT_NO_THROW_HITPUSH`), shock absorber (`TRAIT_BATON_RESISTANCE`: `crate::security`;
 //!   each baton hit costs `use_energy_cost` and sparks).
 //! - longfall: a fall costs `use_energy_cost` per level instead of hurting, staggering after
-//!   two levels or more (`crate::multiz`).
+//!   two levels or more (`crate::multiz`), a dust cloud where it lands.
 //! - megaphone: the wearer speaks loudly (`VoiceSpan`), each line paying `use_energy_cost`.
 //! - restraint assist (`quick_cuff`): sealed gauntlets cuff in 0.75 of the time
 //!   (`TRAIT_FAST_CUFFING`, [`FastCuffing`]).
@@ -49,7 +49,9 @@
 //!   anti-gravity, teleporter, kinesis): [`super::science`]; the pathfinder:
 //!   [`super::pathfinder`]; service and maintenance modules (microwave beam, waddle, perfumer,
 //!   tanner, balloon blowers, paper dispenser, springlock, atrocinator, the MOD stamp):
-//!   [`super::service`].
+//!   [`super::service`]; the rest of the general modules (burger dispenser, thermal regulator,
+//!   joint torsion, jump jet, eating apparatus, plasma stabilizer, glove translator, status
+//!   readout, recyclers): [`super::general`].
 //! - devices (`device`, [`ModDevice`]): an active module's item lives inside it, comes out into
 //!   an empty hand while it is active and goes back when it is not (the drop key, leaving the
 //!   wearer's hand); a device destroyed takes its module with it.
@@ -67,7 +69,7 @@
 //!
 // shortcut: tethers, the diagnostic visor and the remaining department modules toggle and pay
 // power but have no effect yet (no tether component, diagnostic HUD); the radiation counter panel,
-// the constructor's RCD holograms (no `rcd_memory`) and the longfall's mook dust are not drawn;
+// the constructor's RCD holograms (no `rcd_memory`) are not drawn;
 // no light color picker, the light is omnidirectional (tg: directional), no chemical scan mode
 // effect. Add them with their mechanics.
 
@@ -208,6 +210,18 @@ pub enum Kind {
     PaperDispenser,
     Springlock,
     Atrocinator,
+    /// General modules ([`super::general`]).
+    Dispenser,
+    ThermalRegulator,
+    JointTorsion,
+    JumpJet,
+    Mouthhole,
+    PlasmaStabilizer,
+    SignlangRadio,
+    StatusReadout,
+    Recycler {
+        donk: bool,
+    },
     Other,
 }
 
@@ -324,6 +338,26 @@ impl Kind {
             Self::Springlock
         } else if under("atrocinator") {
             Self::Atrocinator
+        } else if under("dispenser") {
+            Self::Dispenser
+        } else if under("thermal_regulator") {
+            Self::ThermalRegulator
+        } else if under("joint_torsion") {
+            Self::JointTorsion
+        } else if under("jump_jet") {
+            Self::JumpJet
+        } else if under("mouthhole") {
+            Self::Mouthhole
+        } else if under("plasma_stabilizer") {
+            Self::PlasmaStabilizer
+        } else if under("signlang_radio") {
+            Self::SignlangRadio
+        } else if under("status_readout") {
+            Self::StatusReadout
+        } else if under("recycler/donk") {
+            Self::Recycler { donk: true }
+        } else if under("recycler") {
+            Self::Recycler { donk: false }
         } else {
             Self::Other
         }
@@ -467,6 +501,7 @@ pub fn init_module(world: &mut World, module: Entity) {
     }
     super::supply::init(world, module, kind);
     super::pathfinder::init(world, module, kind);
+    super::general::init(world, module, kind);
 }
 
 pub fn def_of(world: &World, module: Entity) -> Option<ModuleDef> {
@@ -518,6 +553,7 @@ pub fn on_install(world: &mut World, control: Entity, module: Entity) {
         k @ (Kind::AdrenalineBoost | Kind::DnaLock { .. }) => {
             super::ninja::on_install(world, control, module, k)
         }
+        k @ Kind::Mouthhole => super::general::on_install(world, control, module, k),
         _ => {}
     }
 }
@@ -549,6 +585,7 @@ pub fn on_uninstall(world: &mut World, control: Entity, module: Entity) {
                 crate::storage::take_out(world, gun, pos);
             }
         }
+        k @ Kind::Mouthhole => super::general::on_uninstall(world, module, k),
         _ => {}
     }
 }
@@ -761,6 +798,7 @@ pub fn on_part_activation(world: &mut World, control: Entity, module: Entity) {
         k @ (Kind::Waddle | Kind::Springlock) => {
             super::service::on_part_activation(world, control, module, k)
         }
+        k @ Kind::JointTorsion => super::general::on_part_activation(world, control, module, k),
         _ => {}
     }
 }
@@ -808,6 +846,7 @@ pub fn on_part_deactivation(world: &mut World, control: Entity, module: Entity) 
         k @ (Kind::Waddle | Kind::Springlock) => {
             super::service::on_part_deactivation(world, control, module, k)
         }
+        k @ Kind::JointTorsion => super::general::on_part_deactivation(world, control, module, k),
         _ => {}
     }
 }
@@ -1029,6 +1068,9 @@ fn on_use(world: &mut World, control: Entity, module: Entity, activator: Entity)
         k @ (Kind::SelfCleaner | Kind::Tanner | Kind::Balloon | Kind::PaperDispenser) => {
             return super::service::on_use(world, control, module, activator, k);
         }
+        k @ (Kind::Dispenser | Kind::JumpJet) => {
+            return super::general::on_use(world, control, module, activator, k);
+        }
         k => {
             super::ninja::on_use(world, control, module, k);
             return;
@@ -1113,6 +1155,7 @@ pub fn on_select_use(
         Kind::Teleporter => return super::science::teleporter(world, ctx),
         Kind::Kinesis => return super::science::kinesis(world, ctx),
         Kind::MicrowaveBeam => return super::service::microwave_beam(world, ctx),
+        Kind::Recycler { donk } => return super::general::recycler_dispense(world, ctx, donk),
         _ => {}
     }
     if super::ninja::on_select_use(world, control, module, kind, target) {
@@ -1196,6 +1239,9 @@ fn on_activation(world: &mut World, control: Entity, module: Entity) {
         Kind::Sphere => super::supply::sphere_on(world, control, module, wearer),
         k @ Kind::Stealth { .. } => super::ninja::on_activation(world, control, module, k),
         Kind::Atrocinator => super::service::atrocinator_on(world, control, module, wearer),
+        Kind::Recycler { donk } => {
+            super::general::recycler_on(world, control, module, wearer, donk)
+        }
         _ => {}
     }
 }
@@ -1236,6 +1282,7 @@ fn strip_wearer(world: &mut World, module: Entity, kind: Kind, wearer: Entity) {
         Kind::Magnet => super::supply::magnet_off(world, wearer),
         Kind::Stealth { .. } => super::ninja::strip(world, module, kind, wearer),
         Kind::Atrocinator => super::service::atrocinator_off(world, module, wearer),
+        Kind::Recycler { .. } => super::general::recycler_off(world, module, wearer),
         Kind::Megaphone
             if world
                 .get::<ModMegaphone>(wearer)
@@ -1348,9 +1395,10 @@ pub fn wearer_trait(world: &World, mob: Entity, name: &str) -> bool {
         return false;
     };
     suit.modules.iter().any(|&m| {
-        world
-            .get::<ModModule>(m)
-            .is_some_and(|s| s.part_activated && part_traits(s.kind).contains(&name))
+        world.get::<ModModule>(m).is_some_and(|s| {
+            (s.part_activated && part_traits(s.kind).contains(&name))
+                || super::general::module_trait(world, m, s, name)
+        })
     })
 }
 
@@ -1368,6 +1416,7 @@ fn part_traits(kind: Kind) -> &'static [&'static str] {
             t::NO_THROW_HITPUSH,
         ],
         Kind::ShockAbsorber => &[t::BATON_RESISTANCE],
+        Kind::SignlangRadio => &[t::CAN_SIGN_ON_COMMS],
         _ => &[],
     }
 }
@@ -1421,6 +1470,10 @@ pub fn longfall_landing(world: &mut World, mob: Entity, levels: u32) -> bool {
                 dead,
             );
         }
+    }
+    // `new /obj/effect/temp_visual/mook_dust(fell_on)`.
+    if let Some(fell_on) = crate::explosions::turf_of(world, mob) {
+        crate::effects::temp_visual::spawn(world, fell_on, super::general::MOOK_DUST);
     }
     let who = crate::security::name_of(world, mob);
     let others = if extreme {
@@ -1532,6 +1585,15 @@ pub fn refresh_overlays(world: &mut World, control: Entity) -> bool {
             let on = if combat { "on" } else { "off" };
             def.overlay_inactive = format!("module_armorbooster_{on}-{}", suit.skin);
         }
+        // `plasma_stabilizer/generate_worn_overlay`: the violet visor over the sealed helmet.
+        if state.kind == Kind::PlasmaStabilizer
+            && let Some(visor) = super::general::stabilizer_visor(world, &suit)
+        {
+            let target = overlay_target(world, &suit, &def, control);
+            if let Some((_, list)) = wanted.iter_mut().find(|(e, _)| *e == target) {
+                list.push(visor);
+            }
+        }
         let Some(icon_state) = overlay_state(&def, &state, now) else {
             continue;
         };
@@ -1625,6 +1687,7 @@ pub fn on_process(world: &mut World, control: Entity, module: Entity, dt: f64) {
                 }
             }
             Kind::Kinesis => super::science::kinesis_process(world, control, module, dt),
+            Kind::ThermalRegulator => super::general::regulate(world, control, module, dt),
             // `t_ray/on_active_process`: `t_ray_scan(mod.wearer, 0.8 SECONDS, range)` on the
             // shared pulse.
             Kind::TRay => {
@@ -1705,6 +1768,9 @@ pub fn configuration(world: &World, module: Entity) -> Vec<ModuleConfig> {
             value: if state.stabilize { "1" } else { "0" }.into(),
             values: Vec::new(),
         }],
+        k @ (Kind::ThermalRegulator | Kind::StatusReadout) => {
+            super::general::configuration(world, module, k)
+        }
         _ => Vec::new(),
     }
 }
@@ -1755,6 +1821,9 @@ pub fn configure_edit(world: &mut World, control: Entity, module: Entity, key: &
             {
                 jet.stabilize = stabilize;
             }
+        }
+        (k @ (Kind::ThermalRegulator | Kind::StatusReadout), key) => {
+            super::general::configure_edit(world, module, k, key, value)
         }
         _ => {}
     }
@@ -1880,6 +1949,23 @@ mod tests {
             Kind::NightVision
         );
         assert_eq!(Kind::of(&def("/obj/item/mod/module/t_ray")), Kind::TRay);
+        for (path, kind) in [
+            ("/obj/item/mod/module/dispenser", Kind::Dispenser),
+            ("/obj/item/mod/module/dispenser/ninja", Kind::StarDispenser),
+            ("/obj/item/mod/module/paper_dispenser", Kind::PaperDispenser),
+            ("/obj/item/mod/module/jump_jet", Kind::JumpJet),
+            (
+                "/obj/item/mod/module/recycler/donk",
+                Kind::Recycler { donk: true },
+            ),
+            (
+                "/obj/item/mod/module/recycler",
+                Kind::Recycler { donk: false },
+            ),
+            ("/obj/item/mod/module/mouthhole", Kind::Mouthhole),
+        ] {
+            assert_eq!(Kind::of(&def(path)), kind, "{path}");
+        }
         assert_eq!(
             Kind::of(&def("/obj/item/mod/module/quick_carry/advanced")),
             Kind::QuickCarry { advanced: true }

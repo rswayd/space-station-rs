@@ -274,16 +274,20 @@ pub fn seal_part(world: &mut World, control: Entity, index: usize, sealed: bool)
         s.parts[index].sealed = sealed;
     }
     if let Some(mut c) = world.get_mut::<DmClothing>(part.item) {
+        // `visor_flags*`: the theme's sealed flags, less what modules took off them
+        // (`mouthhole`).
+        let (visor, visor_inv, visor_cover) =
+            (c.visor_flags, c.visor_flags_inv, c.visor_flags_cover);
         if sealed {
-            c.clothing_flags |= part.def.sealed_clothing;
-            c.flags_inv |= part.def.sealed_inv;
-            c.flags_cover |= part.def.sealed_cover;
+            c.clothing_flags |= visor;
+            c.flags_inv |= visor_inv;
+            c.flags_cover |= visor_cover;
             c.heat_protection = part.heat_protection;
             c.cold_protection = part.cold_protection;
         } else {
-            c.clothing_flags &= !part.def.sealed_clothing;
-            c.flags_inv &= !part.def.sealed_inv;
-            c.flags_cover &= !part.def.sealed_cover;
+            c.clothing_flags &= !visor;
+            c.flags_inv &= !visor_inv;
+            c.flags_cover &= !visor_cover;
             c.heat_protection = 0;
             c.cold_protection = 0;
         }

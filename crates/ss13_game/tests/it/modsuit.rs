@@ -39,6 +39,14 @@ const BIG: &str = "/obj/item/mod/module/big";
 const JETPACK: &str = "/obj/item/mod/module/jetpack";
 const BULWARK: &str = "/obj/item/mod/module/shove_blocker";
 const INSIGNIA: &str = "/obj/item/mod/module/insignia";
+const MOUTHHOLE: &str = "/obj/item/mod/module/mouthhole";
+const STABILIZER: &str = "/obj/item/mod/module/plasma_stabilizer";
+const TORSION: &str = "/obj/item/mod/module/joint_torsion";
+/// `HEADCOVERSMOUTH`, `PEPPERPROOF`.
+const HEADCOVERSMOUTH: u32 = 1 << 4;
+const PEPPERPROOF: u32 = 1 << 5;
+/// `ITEM_SLOT_HEAD`.
+const SLOT_HEAD: u32 = 1 << 6;
 const MODULES_DMI: &str = "icons/mob/clothing/modsuit/mod_modules.dmi";
 const WORN_DMI: &str = "icons/mob/clothing/modsuit/mod_clothing.dmi";
 /// `HIDEEARS`, `HIDEHAIR`.
@@ -112,6 +120,9 @@ const TYPES: &str = r##"{
     "/obj/item/mod/module/jetpack": { "parent": "/obj/item/mod/module" },
     "/obj/item/mod/module/shove_blocker": { "parent": "/obj/item/mod/module" },
     "/obj/item/mod/module/insignia": { "parent": "/obj/item/mod/module" },
+    "/obj/item/mod/module/mouthhole": { "parent": "/obj/item/mod/module" },
+    "/obj/item/mod/module/plasma_stabilizer": { "parent": "/obj/item/mod/module" },
+    "/obj/item/mod/module/joint_torsion": { "parent": "/obj/item/mod/module" },
     "/obj/item/stock_parts": { "parent": "/obj/item" },
     "/obj/item/stock_parts/power_store": { "parent": "/obj/item/stock_parts" },
     "/obj/item/stock_parts/power_store/cell": { "parent": "/obj/item/stock_parts/power_store" },
@@ -185,6 +196,9 @@ fn fixture_assets(test: &str) -> PathBuf {
         JETPACK,
         BULWARK,
         INSIGNIA,
+        MOUTHHOLE,
+        STABILIZER,
+        TORSION,
         CORE,
         CELL,
         "/turf/open/floor",
@@ -303,6 +317,33 @@ fn data() -> ModData {
                 overlay_inactive: "module_insignia".into(),
                 mask_worn_overlay: true,
                 color: "#4980a5".into(),
+                ..Default::default()
+            },
+            // `/obj/item/mod/module/mouthhole`.
+            ModuleDef {
+                path: MOUTHHOLE.into(),
+                complexity: 1,
+                required_slots: vec![SLOT_HEAD],
+                removable: true,
+                incompatible: vec![MOUTHHOLE.into()],
+                ..Default::default()
+            },
+            // `/obj/item/mod/module/plasma_stabilizer`.
+            ModuleDef {
+                path: STABILIZER.into(),
+                complexity: 1,
+                idle_power_cost: 15.0,
+                required_slots: vec![SLOT_HEAD],
+                removable: true,
+                incompatible: vec![STABILIZER.into()],
+                ..Default::default()
+            },
+            // `/obj/item/mod/module/joint_torsion` (on the unit's slot here).
+            ModuleDef {
+                path: TORSION.into(),
+                complexity: 1,
+                required_slots: vec![1 << 10],
+                removable: true,
                 ..Default::default()
             },
         ],
@@ -898,4 +939,70 @@ fn an_ai_rides_the_unit_and_leaves_a_minicard() {
     };
     assert_eq!(world.get::<MiniCard>(minicard).unwrap().ai, Some(ai));
     assert_eq!(world.get::<Stat>(ai), Some(&Stat::Dead));
+}
+
+#[test]
+fn general_modules_uncover_the_mouth_stabilize_and_ratchet() {
+    use ss13_game::clothing::traits::{HEAD_ATMOS_SEALED, has_trait};
+    use ss13_game::modsuit::general::{POWER_PER_STEP, Ratcheting, torsion_step};
+    use ss13_game::modsuit::modules::init_module;
+    use ss13_game::modsuit::server::uninstall;
+
+    let (mut app, control, mob) = setup("general");
+    let world = app.world_mut();
+    let helmet = world.get::<ModSuit>(control).unwrap().parts[0].item;
+    let mouthhole = ss13_game::construction::spawn_obj(world, MOUTHHOLE, FLOOR).unwrap();
+    let stabilizer = ss13_game::construction::spawn_obj(world, STABILIZER, FLOOR).unwrap();
+    let torsion = ss13_game::construction::spawn_obj(world, TORSION, FLOOR).unwrap();
+    for m in [mouthhole, stabilizer, torsion] {
+        init_module(world, m);
+    }
+    assert!(
+        !install(world, control, mouthhole, None),
+        "a helmet that does not cover the mouth"
+    );
+    world
+        .get_mut::<DmClothing>(helmet)
+        .unwrap()
+        .visor_flags_cover = HEADCOVERSMOUTH | PEPPERPROOF;
+    assert!(install(world, control, mouthhole, None));
+    assert_eq!(
+        world.get::<DmClothing>(helmet).unwrap().visor_flags_cover,
+        0
+    );
+    assert!(install(world, control, stabilizer, None));
+    assert!(install(world, control, torsion, None));
+
+    wear(&mut app, control, mob);
+    assert!(
+        has_trait(app.world(), mob, HEAD_ATMOS_SEALED),
+        "the stabilizer works while the suit is worn"
+    );
+    assert!(quick_deploy(app.world_mut(), control, mob));
+    app.update();
+    assert!(toggle_activate(app.world_mut(), control, Some(mob), false));
+    for _ in 0..steps(3.5) {
+        app.update();
+    }
+    let world = app.world_mut();
+    assert!(world.get::<ModSuit>(control).unwrap().active);
+    assert_eq!(
+        world.get::<DmClothing>(helmet).unwrap().flags_cover & HEADCOVERSMOUTH,
+        0,
+        "sealed, the mouth stays free"
+    );
+    assert!(ss13_game::clothing::cover::mouth_covered(world, mob).is_none());
+
+    assert!(world.get::<Ratcheting>(mob).is_some());
+    let before = ss13_game::modsuit::server::charge(world, control);
+    assert!(torsion_step(world, mob));
+    let gained = ss13_game::modsuit::server::charge(world, control) - before;
+    assert!((gained - POWER_PER_STEP).abs() < 1e-6, "{gained}");
+
+    uninstall(world, control, mouthhole);
+    assert_eq!(
+        world.get::<DmClothing>(helmet).unwrap().visor_flags_cover,
+        HEADCOVERSMOUTH | PEPPERPROOF,
+        "the flags come back"
+    );
 }
