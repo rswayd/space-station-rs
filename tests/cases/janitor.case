@@ -1,9 +1,12 @@
-# Janitorial: water from a bottle poured into a mop bucket, the mop wetted from the bucket
-# (right click), a map-placed pool of blood mopped off its floor, which is left wet.
+# Janitorial: water from a bottle (its cap unscrewed first) poured into a mop bucket, the mop
+# wetted from the bucket (right click), a map-placed pool of blood mopped off its floor, which is
+# left wet.
 map janitor.dmm
 bot alice 3,3 give /obj/item/reagent_containers/cup/glass/waterbottle
 
 test fill_bucket_wet_mop
+  alice altslot left_hand
+  until alice.chat ~ "Вы откручиваете крышку"
   alice click 2,3 /obj/structure/mop_bucket
   until obj(2,3,/obj/structure/mop_bucket).reagents.total == 10
   alice drop
