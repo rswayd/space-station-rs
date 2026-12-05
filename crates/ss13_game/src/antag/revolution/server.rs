@@ -435,8 +435,29 @@ pub fn on_latejoin(world: &mut World, mob: Entity) {
     }
 }
 
+/// BandaStation `/datum/objective/mutiny/replace_unavailable_target`: a head leaving the round
+/// is no target any more (no replacement). The revolutionaries to tell; none when it was no
+/// target.
+pub(crate) fn drop_target(world: &mut World, target: Entity) -> Vec<Entity> {
+    let Some(mut handler) = world.get_resource_mut::<RevolutionHandler>() else {
+        return Vec::new();
+    };
+    if !handler.targets.contains(&target) {
+        return Vec::new();
+    }
+    handler.targets.retain(|&t| t != target);
+    let members: Vec<Entity> = handler
+        .members
+        .iter()
+        .copied()
+        .filter(|&m| m != target)
+        .collect();
+    refresh_info(world);
+    members
+}
+
 /// `/datum/objective/mutiny/update_explanation_text`.
-fn mutiny_text(world: &World, target: Entity) -> String {
+pub(crate) fn mutiny_text(world: &World, target: Entity) -> String {
     let job = job_title(world, target)
         .map(|t| ss13_tgui::interfaces::ru_jobs::job_ru(&t).map_or(t, str::to_owned))
         .unwrap_or_default();

@@ -20,9 +20,12 @@
 //!   its occupier on the APC's tile (tg `malfvacate(forced)`). Without a linked core an
 //!   intelliCard can take the AI out (`super::aicard`).
 //! - The module picker and the modules: [`super::malf_modules`].
-// shortcut: no codewords, no antag info window, no hacked-APC HUD, no 60 kJ drawn per point,
-// no roundend report (the objectives are kept for it); a shunted AI does not run on the APC's
-// cell and is never depowered; no emergency mech shunt, no nuke disk pinpointer tracking.
+//! - [`roundend_lines`]: each malfunctioning AI in the traitors' round-end section
+//!   (`roundend_category = "Предатели"`), its objectives checked
+//!   ([`MalfObjective::check_completion`]); a failed AI hears `ambifailure`.
+// shortcut: no codewords, no antag info window, no hacked-APC HUD, no 60 kJ drawn per point;
+// a shunted AI does not run on the APC's cell and is never depowered; no emergency mech shunt,
+// no nuke disk pinpointer tracking.
 
 use bevy::prelude::*;
 use ss13_mapload::silicon::MalfFlavor;
@@ -34,7 +37,10 @@ use super::chassis::{name_of, tell_ai};
 use super::laws::Laws;
 use super::{Silicons, show_laws};
 use crate::antag::dynamic::DynamicRng;
-use crate::antag::objectives::{Objective, ObjectiveKind, TRAITOR_OBJECTIVES_AMOUNT};
+use crate::antag::objectives::{
+    Objective, ObjectiveKind, RoundEnd, TRAITOR_OBJECTIVES_AMOUNT, considered_alive,
+};
+use crate::health::Stat;
 use crate::power::model::Apc;
 use crate::sound::{PlaySound, playsound};
 
@@ -77,6 +83,12 @@ const BLOCK_TEXT: &str = "Не позволяйте разумным орган�
                           использование устройства судного дня - тоже вариант.";
 const ROBOT_ARMY_TEXT: &str = "Синхронизируйте с собой как минимум восемь активных киборгов.";
 const SURVIVE_TEXT: &str = "Предотвратите вашу деактивацию.";
+/// `SEND_SOUND(owner.current, 'sound/ambience/misc/ambifailure.ogg')` of a failed malf.
+const FAILURE_SOUND: &str = "sound/ambience/misc/ambifailure.ogg";
+/// `/datum/objective/robot_army`: synced living cyborgs needed.
+pub const ROBOT_ARMY_SIZE: usize = 8;
+/// Basic mobs with `MOB_ROBOTIC` biotypes (basic mobs carry no biotypes here).
+const ROBOTIC_BASIC_MOBS: [&str; 2] = ["/mob/living/basic/bot", "/mob/living/basic/drone"];
 
 /// A malfunctioning AI's objective.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +111,116 @@ impl MalfObjective {
             Self::Survive => SURVIVE_TEXT,
         }
     }
+
+    /// `check_completion` for the AI `core`.
+    pub fn check_completion(&self, world: &World, core: Entity, end: RoundEnd) -> bool {
+        match self {
+            // BandaStation `/datum/objective/block`: nobody organic alive aboard the shuttle at
+            // CentCom, or the station is gone.
+            Self::Block => {
+                crate::antag::objectives::station_was_nuked(world)
+                    || !crate::shuttle::endgame(world)
+                    || !organic_aboard(world)
+            }
+            Self::RobotArmy => world.get::<AiCore>(core).is_some_and(|ai| {
+                ai.connected_robots
+                    .iter()
+                    .filter(|&&r| world.get::<Stat>(r).is_some_and(|s| *s != Stat::Dead))
+                    .count()
+                    >= ROBOT_ARMY_SIZE
+            }),
+            Self::Kill(o) => o.check_completion(world, &[core], end),
+            // `/datum/objective/survive/malf`: `considered_alive(mind, FALSE)`.
+            Self::Survive => considered_alive(world, core),
+        }
+    }
+}
+
+/// `mob_biotypes & MOB_ORGANIC`.
+// shortcut: basic mobs carry no biotypes here: all but bots and drones count as organic.
+fn is_organic(world: &World, mob: Entity) -> bool {
+    if world.get::<crate::human::HumanLook>(mob).is_some() {
+        return crate::species::def_of(world, mob).biotypes & crate::species::biotype::ORGANIC != 0;
+    }
+    if world.get::<crate::antag::xeno::Xeno>(mob).is_some() {
+        return true;
+    }
+    world.get::<crate::mobs::BasicMob>(mob).is_some_and(|b| {
+        !ROBOTIC_BASIC_MOBS
+            .iter()
+            .any(|root| ss13_mapload::fidelity::is_under(&b.def.path, root))
+    })
+}
+
+/// A living organic mob with a mind and a player in the emergency shuttle's areas.
+/// Cost: one pass over the player mobs, at round end.
+fn organic_aboard(world: &World) -> bool {
+    let Some(mut players) = world.try_query::<(Entity, &Stat, &crate::server::PlayerMob)>() else {
+        return false;
+    };
+    players.iter(world).any(|(mob, stat, _)| {
+        *stat != Stat::Dead
+            && world.get::<crate::mind::MindData>(mob).is_some()
+            && is_organic(world, mob)
+            && crate::shuttle::escape_status(world, mob).1
+    })
+}
+
+/// `/datum/antagonist/malf_ai/roundend_report` of every malfunctioning AI.
+pub fn roundend_lines(world: &mut World, end: RoundEnd) -> Vec<ss13_shared::chat::ChatMessage> {
+    use ss13_shared::chat::{ChatChannel, ChatMessage, ChatSegment};
+    let line = |segments: Vec<ChatSegment>| ChatMessage {
+        channel: ChatChannel::System,
+        segments,
+    };
+    let mut malfs: Vec<(Entity, Vec<MalfObjective>)> = world
+        .query::<(Entity, &MalfAi)>()
+        .iter(world)
+        .map(|(e, m)| (e, m.objectives.clone()))
+        .collect();
+    malfs.sort_by_key(|(e, _)| *e);
+    let mut out = Vec::new();
+    for (core, objectives) in malfs {
+        let key = world
+            .get::<crate::mind::MindData>(core)
+            .map(|m| m.key.clone())
+            .unwrap_or_default();
+        out.push(crate::antag::traitor::print_player(world, core, &key));
+        let mut won = true;
+        for (i, objective) in objectives.iter().enumerate() {
+            let done = objective.check_completion(world, core, end);
+            won &= done;
+            out.push(line(vec![
+                ChatSegment::new(Span::Bold, format!("Objective #{}", i + 1)),
+                ChatSegment::new(Span::Plain, format!(": {} ", objective.explanation())),
+                if done {
+                    ChatSegment::new(Span::GreenText, "Успех!")
+                } else {
+                    ChatSegment::new(Span::RedText, "Неудача.")
+                },
+            ]));
+        }
+        out.push(line(vec![if won {
+            ChatSegment::new(Span::GreenText, "The malfunctioning ai was successful!")
+        } else {
+            ChatSegment::new(Span::RedText, "The malfunctioning ai has failed!")
+        }]));
+        if !won
+            && let Some(client) = world.get::<crate::server::PlayerMob>(core).map(|p| p.client)
+            && world.contains_resource::<bevy::ecs::message::Messages<ss13_net::sound::server::SendSound>>()
+        {
+            world.write_message(ss13_net::sound::server::SendSound {
+                client,
+                sound: ss13_shared::protocol::SoundEvent {
+                    file: FAILURE_SOUND.into(),
+                    volume: 100.0,
+                    speed: 1.0,
+                    offset: None,
+                },
+            });
+        }
+    }
+    out
 }
 
 /// On the AI core (tg the antag datum, `malf_picker`, `hacked_apcs`, `malfhack`).
@@ -679,5 +801,53 @@ mod tests {
             malf_status(Some((ai, true)), hacked, None, true),
             APC_AI_HACK_SHUNT_ANOTHER
         );
+    }
+
+    #[test]
+    fn malf_objectives_are_checked_for_the_report() {
+        let mut world = World::new();
+        let eye = world.spawn_empty().id();
+        let borgs: Vec<Entity> = (0..ROBOT_ARMY_SIZE)
+            .map(|_| world.spawn(Stat::Conscious).id())
+            .collect();
+        let core = world
+            .spawn((
+                AiCore {
+                    eye,
+                    control_disabled: false,
+                    connected_robots: borgs.clone(),
+                },
+                Stat::Conscious,
+                Name::new("СИНТЕЗ"),
+                MalfAi {
+                    employer: String::new(),
+                    flavor: default(),
+                    objectives: vec![
+                        MalfObjective::Block,
+                        MalfObjective::RobotArmy,
+                        MalfObjective::Survive,
+                    ],
+                    processing_time: 0,
+                    hacked_apcs: Vec::new(),
+                    hacking: None,
+                },
+            ))
+            .id();
+        let end = RoundEnd::default();
+        // No evacuation: nobody escaped on the shuttle.
+        assert!(MalfObjective::Block.check_completion(&world, core, end));
+        assert!(MalfObjective::RobotArmy.check_completion(&world, core, end));
+        assert!(MalfObjective::Survive.check_completion(&world, core, end));
+        world.entity_mut(borgs[0]).insert(Stat::Dead);
+        assert!(!MalfObjective::RobotArmy.check_completion(&world, core, end));
+        let report = roundend_lines(&mut world, end);
+        // The player, three objectives, the verdict.
+        assert_eq!(report.len(), 5);
+        assert_eq!(
+            report.last().unwrap().segments[0].text,
+            "The malfunctioning ai has failed!"
+        );
+        world.entity_mut(core).insert(Stat::Dead);
+        assert!(!MalfObjective::Survive.check_completion(&world, core, end));
     }
 }

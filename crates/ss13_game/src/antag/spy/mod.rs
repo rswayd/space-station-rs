@@ -254,15 +254,20 @@ fn give_random_objectives(world: &mut World, mob: Entity) -> Vec<Objective> {
         });
     }
     if objectives.len() < 3 && with_rng(world, |rng| rng.prob(25.0)) {
-        // 1 and 2: protect (human and not); 3 and 4: the jailbreak objectives, not ported.
-        if with_rng(world, |rng| rng.range(1, 4)) <= 2 {
-            let mut rng = world
-                .remove_resource::<DynamicRng>()
-                .map_or_else(|| Rng::new(mob.to_bits()), |r| r.0);
-            let target = find_target(world, &[mob], &objectives, protect, &mut rng);
-            world.insert_resource(DynamicRng(rng));
-            objectives.push(objective(world, protect(target)));
-        }
+        // 1 and 2: protect (human and not: the targets here are crew bodies either way);
+        // 3: jailbreak; 4: detain. All `no_failure`.
+        let kind: fn(Option<Entity>) -> ObjectiveKind = match with_rng(world, |rng| rng.range(1, 4))
+        {
+            1 | 2 => protect,
+            3 => |target| ObjectiveKind::Jailbreak { target },
+            _ => |target| ObjectiveKind::Detain { target },
+        };
+        let mut rng = world
+            .remove_resource::<DynamicRng>()
+            .map_or_else(|| Rng::new(mob.to_bits()), |r| r.0);
+        let target = find_target(world, &[mob], &objectives, kind, &mut rng);
+        world.insert_resource(DynamicRng(rng));
+        objectives.push(objective(world, kind(target)));
     }
     let ending = with_rng(world, |rng| {
         if rng.prob(10.0) {
@@ -853,10 +858,13 @@ pub fn roundend_report(world: &mut World, end: RoundEnd) -> Vec<ChatMessage> {
                 ChatSegment::new(Span::Bold, format!("{OBJECTIVE_NAME} #{}", i + 1)),
                 ChatSegment::new(Span::Plain, format!(": {} ", objective.explanation)),
             ];
-            // `no_failure`: the custom objectives and the spy's protect objective.
+            // `no_failure`: the custom objectives and the spy's protect and jailbreak ones.
             if !matches!(
                 objective.kind,
-                ObjectiveKind::Custom | ObjectiveKind::Protect { .. }
+                ObjectiveKind::Custom
+                    | ObjectiveKind::Protect { .. }
+                    | ObjectiveKind::Jailbreak { .. }
+                    | ObjectiveKind::Detain { .. }
             ) {
                 segments.push(if objective.check_completion(world, &[mob], end) {
                     ChatSegment::new(Span::GreenText, "Успех!")
