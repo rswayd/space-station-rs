@@ -393,6 +393,7 @@ impl Plugin for ModSuitPlugin {
         crate::modsuit::supply::plugin(app);
         crate::modsuit::science::plugin(app);
         crate::modsuit::pathfinder::plugin(app);
+        crate::modsuit::service::plugin(app);
         app.register_ui::<ModSuitUi>()
             .add_systems(Startup, load_db)
             .add_systems(

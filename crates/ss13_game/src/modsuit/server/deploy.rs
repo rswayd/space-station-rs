@@ -156,6 +156,10 @@ pub fn retract(
         }
         return false;
     }
+    // `COMSIG_MOD_PART_RETRACTING`: a sprung springlock holds the parts.
+    if crate::modsuit::service::springlock_blocks(world, control, user) {
+        return false;
+    }
     if suit.active && part.sealed {
         if !instant {
             queue_steps(
@@ -359,7 +363,8 @@ pub(super) fn queue_steps(
     let step_secs = world
         .get::<ModSuit>(control)
         .map(|s| theme_of(world, s).activation_step_time / 10.0)
-        .unwrap_or(1.0);
+        .unwrap_or(1.0)
+        * crate::modsuit::service::step_factor(world, control);
     if let Some(mut s) = world.get_mut::<ModSuit>(control) {
         if s.steps.is_empty() {
             s.step_at = now + f64::from(step_secs);
@@ -398,8 +403,10 @@ pub fn toggle_activate(
             refuse(world, control, user, "панель открыта!");
             return false;
         }
-        // `COMSIG_MOD_ACTIVATE`: a DNA lock refuses another body.
-        if !crate::modsuit::ninja::activation_allowed(world, control, user) {
+        // `COMSIG_MOD_ACTIVATE`: a DNA lock refuses another body, a sprung springlock anyone.
+        if !crate::modsuit::ninja::activation_allowed(world, control, user)
+            || crate::modsuit::service::springlock_blocks(world, control, user)
+        {
             return false;
         }
     }
@@ -522,7 +529,10 @@ pub(super) fn run_steps(world: &mut World, control: Entity) {
         return;
     };
     if !s.steps.is_empty() {
-        let step_secs = f64::from(theme_of(world, &s).activation_step_time / 10.0);
+        let step_secs = f64::from(
+            theme_of(world, &s).activation_step_time / 10.0
+                * crate::modsuit::service::step_factor(world, control),
+        );
         let now = now(world);
         if let Some(mut s) = world.get_mut::<ModSuit>(control) {
             s.step_at = now + step_secs;

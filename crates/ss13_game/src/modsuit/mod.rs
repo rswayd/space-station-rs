@@ -31,6 +31,8 @@ pub mod science;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
+pub mod service;
+#[cfg(feature = "server")]
 pub mod supply;
 
 /// The timed MOD steps (`crate::construction::Job::ModSuit`): the thing they act on is in the
@@ -79,6 +81,16 @@ pub enum ModJob {
     },
     /// The pathfinder module implanting the target (`pathfinder/attack`).
     PathfinderImplant { module: bevy::prelude::Entity },
+    /// The balloon blower's `do_after` (`balloon/on_use`).
+    Balloon {
+        control: bevy::prelude::Entity,
+        module: bevy::prelude::Entity,
+    },
+    /// The paper dispenser's `do_after` (`paper_dispenser/on_use`).
+    PaperDispense {
+        control: bevy::prelude::Entity,
+        module: bevy::prelude::Entity,
+    },
 }
 
 /// The end of a [`ModJob`]'s `do_after`.
@@ -102,6 +114,9 @@ pub fn complete(
         ModJob::Teleport { .. } => science::complete(world, mob, action, job),
         ModJob::PathfinderImplant { module } => {
             pathfinder::complete_implant(world, mob, action, module)
+        }
+        ModJob::Balloon { .. } | ModJob::PaperDispense { .. } => {
+            service::complete(world, mob, action, job)
         }
     }
 }

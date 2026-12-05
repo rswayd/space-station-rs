@@ -18,11 +18,11 @@
 //!   down, in a second (ghosts at once); the pulled thing comes along.
 //! - PgUp/PgDn: a ghost goes through the floors; a living mob uses the ladder it stands on, or
 //!   flies up or down in a second when it can fly (no gravity, wings).
-// shortcut: gravity is everywhere but in space areas (no gravity generators, no
-// `NEGATIVE_GRAVITY`); no wings, free running or cat-like landings; a mob tumbling down stairs
-// is not pushed along (`move_towards`); no ladder radial menu (click again), no stair
-// indicators or minimap blips, no ladder holes; buckled mobs do not move with what they are
-// buckled to.
+// shortcut: gravity is everywhere but in space areas (no gravity generators); a negative
+// gravity mob (`crate::gravity::NEGATIVE_GRAVITY`) falls up; no wings, free running or
+// cat-like landings; a mob tumbling down stairs is not pushed along (`move_towards`); no
+// ladder radial menu (click again), no stair indicators or minimap blips, no ladder holes;
+// buckled mobs do not move with what they are buckled to.
 
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
@@ -332,10 +332,12 @@ pub fn z_fall(world: &mut World, e: Entity, levels: u32) -> bool {
     let Some(&start) = world.get::<TilePos>(e) else {
         return false;
     };
-    if !is_openspace(world, start) {
+    // `has_gravity() <= NEGATIVE_GRAVITY`: the fall goes up, out of any open turf.
+    let up = crate::gravity::negative_gravity(world, e);
+    if !up && !is_openspace(world, start) {
         return false;
     }
-    let Some(target) = can_z_move(world, e, false, start, None, ZMoveFlags::FALL) else {
+    let Some(target) = can_z_move(world, e, up, start, None, ZMoveFlags::FALL) else {
         return false;
     };
     z_move(world, e, target, false);

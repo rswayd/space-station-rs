@@ -1408,6 +1408,7 @@ fn lying_appearance(
             Option<&crate::tables::Elevated>,
             Option<&crate::pixel_shift::PixelShift>,
             Option<&crate::pull::HeldOffset>,
+            Has<crate::gravity::UpsideDown>,
         ),
         Or<(
             Changed<BodyPosition>,
@@ -1415,10 +1416,11 @@ fn lying_appearance(
             Changed<crate::tables::Elevated>,
             Changed<crate::pixel_shift::PixelShift>,
             Changed<crate::pull::HeldOffset>,
+            Changed<crate::gravity::UpsideDown>,
         )>,
     >,
 ) {
-    for (posture, atom, mut appearance, elevated, shift, held) in &mut mobs {
+    for (posture, atom, mut appearance, elevated, shift, held, upside_down) in &mut mobs {
         // tg `/datum/element/elevation`: up on a table or rack, lying or not.
         let up = elevated.map_or(0, |e| e.0);
         let (layer, pixel_y) = if posture.lying() {
@@ -1433,20 +1435,30 @@ fn lying_appearance(
         // BandaStation pixel shift (`crate::pixel_shift`), on top of everything else.
         let [sx, sy] = shift.map_or([0, 0], |s| s.0);
         let [sx, sy] = [sx + held.pixel[0], sy + held.pixel[1]];
+        // `TRAIT_MOVE_UPSIDE_DOWN` (negative gravity): flipped (`transform.b`, `.e` negated)
+        // and `add_offsets(y_add = 4)`.
+        let (flip_y, scale_y) = if upside_down {
+            (4, -appearance.scale[1].abs())
+        } else {
+            (0, appearance.scale[1].abs())
+        };
         let wanted = (
             Layer(layer),
-            [atom.pixel_x + sx, pixel_y + sy],
+            [atom.pixel_x + sx, pixel_y + sy + flip_y],
             posture.lying_angle,
+            [appearance.scale[0], scale_y],
         );
         let current = (
             appearance.layer,
             appearance.pixel_offset,
             appearance.rotation,
+            appearance.scale,
         );
         if wanted != current {
             appearance.layer = wanted.0;
             appearance.pixel_offset = wanted.1;
             appearance.rotation = wanted.2;
+            appearance.scale = wanted.3;
         }
     }
 }

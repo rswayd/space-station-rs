@@ -858,6 +858,8 @@ fn apply(world: &mut World, client: Entity, action: Action) {
                 mob,
                 crate::silicon::cyborg::CyborgAction::Drop,
             ) => {}
+        // `/obj/item/mod/module/dropkey`: an extended MOD device goes back in.
+        Action::Drop if crate::modsuit::modules::device_dropkey(world, mob) => {}
         Action::Drop => {
             if let Some(item) = inventory.active_item().filter(|&i| !no_drop(world, i)) {
                 let mut rng = world.resource_mut::<crate::combat::CombatRng>();
